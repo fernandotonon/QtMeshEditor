@@ -1597,7 +1597,10 @@ std::vector<int> HalfEdgeMesh::bevelEdges(const std::vector<int>& edgeIndices, /
                     auto fv = faceVertices(f);
                     if (fv.size() != 3) continue;
                     bool hasV = false, hasE = false;
-                    for (int x : fv) { if (x == v) { hasV = true; } if (x == endpoint) { hasE = true; } }
+                    for (int x : fv) {
+                        hasV = hasV || x == v;
+                        hasE = hasE || x == endpoint;
+                    }
                     if (!hasV || !hasE) continue;
                     // Check coplanarity with faceIdx.
                     Ogre::Vector3 p0 = m_vertices[fv[0]].position;

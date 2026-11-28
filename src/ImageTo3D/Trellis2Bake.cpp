@@ -3167,8 +3167,7 @@ NormalBakeResult bakeDetailNormal(const std::vector<float>& targetPositions,
                 np[2] = toByte(nts[2] * 0.5f + 0.5f);
 
                 ++processed;
-                if (opts.progress)
-                    ++sinceProgress;
+                sinceProgress += opts.progress ? 1 : 0;
                 if (opts.progress && sinceProgress >= 8192) {
                     sinceProgress = 0;
                     if (!opts.progress(std::min(processed, progressTotal - 1),

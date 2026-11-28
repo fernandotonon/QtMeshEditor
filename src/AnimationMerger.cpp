@@ -1029,10 +1029,8 @@ AnimationMerger::InbetweenResult AnimationMerger::inbetweenAnimation(
             else {
                 startPose[at+6] = 1.0f;                            // identity quat
                 endPose[at+6] = 1.0f;
-                for (size_t k = at + 7; k <= at + 9; ++k) {        // unit scale
-                    startPose[k] = 1.0f;
-                    endPose[k] = 1.0f;
-                }
+                std::fill_n(startPose.begin() + at + 7, 3, 1.0f);  // unit scale
+                std::fill_n(endPose.begin() + at + 7, 3, 1.0f);
             }
         }
         MotionInbetween::Options opts; opts.gapFrames = gapFrames;

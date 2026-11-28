@@ -123,7 +123,7 @@ int rewriteUv0(Ogre::SubMesh* sub, const Ogre::Mesh* mesh,
     // subsequent operation on it deadlocks.
     struct LockGuard {
         Ogre::HardwareVertexBufferSharedPtr buf;
-        explicit LockGuard(Ogre::HardwareVertexBufferSharedPtr b) : buf(std::move(b)) {}
+        explicit LockGuard(const Ogre::HardwareVertexBufferSharedPtr& b) : buf(b) {}
         LockGuard(const LockGuard&) = delete;
         LockGuard& operator=(const LockGuard&) = delete;
         ~LockGuard() { if (buf) { try { buf->unlock(); } catch (...) {} } }

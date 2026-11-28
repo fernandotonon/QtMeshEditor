@@ -48,10 +48,7 @@ const QPoint    SpaceCamera::invalidPoint(-1,-1);
 //SpaceCamera*    SpaceCamera::mSpaceCamera = NULL;
 
 SpaceCamera::SpaceCamera(OgreWidget* parent)
-    :mCameraNode(nullptr)
-    ,mTarget(nullptr)
-    ,mCamera(nullptr)
-    ,mCameraSpeed(0.5f)
+    :mCameraSpeed(0.5f)
     ,mSceneMgr(Manager::getSingleton()->getSceneMgr())
     ,mOldPos(invalidPoint)
 {

@@ -24,10 +24,9 @@ WelcomeScreenController* WelcomeScreenController::instance()
     return m_pSingleton;
 }
 
-WelcomeScreenController* WelcomeScreenController::qmlInstance(QQmlEngine* engine, QJSEngine* /*scriptEngine*/)
+WelcomeScreenController* WelcomeScreenController::qmlInstance(QQmlEngine* /*engine*/, QJSEngine* /*scriptEngine*/)
 {
     auto* inst = instance();
-    Q_UNUSED(engine);
     QQmlEngine::setObjectOwnership(inst, QQmlEngine::CppOwnership);
     return inst;
 }

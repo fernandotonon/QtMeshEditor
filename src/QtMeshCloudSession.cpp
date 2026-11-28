@@ -157,10 +157,8 @@ void QtMeshCloudSession::deleteProject(const QString& projectId)
     worker->start();
 }
 
-void QtMeshCloudSession::downloadProject(const QString& projectId, const QString& destDir)
+void QtMeshCloudSession::downloadProject(const QString& /*projectId*/, const QString& /*destDir*/)
 {
-    Q_UNUSED(projectId);
-    Q_UNUSED(destDir);
     QMetaObject::invokeMethod(this, [this]() {
         emit downloadComplete(false,
                               QStringLiteral("Download by project id is not supported. Use owner/slug."),

@@ -1665,6 +1665,8 @@ private:
     {
         std::vector<const Ogre::Pose*> ordered; // preserve deterministic order
         std::set<const Ogre::Pose*> seen;
+        if (!m_mesh || !clip)
+            return ordered;
         const Ogre::PoseList& poseList = m_mesh->getPoseList();
         for (const auto& [handle, track] : clip->_getVertexTrackList())
         {
