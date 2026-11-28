@@ -256,7 +256,7 @@ static aiScene* buildAnimOnlyAiSceneFromSkeleton(const Ogre::Skeleton* skel)
             return it->second;
 
         auto* n = new aiNode();
-        n->mName = aiString(b->getName().c_str());
+        n->mName = aiString(b->getName());
         n->mTransformation = ogreTransformToAi(b->getPosition(), b->getOrientation(), b->getScale());
         boneToNode[b] = n;
         return n;
@@ -307,7 +307,7 @@ static aiScene* buildAnimOnlyAiSceneFromSkeleton(const Ogre::Skeleton* skel)
     for (unsigned short ai = 0; ai < skel->getNumAnimations(); ++ai) {
         const Ogre::Animation* anim = skel->getAnimation(ai);
         auto* a = new aiAnimation();
-        a->mName = aiString(anim->getName().c_str());
+        a->mName = aiString(anim->getName());
         a->mDuration = anim->getLength();
         a->mTicksPerSecond = 1.0; // key times are in seconds
 
@@ -1140,7 +1140,7 @@ bool validateTurntableSequencePattern(const QString& pattern, QString* errorOut)
         }
         ++i;
         while (i < pattern.size()
-               && (pattern[i].isDigit() || pattern[i] == QLatin1Char('.') || pattern[i] == QLatin1Char('*')
+               && (pattern[i].isDigit() || pattern[i] == QLatin1Char('.')
                    || pattern[i] == QLatin1Char('-')))
             ++i;
         if (i >= pattern.size()) {
@@ -1168,7 +1168,10 @@ bool validateTurntableSequencePattern(const QString& pattern, QString* errorOut)
 QString formatTurntableFramePath(const QString& pattern, int frameIndex)
 {
     char buf[2048];
-    snprintf(buf, sizeof(buf), pattern.toUtf8().constData(), frameIndex);
+    // The pattern is user input, but validateTurntableSequencePattern() has accepted
+    // it first: exactly one %d/%i/%u (no '*' width, which would read a second
+    // argument) and only %% otherwise.
+    snprintf(buf, sizeof(buf), pattern.toUtf8().constData(), frameIndex); // NOSONAR(cpp:S5281): validated pattern, see above
     return QString::fromUtf8(buf);
 }
 
@@ -2426,7 +2429,6 @@ int CLIPipeline::cmdAnimGenerate(const QString& filePath, const QString& prompt,
     std::vector<std::vector<std::array<float, 4>>> clipFingers;  // #838 fingers
     std::vector<std::array<float, 3>> clipFingerRest;            // #838
     QString clipSource;
-    int composedSteps = 0;   // #1010: >1 when several takes were stitched
     // #1010: a composed action name ("walk_sit_wave") matches no canonical
     // label, so the descent gate must come from the SELECTION, not the name.
     bool selDescent = false;
@@ -2536,7 +2538,6 @@ int CLIPipeline::cmdAnimGenerate(const QString& filePath, const QString& prompt,
                 clipFingerRest = sel.fingerRestDir;
             }
             clipSource = QStringLiteral("template");
-            composedSteps = static_cast<int>(sel.steps.size());
             selDescent = sel.verticalDescent;
             idx = -2;   // handled; skip the single-clip block below
         }
@@ -4301,7 +4302,7 @@ int CLIPipeline::cmdAnim(int argc, char* argv[])
             }
             quats.push_back(std::move(pose));
         }
-        const QString newName =
+        const QString creatureClipName =
             QStringLiteral("creature_") + chosen.value("animation").toString()
                                               .section(QLatin1Char('|'), -1);
         // Write to the MESH's master skeleton, not the entity's
@@ -4337,7 +4338,7 @@ int CLIPipeline::cmdAnim(int argc, char* argv[])
 
         const CreatureMotionRetarget::Result rr =
             CreatureMotionRetarget::apply(masterSkel.get(),
-                                          newName.toStdString(), srcPlan,
+                                          creatureClipName.toStdString(), srcPlan,
                                           quats, jroot.value("fps").toInt(30),
                                           srcRestWorld, rootOffset, targetHip);
         if (!rr.ok) {
@@ -4345,7 +4346,7 @@ int CLIPipeline::cmdAnim(int argc, char* argv[])
             return 1;
         }
         cliWrite(QString("Retargeted '%1' -> %2 (%3 tracks, %4 roles, %5 frames)\n")
-                     .arg(chosen.value("animation").toString(), newName)
+                     .arg(chosen.value("animation").toString(), creatureClipName)
                      .arg(rr.tracksWritten).arg(rr.rolesResolved).arg(rr.frames));
         if (!outputPath.isEmpty()) {
             // The format MUST be passed: an empty format string makes the
@@ -5884,6 +5885,15 @@ int CLIPipeline::cmdPose(int argc, char* argv[])
     auto* animState = animStates->getAnimationState(animName.toStdString());
     float animLength = animState->getLength();
 
+    if (count > 0 && outputPath.contains('%')) {
+        // The pattern is passed to snprintf: reject anything but one integer
+        // conversion (a "%s" would read a pointer that was never passed).
+        QString patternError;
+        if (!validateTurntableSequencePattern(outputPath, &patternError)) {
+            err() << "Error: " << patternError << Qt::endl;
+            return 1;
+        }
+    }
     if (count > 0) {
         // Export multiple evenly-spaced frames
         int exported = 0;
@@ -5898,10 +5908,8 @@ int CLIPipeline::cmdPose(int argc, char* argv[])
             // Support printf-style patterns like pose_%02d.stl
             QString framePath;
             if (outputPath.contains('%')) {
-                // Use sprintf-style formatting
-                char buf[1024];
-                snprintf(buf, sizeof(buf), outputPath.toUtf8().constData(), f);
-                framePath = QString::fromUtf8(buf);
+                // printf-style pattern: user input, validated before the loop.
+                framePath = formatTurntableFramePath(outputPath, f);
             } else {
                 // Insert frame number before extension
                 QFileInfo outFi(outputPath);
@@ -6082,8 +6090,12 @@ int CLIPipeline::cmdTurntable(int argc, char* argv[])
             continue;
         }
         if (arg == "--at") {
-            if (i + 1 >= argc ||
-                !parseCliFloat(QString(argv[++i]), &atSeconds) || atSeconds < 0.0f) {
+            bool atOk = i + 1 < argc;
+            if (atOk) {
+                ++i;
+                atOk = parseCliFloat(QString(argv[i]), &atSeconds) && !(atSeconds < 0.0f);
+            }
+            if (!atOk) {
                 err() << "Error: --at requires a time in seconds (>= 0)." << Qt::endl;
                 return 2;
             }
@@ -6373,7 +6385,7 @@ void applyEnvParamsToEntityMaterials(const QList<Ogre::Entity*>& entities,
         for (unsigned short i = 0; i < ent->getNumSubEntities(); ++i) {
             Ogre::SubEntity* sub = ent->getSubEntity(i);
             Ogre::MaterialPtr mat = sub->getMaterial();
-            if (mat.isNull())
+            if (!mat)
                 continue;
             const QString matName = QString::fromStdString(mat->getName());
             if (touched.contains(matName))
@@ -6402,7 +6414,7 @@ void applyEnvParamsToEntityMaterials(const QList<Ogre::Entity*>& entities,
 
 QString serializeMaterialWithEnv(Ogre::MaterialPtr mat, float intensity, const QColor& tint)
 {
-    if (mat.isNull())
+    if (!mat)
         return {};
     const std::string matName = mat->getName();
     Ogre::MaterialSerializer ms;
@@ -6739,7 +6751,7 @@ int CLIPipeline::cmdMaterial(int argc, char* argv[])
         const std::string presetMatName = ("Preset/" + presetName).toStdString();
         if (matMgr->resourceExists(presetMatName)) {
             Ogre::MaterialPtr presetMat = matMgr->getByName(presetMatName);
-            if (!presetMat.isNull() && presetMat->getNumTechniques() > 0
+            if (presetMat && presetMat->getNumTechniques() > 0
                 && presetMat->getTechnique(0)->getNumPasses() > 0) {
                 RTShaderHelper::wirePbrSlotsForFFP(presetMat.get());
                 presetMat->compile(false);
@@ -10681,7 +10693,7 @@ bool readGltfVertices(const QString& gltfPath,
                       QString* why = nullptr)
 {
     out.clear();
-    auto fail = [&](const QString& reason) { if (why) *why = reason; return false; };
+    auto fail = [&](const QString& reason) { if (why) { *why = reason; } return false; };
     QFile f(gltfPath);
     if (!f.open(QIODevice::ReadOnly)) return fail(QStringLiteral("cannot open %1").arg(gltfPath));
     const QByteArray jsonBytes = f.readAll();
@@ -11213,7 +11225,7 @@ int CLIPipeline::cmdVatBoneTexture(int argc, char* argv[])
             err() << "Error: " << arg << " requires " << what << "." << Qt::endl;
             return false;
         };
-        if (arg == QLatin1String("--mode")) { if (!needValue("a value")) return 2; ++i; continue; }
+        if (arg == QLatin1String("--mode")) { if (!needValue("a value")) { return 2; } ++i; continue; }
         if (arg == QLatin1String("--anim") || arg == QLatin1String("--animation")) {
             if (!needValue("a clip name")) return 2;
             for (const QString& c : QString(argv[++i]).split(QLatin1Char(','), Qt::SkipEmptyParts))
@@ -15701,7 +15713,7 @@ int CLIPipeline::cmdPs1(int argc, char* argv[])
         mgr, &PS1RipManager::meshBuilt, mgr,
         [&](const QString& id, int parts, int uniq, int inst, int verts, int tris, int matrices,
             uint32_t, bool, int inversePct, int trackedPct, int depthPct, bool slabLike,
-            int primsMat, int primsTotal, PsxVramMirrorMode, Gp0CaptureStats) {
+            int primsMat, int primsTotal, PsxVramMirrorMode, const Gp0CaptureStats&) {
             built = QJsonObject{
                 {"captureId", id}, {"capturedParts", parts}, {"uniqueMeshes", uniq},
                 {"instances", inst}, {"vertices", verts}, {"triangles", tris},

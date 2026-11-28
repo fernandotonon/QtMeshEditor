@@ -956,7 +956,7 @@ void MainWindow::initToolBar()
         if (!EditModeController::instance()->isEditModeActive())
             TransformOperator::getSingleton()->removeSelected();
     });
-    connect(ui->actionToggle_Transform_Space, &QAction::toggled, this, [this](bool checked){
+    connect(ui->actionToggle_Transform_Space, &QAction::toggled, this, [](bool checked){
         TransformOperator::getSingleton()->setTransformSpace(
             checked ? TransformOperator::SPACE_LOCAL : TransformOperator::SPACE_WORLD);
     });
@@ -1833,7 +1833,7 @@ void MainWindow::initToolBar()
         connect(m_welcomeController, &WelcomeScreenController::requestOpenFileDialog,
                 this, &MainWindow::on_actionImport_triggered);
         connect(m_welcomeController, &WelcomeScreenController::requestNewScene,
-                this, [this]() {
+                this, []() {
             Manager::getSingleton()->CreateEmptyScene();
         });
 
@@ -2413,7 +2413,7 @@ void MainWindow::initToolBar()
         radLabel->setText(tr("Radius (local): %1").arg(emPaint->vertexPaintRadius(), 0, 'f', 3));
     };
     syncRad();
-    connect(radSlider, &QSlider::valueChanged, this, [this, emPaint, radLabel](int v) {
+    connect(radSlider, &QSlider::valueChanged, this, [emPaint, radLabel](int v) {
         emPaint->setVertexPaintRadius(v / 1000.0);
         radLabel->setText(tr("Radius (local): %1").arg(emPaint->vertexPaintRadius(), 0, 'f', 3));
     });
@@ -2430,7 +2430,7 @@ void MainWindow::initToolBar()
         strLabel->setText(tr("Strength: %1").arg(emPaint->vertexPaintStrength(), 0, 'f', 2));
     };
     syncStr();
-    connect(strSlider, &QSlider::valueChanged, this, [this, emPaint, strLabel](int v) {
+    connect(strSlider, &QSlider::valueChanged, this, [emPaint, strLabel](int v) {
         emPaint->setVertexPaintStrength(v / 100.0);
         strLabel->setText(tr("Strength: %1").arg(emPaint->vertexPaintStrength(), 0, 'f', 2));
     });
@@ -2448,7 +2448,7 @@ void MainWindow::initToolBar()
         falloffLabel->setText(tr("Falloff: %1").arg(emPaint->vertexPaintFalloff(), 0, 'f', 2));
     };
     syncFalloff();
-    connect(falloffSlider, &QSlider::valueChanged, this, [this, emPaint, falloffLabel](int v) {
+    connect(falloffSlider, &QSlider::valueChanged, this, [emPaint, falloffLabel](int v) {
         emPaint->setVertexPaintFalloff(v / 100.0);
         falloffLabel->setText(tr("Falloff: %1").arg(emPaint->vertexPaintFalloff(), 0, 'f', 2));
     });
@@ -3471,7 +3471,6 @@ void MainWindow::initToolBar()
     paintColors->setToolTip(tr("Foreground / Background colors\n"
                                "Click either swatch to change. The 'Erase' brush\n"
                                "paints with the BG color."));
-    auto repaintSwatch = [paintColors]() { paintColors->update(); };
     paintColors->installEventFilter(this);
     // Custom paint via overridden paintEvent on a private subclass would
     // be cleaner, but a single inline filter avoids growing the class.
@@ -4464,29 +4463,29 @@ void MainWindow::uploadFilesToQtMeshCloud()
                 self->statusBar()->clearMessage();
 
                 if (!listError.isEmpty()) {
-                    QMessageBox::warning(self, self->tr("QtMesh Cloud Upload"),
-                                         self->tr("Could not load your cloud projects.\n\n%1")
+                    QMessageBox::warning(self, MainWindow::tr("QtMesh Cloud Upload"),
+                                         MainWindow::tr("Could not load your cloud projects.\n\n%1")
                                              .arg(listError));
                     return;
                 }
                 if (projects.isEmpty()) {
                     QMessageBox::information(
-                        self, self->tr("QtMesh Cloud Upload"),
-                        self->tr("You do not have any cloud projects yet. Create a project on "
+                        self, MainWindow::tr("QtMesh Cloud Upload"),
+                        MainWindow::tr("You do not have any cloud projects yet. Create a project on "
                                  "QtMesh Cloud first, then upload files into it."));
                     return;
                 }
 
                 if (!CloudCredentialStore::hasSession()) {
-                    QMessageBox::warning(self, self->tr("QtMesh Cloud Upload"),
-                                         self->tr("Your QtMesh Cloud session expired. Sign in again."));
+                    QMessageBox::warning(self, MainWindow::tr("QtMesh Cloud Upload"),
+                                         MainWindow::tr("Your QtMesh Cloud session expired. Sign in again."));
                     self->updateCloudAuthActions();
                     return;
                 }
                 const QString currentToken = CloudCredentialStore::loadSession().token;
                 if (currentToken.isEmpty() || currentToken != token) {
-                    QMessageBox::warning(self, self->tr("QtMesh Cloud Upload"),
-                                         self->tr("Your QtMesh Cloud session changed while loading "
+                    QMessageBox::warning(self, MainWindow::tr("QtMesh Cloud Upload"),
+                                         MainWindow::tr("Your QtMesh Cloud session changed while loading "
                                                   "projects. Sign in again and retry."));
                     self->updateCloudAuthActions();
                     return;
@@ -4501,8 +4500,8 @@ void MainWindow::uploadFilesToQtMeshCloud()
                     return;
 
                 if (!dialog.hasSelectedProject()) {
-                    QMessageBox::warning(self, self->tr("QtMesh Cloud Upload"),
-                                         self->tr("Select a cloud project."));
+                    QMessageBox::warning(self, MainWindow::tr("QtMesh Cloud Upload"),
+                                         MainWindow::tr("Select a cloud project."));
                     return;
                 }
 
@@ -5363,7 +5362,6 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         // is Scale mode (Unity convention). The Ctrl modifier
         // disambiguates without disturbing the existing shortcut.
         if (event->modifiers() & Qt::ControlModifier) {
-            auto* editCtrl = EditModeController::instance();
             if (editCtrl->isEditModeActive()
                 && editCtrl->selectionMode() == EditModeController::EdgeMode
                 && editCtrl->selectedEdgeCount() > 0) {
@@ -5386,7 +5384,6 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         // In edit mode, F fills selected vertices / edge loop (Blender
         // convention). Object mode + edit mode without a fillable
         // selection both fall through to "frame selection" (zoom-to-fit).
-        auto* editCtrl = EditModeController::instance();
         if (editCtrl->isEditModeActive()) {
             const int mode = editCtrl->selectionMode();
             const bool fillable =
@@ -6118,7 +6115,7 @@ void MainWindow::on_actionMaterial_Editor_triggered()
         qDebug() << "Attempting to load QML Material List Modal from:" << qmlUrl.toString();
         
         // Connect to check for loading errors
-        connect(engine, &QQmlApplicationEngine::objectCreated, this, [this, engine](QObject *obj, const QUrl &objUrl) {
+        connect(engine, &QQmlApplicationEngine::objectCreated, this, [this, engine](QObject *obj, const QUrl &/*objUrl*/) {
             if (!obj) {
                 qDebug() << "QML Material List Modal failed to load";
                 engine->deleteLater();
@@ -6625,11 +6622,11 @@ void MainWindow::on_actionAdd_Resource_location_triggered()
         QString path = QFileDialog::getExistingDirectory(this, "", "", QFileDialog::DontUseNativeDialog|QFileDialog::ShowDirsOnly);
 
         try{
-            Ogre::ResourceGroupManager::getSingleton().destroyResourceGroup(path.toStdString().data());
+            Ogre::ResourceGroupManager::getSingleton().destroyResourceGroup(path.toStdString());
         }catch(...){}
 
-        Ogre::ResourceGroupManager::getSingleton().createResourceGroup(path.toStdString().data());
-        Ogre::ResourceGroupManager::getSingleton().addResourceLocation(path.toStdString().data(),"FileSystem",path.toStdString().data(),false, true);
+        Ogre::ResourceGroupManager::getSingleton().createResourceGroup(path.toStdString());
+        Ogre::ResourceGroupManager::getSingleton().addResourceLocation(path.toStdString(),"FileSystem",path.toStdString(),false, true);
         Ogre::ResourceGroupManager::getSingleton().initialiseAllResourceGroups();
     }catch(const Ogre::Exception& ex)
     {

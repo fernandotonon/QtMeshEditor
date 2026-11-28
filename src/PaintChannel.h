@@ -93,7 +93,9 @@ inline void extractOrmLane(std::vector<uint8_t>& rgba, int lane)
         return;
     for (size_t i = 0; i + 3 < rgba.size(); i += 4) {
         const uint8_t v = rgba[i + static_cast<size_t>(lane)];
-        rgba[i] = rgba[i + 1] = rgba[i + 2] = v;
+        rgba[i] = v;
+        rgba[i + 1] = v;
+        rgba[i + 2] = v;
     }
 }
 
@@ -158,7 +160,9 @@ inline const char* label(Channel c)
 /// full roughness/metal/AO/height — visible against a black empty layer).
 inline void defaultBrushColor(Channel /*c*/, int& r, int& g, int& b)
 {
-    r = g = b = 255;
+    r = 255;
+    g = 255;
+    b = 255;
 }
 
 /// Resolve a channel back from its stable id (for QML / presets). Returns

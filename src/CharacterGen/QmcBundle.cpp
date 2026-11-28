@@ -86,7 +86,7 @@ bool QmcBundle::parse(const QByteArray& data, QString* error)
             return fail(QStringLiteral("size of '%1' does not match its shape").arg(name));
         b.bytes = QByteArray(c.p, int(byteLen));
         c.p += byteLen;
-        m_blobs.insert(name, std::move(b));
+        m_blobs.insert(name, b);
     }
     return true;
 }

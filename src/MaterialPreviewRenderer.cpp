@@ -34,7 +34,7 @@ MaterialPreviewRenderer* MaterialPreviewRenderer::qmlInstance(QQmlEngine* engine
 {
     auto* inst = instance();
     if (engine)
-        engine->setObjectOwnership(inst, QQmlEngine::CppOwnership);
+        QQmlEngine::setObjectOwnership(inst, QQmlEngine::CppOwnership);
     return inst;
 }
 

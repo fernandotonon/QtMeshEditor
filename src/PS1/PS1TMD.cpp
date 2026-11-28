@@ -213,7 +213,7 @@ static void appendTriMatchWinding(TriSoup& out,
         appendTri(out, p0, p1, p2, n0, n1, n2, uv0, uv1, uv2, withUv, c0, c1, c2, withCol);
     } else {
         // Flip winding + associated per-vertex data for v1/v2.
-        appendTri(out, p0, p2, p1, n0, n2, n1, uv0, uv2, uv1, withUv, c0, c2, c1, withCol);
+        appendTri(out, p0, p2, p1, n0, n2, n1, uv0, uv2, uv1, withUv, c0, c2, c1, withCol); // NOSONAR(cpp:S2234): deliberate v1/v2 swap to flip winding
     }
 }
 
@@ -338,13 +338,13 @@ static bool parseTmdObject(const uint8_t* data, size_t fileSize, uint32_t stored
             const uint16_t v2 = readU16le(d + 22);
             if (v0 < nVert && v1 < nVert && v2 < nVert && n0 < nNorm && n1 < nNorm && n2 < nNorm) {
                 const float u0 = decodePs1TexU(d[0]);
-                const float v0 = decodePs1TexV(d[1]);
+                const float tv0 = decodePs1TexV(d[1]);
                 const float u1 = decodePs1TexU(d[4]);
-                const float v1 = decodePs1TexV(d[5]);
+                const float tv1 = decodePs1TexV(d[5]);
                 const float u2 = decodePs1TexU(d[8]);
-                const float v2 = decodePs1TexV(d[9]);
-                appendTri(out, verts[v0], verts[v2], verts[v1], norms[n0], norms[n2], norms[n1], Ogre::Vector2(u0, v0),
-                          Ogre::Vector2(u2, v2), Ogre::Vector2(u1, v1), true);
+                const float tv2 = decodePs1TexV(d[9]);
+                appendTri(out, verts[v0], verts[v2], verts[v1], norms[n0], norms[n2], norms[n1], Ogre::Vector2(u0, tv0),
+                          Ogre::Vector2(u2, tv2), Ogre::Vector2(u1, tv1), true);
             }
             continue;
         }
@@ -419,7 +419,7 @@ static bool parseTmdObject(const uint8_t* data, size_t fileSize, uint32_t stored
                 const Ogre::Vector3& p0 = verts[i0];
                 const Ogre::Vector3& p1 = verts[i1];
                 const Ogre::Vector3& p2 = verts[i2];
-                const Ogre::Vector3 np = flatNormalFromTri(p0, p2, p1);
+                const Ogre::Vector3 np = flatNormalFromTri(p0, p2, p1); // NOSONAR(cpp:S2234): deliberate v1/v2 swap to flip PS1 winding
                 appendTri(out, p0, p2, p1, np, np, np, Ogre::Vector2(u0, v0), Ogre::Vector2(u2, v2),
                           Ogre::Vector2(u1, v1), true);
             }
@@ -440,7 +440,7 @@ static bool parseTmdObject(const uint8_t* data, size_t fileSize, uint32_t stored
                 const Ogre::Vector3& p0 = verts[i0];
                 const Ogre::Vector3& p1 = verts[i1];
                 const Ogre::Vector3& p2 = verts[i2];
-                const Ogre::Vector3 np = flatNormalFromTri(p0, p2, p1);
+                const Ogre::Vector3 np = flatNormalFromTri(p0, p2, p1); // NOSONAR(cpp:S2234): deliberate v1/v2 swap to flip PS1 winding
                 appendTri(out, p0, p2, p1, np, np, np, Ogre::Vector2(u0, v0), Ogre::Vector2(u2, v2),
                           Ogre::Vector2(u1, v1), true);
             }
@@ -489,7 +489,7 @@ static bool parseTmdObject(const uint8_t* data, size_t fileSize, uint32_t stored
                 const Ogre::Vector3& p1 = verts[i1];
                 const Ogre::Vector3& p2 = verts[i2];
                 const Ogre::Vector3& p3 = verts[i3];
-                Ogre::Vector3 np = flatNormalFromTri(p0, p2, p1);
+                Ogre::Vector3 np = flatNormalFromTri(p0, p2, p1); // NOSONAR(cpp:S2234): deliberate v1/v2 swap to flip PS1 winding
                 appendTri(out, p0, p2, p1, np, np, np, Ogre::Vector2(u0, v0), Ogre::Vector2(u2, v2),
                           Ogre::Vector2(u1, v1), true);
                 np = flatNormalFromTri(p0, p3, p2);
@@ -544,7 +544,7 @@ static bool parseTmdObject(const uint8_t* data, size_t fileSize, uint32_t stored
                 const Ogre::Vector3& p1 = verts[i1];
                 const Ogre::Vector3& p2 = verts[i2];
                 const Ogre::Vector3& p3 = verts[i3];
-                Ogre::Vector3 np = flatNormalFromTri(p0, p2, p1);
+                Ogre::Vector3 np = flatNormalFromTri(p0, p2, p1); // NOSONAR(cpp:S2234): deliberate v1/v2 swap to flip PS1 winding
                 appendTri(out, p0, p2, p1, np, np, np, Ogre::Vector2(u0, v0), Ogre::Vector2(u2, v2),
                           Ogre::Vector2(u1, v1), true);
                 np = flatNormalFromTri(p0, p3, p2);
@@ -601,7 +601,6 @@ static Ogre::MeshPtr buildMeshFromSoup(const std::string& meshName, const TriSou
     const bool hasCol = soup.hasCol && soup.col.size() == nVert;
     if (hasCol) {
         decl->addElement(0, off, Ogre::VET_COLOUR_ARGB, Ogre::VES_DIFFUSE);
-        off += Ogre::VertexElement::getTypeSize(Ogre::VET_COLOUR_ARGB);
     }
     const size_t vsize = decl->getVertexSize(0);
     auto vbuf = Ogre::HardwareBufferManager::getSingleton().createVertexBuffer(
@@ -626,7 +625,7 @@ static Ogre::MeshPtr buildMeshFromSoup(const std::string& meshName, const TriSou
         if (hasCol) {
             Ogre::RGBA* c = nullptr;
             decl->findElementBySemantic(Ogre::VES_DIFFUSE)->baseVertexPointerToElement(row, &c);
-            Ogre::Root::getSingleton().convertColourValue(soup.col[i], c);
+            *c = soup.col[i].getAsBYTE();
         }
     }
     vbuf->unlock();

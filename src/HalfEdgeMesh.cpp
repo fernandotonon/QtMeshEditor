@@ -364,7 +364,6 @@ void HalfEdgeMesh::buildBoundaryHalfEdges()
         // Wait: interiorHE goes fromVertex -> interiorHE.vertex.
         // fromVertex = interiorHE.prev.vertex = endVertex.
         // interiorHE.prev is an interior HE whose .vertex == endVertex.
-        int cur = m_halfEdges[iTwin].prev; // points TO endVertex
         // Walk around endVertex by going: cur -> cur.twin -> cur.twin.next
         // Actually: to walk around a vertex, from an HE pointing TO that vertex,
         // go to twin (which starts FROM that vertex), then twin.next (points TO another vertex),
@@ -1161,47 +1160,8 @@ std::vector<int> HalfEdgeMesh::bevelEdges(const std::vector<int>& edgeIndices, /
         return std::min(width, cap);
     };
 
-    // Helper: offset a source vertex toward a target vertex by `w` (clamped so
-    // we don't overshoot — already covered by the per-edge effective width,
-    // but keep a defensive mid-point clamp for numerical safety).
-    auto offsetPosition = [](const Ogre::Vector3& src, const Ogre::Vector3& dst, float w) {
-        Ogre::Vector3 dir = dst - src;
-        float len = dir.length();
-        if (len < 1e-6f) return src;
-        w = std::min(w, len * 0.49f);
-        return src + dir * (w / len);
-    };
-
     // Collect face indices we replace so we can delete them at the end.
     std::vector<int> facesToRemove;
-
-    // Helper: gather all faces incident at vertex v, in half-edge rotation
-    // order. Walks `twin(current_he).next` to rotate around v. Returns empty
-    // if the walk fails (boundary or non-manifold), signalling that the
-    // caller should fall back to a simpler algorithm.
-    auto facesAtVertexOrdered = [&](int vIdx) -> std::vector<int> {
-        std::vector<int> ring;
-        if (vIdx < 0 || vIdx >= static_cast<int>(m_vertices.size()))
-            return ring;
-        int startHE = m_vertices[vIdx].halfEdge;
-        if (startHE < 0)
-            return ring;
-        int he = startHE;
-        for (int guard = 0; guard < 1000; ++guard) {
-            if (he < 0) return {}; // corrupt
-            int f = m_halfEdges[he].face;
-            if (f < 0) return {}; // boundary — bail, use fallback
-            ring.push_back(f);
-            // Rotate: next outgoing he from v is twin(prev(he)).
-            int prev = m_halfEdges[he].prev;
-            if (prev < 0) return {};
-            int twin = m_halfEdges[prev].twin;
-            if (twin < 0) return {}; // boundary
-            he = twin;
-            if (he == startHE) return ring;
-        }
-        return {}; // walk didn't close — treat as degenerate
-    };
 
     // Helper: direction from v that is perpendicular to the beveled edge,
     // projected into face `faceIdx`'s plane, pointing into the face's
@@ -1351,7 +1311,8 @@ std::vector<int> HalfEdgeMesh::bevelEdges(const std::vector<int>& edgeIndices, /
             if (reversed) emit(a, c, b);
             else          emit(a, b, c);
         };
-        while (remaining > 3 && guard++ < guardLimit) {
+        while (remaining > 3) {
+            if (guard++ >= guardLimit) break;
             while (removed[cur]) cur = (cur + 1) % p.size();
             size_t prev = (cur + p.size() - 1) % p.size();
             while (removed[prev]) prev = (prev + p.size() - 1) % p.size();
@@ -1526,18 +1487,6 @@ std::vector<int> HalfEdgeMesh::bevelEdges(const std::vector<int>& edgeIndices, /
             return false;
         };
 
-        auto offsetInsideFace = [&](int v, int otherEndpoint, int faceIdx) -> int {
-            Ogre::Vector3 dir = faceInwardDirection(faceIdx, v, otherEndpoint);
-            if (dir.length() < 0.5f) return -1;
-            HEVertex nv = m_vertices[v];
-            nv.position = m_vertices[v].position + dir * w;
-            nv.halfEdge = -1;
-            int idx = static_cast<int>(m_vertices.size());
-            m_vertices.push_back(nv);
-            newVertices.push_back(idx);
-            return idx;
-        };
-
         // The four "inner" vertices v1a/v1b/v2a/v2b: one per (endpoint, face).
         // Deferred — built below after the ring walk, so we can share them
         // with neighbor faces via the on-edge offset map.
@@ -1648,7 +1597,7 @@ std::vector<int> HalfEdgeMesh::bevelEdges(const std::vector<int>& edgeIndices, /
                     auto fv = faceVertices(f);
                     if (fv.size() != 3) continue;
                     bool hasV = false, hasE = false;
-                    for (int x : fv) { if (x == v) hasV = true; if (x == endpoint) hasE = true; }
+                    for (int x : fv) { if (x == v) { hasV = true; } if (x == endpoint) { hasE = true; } }
                     if (!hasV || !hasE) continue;
                     // Check coplanarity with faceIdx.
                     Ogre::Vector3 p0 = m_vertices[fv[0]].position;
@@ -4112,7 +4061,8 @@ std::vector<int> HalfEdgeMesh::bevelVertices(
             if (reversed) appendTriangle(a, c, b, subIdx);
             else          appendTriangle(a, b, c, subIdx);
         };
-        while (remaining > 3 && guard++ < lim) {
+        while (remaining > 3) {
+            if (guard++ >= lim) break;
             while (removed[cur]) cur = (cur + 1) % poly.size();
             size_t prev = (cur + poly.size() - 1) % poly.size();
             while (removed[prev]) prev = (prev + poly.size() - 1) % poly.size();
@@ -5927,7 +5877,7 @@ std::vector<int> HalfEdgeMesh::subdivideFacesToQuads(const std::vector<int>& fac
         facePointIdx[f] = static_cast<int>(m_vertices.size());
         m_vertices.push_back(std::move(fp));
         newVertices.push_back(facePointIdx[f]);
-        faceCorners[f] = std::move(verts);
+        faceCorners[f] = verts;
         faceSubMesh[f] = m_faces[f].subMeshIndex;
     }
 
@@ -6040,7 +5990,7 @@ std::vector<int> HalfEdgeMesh::subdivideCatmullClark()
         newVertices.push_back(facePointIdx[f]);
 
         faceSubMesh[f] = m_faces[f].subMeshIndex;
-        faceCornerIdxs[f] = std::move(verts);
+        faceCornerIdxs[f] = verts;
     }
 
     // 2. Compute one edge point per live edge. For an interior edge

@@ -860,7 +860,6 @@ void TransformOperator::updateGizmoPosition()
         && !EditModeController::instance()->selectedVertices().empty()
         && EditModeController::instance()->editEntity())
     {
-        auto* editCtrl = EditModeController::instance();
         Ogre::Vector3 localCentroid = editCtrl->getSelectedVerticesCentroid();
         Ogre::SceneNode* entityNode = editCtrl->editEntity()->getParentSceneNode();
         if (entityNode) {
@@ -1401,7 +1400,6 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
         // In edit mode, delegate selection to EditModeController
         if (EditModeController::instance()->isEditModeActive() && mTransformState == TS_SELECT)
         {
-            auto* editCtrl = EditModeController::instance();
             if (editCtrl->vertexPaintEnabled()) {
                 if (editCtrl->beginVertexPaintStroke(m_pActiveWidget, e->pos())) {
                     mVertexPaintDragActive = true;
@@ -1428,7 +1426,6 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
             && mTransformState != TS_SELECT && mTransformState != TS_NONE
             && !EditModeController::instance()->selectedVertices().empty())
         {
-            auto* editCtrl = EditModeController::instance();
 
             if (mTransformState == TS_TRANSLATE)
                 SentryReporter::addBreadcrumb("ui.transform", "Edit mode: translate vertices");
@@ -1745,7 +1742,6 @@ void TransformOperator::mouseMoveEvent(QMouseEvent *e)
     if (mEditModeTransformActive && EditModeController::instance()->isEditModeActive()
         && !mStartPoint.isZeroLength())
     {
-        auto* editCtrl = EditModeController::instance();
         Ogre::Ray mouseRay = rayFromScreenPoint(e->pos());
         std::pair<bool, Ogre::Real> result = mouseRay.intersects(
             Ogre::Plane(mouseRay.getDirection(), m_pTransformNode->getPosition()));

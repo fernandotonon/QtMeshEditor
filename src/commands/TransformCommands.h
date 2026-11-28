@@ -75,7 +75,7 @@ private:
 class DeleteCommand : public QUndoCommand
 {
 public:
-    DeleteCommand(const QList<Ogre::SceneNode*>& nodes,
+    explicit DeleteCommand(const QList<Ogre::SceneNode*>& nodes,
                   QUndoCommand* parent = nullptr);
 
     void undo() override;
@@ -114,7 +114,7 @@ private:
 class GroupCommand : public QUndoCommand
 {
 public:
-    GroupCommand(const QList<Ogre::SceneNode*>& nodes,
+    explicit GroupCommand(const QList<Ogre::SceneNode*>& nodes,
                  QUndoCommand* parent = nullptr);
 
     void undo() override;
@@ -138,7 +138,7 @@ private:
 class UngroupCommand : public QUndoCommand
 {
 public:
-    UngroupCommand(Ogre::SceneNode* groupNode,
+    explicit UngroupCommand(Ogre::SceneNode* groupNode,
                    QUndoCommand* parent = nullptr);
 
     void undo() override;

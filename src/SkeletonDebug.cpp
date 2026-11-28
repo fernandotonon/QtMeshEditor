@@ -307,7 +307,7 @@ std::map<std::string, Ogre::Entity*, std::less<>> SkeletonDebug::createBoneVisua
             }
         }
 
-        const char* shapeMesh = "SkeletonDebug/JointMesh";
+        const char* shapeMesh;
         switch (displayBone.shape) {
         case BoneDisplay::Shape::Sphere: shapeMesh = "SkeletonDebug/SphereMesh"; break;
         case BoneDisplay::Shape::Cube: shapeMesh = "SkeletonDebug/CubeMesh"; break;
@@ -316,7 +316,8 @@ std::map<std::string, Ogre::Entity*, std::less<>> SkeletonDebug::createBoneVisua
         case BoneDisplay::Shape::Circle: shapeMesh = "SkeletonDebug/CircleMesh"; break;
         case BoneDisplay::Shape::Ring: shapeMesh = "SkeletonDebug/RingMesh"; break;
         case BoneDisplay::Shape::CustomMesh:
-        case BoneDisplay::Shape::Octahedron: shapeMesh = "SkeletonDebug/JointMesh"; break;
+        case BoneDisplay::Shape::Octahedron:
+        default: shapeMesh = "SkeletonDebug/JointMesh"; break;
         }
 
         Ogre::Entity* joint = nullptr;

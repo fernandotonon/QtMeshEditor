@@ -263,7 +263,7 @@ void PartOpsController::splitGeneric(const std::string& entityName, int axis, bo
                     .arg(cmd->createdSubMeshes()).arg(granularity).arg(ms));
             emit self->splitFinished(tr("Split into %1 part submeshes.").arg(cmd->createdSubMeshes()), false);
         }, Qt::QueuedConnection);
-    }).detach();
+    }).detach(); // NOSONAR(cpp:S5962): captures only owned copies + a QPointer checked on the main thread
 }
 
 void PartOpsController::explodeSelected(double distance)

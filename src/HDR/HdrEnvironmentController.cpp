@@ -25,7 +25,7 @@ HdrEnvironmentController* HdrEnvironmentController::instance()
     return s_instance;
 }
 
-HdrEnvironmentController* HdrEnvironmentController::qmlInstance(QQmlEngine* engine,
+HdrEnvironmentController* HdrEnvironmentController::qmlInstance(QQmlEngine* /*engine*/,
                                                                 QJSEngine* scriptEngine)
 {
     Q_UNUSED(scriptEngine)

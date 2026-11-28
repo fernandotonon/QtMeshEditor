@@ -202,7 +202,7 @@ std::vector<int32_t> shortestCycle(const std::map<int32_t, std::vector<int32_t>>
                 if (used.count({v, w})) continue;
                 if (w == from) {
                     std::vector<int32_t> cycle{v};
-                    for (int32_t u = v; u != from; ) cycle.push_back(u = parent.at(u));
+                    for (int32_t u = v; u != from; ) { u = parent.at(u); cycle.push_back(u); }
                     std::reverse(cycle.begin(), cycle.end());   // from, first, ..., v
                     return cycle;
                 }

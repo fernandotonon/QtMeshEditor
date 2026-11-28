@@ -267,7 +267,7 @@ PlatformProfile PlatformProfileLoader::parseProfileObject(const QJsonObject& obj
 
 PlatformProfileLoadResult PlatformProfileLoader::loadFile(const QString& absolutePath,
                                                           const QString& displayIdHint,
-                                                          const QString& resolveExtendsInDir)
+                                                          const QString& /*resolveExtendsInDir*/)
 {
     PlatformProfileLoadResult result;
     QFile file(absolutePath);

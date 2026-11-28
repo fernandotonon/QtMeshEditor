@@ -89,7 +89,7 @@ void BoneDisplayController::forgetNode(Ogre::SceneNode* node)
     bool changed = false;
     for (auto* obj : node->getAttachedObjects()) {
         if (!obj || obj->getMovableType() != "Entity") continue;
-        changed = m_docs.remove(static_cast<Ogre::Entity*>(obj)) > 0 || changed;
+        changed = m_docs.remove(static_cast<Ogre::Entity*>(obj)) || changed;
     }
     if (changed) emit displayChanged();
 }

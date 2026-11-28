@@ -466,7 +466,9 @@ ReadResult readTrellisCppDump(const QString& path)
     d.voxelCount = Mv;
     d.resolution = res;
     d.voxelSize = 1.0f / static_cast<float>(res);
-    d.origin[0] = d.origin[1] = d.origin[2] = -0.5f;
+    d.origin[0] = -0.5f;
+    d.origin[1] = -0.5f;
+    d.origin[2] = -0.5f;
     d.positions.resize(static_cast<size_t>(V) * 3);
     std::memcpy(d.positions.data(), p, d.positions.size() * 4);
     p += static_cast<size_t>(V) * 12;

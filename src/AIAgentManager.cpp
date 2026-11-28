@@ -253,7 +253,7 @@ QString AIAgentManager::subjectFromGoal(const QString& goal)
     static const QStringList trailing = {"scene", "model", "mesh", "please", "me", "for", "now", "3d", "object", "asset"};
     // compare words without their punctuation ("please." is still "please")
     static const QString punct = QStringLiteral(".!?,;:");
-    const auto bare = [](QString w) { w = w.toLower(); while (!w.isEmpty() && punct.contains(w.back())) w.chop(1); return w; };
+    const auto bare = [](QString w) { w = w.toLower(); while (!w.isEmpty() && punct.contains(w.back())) { w.chop(1); } return w; };
     QStringList words = goal.simplified().split(' ', Qt::SkipEmptyParts);
     while (!words.isEmpty() && leading.contains(bare(words.first()))) words.removeFirst();
     while (!words.isEmpty() && trailing.contains(bare(words.last()))) words.removeLast();
@@ -733,8 +733,8 @@ bool AIAgentManager::expandCapabilities(const QStringList& need, QStringList* al
 {
     QStringList added;
     for (const QString& id : need) {
-        if (!m_registry.capability(id)) { if (unknown) *unknown << id; continue; }
-        if (m_docCapabilities.contains(id)) { if (alreadyHad) *alreadyHad << id; continue; }
+        if (!m_registry.capability(id)) { if (unknown) { *unknown << id; } continue; }
+        if (m_docCapabilities.contains(id)) { if (alreadyHad) { *alreadyHad << id; } continue; }
         m_docCapabilities << id;
         added << id;
         // explicitly requested → show it whole (drop any partial scoring so
@@ -822,9 +822,10 @@ void AIAgentManager::appendRepairedTail(const QVector<Step>& steps)
         return;
     }
     const bool failedIndexValid = m_replanFailedIndex >= 0 && m_replanFailedIndex < m_plan.steps.size();
-    if (failedIndexValid && m_plan.steps[m_replanFailedIndex].status == Step::Failed)
+    if (failedIndexValid && m_plan.steps[m_replanFailedIndex].status == Step::Failed) {
         m_plan.steps[m_replanFailedIndex].status = Step::Repaired;   // the tail takes over
-    for (const Step& s : steps) m_plan.steps.push_back(s);
+    }
+    for (const Step& s : steps) { m_plan.steps.push_back(s); }
     emit planChanged();
     say(QStringLiteral("Adjusted the plan: %1 new step(s).").arg(steps.size()));
     QTimer::singleShot(0, this, &AIAgentManager::executeNext);

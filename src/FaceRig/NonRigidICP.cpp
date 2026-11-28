@@ -24,7 +24,7 @@ Vec3 at(const std::vector<float>& v, int i)
 // ---- closest point on a triangle (Ericson, Real-Time Collision Detection) --
 Vec3 closestPointTriangle(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c)
 {
-    const Vec3 ab = vsub(b, a), ac = vsub(c, a), ap = vsub(p, a);
+    const Vec3 ab = vsub(b, a), ac = vsub(c, a), ap = vsub(p, a);   // NOSONAR(cpp:S2234): edge vectors b - a, order is intended
     const double d1 = vdot(ab, ap), d2 = vdot(ac, ap);
     if (d1 <= 0 && d2 <= 0) return a;
     const Vec3 bp = vsub(p, b);

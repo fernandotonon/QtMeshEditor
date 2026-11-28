@@ -1849,7 +1849,6 @@ void MocapController::onSample(const FaceSample& sample,
         }
         std::array<std::array<float, 2>, AnimationMerger::kFingerSlots>
             fingerLive2d{};
-        int fingerDriven = 0;
         if (d->fingerLiveCtx.valid) {
             int flexMask = 0;
             if (d->haveFingerNeutralFlexRight && body.hands.right.valid)
@@ -1859,7 +1858,7 @@ void MocapController::onSample(const FaceSample& sample,
             if (flexMask != 0) {
                 std::array<float, AnimationMerger::kFingerSlots> liveFlex{};
                 fillFingerFlexFromHands(body.hands, liveFlex);
-                fingerDriven = AnimationMerger::driveFingersLiveFromFlex(
+                AnimationMerger::driveFingersLiveFromFlex(
                     skel, liveFlex, d->fingerNeutralFlex, d->fingerLiveCtx);
             }
             int cropMask = 0;
@@ -1873,7 +1872,7 @@ void MocapController::onSample(const FaceSample& sample,
                 collectLiveFingerScreen2d(body, fingerLive2d);
                 smoothFingerScreen2d(fingerLive2d, d->fingerScreenFilters,
                                      sample.timeSec);
-                fingerDriven += AnimationMerger::driveFingersLiveFromScreenCrop(
+                AnimationMerger::driveFingersLiveFromScreenCrop(
                     skel, d->fingerNeutralScreen2d, fingerLive2d,
                     d->fingerLiveCtx, cropMask);
             }

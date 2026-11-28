@@ -8,7 +8,7 @@
 SelectionBoxObject::SelectionBoxObject(const Ogre::String& name)
     : Ogre::ManualObject(name)
 {
-    setRenderQueueGroup(ZORDER_OVERLAY); // when using this, ensure Depth Check is Off in the material
+    Ogre::ManualObject::setRenderQueueGroup(ZORDER_OVERLAY); // when using this, ensure Depth Check is Off in the material
     setUseIdentityProjection(true);
     setUseIdentityView(true);
     setQueryFlags(0);

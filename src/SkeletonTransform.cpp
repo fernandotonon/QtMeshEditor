@@ -123,7 +123,7 @@ bool SkeletonTransform::renameAnimation(Ogre::Entity *_ent, const QString &_oldN
     // rather than dereference a null skeleton.
     if(!_ent || !_ent->hasSkeleton())
         return false;
-    if(!_ent->getSkeleton()->hasAnimation(_oldName.toStdString().data()))
+    if(!_ent->getSkeleton()->hasAnimation(_oldName.toStdString()))
         return false;
 
     auto *sk = _ent->getSkeleton();

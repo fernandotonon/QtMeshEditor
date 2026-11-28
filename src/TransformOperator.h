@@ -161,7 +161,7 @@ protected:
     void mousePressEvent(QMouseEvent *e);
     void mouseMoveEvent(QMouseEvent *e);
     void mouseReleaseEvent(QMouseEvent *e);
-    void wheelEvent(QWheelEvent *e){}
+    void wheelEvent(QWheelEvent * /*e*/){ /* the transform tool ignores wheel input */ }
 
 private:
     static TransformOperator*               m_pSingleton; // the only instance of this!

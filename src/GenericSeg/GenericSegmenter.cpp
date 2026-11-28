@@ -101,7 +101,7 @@ void paintSmallestFirst(std::vector<Mask>& masks, size_t pixelCount)
     std::vector<size_t> area(masks.size(), 0);
     for (size_t i = 0; i < masks.size(); ++i) {
         if (masks[i].pixels.size() != pixelCount) continue;
-        for (uint8_t v : masks[i].pixels) area[i] += v != 0;
+        for (uint8_t v : masks[i].pixels) area[i] += size_t(v != 0);
         order.push_back(int(i));
     }
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return area[a] > area[b]; });

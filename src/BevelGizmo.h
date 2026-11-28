@@ -45,7 +45,7 @@ namespace Ogre {
 class BevelGizmo
 {
 public:
-    BevelGizmo(Ogre::SceneManager* sceneMgr, const Ogre::String& name = "BevelGizmo");
+    explicit BevelGizmo(Ogre::SceneManager* sceneMgr, const Ogre::String& name = "BevelGizmo");
     ~BevelGizmo();
 
     BevelGizmo(const BevelGizmo&) = delete;

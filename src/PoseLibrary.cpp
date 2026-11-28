@@ -823,7 +823,7 @@ bool PoseLibrary::forgetEntity(Ogre::Entity* entity)
     // An in-flight blend holds a raw Entity* we'd otherwise keep
     // ticking after teardown — drop it even if the entity had no
     // saved poses.
-    const bool hadBlend = m_blends.remove(entity) > 0;
+    const bool hadBlend = m_blends.remove(entity);
     // Same rationale for the pose hold: m_holds is keyed on the Entity*,
     // and a stale entry would make hasHeldBones() true for a dead pointer
     // (and could be "released" against freed memory later).
@@ -1393,9 +1393,9 @@ QString PoseLibrary::poseThumbnailForSelection(const QString& name)
         releasePosedBones(entity);
     if (auto* states = entity->getAllAnimationStates()) {
         for (const QString& nm : reEnable) {
-            const std::string key = nm.toStdString();
-            if (states->hasAnimationState(key))
-                states->getAnimationState(key)->setEnabled(true);
+            const std::string stateName = nm.toStdString();
+            if (states->hasAnimationState(stateName))
+                states->getAnimationState(stateName)->setEnabled(true);
         }
     }
 

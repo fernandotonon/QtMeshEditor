@@ -24,7 +24,7 @@ int Motion::indexOf(const std::string& name) const
 Ogre::Quaternion quatFromMatrix(const float m[9])
 {
     Ogre::Matrix3 r(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
-    r.Orthonormalize();
+    r = r.orthonormalised();
     Ogre::Quaternion q;
     q.FromRotationMatrix(r);
     q.normalise();

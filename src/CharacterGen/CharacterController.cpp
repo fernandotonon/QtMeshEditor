@@ -565,7 +565,7 @@ void CharacterController::clearHair()
 
 void CharacterController::setHairParam(const QString& key, double value)
 {
-    if (!CharacterGen::Hair::setParam(m_hairParams, key, value)) return;
+    if (!CharacterGen::Hair::setParam(m_hairParams, key, value)) { return; }
     emit hairParamsChanged();
     saveHairStudioSettings();
 }

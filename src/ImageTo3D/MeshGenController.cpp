@@ -549,20 +549,22 @@ void MeshGenController::startCaptioning(const QString& path)
     m_captioning = true;
     emit captionChanged();
 
-    // Detached worker: ensure the model (first-use download) + caption, then
-    // marshal the result back to the main thread via a queued invocation.
+    // Detached worker: ensure the model (first-use download; ModelFetch hands
+    // the transfer to the main-thread downloader) + caption, then hand the
+    // result back through a queued call on qApp. The QPointer is read on the
+    // main thread there, never on the worker.
     QPointer<MeshGenController> self(this);
-    std::thread([self, path]() {
+    std::thread([self, path]() {   // NOSONAR(cpp:S5962): owns its inputs; results return via a queued call that re-checks the QPointer on the main thread
         QString cap;
-        const QString model = ImageCaptioner::ensureModelBlocking();
-        if (!model.isEmpty()) {
+        if (!ImageCaptioner::ensureModelBlocking().isEmpty()) {
             QImage img(path);
             if (!img.isNull())
                 cap = ImageCaptioner::caption(img);
         }
-        if (!self) return;
-        QMetaObject::invokeMethod(self, "setCaptionResult", Qt::QueuedConnection,
-                                  Q_ARG(QString, cap), Q_ARG(QString, path));
+        QMetaObject::invokeMethod(qApp, [self, cap, path]() {
+            if (self)
+                self->setCaptionResult(cap, path);
+        }, Qt::QueuedConnection);
     }).detach();
 }
 
@@ -872,8 +874,12 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
                     : tr("the TripoSG guide needs an ONNX-enabled build");
         } else if (guideSpec == QLatin1String("selected")) {
             Ogre::Entity* e = selectedMeshEntity();
-            okGuide = e ? ShapeGuideScene::fromEntity(e, *guide, &gerr)
-                        : (gerr = tr("select a mesh to use as the shape guide"), false);
+            if (e) {
+                okGuide = ShapeGuideScene::fromEntity(e, *guide, &gerr);
+            } else {
+                gerr = tr("select a mesh to use as the shape guide");
+                okGuide = false;
+            }
         } else {
             okGuide = ShapeGuideScene::resolve(guideSpec, *guide, &gerr);
         }

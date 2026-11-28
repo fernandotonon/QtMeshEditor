@@ -40,7 +40,7 @@ class EditorViewport : public QDockWidget
     Q_OBJECT
 
 public:
-    EditorViewport(MainWindow* parent, int index = 0);
+    explicit EditorViewport(MainWindow* parent, int index = 0);
     ~EditorViewport();
 
     int           getIndex()      const;

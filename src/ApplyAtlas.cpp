@@ -80,7 +80,7 @@ Ogre::String diffuseTexNameForSubEntity(const Ogre::SubEntity* sub)
     // Preferred names first
     for (unsigned short i = 0; i < pass->getNumTextureUnitStates(); ++i) {
         auto* tus = pass->getTextureUnitState(i);
-        const auto name = tus->getName();
+        const auto& name = tus->getName();
         if (name == "diffuse_map" || name == "albedo") {
             if (!tus->getTextureName().empty())
                 return tus->getTextureName();
@@ -123,6 +123,9 @@ int rewriteUv0(Ogre::SubMesh* sub, const Ogre::Mesh* mesh,
     // subsequent operation on it deadlocks.
     struct LockGuard {
         Ogre::HardwareVertexBufferSharedPtr buf;
+        explicit LockGuard(Ogre::HardwareVertexBufferSharedPtr b) : buf(std::move(b)) {}
+        LockGuard(const LockGuard&) = delete;
+        LockGuard& operator=(const LockGuard&) = delete;
         ~LockGuard() { if (buf) { try { buf->unlock(); } catch (...) {} } }
     } guard{vbuf};
     auto* base = static_cast<unsigned char*>(vbuf->lock(Ogre::HardwareBuffer::HBL_NORMAL));
@@ -166,7 +169,7 @@ bool retargetDiffuseTus(Ogre::SubEntity* sub, const Ogre::String& atlasTexName)
     Ogre::TextureUnitState* target = nullptr;
     for (unsigned short i = 0; i < pass->getNumTextureUnitStates(); ++i) {
         auto* tus = pass->getTextureUnitState(i);
-        const auto name = tus->getName();
+        const auto& name = tus->getName();
         if (name == "diffuse_map" || name == "albedo") { target = tus; break; }
     }
     if (!target) {
@@ -200,7 +203,7 @@ int stripNonDiffuseTexUnits(Ogre::SubEntity* sub)
     int diffuseIdx = -1;
     for (unsigned short i = 0; i < pass->getNumTextureUnitStates(); ++i) {
         auto* tus = pass->getTextureUnitState(i);
-        const auto name = tus->getName();
+        const auto& name = tus->getName();
         if (name == "diffuse_map" || name == "albedo") { diffuseIdx = i; break; }
     }
     if (diffuseIdx < 0) {

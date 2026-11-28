@@ -199,7 +199,7 @@ std::vector<std::array<float, 2>> sliceLoopAround(const std::vector<float>& posM
         for (int k = 0; k < 3; ++k) {
             const int a = faces[f + size_t(k)], b = faces[f + size_t((k + 1) % 3)];
             const float da = posM[size_t(a) * 3 + 1] - planeY, db = posM[size_t(b) * 3 + 1] - planeY;
-            if ((da < 0) != (db < 0) && da != db) { if (nc < 2) c[nc] = crossing(a, b); ++nc; }
+            if ((da < 0) != (db < 0) && da != db) { if (nc < 2) { c[nc] = crossing(a, b); } ++nc; }
         }
         if (nc == 2 && c[0] != c[1]) segs.push_back({c[0], c[1]});
     }
@@ -1441,8 +1441,8 @@ bool surfaceForMesh(const QString& meshName, Surface* out)
 
 Dna::Rig buildRig(const Assets& a, const Params& p, BuildReport* report, QString* error)
 {
-    BuildReport local;
-    BuildReport& rep = report ? *report : local;
+    BuildReport localReport;
+    BuildReport& rep = report ? *report : localReport;
     rep = BuildReport();
     Dna::Rig rig;
     rig.nameTag.clear();   // a generated character is not a DNA import: no "_dna" in its scene names
@@ -1838,10 +1838,10 @@ Dna::Rig buildRig(const Assets& a, const Params& p, BuildReport* report, QString
         for (size_t f = 0; f + 2 < a.mhrFaces.size(); f += 3) {
             int removed = 0;
             for (int k = 0; k < 3; ++k) removed += gone[size_t(a.mhrFaces[f + k])] ? 1 : 0;
-            const bool kept = removed < 2;
+            const bool faceKept = removed < 2;
             for (int k = 0; k < 3; ++k) {
                 auto& use = edgeUse[edgeKey(uint32_t(a.mhrFaces[f + k]), uint32_t(a.mhrFaces[f + (k + 1) % 3]))];
-                use[kept ? 0 : 1]++;
+                use[faceKept ? 0 : 1]++;
             }
         }
         std::vector<std::pair<uint32_t, uint32_t>> holeEdges;
@@ -2005,7 +2005,7 @@ Dna::Rig buildRig(const Assets& a, const Params& p, BuildReport* report, QString
             const IctPart* scl = a.part(QStringLiteral("sclera_") + QLatin1String(side));
             const IctPart* iris = a.part(QStringLiteral("iris_") + QLatin1String(side));
             if (!scl || !iris) continue;
-            float cx = 0, cy = 0, frontZ = -1e9f;
+            float cx = 0, cy = 0, eyeFrontZ = -1e9f;
             int n = 0;
             for (int v = iris->v0; v <= iris->v1; ++v) { cx += headPos[size_t(v) * 3]; cy += headPos[size_t(v) * 3 + 1]; ++n; }
             if (n == 0) continue;
@@ -2037,15 +2037,15 @@ Dna::Rig buildRig(const Assets& a, const Params& p, BuildReport* report, QString
                 for (int v = q->v0; v <= q->v1; ++v) headPos[size_t(v) * 3 + 1] += dyLift;
             cy += dyLift;
             for (const IctPart* q : {scl, iris})
-                for (int v = q->v0; v <= q->v1; ++v) frontZ = std::max(frontZ, headPos[size_t(v) * 3 + 2]);
+                for (int v = q->v0; v <= q->v1; ++v) eyeFrontZ = std::max(eyeFrontZ, headPos[size_t(v) * 3 + 2]);
             double zs = 0;
             int zn = 0;
             for (int v = 0; v < V; ++v) {
                 const float dx = (body.positions[size_t(v) * 3] - cx) / 0.016f, dy = (body.positions[size_t(v) * 3 + 1] - cy) / 0.011f;
-                if (dx * dx + dy * dy < 1.0f && body.positions[size_t(v) * 3 + 2] > frontZ - 0.03f) { zs += body.positions[size_t(v) * 3 + 2]; ++zn; }
+                if (dx * dx + dy * dy < 1.0f && body.positions[size_t(v) * 3 + 2] > eyeFrontZ - 0.03f) { zs += body.positions[size_t(v) * 3 + 2]; ++zn; }
             }
             if (zn < 8) continue;
-            const float dz = float(zs / zn) + 0.0010f - frontZ + 0.004693f;   // + the hand-fitted offset (forward ~4.7 mm after the shrink pivot)
+            const float dz = float(zs / zn) + 0.0010f - eyeFrontZ + 0.004693f;   // + the hand-fitted offset (forward ~4.7 mm after the shrink pivot)
             // a little smaller than ICT's (the MHR socket is narrower) and drawn slightly towards the nose
             const float shrink = 0.90f, medial = (cx > 0 ? -1.0f : 1.0f) * 0.0018f;
             float cz = 0;
@@ -2072,7 +2072,7 @@ Dna::Rig buildRig(const Assets& a, const Params& p, BuildReport* report, QString
         int cn = 0;
         for (const char* pn : {"gums_tongue", "teeth"})
             if (const IctPart* q = a.part(QString::fromLatin1(pn)))
-                for (int v = q->v0; v <= q->v1; ++v) { for (int k = 0; k < 3; ++k) C[k] += headPos[size_t(v) * 3 + size_t(k)]; ++cn; }
+                for (int v = q->v0; v <= q->v1; ++v) { for (int k = 0; k < 3; ++k) { C[k] += headPos[size_t(v) * 3 + size_t(k)]; } ++cn; }
         if (cn > 0) {
             const double om[3] = {0.0, -0.008544 + 0.004, -0.031834};   // offset from the lip landmark: 0.5 mm below (a tooth length, 8 mm, higher than the first fit: with the jaw open the upper teeth showed and the lower ones did not), 31.8 mm behind
             for (int k = 0; k < 3; ++k) {
@@ -2196,7 +2196,7 @@ Dna::Rig buildRig(const Assets& a, const Params& p, BuildReport* report, QString
                         for (int i = 0; i < 3; ++i) m.positions.push_back(headPos[size_t(gv) * 3 + i]);
                         if (p.nativeHead && (std::strcmp(g.mesh, "head_mouth") == 0 || std::strcmp(g.mesh, "head_teeth") == 0)) {
                             float* q = &m.positions[m.positions.size() - 3];
-                            for (size_t k = 0; k < 3; ++k) q[k] = mouthCentre[k] + mouthScale[k] * (q[k] + mouthShift[k] - mouthCentre[k]);
+                            for (size_t axis = 0; axis < 3; ++axis) q[axis] = mouthCentre[axis] + mouthScale[axis] * (q[axis] + mouthShift[axis] - mouthCentre[axis]);
                         }
                     }
                     const uint32_t li = uint32_t(local[size_t(gv)]), ti = uint32_t(a.polyTexcoord[b + k]);

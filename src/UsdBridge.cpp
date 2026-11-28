@@ -65,8 +65,8 @@ void clearWriteExtras() { t_morphClips.clear(); }
 
 #ifndef ENABLE_USD
 
-void registerImporter(Assimp::Importer&) {}
-void registerExporter(Assimp::Exporter&) {}
+void registerImporter(Assimp::Importer&) { /* USD support not compiled in: nothing to register */ }
+void registerExporter(Assimp::Exporter&) { /* USD support not compiled in: nothing to register */ }
 
 aiScene* readScene(const QString&, QString* err, QString*)
 {

@@ -873,7 +873,7 @@ bool appendPositions(Ogre::VertexData* vd, std::vector<float>& out)
 // RigNet path. Returns the number of vertices this submesh contributed (to
 // advance vertexBase). Shared-vertex submeshes are still emitted but reference
 // the shared block at offset 0.
-int appendIndices(Ogre::SubMesh* sub, Ogre::Mesh* mesh,
+int appendIndices(Ogre::SubMesh* sub, Ogre::Mesh* /*mesh*/,
                   uint32_t sharedBase, uint32_t ownBase,
                   std::vector<uint32_t>& out)
 {
@@ -1034,7 +1034,7 @@ std::vector<AutoRig::Joint> AutoRig::predictUniRig(
 {
     std::vector<Joint> out;
     const int vcount = static_cast<int>(verts.size() / 3);
-    if (vcount < 4) { if (outError) *outError = QStringLiteral("mesh has too few vertices"); return out; }
+    if (vcount < 4) { if (outError) { *outError = QStringLiteral("mesh has too few vertices"); } return out; }
     if (!UniRigPredictor::isAvailable()) {
         if (outError) *outError = QStringLiteral("UniRig needs an ONNX-enabled build");
         return out;

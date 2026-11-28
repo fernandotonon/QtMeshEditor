@@ -12,7 +12,7 @@ ReplaceEntityMeshCommand::ReplaceEntityMeshCommand(std::string entityName, Ogre:
                                                    const QString& text, QUndoCommand* parent)
     : QUndoCommand(parent)
     , mEntityName(std::move(entityName))
-    , mReplacement(std::move(replacement))
+    , mReplacement(replacement)
 {
     setText(text);
 }

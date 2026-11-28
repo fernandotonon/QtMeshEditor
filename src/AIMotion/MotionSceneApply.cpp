@@ -255,9 +255,9 @@ std::vector<Retarget::LocalPose> canonicalLocalPoses(const Retarget::RigDesc& ri
 // rigs' humanoid frames, so a rig facing -Z gets the motion turned, never mirrored.
 bool retargetCanonical(Ogre::Skeleton* skel, const std::string& clip, const CanonicalMotion& m, QString* error)
 {
-    if (m.quats.size() < 2 || m.restDir.size() != 22) { if (error) *error = QStringLiteral("empty or malformed canonical clip"); return false; }
+    if (m.quats.size() < 2 || m.restDir.size() != 22) { if (error) { *error = QStringLiteral("empty or malformed canonical clip"); } return false; }
     for (const auto& f : m.quats)
-        if (f.size() != 22) { if (error) *error = QStringLiteral("canonical clip frames need 22 roles"); return false; }
+        if (f.size() != 22) { if (error) { *error = QStringLiteral("canonical clip frames need 22 roles"); } return false; }
     const Retarget::RigDesc source = canonicalRig(m.restDir);
     std::vector<unsigned short> handles;
     const Retarget::RigDesc target = Retarget::describeSkeleton(skel, &handles);
@@ -284,7 +284,7 @@ bool retargetCanonical(Ogre::Skeleton* skel, const std::string& clip, const Cano
     Retarget::RetargetReport report;
     const std::vector<Retarget::LocalPose> posed =
         Retarget::retargetFrames(source, canonicalLocalPoses(source, m.quats), target, mapped.map, options, &report);
-    if (posed.empty()) { if (error) *error = report.error; return false; }
+    if (posed.empty()) { if (error) { *error = report.error; } return false; }
     std::vector<char> animated(size_t(target.size()), 0);
     for (const auto& p : mapped.map.pairs)
         if (const int t = target.indexOf(p.target); t >= 0) animated[size_t(t)] = 1;

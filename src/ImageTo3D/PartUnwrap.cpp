@@ -154,7 +154,7 @@ void buildAreas(MeshTopo& m)
     m.totalArea = 0.0;
     for (size_t f = 0; f < m.nF; ++f) {
         const Vec3 a = m.p(m.fv(f, 0)), b = m.p(m.fv(f, 1)), c = m.p(m.fv(f, 2));
-        m.area[f] = 0.5 * norm(cross(sub(b, a), sub(c, a)));
+        m.area[f] = 0.5 * norm(cross(sub(b, a), sub(c, a))); // NOSONAR(cpp:S2234): edge vectors b-a, c-a
         m.totalArea += m.area[f];
     }
 }
@@ -519,7 +519,8 @@ void anchorClosedSurface(const MeshTopo& m, const std::vector<int32_t>& cut,
             const double d = norm(sub(m.p(v), m.p(a)));
             if (d > far) { far = d; b = v; }
         }
-    anchor[a] = anchor[b] = true;
+    anchor[a] = true;
+    anchor[b] = true;
 }
 
 // Remove dangling branches (degree-1 vertices that are not anchors).
@@ -920,7 +921,7 @@ double overlapFraction(const Chart& c, const std::vector<double>& uv,
         ras.add(px, py);
     }
     size_t covered = 0, twice = 0;
-    for (uint8_t v : ras.count) { covered += v > 0; twice += v > 1; }
+    for (uint8_t v : ras.count) { covered += size_t(v > 0); twice += size_t(v > 1); }
     return covered ? double(twice) / double(covered) : 1.0;
 }
 

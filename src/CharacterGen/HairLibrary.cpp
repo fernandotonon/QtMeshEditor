@@ -230,11 +230,11 @@ bool load(const QString& id, ImportedHair* hair, Meta* meta)
 bool save(const ImportedHair& hair, Meta meta, QString* newId, QString* duplicateOf, QString* error)
 {
     if (newId) newId->clear();
-    if (hair.pos.empty() || hair.idx.size() < 3) { if (error) *error = QStringLiteral("empty hairstyle"); return false; }
+    if (hair.pos.empty() || hair.idx.size() < 3) { if (error) { *error = QStringLiteral("empty hairstyle"); } return false; }
     // what decode() would refuse must not be registered (an entry load() cannot read, and a re-import that reports a duplicate)
-    if (hair.pos.size() > 5000000 || hair.idx.size() > 30000000 || hair.idx.size() % 3 != 0) { if (error) *error = QStringLiteral("hairstyle exceeds the library format limits"); return false; }
+    if (hair.pos.size() > 5000000 || hair.idx.size() > 30000000 || hair.idx.size() % 3 != 0) { if (error) { *error = QStringLiteral("hairstyle exceeds the library format limits"); } return false; }
     for (const V3& p : hair.pos)
-        if (!finite(p)) { if (error) *error = QStringLiteral("hairstyle has non-finite vertex positions"); return false; }
+        if (!finite(p)) { if (error) { *error = QStringLiteral("hairstyle has non-finite vertex positions"); } return false; }
     meta.geometryHash = geometryHash(hair);
     for (const Meta& e : list())
         if (e.geometryHash == meta.geometryHash) {
@@ -245,11 +245,11 @@ bool save(const ImportedHair& hair, Meta meta, QString* newId, QString* duplicat
     meta.id = makeId(meta.name, meta.geometryHash);
     meta.triangles = hair.triangles();
     inferTags(hair, &meta);
-    if (!QDir().mkpath(entryDir(meta.id))) { if (error) *error = QStringLiteral("cannot create %1").arg(entryDir(meta.id)); return false; }
+    if (!QDir().mkpath(entryDir(meta.id))) { if (error) { *error = QStringLiteral("cannot create %1").arg(entryDir(meta.id)); } return false; }
     bool ok = writeFile(entryDir(meta.id) + QStringLiteral("/hair.qmh"), encode(hair));
     if (ok && !hair.texturePng.isEmpty()) ok = writeFile(entryDir(meta.id) + QStringLiteral("/texture.png"), hair.texturePng);
     if (ok) ok = writeFile(entryDir(meta.id) + QStringLiteral("/meta.json"), QJsonDocument(meta.toJson()).toJson());
-    if (!ok) { if (error) *error = QStringLiteral("cannot write the library entry"); QDir(entryDir(meta.id)).removeRecursively(); return false; }
+    if (!ok) { if (error) { *error = QStringLiteral("cannot write the library entry"); } QDir(entryDir(meta.id)).removeRecursively(); return false; }
     if (newId) *newId = meta.id;
     return true;
 }
@@ -301,7 +301,7 @@ QStringList presetNames()
 
 bool savePreset(const QString& name, const Params& p, QString* error)
 {
-    if (name.trimmed().isEmpty()) { if (error) *error = QStringLiteral("a preset needs a name"); return false; }
+    if (name.trimmed().isEmpty()) { if (error) { *error = QStringLiteral("a preset needs a name"); } return false; }
     QDir().mkpath(dir() + QStringLiteral("/presets"));
     Params q = p;
     q.preset = name.trimmed();      // the stored name is the real one (the file name is only a readable key)
@@ -311,7 +311,7 @@ bool savePreset(const QString& name, const Params& p, QString* error)
 bool loadPreset(const QString& name, Params* p, QString* error)
 {
     QFile f(presetFile(name));
-    if (!f.open(QIODevice::ReadOnly)) { if (error) *error = QStringLiteral("no such preset"); return false; }
+    if (!f.open(QIODevice::ReadOnly)) { if (error) { *error = QStringLiteral("no such preset"); } return false; }
     return fromJson(QJsonDocument::fromJson(f.readAll()).object(), p, error);
 }
 

@@ -27,8 +27,8 @@ float stabilityScore(const float* logits, int count, float offset)
 {
     int inter = 0, uni = 0;
     for (int i = 0; i < count; ++i) {
-        inter += logits[i] > offset;
-        uni += logits[i] > -offset;
+        inter += static_cast<int>(logits[i] > offset);
+        uni += static_cast<int>(logits[i] > -offset);
     }
     return uni > 0 ? float(inter) / float(uni) : 0.0f;
 }

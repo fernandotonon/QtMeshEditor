@@ -632,7 +632,9 @@ void SparseVolumeSampler::build(const uint32_t* coords, const uint8_t* attrs,
 bool SparseVolumeSampler::sample(const float p[3], float out[6]) const
 {
     // Neutral defaults (mid gray, dielectric, matte, opaque).
-    out[0] = out[1] = out[2] = 0.5f;
+    out[0] = 0.5f;
+    out[1] = 0.5f;
+    out[2] = 0.5f;
     out[3] = 0.0f;
     out[4] = 0.8f;
     out[5] = 1.0f;
@@ -1516,7 +1518,8 @@ int splitNonManifold(std::vector<float>& positions,
             if (!used[i] && !used[j] && tangentSide(ents[i]) < 0.0f
                 && tangentSide(ents[j]) > 0.0f) {
                 link(L[ents[i].i], L[ents[j].i], a, b);
-                used[i] = used[j] = 1;
+                used[i] = 1;
+                used[j] = 1;
             }
         }
         // Nearly coplanar touching sheets leave the wedge test ambiguous. Pair
@@ -1533,7 +1536,8 @@ int splitNonManifold(std::vector<float>& positions,
                 const size_t j = (i + step) % k;
                 if (!used[j] && fwd(ents[i]) != fwd(ents[j])) {
                     link(L[ents[i].i], L[ents[j].i], a, b);
-                    used[i] = used[j] = 1;
+                    used[i] = 1;
+                    used[j] = 1;
                     break;
                 }
             }
@@ -3163,7 +3167,9 @@ NormalBakeResult bakeDetailNormal(const std::vector<float>& targetPositions,
                 np[2] = toByte(nts[2] * 0.5f + 0.5f);
 
                 ++processed;
-                if (opts.progress && ++sinceProgress >= 8192) {
+                if (opts.progress)
+                    ++sinceProgress;
+                if (opts.progress && sinceProgress >= 8192) {
                     sinceProgress = 0;
                     if (!opts.progress(std::min(processed, progressTotal - 1),
                                        progressTotal)) {

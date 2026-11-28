@@ -4613,7 +4613,7 @@ QJsonObject MCPServer::toolGetAnimationInfo(const QJsonObject &args)
         lines << QString("Animation: %1").arg(animName);
         lines << QString("Length: %1s").arg(anim->getLength());
 
-        auto trackList = anim->_getNodeTrackList();
+        const auto& trackList = anim->_getNodeTrackList();
         lines << QString("Tracks: %1").arg(trackList.size());
 
         for (const auto &trackPair : trackList) {
@@ -4891,7 +4891,7 @@ static QString captureLodControllerError(const std::function<void()> &operation)
 // Helper: find track by bone name in an animation
 static Ogre::NodeAnimationTrack* findTrackByBoneName(Ogre::Animation* anim, const QString &boneName)
 {
-    auto trackList = anim->_getNodeTrackList();
+    const auto& trackList = anim->_getNodeTrackList();
     for (const auto &pair : trackList) {
         if (QString::fromStdString(pair.second->getAssociatedNode()->getName()) == boneName)
             return pair.second;
@@ -7303,7 +7303,7 @@ QJsonObject MCPServer::toolOpenScene(const QJsonObject &args)
         if (!mgr)
             return makeSuccessResult("Scene loaded from " + filePath);
 
-        auto sceneNodes = mgr->getSceneNodes();
+        const auto& sceneNodes = mgr->getSceneNodes();
         QString result = QString("Scene loaded from %1. %2 scene node(s):\n")
             .arg(filePath).arg(sceneNodes.size());
 
@@ -9342,6 +9342,8 @@ QJsonObject MCPServer::toolApplyAtlas(const QJsonObject &args)
     struct LocationCleanup {
         Ogre::String dir;
         bool added;
+        LocationCleanup(const LocationCleanup&) = delete;
+        LocationCleanup& operator=(const LocationCleanup&) = delete;
         ~LocationCleanup() {
             if (!added) return;
             try {
@@ -9511,6 +9513,8 @@ QJsonObject MCPServer::toolOptimizeMesh(const QJsonObject &args)
     struct ImportCleanup {
         Manager* mgr;
         QList<Ogre::Entity*> imported;
+        ImportCleanup(const ImportCleanup&) = delete;
+        ImportCleanup& operator=(const ImportCleanup&) = delete;
         ~ImportCleanup() {
             if (!mgr) return;
             // Walk scene-node parents and destroy via Manager so the
@@ -12715,7 +12719,7 @@ QJsonObject MCPServer::toolPs1RipCapture(const QJsonObject &args)
         [&](const QString &captureId, int capturedParts, int uniqueMeshes, int instanceCount,
             int vertexCount, int triangleCount, int matrixCount, uint32_t, bool,
             int gteInversePercent, int gteTrackedPercent, int depthOnlyPercent, bool slabLike,
-            int primsWithMatrixId, int primsTotal, PsxVramMirrorMode, Gp0CaptureStats) {
+            int primsWithMatrixId, int primsTotal, PsxVramMirrorMode, const Gp0CaptureStats &) {
             built[QStringLiteral("captureId")] = captureId;
             built[QStringLiteral("capturedParts")] = capturedParts;
             built[QStringLiteral("uniqueMeshes")] = uniqueMeshes;

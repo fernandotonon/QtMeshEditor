@@ -311,9 +311,9 @@ Rgb skinColourAt(const std::array<float, 3>& p, const Rgb& skin, const SkinTextu
         const float lean = u - 0.9f * p[1];   // the hairs lean up and out
         const float stroke = valueNoise({lean * 260.0f, p[1] * 1300.0f, p[2] * 140.0f}, o.seed + 131u);
         const float fine = valueNoise({lean * 560.0f, p[1] * 2400.0f, p[2] * 260.0f}, o.seed + 149u);
-        const float density = std::clamp(0.72f + 0.55f * stroke + 0.3f * fine, 0.0f, 1.0f);
+        const float browDensity = std::clamp(0.72f + 0.55f * stroke + 0.3f * fine, 0.0f, 1.0f);
         const Rgb hair = scaled(browColourFor(skin), 1.0f + 0.25f * fine, 1.0f + 0.25f * fine, 1.0f + 0.25f * fine);
-        c = mix(c, hair, 0.92f * brow * density);
+        c = mix(c, hair, 0.92f * brow * browDensity);
     }
 
     // areolae and nipples: soft discs with a fine bumpy grain

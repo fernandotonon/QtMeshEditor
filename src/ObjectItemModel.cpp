@@ -84,7 +84,7 @@ void ObjectItemModel::reloadSceneNode()
 
 void ObjectItemModel::appendAllChildFromParent(Ogre::SceneNode* const& parentNode, QStandardItem* const& parentItem)
 {
-    auto children = parentNode->getChildren();
+    const auto& children = parentNode->getChildren();
     for(const auto &child : children)
     {
         Ogre::SceneNode* pSN = static_cast<Ogre::SceneNode*>(child);

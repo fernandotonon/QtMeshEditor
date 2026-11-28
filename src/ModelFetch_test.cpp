@@ -1,9 +1,13 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <thread>
+
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QThread>
 #include <QFileInfo>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -72,6 +76,43 @@ TEST_F(ModelFetchTest, DownloadsFromFileUrlEndToEnd)
     ASSERT_TRUE(out.ok) << out.error.toStdString();
     QFile f(dst); ASSERT_TRUE(f.open(QIODevice::ReadOnly));
     EXPECT_EQ(f.readAll(), QByteArray("MODEL-BYTES"));
+}
+
+TEST_F(ModelFetchTest, WorkerThreadCallerDrivesTheDownloaderOnItsOwnThread)
+{
+    // Segmentation and captioning call ensureBlocking from a worker thread. The
+    // downloader and its QNetworkAccessManager belong to the main thread, so the
+    // transfer must be started there, not on the caller's thread.
+    const QString src = writeFile("worker-mirror.onnx", "WORKER-BYTES");
+    const QString dst = p("worker/fetched.onnx");
+
+    std::atomic<bool> startedOnOwnerThread{false};
+    std::atomic<bool> startedElsewhere{false};
+    QThread* owner = dl->thread();
+    auto conn = QObject::connect(dl, &ModelDownloader::downloadStarted, dl, [&](const QString&) {
+        (QThread::currentThread() == owner ? startedOnOwnerThread : startedElsewhere) = true;
+    }, Qt::DirectConnection);
+
+    ModelFetch::Outcome out;
+    std::atomic<bool> finished{false};
+    std::thread worker([&]() {
+        ModelFetch::Request r;
+        r.url = QUrl::fromLocalFile(src).toString();
+        r.destination = dst; r.label = "WORKER"; r.timeoutMs = 10000;
+        out = ModelFetch::ensureBlocking(r);
+        finished = true;
+    });
+    QElapsedTimer t; t.start();
+    while (!finished && t.elapsed() < 15000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    worker.join();
+    QObject::disconnect(conn);
+
+    ASSERT_TRUE(out.ok) << out.error.toStdString();
+    EXPECT_TRUE(startedOnOwnerThread);
+    EXPECT_FALSE(startedElsewhere);
+    QFile f(dst); ASSERT_TRUE(f.open(QIODevice::ReadOnly));
+    EXPECT_EQ(f.readAll(), QByteArray("WORKER-BYTES"));
 }
 
 TEST_F(ModelFetchTest, DownloaderErrorTextReachesTheCaller)

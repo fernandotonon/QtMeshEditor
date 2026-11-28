@@ -484,6 +484,8 @@ bool applyRestPoseMap(Ogre::Entity* entity,
                 }
             }
         }
+        AnimMute(const AnimMute&) = delete;
+        AnimMute& operator=(const AnimMute&) = delete;
         ~AnimMute()
         {
             if (!ent) return;
@@ -675,9 +677,7 @@ SkeletonEditor::Snapshot SkeletonEditor::captureSnapshot(Ogre::Entity* entity)
     snap.skeletonName = skel->getName();
     snap.meshName = mesh->getName();
 
-    auto boneIt = skel->getBoneIterator();
-    while (boneIt.hasMoreElements()) {
-        Ogre::Bone* bone = boneIt.getNext();
+    for (Ogre::Bone* bone : skel->getBones()) {
         Snapshot::BoneData bd;
         bd.name = bone->getName();
         bd.handle = bone->getHandle();
@@ -1887,9 +1887,7 @@ void SkeletonEditor::ensureImportedRestCache(Ogre::Entity* entity)
     if (!skel) return;
 
     ImportedRestCache cache;
-    auto boneIt = skel->getBoneIterator();
-    while (boneIt.hasMoreElements()) {
-        Ogre::Bone* bone = boneIt.getNext();
+    for (Ogre::Bone* bone : skel->getBones()) {
         cache.bones.push_back({bone->getName(),
                                {bone->getInitialPosition(), bone->getInitialOrientation(),
                                 bone->getInitialScale()}});
@@ -1934,9 +1932,8 @@ SkeletonEditor::Result SkeletonEditor::captureRestPose(Ogre::Entity* entity, con
     };
 
     if (boneNames.isEmpty()) {
-        auto boneIt = skel->getBoneIterator();
-        while (boneIt.hasMoreElements())
-            addBone(boneIt.getNext()->getName());
+        for (Ogre::Bone* bone : skel->getBones())
+            addBone(bone->getName());
     } else {
         for (const QString& n : boneNames)
             addBone(n.toStdString());
