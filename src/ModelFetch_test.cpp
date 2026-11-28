@@ -166,6 +166,33 @@ TEST_F(ModelFetchTest, SynchronousRejectionReturnsImmediatelyInsteadOfHanging)
     EXPECT_TRUE(out.error.contains("already in progress")) << out.error.toStdString();
 }
 
+TEST_F(ModelFetchTest, AbandonedWorkerRequestNeverCancelsSomebodyElsesDownload)
+{
+    // Another transfer owns the downloader and the main thread is busy, so the
+    // worker's queued start has not run yet when the worker gives up (here via
+    // its cancel probe). When the main thread catches up, the start must be
+    // skipped and the queued cancel must leave the other transfer alone.
+    dl->m_isDownloading = true;
+    dl->m_currentModelName = QStringLiteral("Other");
+
+    ModelFetch::Outcome out;
+    std::thread worker([&]() {
+        ModelFetch::Request r;
+        r.url = "https://example.invalid/b.onnx";
+        r.destination = p("b.onnx"); r.label = "B"; r.timeoutMs = 10000;
+        r.cancelled = []() { return true; };
+        out = ModelFetch::ensureBlocking(r);
+    });
+    worker.join();                          // the main thread processed nothing meanwhile
+    QCoreApplication::processEvents();      // now run the queued start + cancel
+
+    EXPECT_TRUE(out.cancelled);
+    EXPECT_TRUE(dl->isDownloading()) << "the other transfer was cancelled";
+    EXPECT_EQ(dl->currentModelName(), QStringLiteral("Other"));
+    dl->m_isDownloading = false;
+    dl->m_currentModelName.clear();
+}
+
 // --- #1025: an existing file must match its published digest to count as present ---
 
 namespace {
