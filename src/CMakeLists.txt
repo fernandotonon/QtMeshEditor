@@ -893,12 +893,6 @@ else()
     message(STATUS "OGRE Codec_Assimp not found, using built-in Assimp integration")
 endif()
 
-# Cloud session secrets are stored in QSettings (see CloudCredentialStore.cpp).
-# The platform secret stores are no longer the backend, but the migration path
-# still does a ONE-TIME read of the OS store to carry over a pre-QSettings
-# session — macOS needs the Security framework and Windows needs advapi32 for
-# that read. libsecret is fully dropped (no Linux secret-store read-back).
-
 target_link_libraries(${CMAKE_PROJECT_NAME}
 ${CODEC_ASSIMP_LINK_LIB}
 ${OGRE_LIBRARIES}
@@ -933,10 +927,8 @@ if(ENABLE_AUTO_UPDATER)
     target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_updater)
 endif()
 
-# One-time legacy secret-store read for migration (see CloudCredentialStore).
-if(APPLE)
-    target_link_libraries(${CMAKE_PROJECT_NAME} "-framework Security")
-elseif(WIN32)
+# Windows registry reads (updater/InstallFlavor).
+if(WIN32)
     target_link_libraries(${CMAKE_PROJECT_NAME} advapi32)
 endif()
 
@@ -1232,13 +1224,8 @@ if(BUILD_TESTS)
         endif()
     endif()
 
-    # CloudCredentialStore.cpp (compiled into the tests) does a one-time legacy
-    # secret-store read in migrateLegacySettingsIfNeeded(), which
-    # CloudCredentialStore_test.cpp exercises — so the test binary needs the
-    # same platform link as the app or macOS/Windows test builds fail to link.
-    if(APPLE)
-        target_link_libraries(UnitTests "-framework Security")
-    elseif(WIN32)
+    # Windows registry reads (updater/InstallFlavor), same as the app.
+    if(WIN32)
         target_link_libraries(UnitTests advapi32)
     endif()
 
