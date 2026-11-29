@@ -1043,7 +1043,7 @@ QString EditModeController::selectByPart(const QString& upAxis, const QString& c
     auto cancel = m_segmentCancel;
     QPointer<EditModeController> self(this);
 
-    std::thread([self, verts, indices, rigLabels, vertexCount, cancel, upAxisIdx, cat,
+    std::thread([self, verts, indices, rigLabels, vertexCount, cancel, upAxisIdx, cat,  // NOSONAR(cpp:S5962): captures only values + a QPointer checked on the main thread
                  generic, genericModelPath, granularity]() {
         // Progress callback (inference): marshal to the UI thread, honour cancel.
         auto progress = [self, cancel](int done, int total) -> bool {
@@ -5159,8 +5159,8 @@ bool EditModeController::knifeHitTest(const QPoint& screenPos, OgreWidget* widge
         const Ogre::Real nx = static_cast<Ogre::Real>(screenPos.x()) / vw;
         const Ogre::Real ny = static_cast<Ogre::Real>(screenPos.y()) / vh;
         const Ogre::Ray ray = camera->getCameraToViewportRay(nx, ny);
-        Ogre::SceneNode* node = m_editEntity->getParentSceneNode();
-        Ogre::Affine3 worldToLocal = node ? node->_getFullTransform().inverse() : Ogre::Affine3::IDENTITY;
+        Ogre::SceneNode* faceNode = m_editEntity->getParentSceneNode();
+        Ogre::Affine3 worldToLocal = faceNode ? faceNode->_getFullTransform().inverse() : Ogre::Affine3::IDENTITY;
         Ogre::Vector3 localOrigin = worldToLocal * ray.getOrigin();
         Ogre::Vector3 localDir = worldToLocal.linear() * ray.getDirection();
         localDir.normalise();

@@ -284,7 +284,7 @@ void OnnxRuntimeSettings::configureSessionOptions(Ort::SessionOptions& so,
 }
 
 bool OnnxRuntimeSettings::tryAppendGpuExecutionProvider(Ort::SessionOptions& so,
-                                                        CoreMlStyle style)
+                                                        [[maybe_unused]] CoreMlStyle style)
 {
     prepareRuntimeEnvironment();
 #ifdef __APPLE__

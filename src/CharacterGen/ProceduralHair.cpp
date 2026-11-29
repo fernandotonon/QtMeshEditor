@@ -1109,7 +1109,7 @@ ValidationReport repair(CardMesh& m)
     }
     m.idx = std::move(kept);
     for (size_t i = 0; i < m.pos.size(); ++i) {
-        if (i >= m.nrm.size() || !finite(m.nrm[i])) { if (i >= m.nrm.size()) m.nrm.resize(m.pos.size(), V3(0, 1, 0)); m.nrm[i] = V3(0, 1, 0); }
+        if (i >= m.nrm.size() || !finite(m.nrm[i])) { if (i >= m.nrm.size()) { m.nrm.resize(m.pos.size(), V3(0, 1, 0)); } m.nrm[i] = V3(0, 1, 0); }
         if (!finite(m.pos[i])) m.pos[i] = V3();
     }
     for (float& u : m.uv) u = std::isfinite(u) ? clampf(u, 0.0f, 1.0f) : 0.0f;

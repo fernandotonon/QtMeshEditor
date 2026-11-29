@@ -171,10 +171,9 @@ Ogre::Mesh* buildMesh(const MeshGenPredictor::Result& result, const QString& mes
     if (hasUv) {
         offset += decl->addElement(0, offset, Ogre::VET_FLOAT2,
                                    Ogre::VES_TEXTURE_COORDINATES, 0).getSize();
-        offset += decl->addElement(0, offset, Ogre::VET_FLOAT4,
-                                   Ogre::VES_TANGENT).getSize();
+        decl->addElement(0, offset, Ogre::VET_FLOAT4, Ogre::VES_TANGENT);
     } else if (hasColor)
-        offset += decl->addElement(0, offset, Ogre::VET_COLOUR, Ogre::VES_DIFFUSE).getSize();
+        decl->addElement(0, offset, Ogre::VET_COLOUR, Ogre::VES_DIFFUSE);
 
     auto vbuf = Ogre::HardwareBufferManager::getSingleton().createVertexBuffer(
         decl->getVertexSize(0), vd->vertexCount,
@@ -248,7 +247,7 @@ Ogre::Mesh* buildMesh(const MeshGenPredictor::Result& result, const QString& mes
                 Ogre::ColourValue cv(result.colors[3*i+0], result.colors[3*i+1],
                                      result.colors[3*i+2], 1.0f);
                 Ogre::RGBA packed;
-                if (root) root->convertColourValue(cv, &packed);
+                if (root) packed = cv.getAsBYTE();
                 else      packed = cv.getAsARGB();
                 *reinterpret_cast<Ogre::RGBA*>(p) = packed;
                 p += sizeof(Ogre::RGBA);

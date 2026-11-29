@@ -6,7 +6,7 @@
 class AnimationProcessor
 {
 public:
-    AnimationProcessor(Ogre::SkeletonPtr skeleton);
+    explicit AnimationProcessor(Ogre::SkeletonPtr skeleton);
     void processAnimations(const aiScene* scene);
 
     // Consume Assimp's morph-weight channels (aiAnimation::mMorphMeshChannels,

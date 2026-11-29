@@ -110,7 +110,7 @@ void QtMeshCloudSession::listProjects(const QString& cursor)
             }
         }
 
-        const auto listed = result;
+        const auto& listed = result;
         QMetaObject::invokeMethod(qApp, [self, listed, activeToken, token]() {
             if (!self)
                 return;
@@ -157,10 +157,9 @@ void QtMeshCloudSession::deleteProject(const QString& projectId)
     worker->start();
 }
 
-void QtMeshCloudSession::downloadProject(const QString& projectId, const QString& destDir)
+void QtMeshCloudSession::downloadProject(const QString& /*projectId*/, const QString& /*destDir*/)
 {
-    Q_UNUSED(destDir);
-    QMetaObject::invokeMethod(this, [this, projectId]() {
+    QMetaObject::invokeMethod(this, [this]() {
         emit downloadComplete(false,
                               QStringLiteral("Download by project id is not supported. Use owner/slug."),
                               QStringLiteral("not-implemented"));
@@ -275,7 +274,7 @@ void QtMeshCloudSession::fetchProjectFiles(const QString& ownerSlug, const QStri
             }
         }
 
-        const auto fetched = manifest;
+        const auto& fetched = manifest;
         const QVariantList files = fetched.ok
             ? projectFilesToVariantList(QtMeshCloudClient::projectFilesFromManifest(fetched.manifest))
             : QVariantList{};

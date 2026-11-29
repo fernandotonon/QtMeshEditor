@@ -64,9 +64,9 @@ void ViewCubeController::initWidget()
     m_cubeWidget->setFixedSize(64, 64);
 
     qmlRegisterSingletonType<ViewCubeController>("ViewCubeModule", 1, 0, "ViewCubeController",
-        [](QQmlEngine* engine, QJSEngine*) -> QObject* {
+        [](QQmlEngine*, QJSEngine*) -> QObject* {
             auto* inst = ViewCubeController::instance();
-            engine->setObjectOwnership(inst, QQmlEngine::CppOwnership);
+            QQmlEngine::setObjectOwnership(inst, QQmlEngine::CppOwnership);
             return inst;
         });
 

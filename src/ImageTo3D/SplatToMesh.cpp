@@ -285,13 +285,13 @@ Result extract(const Splats& s, const Options& opts)
             return out;
         const int z1 = std::min(R - 1, z0 + kSlab);   // slices z0..z1 inclusive
         const int h = doBlur ? br : 0;
-        const int lo = z0 - h, hi = z1 + h;           // with blur halo
-        const int nz = hi - lo + 1;
+        const int zLo = z0 - h, zHi = z1 + h;          // with blur halo
+        const int nz = zHi - zLo + 1;
         f.assign(plane * size_t(nz), 0.0f);
-        for (int z = lo; z <= hi; ++z) {
+        for (int z = zLo; z <= zHi; ++z) {
             const int sz = reflectIndex(z, R);
             const uint8_t* src = solid.data() + size_t(sz) * plane;
-            float* dst = f.data() + size_t(z - lo) * plane;
+            float* dst = f.data() + size_t(z - zLo) * plane;
             for (size_t i = 0; i < plane; ++i)
                 dst[i] = src[i] ? 1.0f : 0.0f;
         }
@@ -464,7 +464,9 @@ void ColorField::sample(const float* points, size_t count, float* rgb) const
         }
         float* o = rgb + 3 * q;
         if (cand.empty()) {
-            o[0] = o[1] = o[2] = 0.5f;
+            o[0] = 0.5f;
+            o[1] = 0.5f;
+            o[2] = 0.5f;
             continue;
         }
         const size_t k = std::min(cand.size(), static_cast<size_t>(kNearest));
@@ -491,7 +493,7 @@ void quatToMat(const float* q, double m[9])
 {
     double w = q[0], x = q[1], y = q[2], z = q[3];
     const double len = std::sqrt(w * w + x * x + y * y + z * z);
-    if (len < 1e-12) { w = 1; x = y = z = 0; }
+    if (len < 1e-12) { w = 1; x = 0; y = 0; z = 0; }
     else { w /= len; x /= len; y /= len; z /= len; }
     m[0] = 1 - 2 * (y * y + z * z); m[1] = 2 * (x * y - w * z);     m[2] = 2 * (x * z + w * y);
     m[3] = 2 * (x * y + w * z);     m[4] = 1 - 2 * (x * x + z * z); m[5] = 2 * (y * z - w * x);
@@ -553,7 +555,9 @@ bool writePly(const QString& path, const Splats& s, QString* error)
         rec[0] = float(T[0] * p[0] + T[1] * p[1] + T[2] * p[2]);
         rec[1] = float(T[3] * p[0] + T[4] * p[1] + T[5] * p[2]);
         rec[2] = float(T[6] * p[0] + T[7] * p[1] + T[8] * p[2]);
-        rec[3] = rec[4] = rec[5] = 0.0f;
+        rec[3] = 0.0f;
+        rec[4] = 0.0f;
+        rec[5] = 0.0f;
         for (int a = 0; a < 3; ++a)
             rec[6 + a] = s.fdc[3 * i + a];
         const float o = std::clamp(s.opacity[i], 1e-6f, 1.0f - 1e-6f);

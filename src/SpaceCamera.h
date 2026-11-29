@@ -44,8 +44,12 @@ class QWheelEvent;
 class SpaceCamera : Ogre::FrameListener
 {
     public:
-        SpaceCamera(OgreWidget* parent);
+        explicit SpaceCamera(OgreWidget* parent);
         virtual ~SpaceCamera();
+
+        // Owns an Ogre camera + scene nodes (destroyed in the destructor): not copyable.
+        SpaceCamera(const SpaceCamera&) = delete;
+        SpaceCamera& operator=(const SpaceCamera&) = delete;
 
         // Accessors
         Ogre::Camera*           getCamera();
@@ -86,7 +90,7 @@ class SpaceCamera : Ogre::FrameListener
         void zoomByDelta(Ogre::Real delta);
 
     protected:
-        SpaceCamera(){} // for testing purposes
+        SpaceCamera() = default; // for testing purposes
 
     private:
         Ogre::SceneNode*        mCameraNode = nullptr; // Node da camera

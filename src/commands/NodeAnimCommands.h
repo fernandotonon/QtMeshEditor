@@ -64,7 +64,7 @@ private:
 class DeleteNodeAnimClipCommand : public QUndoCommand
 {
 public:
-    DeleteNodeAnimClipCommand(const QString& name,
+    explicit DeleteNodeAnimClipCommand(const QString& name,
                               QUndoCommand* parent = nullptr);
     void undo() override;
     void redo() override;

@@ -154,8 +154,12 @@ int main(int argc, char** argv)
                 edge.normalize();
                 mRes.mCO[0].col(i0) = p0;
                 mRes.mCO[0].col(i1) = p1;
-                mRes.mCQ[0].col(i0) = mRes.mCQ[0].col(i1) = edge;
-                mRes.mCQw[0][i0] = mRes.mCQw[0][i1] = mRes.mCOw[0][i0] = mRes.mCOw[0][i1] = 1.0;
+                mRes.mCQ[0].col(i0) = edge;
+                mRes.mCQ[0].col(i1) = edge;
+                mRes.mCQw[0][i0] = 1.0;
+                mRes.mCQw[0][i1] = 1.0;
+                mRes.mCOw[0][i0] = 1.0;
+                mRes.mCOw[0][i1] = 1.0;
             }
         }
         mRes.propagateConstraints();

@@ -20,6 +20,8 @@ public:
 
     SceneTreeItem(const QString& name, ItemType type, void* ogrePtr, SceneTreeItem* parent = nullptr);
     ~SceneTreeItem();
+    SceneTreeItem(const SceneTreeItem&) = delete;
+    SceneTreeItem& operator=(const SceneTreeItem&) = delete;
 
     void appendChild(SceneTreeItem* child);
     SceneTreeItem* child(int row) const;
@@ -58,6 +60,7 @@ public:
 
     // QAbstractItemModel interface
     QModelIndex index(int row, int column, const QModelIndex& parent = QModelIndex()) const override;
+    using QAbstractItemModel::parent;
     QModelIndex parent(const QModelIndex& child) const override;
     int rowCount(const QModelIndex& parent = QModelIndex()) const override;
     int columnCount(const QModelIndex& parent = QModelIndex()) const override;

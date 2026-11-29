@@ -336,7 +336,7 @@ bool SkinWeightsController::computeWeightsForSelectedAsync(
     const std::string entName = entity->getName();
     QPointer<SkinWeightsController> self(this);
 
-    std::thread([self, job, opts, algo, cancel, entName]() {
+    std::thread([self, job, opts, algo, cancel, entName]() {  // NOSONAR(cpp:S5962): captures only values + a QPointer checked on the main thread
         auto progress = [self, cancel](int done, int total) -> bool {
             if (cancel->load()) return false;
             QMetaObject::invokeMethod(qApp, [self, done, total]() {

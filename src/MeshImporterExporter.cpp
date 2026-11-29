@@ -1539,7 +1539,7 @@ static Ogre::MeshPtr importOgreXmlMesh(const QString& filePath, const std::strin
             // Create as non-manual so SkeletonInstance can reference it normally
             skelPtr = Ogre::SkeletonManager::getSingleton().create(skelName, "General");
             Ogre::XMLSkeletonSerializer xmlSS;
-            xmlSS.importSkeleton(skelPath.toStdString().c_str(), skelPtr.get());
+            xmlSS.importSkeleton(skelPath.toStdString(), skelPtr.get());
             // setBindingPose() saves initial bone transforms and computes the
             // derived-inverse matrices needed by _getOffsetTransform() for
             // animation.  The binary SkeletonSerializer calls this automatically
@@ -1635,7 +1635,7 @@ static Ogre::MeshPtr importOgreXmlMesh(const QString& filePath, const std::strin
                 *pVertex++ = geom.texCoords[i].y;
             }
             const auto& pos = geom.positions[i];
-            if (firstVertex) { minCoords = maxCoords = pos; firstVertex = false; }
+            if (firstVertex) { minCoords = pos; maxCoords = pos; firstVertex = false; }
             else { minCoords.makeFloor(pos); maxCoords.makeCeil(pos); }
         }
         vbuf->unlock();
@@ -1886,7 +1886,7 @@ void MeshImporterExporter::applyNormalMapsToEntity(const Ogre::Entity* en)
             try {
                 // storeParityInW=true → VET_FLOAT4 tangents with handedness in w,
                 // matching what MeshProcessor exports and what RTSS expects.
-                mesh->buildTangentVectors(Ogre::VES_TANGENT, 0, 0, false, false, true);
+                mesh->buildTangentVectors(0, false, false, true);
                 // Ogre's builder leaves (0,0,0) on every vertex whose faces
                 // are all tiny in UV space — common on generated assets
                 // with thousands of UV islands — and the normal-mapping
@@ -2035,7 +2035,7 @@ void MeshImporterExporter::rebindEntityMaterials(Ogre::Entity* entity,
     for (unsigned int si = 0; si < entity->getNumSubEntities(); ++si) {
         Ogre::SubEntity* sub = entity->getSubEntity(si);
         Ogre::MaterialPtr mat = sub->getMaterial();
-        if (mat.isNull())
+        if (!mat)
             continue;
         if (!mat->isLoaded()) {
             try {
@@ -2140,7 +2140,7 @@ void MeshImporterExporter::hydrateEntityTexturesFromSearchPaths(Ogre::Entity* en
     for (unsigned int si = 0; si < entity->getNumSubEntities(); ++si) {
         Ogre::SubEntity* sub = entity->getSubEntity(si);
         Ogre::MaterialPtr mat = sub->getMaterial();
-        if (mat.isNull() || mat->getNumTechniques() == 0)
+        if (!mat || mat->getNumTechniques() == 0)
             continue;
         for (unsigned short ti = 0; ti < mat->getNumTechniques(); ++ti) {
             Ogre::Technique* tech = mat->getTechnique(ti);
@@ -2215,7 +2215,7 @@ void MeshImporterExporter::hydrateEntityTexturesFromSearchPaths(Ogre::Entity* en
     for (unsigned int si = 0; si < entity->getNumSubEntities(); ++si) {
         Ogre::SubEntity* sub = entity->getSubEntity(si);
         Ogre::MaterialPtr mat = sub->getMaterial();
-        if (mat.isNull() || mat->getNumTechniques() == 0)
+        if (!mat || mat->getNumTechniques() == 0)
             continue;
 
         const Ogre::String matGroup = mat->getGroup();
@@ -3639,7 +3639,7 @@ void MeshImporterExporter::importer(const QStringList &_uriList, unsigned int ad
                     for (unsigned int si = 0; si < en->getNumSubEntities(); ++si) {
                         Ogre::SubEntity* se = const_cast<Ogre::SubEntity*>(en->getSubEntity(si));
                         Ogre::MaterialPtr mat = se->getMaterial();
-                        if (mat.isNull() || mat->getNumTechniques() == 0
+                        if (!mat || mat->getNumTechniques() == 0
                             || mat->getTechnique(0)->getNumPasses() == 0)
                             continue;
                         Ogre::Pass* pass = mat->getTechnique(0)->getPass(0);
@@ -3680,7 +3680,7 @@ void MeshImporterExporter::importer(const QStringList &_uriList, unsigned int ad
                     for (unsigned int si = 0; si < en->getNumSubEntities(); ++si) {
                         Ogre::SubEntity* se = const_cast<Ogre::SubEntity*>(en->getSubEntity(si));
                         Ogre::MaterialPtr mat = se->getMaterial();
-                        if (mat.isNull() || mat->getNumTechniques() == 0)
+                        if (!mat || mat->getNumTechniques() == 0)
                             continue;
                         Ogre::Technique* tech = mat->getTechnique(0);
                         if (!tech || tech->getNumPasses() == 0)
@@ -4546,7 +4546,7 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
             // holds the original bind pose and animation deltas, unaffected
             // by animation playback.
             Ogre::XMLSkeletonSerializer xmlSS;
-            xmlSS.exportSkeleton(e->getMesh()->getSkeleton().get(),(_uri.left(_uri.length()-8)+"skeleton.xml").toStdString().data());
+            xmlSS.exportSkeleton(e->getMesh()->getSkeleton().get(),(_uri.left(_uri.length()-8)+"skeleton.xml").toStdString());
         }
 
         // Export mesh XML with the current skeleton name intact.
@@ -4555,7 +4555,7 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
         // clearing hasSkeleton() and losing all bone assignments.
         // Instead, export with the original skeleton, then fix up the
         // skeleton link name in the XML to point to the .skeleton.xml file.
-        xmlMS.exportMesh(e->getMesh().get(),_uri.toStdString().data());
+        xmlMS.exportMesh(e->getMesh().get(),_uri.toStdString());
 
         // Fix up the skeleton link name in the exported XML
         if(e->hasSkeleton())
@@ -4595,10 +4595,10 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
         {
             // Use the master skeleton — always has original bind pose
             Ogre::SkeletonSerializer ss;
-            ss.exportSkeleton(e->getMesh()->getSkeleton().get(),QString(file.path()+"/"+e->getMesh().get()->getSkeletonName().c_str()).toStdString().data());
+            ss.exportSkeleton(e->getMesh()->getSkeleton().get(),QString(file.path()+"/"+e->getMesh().get()->getSkeletonName().c_str()).toStdString());
         }
 
-        m.exportMesh(e->getMesh().get(),_uri.toStdString().data(),(Ogre::MeshVersion)version);
+        m.exportMesh(e->getMesh().get(),_uri.toStdString(),(Ogre::MeshVersion)version);
 
         exportMaterial(e, file);
         // .mesh (Ogre serializer) cannot store SceneManager node-transform
@@ -4682,7 +4682,7 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
             if (!se)
                 continue;
             Ogre::MaterialPtr mat = se->getMaterial();
-            if (mat.isNull() || mat->getNumTechniques() == 0
+            if (!mat || mat->getNumTechniques() == 0
                 || mat->getTechnique(0)->getNumPasses() == 0)
                 continue;
             Ogre::Pass* pass = mat->getTechnique(0)->getPass(0);
@@ -4749,7 +4749,7 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
             }
             if (!unlit) {
                 Ogre::MaterialPtr mat = se->getMaterial();
-                if (!mat.isNull() && mat->getNumTechniques() > 0
+                if (mat && mat->getNumTechniques() > 0
                     && mat->getTechnique(0)->getNumPasses() > 0) {
                     const Ogre::Pass* pass = mat->getTechnique(0)->getPass(0);
                     if (pass && !pass->getLightingEnabled())
@@ -5203,6 +5203,9 @@ int MeshImporterExporter::exportCurrentPose(Ogre::Entity* entity, const QString&
     entity->addSoftwareAnimationRequest(false);
     struct SoftAnimGuard {
         Ogre::Entity* ent;
+        explicit SoftAnimGuard(Ogre::Entity* e) : ent(e) {}
+        SoftAnimGuard(const SoftAnimGuard&) = delete;
+        SoftAnimGuard& operator=(const SoftAnimGuard&) = delete;
         ~SoftAnimGuard() { if (ent) ent->removeSoftwareAnimationRequest(false); }
     } softAnimGuard{entity};
 

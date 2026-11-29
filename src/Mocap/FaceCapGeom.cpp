@@ -233,7 +233,8 @@ RotatedRect rectFromFaceDetection(const Detection& det, int imgW, int imgH)
     const float dy = (det.keypoints[1][1] - det.keypoints[0][1]) * imgH;
     r.angle = normalizeAngle(-std::atan2(-dy, dx));  // target angle 0
     const float side = std::max(det.box[2] * imgW, det.box[3] * imgH) * 1.5f;
-    r.w = r.h = side;
+    r.h = side;
+    r.w = r.h;
     return r;
 }
 
@@ -258,7 +259,8 @@ RotatedRect rectFromFaceLandmarks(const float* landmarksXyz, int count,
     const float dy = landmarksXyz[263 * 3 + 1] - landmarksXyz[33 * 3 + 1];
     r.angle = normalizeAngle(-std::atan2(-dy, dx));
     const float side = std::max(maxX - minX, maxY - minY) * 1.5f;
-    r.w = r.h = side;
+    r.h = side;
+    r.w = r.h;
     (void)imgW;
     (void)imgH;
     return r;
@@ -273,7 +275,8 @@ RotatedRect rectFromPoseDetection(const Detection& det, int imgW, int imgH)
     const float dy = det.keypoints[1][1] * imgH - r.cy;
     const float radius = std::sqrt(dx * dx + dy * dy);
     r.angle = normalizeAngle(static_cast<float>(M_PI) / 2.f - std::atan2(-dy, dx));
-    r.w = r.h = 2.f * radius * 1.25f;
+    r.h = 2.f * radius * 1.25f;
+    r.w = r.h;
     return r;
 }
 
@@ -292,7 +295,8 @@ RotatedRect rectFromPoseHand(float wristX, float wristY, float indexX,
     r.cy = wristY + dy * 0.5f;
     r.angle = normalizeAngle(static_cast<float>(M_PI) / 2.f
                              - std::atan2(-dy, dx));
-    r.w = r.h = std::max(palm * 3.0f, 24.f);
+    r.h = std::max(palm * 3.0f, 24.f);
+    r.w = r.h;
     return r;
 }
 
@@ -309,7 +313,8 @@ RotatedRect rectFromPalmDetection(const Detection& det, int imgW, int imgH)
                              - std::atan2(-dy, dx));
     const float side =
         std::max(det.box[2] * imgW, det.box[3] * imgH) * 2.6f;
-    r.w = r.h = std::max(side, 24.f);
+    r.h = std::max(side, 24.f);
+    r.w = r.h;
     const float ca = std::cos(r.angle);
     const float sa = std::sin(r.angle);
     // MediaPipe RectTransformationCalculator shift_y = -0.5
@@ -333,7 +338,8 @@ RotatedRect rectFromHandLandmarks(const float* imageXy21x2, int imgW, int imgH)
     r.cy = wy + dy * 0.5f;
     r.angle = normalizeAngle(static_cast<float>(M_PI) / 2.f
                              - std::atan2(-dy, dx));
-    r.w = r.h = std::max(palm * 2.6f, 24.f);
+    r.h = std::max(palm * 2.6f, 24.f);
+    r.w = r.h;
     const float ca = std::cos(r.angle);
     const float sa = std::sin(r.angle);
     r.cx += 0.1f * r.h * sa;

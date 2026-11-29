@@ -20,6 +20,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <stdexcept>
 
 namespace {
 
@@ -343,6 +344,11 @@ namespace {
 
 struct NamedTensor { std::vector<float> data; std::vector<int64_t> shape; };
 
+// Thrown when a graph declares an input the caller did not supply.
+struct MissingGraphInputError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 bool allFinite(const std::vector<float>& v)
 {
     return std::all_of(v.begin(), v.end(), [](float x) { return std::isfinite(x); });
@@ -400,7 +406,7 @@ struct Runner::Impl {
             keep.push_back(session.GetInputNameAllocated(i, alloc));
             const std::string name = keep.back().get();
             const auto it = inputs.find(name);
-            if (it == inputs.end()) throw std::runtime_error("graph input '" + name + "' has no value");
+            if (it == inputs.end()) throw MissingGraphInputError("graph input '" + name + "' has no value");
             auto& t = const_cast<NamedTensor&>(it->second);
             inNames.push_back(keep.back().get());
             inValues.push_back(Ort::Value::CreateTensor<float>(mem, t.data.data(), t.data.size(), t.shape.data(), t.shape.size()));

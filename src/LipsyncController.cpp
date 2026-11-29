@@ -205,7 +205,7 @@ bool LipsyncController::generateAsync(const QString& audioPath,
 
     // WORKER: model load (possibly a ~320 MB first-use download) plus one
     // inference and solve per frame. Ogre is never touched here.
-    std::thread([self, wav, emo, fps, clip, entName, cancelFlag, targetsCopy]() {
+    std::thread([self, wav, emo, fps, clip, entName, cancelFlag, targetsCopy]() {  // NOSONAR(cpp:S5962): captures only values + a QPointer checked on the main thread
         // The files are already on disk (fetched on the main thread above),
         // so this only parses them — no network, no Qt singletons.
         auto predictor = std::make_shared<AudioToFace::A2FPredictor>();

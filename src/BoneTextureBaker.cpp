@@ -676,14 +676,18 @@ bool sampleEntity(Ogre::Entity* entity, const SampleOptions& opts,
         if (s->hasBlendMask()) snap.blendMask = *s->getBlendMask();
         snapshot.push_back(std::move(snap));
     }
-    std::vector<Ogre::AnimationState*> enabledOrder;
-    for (auto it = states->getEnabledAnimationStateIterator(); it.hasMoreElements();)
-        enabledOrder.push_back(it.getNext());
+    std::vector<Ogre::AnimationState*> enabledOrder(states->getEnabledAnimationStates().begin(),
+                                                    states->getEnabledAnimationStates().end());
     struct Restore {
         std::vector<StateSnapshot>& snap;
         std::vector<Ogre::AnimationState*>& enabledOrder;
         Ogre::SkeletonInstance* skel;
         Ogre::AnimationStateSet* states;
+        Restore(std::vector<StateSnapshot>& sn, std::vector<Ogre::AnimationState*>& eo,
+                Ogre::SkeletonInstance* sk, Ogre::AnimationStateSet* st)
+            : snap(sn), enabledOrder(eo), skel(sk), states(st) {}
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
         ~Restore() {
             for (const auto& s : snap) {
                 s.state->setEnabled(false);

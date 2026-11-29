@@ -122,14 +122,14 @@ std::vector<float> shapeDiameter(const SegMesh& mesh, const TriangleBvh& bvh, co
     if (!anyValid) return std::vector<float>(faceCount, 0.0f);
     for (int pass = 0; pass < 64; ++pass) {
         bool changed = false, missing = false;
-        std::vector<float> next = sdf;
+        std::vector<float> filled = sdf;
         for (int f = 0; f < faceCount; ++f) {
             if (sdf[f] >= 0) continue;
             float s = 0; int c = 0;
             for (int g : mesh.faceNeighbors[f]) if (sdf[g] >= 0) { s += sdf[g]; ++c; }
-            if (c > 0) { next[f] = s / c; changed = true; } else missing = true;
+            if (c > 0) { filled[f] = s / c; changed = true; } else missing = true;
         }
-        sdf.swap(next);
+        sdf.swap(filled);
         if (!missing || !changed) break;
     }
     float mean = 0; int c = 0;
@@ -139,13 +139,13 @@ std::vector<float> shapeDiameter(const SegMesh& mesh, const TriangleBvh& bvh, co
 
     // Smooth (area-weighted) over the face graph.
     for (int it = 0; it < opts.smoothIterations; ++it) {
-        std::vector<float> next(faceCount);
+        std::vector<float> smoothed(faceCount);
         for (int f = 0; f < faceCount; ++f) {
             float s = sdf[f] * mesh.faceAreas[f], w = mesh.faceAreas[f];
             for (int g : mesh.faceNeighbors[f]) { s += sdf[g] * mesh.faceAreas[g]; w += mesh.faceAreas[g]; }
-            next[f] = w > 0 ? s / w : sdf[f];
+            smoothed[f] = w > 0 ? s / w : sdf[f];
         }
-        sdf.swap(next);
+        sdf.swap(smoothed);
     }
     return sdf;
 }

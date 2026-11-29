@@ -5,8 +5,8 @@
 #include <OgreAnimationTrack.h>
 #include <OgreKeyFrame.h>
 
-void BoneProcessor::processBones(Ogre::SkeletonPtr skeleton, const aiScene *scene) {
-    this->skeleton = skeleton;
+void BoneProcessor::processBones(Ogre::SkeletonPtr skel, const aiScene *scene) {
+    this->skeleton = skel;
 
     // First, create a map of bone names to aiBones for easier look-up
     for(auto i = 0u; i < scene->mNumMeshes; i++) {

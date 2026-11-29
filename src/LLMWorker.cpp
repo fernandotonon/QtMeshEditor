@@ -361,11 +361,6 @@ void LLMWorker::generate(const QString &systemPrompt, const QString &userPrompt,
     std::vector<llama_token> generatedTokens;
     int n_cur = static_cast<int>(tokens.size());
 
-    llama_token eosToken = llama_vocab_eot(m_vocab);
-    if (eosToken == LLAMA_TOKEN_NULL) {
-        eosToken = llama_vocab_eos(m_vocab);
-    }
-
     const int requestedMaxTokens = (maxTokensOverride > 0) ? maxTokensOverride : m_settings.maxTokens;
     const int effectiveMaxTokens = std::min(requestedMaxTokens, remainingCapacity);
     if (effectiveMaxTokens < requestedMaxTokens)

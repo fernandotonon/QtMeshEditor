@@ -106,9 +106,8 @@ bool SkinningDisplay::apply(Ogre::Entity* entity, Mode mode, QString* error)
     const Ogre::Any modeAny(static_cast<int>(mode));
     entity->getUserObjectBindings().setUserAny(kModeBindKey, modeAny);
     if (auto* sm = entity->_getManager()) {
-        auto it = sm->getMovableObjectIterator("Entity");
-        while (it.hasMoreElements()) {
-            auto* other = static_cast<Ogre::Entity*>(it.getNext());
+        for (const auto& kv : sm->getMovableObjects("Entity")) {
+            auto* other = static_cast<Ogre::Entity*>(kv.second);
             if (!other || other == entity) continue;
             bool shares = false;
             for (size_t i = 0; i < other->getNumSubEntities() && !shares; ++i) {

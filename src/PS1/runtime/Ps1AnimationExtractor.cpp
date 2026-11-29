@@ -131,8 +131,8 @@ QVector<Ps1MatrixTrack> Ps1AnimationExtractor::extract(const QVector<GteRecordEn
         if (opts.requireMotion) {
             bool moved = false;
             const Ps1MatrixKey &first = track.keys.first();
-            for (int i = 1; i < track.keys.size() && !moved; ++i)
-                moved = matricesDiffer(first.rt, first.tr, track.keys[i].rt, track.keys[i].tr);
+            for (int ki = 1; ki < track.keys.size() && !moved; ++ki)
+                moved = matricesDiffer(first.rt, first.tr, track.keys[ki].rt, track.keys[ki].tr);
             if (!moved)
                 continue; // static object — no track worth authoring
         }

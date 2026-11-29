@@ -233,7 +233,7 @@ std::vector<int> alphaExpansion(int nodeCount, int labelCount, const std::vector
                     const int a = edges[e].a, b = edges[e].b;
                     const int na = mark[a] == stamp ? alpha : labels[a];
                     const int nb = mark[b] == stamp ? alpha : labels[b];
-                    delta += ((na != nb) - (labels[a] != labels[b])) * double(edges[e].weight);
+                    delta += (int(na != nb) - int(labels[a] != labels[b])) * double(edges[e].weight);
                 }
             for (int i : active) local[i] = -1;
             if (delta < -1e-12) {

@@ -143,8 +143,8 @@ public:
                 float a[3], b[3], c[3], d[3];
                 pt(i, j, a); pt(i + 1, j, b); pt(i + 1, j + 1, c); pt(i, j + 1, d);
                 if (j == 0)              tri(a, d, c);
-                else if (j == rings - 1) tri(a, d, b);
-                else                     quad(a, d, c, b);
+                else if (j == rings - 1) tri(a, d, b);  // NOSONAR(cpp:S2234): reversed corner order sets the outward winding
+                else                     quad(a, d, c, b);  // NOSONAR(cpp:S2234): reversed corner order sets the outward winding
             }
     }
 };

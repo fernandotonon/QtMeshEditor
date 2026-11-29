@@ -26,6 +26,8 @@ public:
     const Ogre::String& getType() const override { return kType; }
     int getExecutionOrder() const override { return Ogre::RTShader::FFP_LIGHTING + 10; }
 
+    // Keep the base's const char* / Any overloads visible next to our override.
+    using Ogre::RTShader::SubRenderState::setParameter;
     bool setParameter(const Ogre::String& name, const Ogre::String& value) override
     {
         if (name == kParamIrradiance && !value.empty()) {

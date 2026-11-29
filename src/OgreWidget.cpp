@@ -299,7 +299,7 @@ void OgreWidget::initOgreWindow(void)
         name+=".";
     }
 
-    mOgreWindow = mOgreRoot->createRenderWindow( name.toStdString().data(),
+    mOgreWindow = mOgreRoot->createRenderWindow( name.toStdString(),
                            width(),
                            height(),
                            false,

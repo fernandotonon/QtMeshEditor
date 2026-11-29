@@ -310,8 +310,7 @@ SubMeshOps::JoinResult SubMeshOps::joinParts(const std::vector<JoinPart>& parts)
         // for correctness under non-uniform scale; for the common rigid case
         // this equals the rotation).
         const Ogre::Matrix4& M = part.transform;
-        Ogre::Matrix3 linear;
-        M.extract3x3Matrix(linear);
+        const Ogre::Matrix3 linear = M.linear();
         Ogre::Matrix3 normalMat = linear.Inverse().Transpose();
         // A negative-determinant (orientation-reversing) transform — e.g. a
         // negative scale on one axis — mirrors positions but leaves the

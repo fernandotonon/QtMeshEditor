@@ -180,14 +180,14 @@ Ogre::MaterialPtr MaterialProcessor::processMaterial(const aiMaterial *material,
     //                     RTSS pipeline.
     Ogre::String stagedNormalTex;
     auto stageNormalFromAssimp = [&](aiTextureType type) -> bool {
-        aiString path;
-        if (material->GetTexture(type, 0, &path) != AI_SUCCESS)
+        aiString normalPath;
+        if (material->GetTexture(type, 0, &normalPath) != AI_SUCCESS)
             return false;
-        const std::string texPath = path.C_Str();
+        const std::string texPath = normalPath.C_Str();
         const std::string filename = texPath.substr(texPath.find_last_of("/\\") + 1);
         if (filename.empty())
             return false;
-        Ogre::TexturePtr tex = resolveTexture(filename, path, scene);
+        Ogre::TexturePtr tex = resolveTexture(filename, normalPath, scene);
         if (!tex)
             return false;
         stagedNormalTex = tex->getName();

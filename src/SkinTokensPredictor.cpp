@@ -588,15 +588,15 @@ SkinTokensPredictor::Result SkinTokensPredictor::predict(
         OnnxRuntimeSettings::SessionConfig cpuCfg;
         cpuCfg.appendGpu = false;
         OnnxRuntimeSettings::configureSessionOptions(cpuSo, cpuCfg);
-        auto openSessionWith = [&](const char* file, Ort::SessionOptions& opts) -> Ort::Session {
+        auto openSessionWith = [&](const char* file, Ort::SessionOptions& sessionOpts) -> Ort::Session {
             const QString p = modelDir() + QLatin1Char('/')
                               + QLatin1String(file);
 #ifdef _WIN32
             const std::wstring wp = p.toStdWString();
-            return Ort::Session(env, wp.c_str(), opts);
+            return Ort::Session(env, wp.c_str(), sessionOpts);
 #else
             const std::string sp = p.toStdString();
-            return Ort::Session(env, sp.c_str(), opts);
+            return Ort::Session(env, sp.c_str(), sessionOpts);
 #endif
         };
         auto openSession = [&](const char* file) { return openSessionWith(file, so); };
@@ -762,7 +762,6 @@ SkinTokensPredictor::Result SkinTokensPredictor::predict(
                 "SkinTokens: unexpected KV-cache rank."));
         const int64_t numKv   = pastShape[1] > 0 ? pastShape[1] : 8;
         const int64_t headDim = pastShape[3] > 0 ? pastShape[3] : 128;
-        const size_t  layers  = pastIdx.size() / 2;
 
         // Cache buffers (past for all layers; grown per step).
         std::vector<std::vector<float>> cache(pastIdx.size());

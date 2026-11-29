@@ -1430,15 +1430,21 @@ UniRigPredictor::Result UniRigPredictor::predict(
             case Phase::AfterBos:
                 // cls token, cls_none, part tokens, branch, or a coord bin
                 // (the root joint) — all legal openers. (EOS illegal — no joints.)
-                valid[kTokClsVroid] = valid[kTokClsMixamo] = valid[kTokClsArtXL] = 1;
+                valid[kTokClsVroid] = 1;
+                valid[kTokClsMixamo] = 1;
+                valid[kTokClsArtXL] = 1;
                 valid[kTokClsNone]  = 1;
-                valid[kTokSpring]   = valid[kTokPartBody] = valid[kTokPartHand] = 1;
+                valid[kTokSpring]   = 1;
+                valid[kTokPartBody] = 1;
+                valid[kTokPartHand] = 1;
                 valid[kTokBranch]   = 1;
                 for (int t = 0; t < kNumDiscrete; ++t) valid[t] = 1;
                 break;
             case Phase::AfterCls:
                 // After a cls token: a part token, branch, or a coord bin (root).
-                valid[kTokSpring]   = valid[kTokPartBody] = valid[kTokPartHand] = 1;
+                valid[kTokSpring]   = 1;
+                valid[kTokPartBody] = 1;
+                valid[kTokPartHand] = 1;
                 valid[kTokBranch]   = 1;
                 for (int t = 0; t < kNumDiscrete; ++t) valid[t] = 1;
                 break;

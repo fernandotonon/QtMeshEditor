@@ -302,7 +302,7 @@ void writeNgonFacesToMesh(Ogre::Mesh* mesh,
             if (!face.isValid()) continue;
             payload.emplace_back(face.indices.begin(), face.indices.end());
         }
-        bindings.setUserAny(key, Ogre::Any(std::move(payload)));
+        bindings.setUserAny(key, Ogre::Any(payload));
     }
 }
 
@@ -1221,7 +1221,6 @@ void EditableMesh::buildSubMeshBuffers(Ogre::SubMesh* subMesh,
     bool hasTangents = anyVertex([](const EditableVertex& v) { return v.hasTangent; });
     if (hasTangents) {
         decl->addElement(0, offset, Ogre::VET_FLOAT4, Ogre::VES_TANGENT);
-        offset += Ogre::VertexElement::getTypeSize(Ogre::VET_FLOAT4);
     }
 
     // Source 0: positions + optional normals/uvs/tangents.

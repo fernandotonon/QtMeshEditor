@@ -424,6 +424,8 @@ bool writeMatFile(const QString& matPath, const QVector<MatEntry>& entries, QStr
                 }
                 break;
             }
+            default:
+                break;
         }
 
         ts << "\n";

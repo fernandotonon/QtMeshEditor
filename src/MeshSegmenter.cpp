@@ -774,7 +774,7 @@ int MeshSegmenter::levelLimbCut(std::vector<int>& faceLabels,
     float bmin[3] = {1e30f,1e30f,1e30f}, bmax[3] = {-1e30f,-1e30f,-1e30f};
     for (int f = 0; f < faceCount; ++f)
         for (int a = 0; a < 3; ++a) { bmin[a]=std::min(bmin[a],centroid[f].comp(a)); bmax[a]=std::max(bmax[a],centroid[f].comp(a)); }
-    float diag = 0; for (int a=0;a<3;++a) diag += (bmax[a]-bmin[a])*(bmax[a]-bmin[a]); diag = std::sqrt(diag);
+    float diag = 0; for (int a=0;a<3;++a) { diag += (bmax[a]-bmin[a])*(bmax[a]-bmin[a]); } diag = std::sqrt(diag);
     const float cell = std::max(1e-6f, diag * 0.02f);
     auto key = [&](float x,float y,float z){ return std::make_tuple(int(std::floor(x/cell)),int(std::floor(y/cell)),int(std::floor(z/cell))); };
     std::map<std::tuple<int,int,int>, std::vector<int>> grid;
@@ -816,7 +816,7 @@ int MeshSegmenter::levelLimbCut(std::vector<int>& faceLabels,
         // decide the symmetric label for THIS face by its lateral side
         const bool positive = (c.comp(lat) >= latCentre);
         const int sideLimb = limbOnSide(positive);
-        int want = lf;
+        int want;
         if (isLimb && mirrorIsLimb) {
             want = sideLimb;              // both agree it's a limb → this side's limb
         } else if (isLimb && !mirrorIsLimb) {

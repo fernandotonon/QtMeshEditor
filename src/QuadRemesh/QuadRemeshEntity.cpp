@@ -353,7 +353,7 @@ Built buildMesh(const QuadRemesh::Result& r, const SourceInfo& info, const std::
     // (Imported assets get their tangents at import time, before the entity.)
     if (hasUv && slotFile.contains(QStringLiteral("normal_map"))) {
         try {
-            b.mesh->buildTangentVectors(Ogre::VES_TANGENT, 0, 0, false, false, true);
+            b.mesh->buildTangentVectors(0, false, false, true);
         } catch (const Ogre::Exception&) {
             // No usable UV set: the normal map then simply has no effect.
         }

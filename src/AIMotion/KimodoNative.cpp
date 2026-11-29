@@ -992,7 +992,7 @@ bool encodeTexts(NativeJob* job, const KimodoPredictor::ProgressFn& progress, QS
 
 // Gaussian diffusion noise for variation v, segment s (or the fixture's). Not a security context: std::mt19937_64
 // gives the reproducible, seedable stream a --seed promises.
-std::vector<float> noiseFor(NativeJob& job, std::mt19937_64& rng, int v, size_t s)
+std::vector<float> noiseFor(NativeJob& job, std::mt19937_64& rng, int v, size_t s)   // NOSONAR(cpp:S2245): seeded, reproducible diffusion noise, not a security context
 {
     const int len = job.frames[s] + (s == 0 ? 0 : job.meta.transitionFrames);
     std::vector<float> noise(size_t(len) * job.meta.D);

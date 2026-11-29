@@ -49,7 +49,7 @@ public:
                       QString label,
                       std::vector<SkinWeightController::OwnerSnapshot> before,
                       std::vector<SkinWeightController::OwnerSnapshot> after)
-        : QUndoCommand(std::move(label))
+        : QUndoCommand(label)
         , m_entityName(std::move(entityName))
         , m_before(std::move(before))
         , m_after(std::move(after))

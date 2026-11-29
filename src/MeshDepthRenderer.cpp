@@ -130,7 +130,9 @@ QImage readRenderTarget(int size)
     Ogre::PixelBox pb(static_cast<Ogre::uint32>(size),
                       static_cast<Ogre::uint32>(size), 1,
                       Ogre::PF_BYTE_RGBA, img.bits());
-    st.renderTarget->copyContentsToMemory(pb, Ogre::RenderTarget::FB_AUTO);
+    st.renderTarget->copyContentsToMemory(
+        Ogre::Box(0, 0, st.renderTarget->getWidth(), st.renderTarget->getHeight()),
+        pb, Ogre::RenderTarget::FB_AUTO);
     return img;
 }
 
@@ -293,6 +295,9 @@ MeshDepthRenderer::RenderResult MeshDepthRenderer::renderDepthMapView(
     };
     struct Restorer {
         std::function<void()> fn;
+        explicit Restorer(std::function<void()> f) : fn(std::move(f)) {}
+        Restorer(const Restorer&) = delete;
+        Restorer& operator=(const Restorer&) = delete;
         ~Restorer() { fn(); }
     } restorer{restore};
 
@@ -373,9 +378,8 @@ MeshDepthRenderer::RenderResult MeshDepthRenderer::renderShadedView(
 
     std::vector<Ogre::Light*> disabledLights;
     {
-        auto it = sm->getMovableObjectIterator("Light");
-        while (it.hasMoreElements()) {
-            auto* l = static_cast<Ogre::Light*>(it.getNext());
+        for (const auto& lightEntry : sm->getMovableObjects("Light")) {
+            auto* l = static_cast<Ogre::Light*>(lightEntry.second);
             if (l && l->getVisible()) {
                 disabledLights.push_back(l);
                 l->setVisible(false);
@@ -440,7 +444,13 @@ MeshDepthRenderer::RenderResult MeshDepthRenderer::renderShadedView(
         for (auto* n : hiddenBoxes) n->showBoundingBox(true);
         for (auto& [n, wasVisible] : hiddenNodes) n->setVisible(wasVisible);
     };
-    struct Restorer { std::function<void()> fn; ~Restorer() { fn(); } } restorer{restore};
+    struct Restorer {
+        std::function<void()> fn;
+        explicit Restorer(std::function<void()> f) : fn(std::move(f)) {}
+        Restorer(const Restorer&) = delete;
+        Restorer& operator=(const Restorer&) = delete;
+        ~Restorer() { fn(); }
+    } restorer{restore};
 
     st.renderTarget->update();
     QImage rgba = readRenderTarget(size);

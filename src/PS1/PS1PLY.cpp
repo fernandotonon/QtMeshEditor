@@ -509,7 +509,6 @@ static Ogre::MeshPtr buildMeshFromTriSoup(const std::string& meshName, const Tri
     off += Ogre::VertexElement::getTypeSize(Ogre::VET_FLOAT3);
     if (haveColors) {
         decl->addElement(0, off, Ogre::VET_COLOUR, Ogre::VES_DIFFUSE);
-        off += Ogre::VertexElement::getTypeSize(Ogre::VET_COLOUR);
     }
     const size_t vsize = decl->getVertexSize(0);
     auto vbuf = Ogre::HardwareBufferManager::getSingleton().createVertexBuffer(
@@ -1011,7 +1010,8 @@ static void mergeSubmeshTrisToQuads(const std::vector<uint32_t>& I0,
                 }
             }
             outFaces.push_back(f);
-            used[i] = used[j] = 1;
+            used[i] = 1;
+            used[j] = 1;
             merged = true;
         }
 
@@ -1536,7 +1536,6 @@ static Ogre::MeshPtr buildMeshFromTexturedSoups(
         }
         if (hasColor) {
             decl->addElement(0, off, Ogre::VET_COLOUR, Ogre::VES_DIFFUSE);
-            off += Ogre::VertexElement::getTypeSize(Ogre::VET_COLOUR);
         }
         const size_t vsize = decl->getVertexSize(0);
         auto vbuf = Ogre::HardwareBufferManager::getSingleton().createVertexBuffer(

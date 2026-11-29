@@ -199,9 +199,15 @@ PbrMapSynthResult AIAssistManager::synthesizePbrMaps(const QString& albedoPath,
         && wantHave(opts.generateHeight, heightOut)) {
         out.ok = true;
         out.fromCache = true;
-        if (opts.generateNormal)    out.normalPath = normalOut;
-        if (opts.generateRoughness) out.roughnessPath = roughOut;
-        if (opts.generateHeight)    out.heightPath = heightOut;
+        if (opts.generateNormal) {
+            out.normalPath = normalOut;
+        }
+        if (opts.generateRoughness) {
+            out.roughnessPath = roughOut;
+        }
+        if (opts.generateHeight) {
+            out.heightPath = heightOut;
+        }
         emit synthesisCompleted(out.toVariantMap());
         return out;
     }

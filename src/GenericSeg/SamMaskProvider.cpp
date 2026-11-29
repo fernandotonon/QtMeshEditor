@@ -263,7 +263,7 @@ std::vector<Mask> SamMaskProvider::masksFor(const ViewImage& view)
         if (Sam::binarize(c)) valid.push_back(std::move(c));
     d->timing.candidates += int(valid.size());
     int foreground = 0;
-    for (int fid : r.face) foreground += fid >= 0;
+    for (int fid : r.face) foreground += (fid >= 0) ? 1 : 0;
     const int minArea = std::max(1, int(f.minAreaFraction * float(foreground)));
     for (int i : Sam::nms(valid, f.nmsIou)) {
         Mask m;

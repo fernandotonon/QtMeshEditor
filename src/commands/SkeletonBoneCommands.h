@@ -123,7 +123,6 @@ private:
     QString m_oldName;
     QString m_newName;
     bool m_applied = false;
-    bool m_firstRedo = true;
 };
 
 class DuplicateBoneCommand : public QUndoCommand
