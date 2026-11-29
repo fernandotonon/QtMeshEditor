@@ -24,6 +24,7 @@ BoneDisplay.cpp
 BoneDisplayController.cpp
 SkeletonTransform.cpp
 SkeletonEditor.cpp
+RigOps.cpp
 MeshImporterExporter.cpp
 MeshDracoEncoder.cpp
 EditorViewport.cpp
@@ -65,6 +66,7 @@ ModelDownloader.cpp
 ModelFetch.cpp
 LLMSettingsWidget.cpp
 MCPServer.cpp
+MCPServerRig.cpp
 MCPSettingsDialog.cpp
 SentryReporter.cpp
 BoneWeightOverlay.cpp
