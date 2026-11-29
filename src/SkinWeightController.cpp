@@ -5,6 +5,7 @@
 #include "BoneNamingMap.h"
 #include "BoneWeightOverlay.h"
 #include "EditModeController.h"
+#include "EnvelopeController.h"
 #include "Manager.h"
 #include "PoseMirror.h"
 #include "SentryReporter.h"
@@ -692,6 +693,12 @@ void SkinWeightController::updateStroke(OgreWidget* widget, const QPoint& screen
     if (n > 0) {
         m_strokeDirty = true;
         scheduleFlush();               // coalesced, never per dab
+        // Envelope + paint (#563): mark brushed verts so a later
+        // envelope recompute leaves them alone.
+        if (auto* env = EnvelopeController::instance()) {
+            if (env->preservePaint())
+                env->markPaintedNear(m_entity, hit, o.radius);
+        }
     }
     // Keep the readout live while painting.
     updateHover(widget, screenPos);

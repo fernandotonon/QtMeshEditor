@@ -967,11 +967,12 @@ void CLIPipeline::printUsage()
         "                                    to pinocchio when its models/ONNX are unavailable. --skin also\n"
         "                                    computes skin weights in the same pass (chains `qtmesh skin`).\n"
         "                                    Works best on upright, single-component, T/A-pose meshes.\n"
-        "  skin <file> [--algo skintokens|geodesic-voxel|inverse-distance] [--max-influences N] [--falloff F] [--rigid]\n"
+        "  skin <file> [--algo skintokens|geodesic-voxel|inverse-distance|envelope] [--max-influences N] [--falloff F] [--rigid]\n"
         "              [--max-distance D] [--voxel-res N] [--smooth-iterations N] [--skip-unweighted] [--merge] -o <out> [--json]\n"
         "                                    Compute skin weights. Default algo: skintokens (ML skinner, #819 —\n"
         "                                    downloads ~2.3 GB models on first use; falls back to geodesic-voxel\n"
-        "                                    when models/ONNX are unavailable). Weights are Laplacian-smoothed + pruned\n"
+        "                                    when models/ONNX are unavailable). envelope = Maya-style tubular\n"
+        "                                    radii (#563). Weights are Laplacian-smoothed + pruned\n"
         "                                    (--smooth-iterations, 0 = off). Mesh must have a skeleton attached.\n"
         "                                    --merge keeps existing weights instead of replacing them.\n"
         "  skin <file> --evaluate [--voxel-res N] [--json]\n"
@@ -12568,9 +12569,11 @@ int CLIPipeline::cmdSkin(int argc, char* argv[])
             algoName = QString::fromLocal8Bit(argv[++i]).toLower();
             if (algoName != "skintokens" && algoName != "geodesic-voxel"
                 && algoName != "inverse-distance"
+                && algoName != "envelope"
                 && algoName != "unirig") {   // deprecated alias of skintokens
                 err() << "Error: --algo must be 'skintokens', "
-                         "'geodesic-voxel', or 'inverse-distance'." << Qt::endl;
+                         "'geodesic-voxel', 'inverse-distance', or 'envelope'."
+                      << Qt::endl;
                 return 2;
             }
             continue;
@@ -12632,7 +12635,7 @@ int CLIPipeline::cmdSkin(int argc, char* argv[])
     if (inputPath.isEmpty()) {
         err() << "Error: No input file specified." << Qt::endl;
         err() << "Usage: qtmesh skin <file> "
-                 "[--algo skintokens|geodesic-voxel|inverse-distance] "
+                 "[--algo skintokens|geodesic-voxel|inverse-distance|envelope] "
                  "[--max-influences N] [--falloff F] [--max-distance D] "
                  "[--voxel-res N] [--smooth-iterations N] "
                  "[--skip-unweighted] [--merge] -o <out> [--json]\n"

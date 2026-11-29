@@ -33,6 +33,9 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SkeletonDebug.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BoneDisplay.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BoneDisplayController.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/EnvelopeWeights.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/EnvelopeController.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/EnvelopeDocCommand.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SkeletonTransform.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SkeletonEditor.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshImporterExporter.cpp
@@ -374,6 +377,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/QuadRemesh/QuadriFlowRunner.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/QuadRemesh/QuadRemeshEntity.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SkinWeights.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/EnvelopeWeights_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SkinWeightsPost.cpp
 
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BoneNamingMap.cpp
