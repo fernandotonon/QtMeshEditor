@@ -1,4 +1,5 @@
 #include "SkinWeightsController.h"
+#include "EnvelopeController.h"
 #include "GamificationManager.h"
 #include "SkinTokensPredictor.h"
 #include "SkinWeights.h"
@@ -144,6 +145,9 @@ QVariantMap SkinWeightsController::computeWeightsForSelected(int maxInfluencesPe
     opts.smoothIterations       = std::clamp(smoothIterations, 0, 50);
     const SkinWeights::Algorithm algo
         = SkinWeights::algorithmFromString(algoName);
+    // Envelope from the dialog uses the Inspector's per-bone radii + painted verts.
+    if (algo == SkinWeights::Algorithm::Envelope)
+        if (auto* envc = EnvelopeController::instance()) envc->fillSkinOptions(entity, opts);
 
     SentryReporter::addBreadcrumb(
         QStringLiteral("ai.assist.skin.%1")
@@ -306,6 +310,9 @@ bool SkinWeightsController::computeWeightsForSelectedAsync(
     opts.smoothIterations       = std::clamp(smoothIterations, 0, 50);
     const SkinWeights::Algorithm algo
         = SkinWeights::algorithmFromString(algoName);
+    // Envelope from the dialog uses the Inspector's per-bone radii + painted verts.
+    if (algo == SkinWeights::Algorithm::Envelope)
+        if (auto* envc = EnvelopeController::instance()) envc->fillSkinOptions(entity, opts);
 
     SentryReporter::addBreadcrumb(
         QStringLiteral("ai.assist.skin.%1")

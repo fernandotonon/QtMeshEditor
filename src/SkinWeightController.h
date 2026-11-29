@@ -228,6 +228,7 @@ private:
     bool m_strokeActive = false;
     bool m_strokeDirty = false;
     std::vector<OwnerSnapshot> m_strokeBefore;
+    std::vector<std::uint8_t> m_strokeMaskBefore;   ///< envelope painted-mask at stroke start
     bool m_flushScheduled = false;
 
     double m_hoverWeight = -1.0;

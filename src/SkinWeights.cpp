@@ -213,12 +213,15 @@ bool SkinWeights::computeWeights(const float* vertexPositions,
         if (opts.envelopeFalloff == 0) falloff = EnvelopeWeights::Falloff::Linear;
         else if (opts.envelopeFalloff == 2) falloff = EnvelopeWeights::Falloff::Bezier;
 
+        // Cooperative cancel (the compute itself is one fast pass).
+        if (progress && !progress(0, 1)) { inf.fallbackReason = QStringLiteral("cancelled"); return true; }
         std::vector<EnvelopeWeights::VertexWeights> raw;
         if (!EnvelopeWeights::computeWeights(
                 vertexPositions, vertexCount, segs, envs, falloff,
                 opts.maxInfluencesPerVertex, raw, opts.paintedMask)) {
             return false;
         }
+        if (progress && !progress(1, 1)) { inf.fallbackReason = QStringLiteral("cancelled"); return true; }
         outWeights.resize(raw.size());
         for (size_t v = 0; v < raw.size(); ++v) {
             VertexWeights& dst = outWeights[v];

@@ -528,6 +528,44 @@ void EnvelopeController::markPaintedNear(Ogre::Entity* entity,
     if (marked > 0) emit envelopeChanged();
 }
 
+void EnvelopeController::markPaintedIndices(Ogre::Entity* entity,
+                                            const std::vector<int>& indices, int vertexCount)
+{
+    if (!entity || !m_preservePaint || indices.empty()) return;
+    ensurePaintedMask(entity, vertexCount);
+    auto& mask = m_painted[entity];
+    bool changed = false;
+    for (const int i : indices)
+        if (i >= 0 && i < vertexCount && !mask[static_cast<size_t>(i)]) { mask[static_cast<size_t>(i)] = 1; changed = true; }
+    if (changed) emit envelopeChanged();
+}
+
+std::vector<std::uint8_t> EnvelopeController::paintedSnapshot(Ogre::Entity* entity) const
+{
+    const auto it = m_painted.constFind(entity);
+    return it == m_painted.constEnd() ? std::vector<std::uint8_t>() : *it;
+}
+
+void EnvelopeController::applyPaintedMask(const QString& entityName,
+                                          const std::vector<std::uint8_t>& mask)
+{
+    Ogre::Entity* match = nullptr;
+    if (auto* mgr = Manager::getSingletonPtr()) {
+        for (Ogre::SceneNode* node : mgr->getSceneNodes()) {
+            if (!node) continue;
+            for (unsigned short i = 0; i < node->numAttachedObjects(); ++i) {
+                auto* obj = node->getAttachedObject(i);
+                if (obj && obj->getMovableType() == "Entity"
+                    && QString::fromStdString(obj->getName()) == entityName)
+                    match = static_cast<Ogre::Entity*>(obj);
+            }
+        }
+    }
+    if (!match) return;
+    if (mask.empty()) m_painted.remove(match); else m_painted.insert(match, mask);
+    emit envelopeChanged();
+}
+
 void EnvelopeController::clearPaintedMask()
 {
     Ogre::Entity* e = selectedEntity();
@@ -624,14 +662,43 @@ QVariantMap EnvelopeController::applyToWeights()
     return result;
 }
 
+bool EnvelopeController::fillSkinOptions(Ogre::Entity* e, SkinWeightsOptions& opts)
+{
+    std::vector<float> positions;
+    std::vector<EnvelopeWeights::BoneSegment> bones;
+    QStringList boneNames;
+    QString err;
+    if (!e || !extractMeshLocals(e, &positions, &bones, &boneNames, &err)) return false;
+    const auto doc = m_docs.value(e);
+    opts.maxInfluencesPerVertex = doc.maxInfluences;
+    opts.smoothIterations = 0;
+    opts.envelopeFalloff = static_cast<int>(doc.falloff);
+    opts.envelopes.resize(bones.size());
+    for (size_t i = 0; i < bones.size(); ++i) {
+        const auto env = EnvelopeWeights::boneOrDefault(doc, boneNames.at(static_cast<int>(i)));
+        opts.envelopes[i] = { env.headRadius, env.tailRadius, env.outerRadius };
+    }
+    opts.paintedMask = paintedMaskFor(e, static_cast<int>(positions.size() / 3));
+    return true;
+}
+
 QVariantMap EnvelopeController::resetPaintedToEnvelope()
 {
+    // ONE undo step: the mask clear + the re-bake.
+    Ogre::Entity* e = selectedEntity();
+    const std::vector<std::uint8_t> before = paintedSnapshot(e);
+    auto* stack = UndoManager::getSingleton()->stack();
+    stack->beginMacro(QStringLiteral("Reset painted weights to envelope"));
+    if (e && !before.empty())
+        UndoManager::getSingleton()->push(new EnvelopePaintMaskCommand(
+            QString::fromStdString(e->getName()), before, {}, QStringLiteral("Clear painted mask")));
     clearPaintedMask();
     // Temporarily force envelope-only fill of everything.
     const bool prev = m_preservePaint;
     m_preservePaint = false;
     auto result = applyToWeights();
     m_preservePaint = prev;
+    stack->endMacro();
     note(QStringLiteral("scene.skel.envelope.reset"),
          QStringLiteral("reset painted to envelope"));
     return result;

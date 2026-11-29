@@ -4510,9 +4510,15 @@ Rectangle {
                     color: EnvelopeController.enabled
                          ? PropertiesPanelController.highlightColor
                          : PropertiesPanelController.inputColor
-                    border.color: PropertiesPanelController.borderColor
                     border.width: 1
                     opacity: EnvelopeController.hasSkinnedSelection ? 1.0 : 0.45
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: "Envelopes"
+                    Accessible.checked: EnvelopeController.enabled
+                    Keys.onSpacePressed: if (EnvelopeController.hasSkinnedSelection) EnvelopeController.enabled = !EnvelopeController.enabled
+                    Keys.onReturnPressed: if (EnvelopeController.hasSkinnedSelection) EnvelopeController.enabled = !EnvelopeController.enabled
+                    border.color: activeFocus ? PropertiesPanelController.textColor : PropertiesPanelController.borderColor
                     Text {
                         id: envOnLbl
                         anchors.centerIn: parent
@@ -4535,8 +4541,14 @@ Rectangle {
                     color: EnvelopeController.showCapsules
                          ? PropertiesPanelController.highlightColor
                          : PropertiesPanelController.inputColor
-                    border.color: PropertiesPanelController.borderColor
                     border.width: 1
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: "Capsules"
+                    Accessible.checked: EnvelopeController.showCapsules
+                    Keys.onSpacePressed: EnvelopeController.showCapsules = !EnvelopeController.showCapsules
+                    Keys.onReturnPressed: EnvelopeController.showCapsules = !EnvelopeController.showCapsules
+                    border.color: activeFocus ? PropertiesPanelController.textColor : PropertiesPanelController.borderColor
                     Text {
                         id: envVizLbl
                         anchors.centerIn: parent
@@ -4694,7 +4706,8 @@ Rectangle {
                     onToggled: EnvelopeController.preservePaint = checked
                 }
 
-                Row {
+                Flow {
+                    width: parent.width
                     spacing: 6
                     InspectorButton {
                         text: "Auto-fit"
@@ -4705,7 +4718,8 @@ Rectangle {
                         onClicked: EnvelopeController.applyToWeights()
                     }
                 }
-                Row {
+                Flow {
+                    width: parent.width
                     spacing: 6
                     InspectorButton {
                         text: "Reset painted → envelope"

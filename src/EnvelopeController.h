@@ -12,6 +12,7 @@ The MIT License
 #define ENVELOPECONTROLLER_H
 
 #include "EnvelopeWeights.h"
+#include "SkinWeights.h"
 
 #include <QHash>
 #include <QObject>
@@ -96,10 +97,19 @@ public:
     Q_INVOKABLE void clearPaintedMask();
     /// Drop painted overrides and re-bake envelopes over the whole mesh.
     Q_INVOKABLE QVariantMap resetPaintedToEnvelope();
+    /// Fill the envelope-specific fields of `opts` (radii, falloff, painted
+    /// mask, max influences) from this entity's document — so the Skin
+    /// Weights dialog's "Envelope" algorithm uses the Inspector's envelopes.
+    bool fillSkinOptions(Ogre::Entity* entity, SkinWeightsOptions& opts);
 
     /// Called from SkinWeightController while painting so envelope+paint
     /// mode can leave those verts alone on the next recompute.
     void markPaintedNear(Ogre::Entity* entity, const double center[3], double radius);
+    /// Mark exact vertex indices (the brush's own, in ITS pose/index space).
+    void markPaintedIndices(Ogre::Entity* entity, const std::vector<int>& indices, int vertexCount);
+    /// Snapshot / restore of the painted mask (for undo).
+    std::vector<std::uint8_t> paintedSnapshot(Ogre::Entity* entity) const;
+    void applyPaintedMask(const QString& entityName, const std::vector<std::uint8_t>& mask);
 
     /// Undo/redo support for EnvelopeDocCommand.
     void applyDocument(const QString& entityName, const EnvelopeWeights::Document& doc);
