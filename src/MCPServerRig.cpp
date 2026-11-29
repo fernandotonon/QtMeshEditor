@@ -29,6 +29,8 @@ The MIT License
 #include <QJsonArray>
 #include <QJsonDocument>
 
+#include <cmath>
+
 namespace {
 
 Ogre::Entity* entityByName(const QString& name)
@@ -50,7 +52,12 @@ Ogre::Entity* entityByName(const QString& name)
 // `entity_name` → that entity; omitted → the first selected entity.
 Ogre::Entity* resolveEntity(const QJsonObject& args, QString* error)
 {
-    const QString name = args.value("entity_name").toString();
+    const QJsonValue nameVal = args.value("entity_name");
+    if (!nameVal.isUndefined() && !nameVal.isNull() && !nameVal.isString()) {
+        if (error) *error = QStringLiteral("Error: 'entity_name' must be a string");
+        return nullptr;
+    }
+    const QString name = nameVal.toString();
     Ogre::Entity* e = nullptr;
     if (!name.isEmpty()) {
         e = entityByName(name);
@@ -64,10 +71,30 @@ Ogre::Entity* resolveEntity(const QJsonObject& args, QString* error)
 }
 
 // Make `e` THE selected entity (the controllers act on the selection).
-void selectEntity(Ogre::Entity* e)
+// Returns false when the entity could not be made the selection (the
+// controllers would otherwise silently act on a different mesh).
+bool selectEntity(Ogre::Entity* e)
 {
-    if (SelectionSet* sel = SelectionSet::getSingleton())
-        if (e && e->getParentSceneNode()) sel->selectOne(e->getParentSceneNode());
+    SelectionSet* sel = SelectionSet::getSingleton();
+    if (!sel || !e || !e->getParentSceneNode()) return false;
+    sel->selectOne(e->getParentSceneNode());
+    const QList<Ogre::Entity*> now = sel->getResolvedEntities();
+    return !now.isEmpty() && now.first() == e;
+}
+
+// A non-negative whole number (rejects 1.5 and strings).
+bool intArg(const QJsonObject& a, const char* key, int* out, int lo, int hi, QString* error)
+{
+    const QJsonValue v = a.value(QLatin1String(key));
+    if (v.isUndefined() || v.isNull()) return true;
+    const double d = v.toDouble(-1e18);
+    if (!v.isDouble() || d != std::floor(d) || d < lo || d > hi) {
+        if (error) *error = QStringLiteral("Error: '%1' must be an integer %2..%3")
+                                .arg(QLatin1String(key)).arg(lo).arg(hi);
+        return false;
+    }
+    *out = static_cast<int>(d);
+    return true;
 }
 
 bool stringArg(const QJsonObject& a, const char* key, QString* out, QString* error, bool required)
@@ -169,7 +196,14 @@ QJsonObject MCPServer::toolRigOp(const QString& op, const QJsonObject& args)
     }
     if (op == "capture_rest_pose" || op == "snap_bones_to_pose") {
         QStringList bones;
-        for (const QJsonValue& v : args.value("bones").toArray()) bones << v.toString();
+        const QJsonValue bv = args.value("bones");
+        if (!bv.isUndefined() && !bv.isNull()) {
+            if (!bv.isArray()) return makeErrorResult("Error: 'bones' must be an array of strings");
+            for (const QJsonValue& v : bv.toArray()) {
+                if (!v.isString()) return makeErrorResult("Error: 'bones' must be an array of strings");
+                bones << v.toString();
+            }
+        }
         if (op == "snap_bones_to_pose" && bones.isEmpty())
             return makeErrorResult("Error: 'bones' (array of names) is required");
         return toResult(RigOps::captureRestPose(e, bones, true));
@@ -180,18 +214,15 @@ QJsonObject MCPServer::toolRigOp(const QString& op, const QJsonObject& args)
         // Through the controller so the edit is ONE undo step, exactly as in the Inspector.
         auto* ctl = SkinWeightController::instance();
         if (!ctl) return makeErrorResult("Error: skin weight controller unavailable");
-        selectEntity(e);
+        int iterations = 2, maxInf = 4;
+        if (!intArg(args, "iterations", &iterations, 1, 50, &err)
+            || !intArg(args, "max_influences", &maxInf, 1, 8, &err))
+            return makeErrorResult(err);
+        if (!selectEntity(e)) return makeErrorResult("Error: could not select the requested entity");
         bool ok = false;
         if (op == "normalize_weights") ok = ctl->normalizeAll();
-        else if (op == "smooth_weights") {
-            const int n = args.value("iterations").toInt(2);
-            if (n < 1 || n > 50) return makeErrorResult("Error: 'iterations' must be 1..50");
-            ok = ctl->smoothAll(n);
-        } else {
-            const int n = args.value("max_influences").toInt(4);
-            if (n < 1 || n > 8) return makeErrorResult("Error: 'max_influences' must be 1..8");
-            ok = ctl->limitInfluencesAll(n);
-        }
+        else if (op == "smooth_weights") ok = ctl->smoothAll(iterations);
+        else ok = ctl->limitInfluencesAll(maxInf);
         if (!ok) return makeErrorResult(QStringLiteral("Error: %1 failed (no skinned weights?): %2")
                                             .arg(op, ctl->status()));
         return makeSuccessResult(QString::fromUtf8(QJsonDocument(
@@ -202,29 +233,40 @@ QJsonObject MCPServer::toolRigOp(const QString& op, const QJsonObject& args)
         // Numeric single-vertex edit (undoable) or a list of brush strokes.
         if (args.contains("strokes")) {
             if (!args.value("strokes").isArray()) return makeErrorResult("Error: 'strokes' must be an array");
-            return toResult(RigOps::paintStrokes(e, args.value("strokes").toArray()));
+            const RigOps::Result pr = RigOps::paintStrokes(e, args.value("strokes").toArray());
+            // The brush wrote the mesh behind the controller's cached weights.
+            if (pr.ok)
+                if (auto* wc = SkinWeightController::instance()) wc->invalidateSession();
+            return toResult(pr);
         }
         if (!stringArg(args, "bone", &bone, &err, true)) return makeErrorResult(err);
+        int vertex = -1;
         if (!args.value("vertex").isDouble() || !args.value("weight").isDouble())
             return makeErrorResult("Error: give 'strokes', or 'vertex' (index) + 'bone' + 'weight' (0..1)");
+        if (!intArg(args, "vertex", &vertex, 0, 100000000, &err)) return makeErrorResult(err);
         auto* ctl = SkinWeightController::instance();
         if (!ctl) return makeErrorResult("Error: skin weight controller unavailable");
-        selectEntity(e);
-        if (!ctl->setVertexWeight(args.value("vertex").toInt(), bone, args.value("weight").toDouble()))
+        if (!selectEntity(e)) return makeErrorResult("Error: could not select the requested entity");
+        if (!ctl->setVertexWeight(vertex, bone, args.value("weight").toDouble()))
             return makeErrorResult("Error: setting the weight failed (bad vertex, unknown or locked bone?)");
         return makeSuccessResult(QString::fromUtf8(QJsonDocument(QJsonObject{
             {"ok", true}, {"vertexWeights", QJsonArray::fromStringList(
-                ctl->vertexWeights(args.value("vertex").toInt()))}}).toJson(QJsonDocument::Indented)));
+                ctl->vertexWeights(vertex))}}).toJson(QJsonDocument::Indented)));
     }
 
     // ── display (#561): the controller acts on the selected bone ─────────────
     auto* disp = BoneDisplayController::instance();
     if (!disp) return makeErrorResult("Error: bone display controller unavailable");
     if (op == "set_bone_display" || op == "set_bone_layer" || op == "add_bone_group") {
-        selectEntity(e);
-        if (op != "add_bone_group" || args.contains("bones") || args.contains("bone")) {
+        if (!selectEntity(e)) return makeErrorResult("Error: could not select the requested entity");
+        // An imported rig with no clips is not bound by the selection alone.
+        if (auto* ac = AnimationControlController::instance())
+            ac->bindSkeletonForEntity(QString::fromStdString(e->getName()));
+        const bool boneRequired = op == "set_bone_display"
+            || (op == "set_bone_layer" && !args.contains("visible"));
+        if (boneRequired || args.contains("bone")) {
             QString b;
-            if (!stringArg(args, "bone", &b, &err, op != "add_bone_group")) return makeErrorResult(err);
+            if (!stringArg(args, "bone", &b, &err, boneRequired)) return makeErrorResult(err);
             if (!b.isEmpty()) {
                 if (!e->hasSkeleton() || !e->getSkeleton()->hasBone(b.toStdString()))
                     return makeErrorResult(QStringLiteral("Error: bone not found: %1").arg(b));
@@ -233,21 +275,35 @@ QJsonObject MCPServer::toolRigOp(const QString& op, const QJsonObject& args)
         }
     }
     if (op == "set_bone_display") {
-        bool on = false;
         QString str;
+        int shapeIdx = -1;
+        // Validate EVERYTHING before applying any setter (no half-applied update).
         if (args.contains("shape")) {
             if (!stringArg(args, "shape", &str, &err, true)) return makeErrorResult(err);
-            const int idx = BoneDisplay::shapeIds().indexOf(str);
-            if (idx < 0) return makeErrorResult(QStringLiteral("Error: 'shape' must be one of %1")
-                                                    .arg(BoneDisplay::shapeIds().join(", ")));
-            disp->setShapeIndex(idx);
+            shapeIdx = BoneDisplay::shapeIds().indexOf(str);
+            if (shapeIdx < 0) return makeErrorResult(QStringLiteral("Error: 'shape' must be one of %1")
+                                                         .arg(BoneDisplay::shapeIds().join(", ")));
         }
+        QString colorHex;
         if (args.contains("color")) {
-            if (!stringArg(args, "color", &str, &err, true)) return makeErrorResult(err);
+            if (!stringArg(args, "color", &colorHex, &err, true)) return makeErrorResult(err);
             BoneDisplay::Color c;
-            if (!BoneDisplay::colorFromHex(str, &c)) return makeErrorResult("Error: 'color' must be #rrggbb");
-            disp->setColorHex(str);
+            if (!BoneDisplay::colorFromHex(colorHex, &c)) return makeErrorResult("Error: 'color' must be #rrggbb");
         }
+        static const char* const boolKeys[] = {"visible", "selection_locked", "lock_translation",
+                                               "lock_rotation", "lock_scale", "use_group_color"};
+        for (const char* k : boolKeys) {
+            bool tmp = false;
+            if (args.contains(QLatin1String(k)) && !boolArg(args, k, &tmp, &err)) return makeErrorResult(err);
+        }
+        for (const char* k : {"scale", "offset", "rotation"}) {
+            if (!args.contains(QLatin1String(k))) continue;
+            const QJsonArray a = args.value(QLatin1String(k)).toArray();
+            if (a.size() != 3 || !a[0].isDouble() || !a[1].isDouble() || !a[2].isDouble())
+                return makeErrorResult(QStringLiteral("Error: '%1' must be [x,y,z] numbers").arg(QLatin1String(k)));
+        }
+        if (shapeIdx >= 0) disp->setShapeIndex(shapeIdx);
+        if (!colorHex.isEmpty()) disp->setColorHex(colorHex);
         struct B { const char* key; void (BoneDisplayController::*fn)(bool); };
         const B bools[] = { {"visible", &BoneDisplayController::setBoneVisible},
                             {"selection_locked", &BoneDisplayController::setSelectionLocked},
@@ -256,9 +312,9 @@ QJsonObject MCPServer::toolRigOp(const QString& op, const QJsonObject& args)
                             {"lock_scale", &BoneDisplayController::setLockScale},
                             {"use_group_color", &BoneDisplayController::setUseGroupColor} };
         for (const B& b : bools) {
-            if (!args.contains(QLatin1String(b.key))) continue;
-            if (!boolArg(args, b.key, &on, &err)) return makeErrorResult(err);
-            (disp->*b.fn)(on);
+            const QJsonValue bvv = args.value(QLatin1String(b.key));
+            if (bvv.isUndefined() || bvv.isNull()) continue;
+            (disp->*b.fn)(bvv.toBool());
         }
         struct V { const char* key; void (BoneDisplayController::*fn)(int, double); };
         const V vecs[] = { {"scale", &BoneDisplayController::setScaleAxis},
@@ -267,8 +323,6 @@ QJsonObject MCPServer::toolRigOp(const QString& op, const QJsonObject& args)
         for (const V& v : vecs) {
             if (!args.contains(QLatin1String(v.key))) continue;
             const QJsonArray a = args.value(QLatin1String(v.key)).toArray();
-            if (a.size() != 3 || !a[0].isDouble() || !a[1].isDouble() || !a[2].isDouble())
-                return makeErrorResult(QStringLiteral("Error: '%1' must be [x,y,z] numbers").arg(QLatin1String(v.key)));
             for (int i = 0; i < 3; ++i) (disp->*v.fn)(i, a[i].toDouble());
         }
         return makeSuccessResult(QString::fromUtf8(QJsonDocument(QJsonObject{
@@ -277,15 +331,17 @@ QJsonObject MCPServer::toolRigOp(const QString& op, const QJsonObject& args)
     }
     if (op == "add_bone_group") {
         if (!stringArg(args, "name", &other, &err, true)) return makeErrorResult(err);
+        QString hex;
+        if (args.contains("color")) {
+            if (!stringArg(args, "color", &hex, &err, true)) return makeErrorResult(err);
+            BoneDisplay::Color gc;
+            if (!BoneDisplay::colorFromHex(hex, &gc)) return makeErrorResult("Error: 'color' must be #rrggbb");
+        }
         // addGroup returns "" on success and the error text otherwise.
         const QString groupErr = disp->addGroup(other);
         if (!groupErr.isEmpty()) return makeErrorResult(QStringLiteral("Error: %1").arg(groupErr));
         const QString created = other.trimmed();
-        if (args.contains("color")) {
-            QString hex;
-            if (!stringArg(args, "color", &hex, &err, true)) return makeErrorResult(err);
-            disp->setGroupColorHex(created, hex);
-        }
+        if (!hex.isEmpty()) disp->setGroupColorHex(created, hex);
         if (args.contains("bone")) disp->setGroupMember(created, true);
         return makeSuccessResult(QString::fromUtf8(QJsonDocument(QJsonObject{
             {"ok", true}, {"group", created}}).toJson(QJsonDocument::Indented)));

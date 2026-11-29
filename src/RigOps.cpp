@@ -200,14 +200,21 @@ Result reparentBone(Ogre::Entity* entity, const QString& name,
         return fail(QStringLiteral("Parent bone not found: %1").arg(newParent));
     SkeletonEditor::ReparentOptions opts;
     opts.keepWorld = keepWorld;
+    // Pre-check the cycle so a doomed request never pushes (and so never
+    // discards the redo history of) an undo command.
+    if (!newParent.isEmpty()) {
+        Ogre::Node* walk = entity->getSkeleton()->getBone(newParent.toStdString());
+        for (; walk; walk = walk->getParent())
+            if (walk->getName() == name.toStdString())
+                return fail(QStringLiteral("reparent would create a cycle"));
+    }
     crumb(QStringLiteral("hier.reparent"), QStringLiteral("rig reparent"));
     if (undoable) {
         auto* cmd = new ReparentBoneCommand(entity->getName(), name, newParent, opts);
         UndoManager::getSingleton()->push(cmd);
         return cmd->applied() ? done(name) : fail(QStringLiteral("reparent failed (cycle?)"));
     }
-    return fromEditor(newParent.isEmpty() ? SkeletonEditor::detachBone(entity, name)
-                                          : SkeletonEditor::reparentBone(entity, name, newParent, opts));
+    return fromEditor(SkeletonEditor::reparentBone(entity, name, newParent, opts));
 }
 
 Result attachBones(Ogre::Entity* src, const QStringList& srcBones,
@@ -215,8 +222,8 @@ Result attachBones(Ogre::Entity* src, const QStringList& srcBones,
 {
     Result a = needSkeleton(src);
     if (!a.ok) return a;
-    Result b = needSkeleton(dst);
-    if (!b.ok) return b;
+    // The destination may be unrigged: attachBonesToEntity creates its skeleton.
+    if (!dst) return fail(QStringLiteral("No target entity"));
     if (src == dst) return fail(QStringLiteral("Source and target are the same entity"));
     if (srcBones.isEmpty()) return fail(QStringLiteral("No bones given"));
     for (const QString& n : srcBones)
@@ -245,6 +252,9 @@ bool poseAt(Ogre::Entity* entity, const QString& animation, float time, QString*
         return false;
     }
     Ogre::AnimationState* st = set->getAnimationState(name);
+    // Evaluate ONLY the requested clip.
+    for (auto it = set->getAnimationStateIterator(); it.hasMoreElements(); it.moveNext())
+        it.current()->second->setEnabled(false);
     st->setEnabled(true);
     st->setLoop(false);
     st->setTimePosition(time);
@@ -286,6 +296,11 @@ Result weightOp(Ogre::Entity* entity, WeightOp op, int param)
 {
     Result chk = needSkeleton(entity);
     if (!chk.ok) return chk;
+    // Validate the parameter BEFORE extracting / building adjacency.
+    if (op == WeightOp::Smooth && (param < 1 || param > 50))
+        return fail(QStringLiteral("smooth iterations must be 1..50"));
+    if (op == WeightOp::Limit && (param < 1 || param > 8))
+        return fail(QStringLiteral("limit must be 1..8"));
     SkinEvaluate::EvalData data;
     QString err;
     if (!SkinEvaluate::extract(entity, data, &err))
@@ -354,8 +369,10 @@ Result paintStrokes(Ogre::Entity* entity, const QJsonArray& strokes)
         else if (mode == "subtract") o.mode = WeightPaintOps::BrushMode::Subtract;
         else if (mode == "blur") o.mode = WeightPaintOps::BrushMode::Blur;
         else return fail(QStringLiteral("stroke %1: 'mode' must be add, subtract or blur").arg(index));
-        o.shape = st.value("shape").toString() == QLatin1String("square")
-                      ? WeightPaintOps::BrushShape::Square : WeightPaintOps::BrushShape::Round;
+        const QString shape = st.value("shape").toString(QStringLiteral("round"));
+        if (shape == "round") o.shape = WeightPaintOps::BrushShape::Round;
+        else if (shape == "square") o.shape = WeightPaintOps::BrushShape::Square;
+        else return fail(QStringLiteral("stroke %1: 'shape' must be round or square").arg(index));
 
         Ogre::Bone* bone = skel->getBone(boneName.toStdString());
         if (auto* parent = dynamic_cast<Ogre::Bone*>(bone->getParent())) o.fallbackBoneHandle = parent->getHandle();

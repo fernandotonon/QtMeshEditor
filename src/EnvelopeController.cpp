@@ -1,4 +1,5 @@
 #include "EnvelopeController.h"
+#include "SkinWeightController.h"
 
 #include "AnimationControlController.h"
 #include "Manager.h"
@@ -214,8 +215,7 @@ void EnvelopeController::applyDocument(const QString& entityName,
             if (match) break;
         }
     }
-    if (!match) match = selectedEntity();
-    if (!match) return;
+    if (!match) return;   // never retarget the document onto whatever is selected
     m_docs.insert(match, doc);
     emit envelopeChanged();
     if (m_enabled && m_showCapsules) rebuildOverlay();
@@ -606,6 +606,8 @@ QVariantMap EnvelopeController::applyToWeights()
     result[QStringLiteral("totalAssignmentsAfter")] = report.totalAssignmentsAfter;
     result[QStringLiteral("algorithmUsed")] = report.algorithmUsed;
     if (report.applied) {
+        // The command rewrote the weights; drop the brush controller's cached copy.
+        if (auto* wc = SkinWeightController::instance()) wc->invalidateSession();
         setStatus(QStringLiteral("Applied envelopes (%1 verts, %2 assignments).")
                       .arg(report.totalVerticesProcessed)
                       .arg(report.totalAssignmentsAfter));
@@ -777,9 +779,10 @@ void EnvelopeController::rebuildOverlay()
     }
 
     m_overlayNode = scene->createSceneNode(moName + "_node");
-    // Attach in WORLD space: bone segments from prepareJob are already
-    // in derived (world) coordinates after skel->reset.
-    scene->getRootSceneNode()->addChild(m_overlayNode);
+    // Bone segments are entity-local; parent the overlay to the entity's node so
+    // it follows the node's position/rotation/scale.
+    if (Ogre::SceneNode* host = e->getParentSceneNode()) host->addChild(m_overlayNode);
+    else scene->getRootSceneNode()->addChild(m_overlayNode);
     m_overlayNode->attachObject(m_overlay);
     m_overlayEntity = e;
     if (!m_overlayTimer.isActive()) m_overlayTimer.start();

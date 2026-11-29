@@ -35,13 +35,19 @@ double applyFalloff(double u, Falloff falloff)
     case Falloff::Smooth:
         return u * u * (3.0 - 2.0 * u);
     case Falloff::Bezier: {
-        // Cubic Bezier from 0→1 with controls (0.4, 0) and (0.6, 1) —
-        // a mild ease that spends more weight near the bone.
-        const double t = u;
-        const double omt = 1.0 - t;
-        const double y1 = 0.0;
-        const double y2 = 1.0;
-        return 3.0 * omt * omt * t * y1 + 3.0 * omt * t * t * y2 + t * t * t;
+        // Cubic Bezier from (0,0) to (1,1) with controls (0.4, 0) and (0.6, 1):
+        // solve x(t) = u (monotonic, bisection), then return y(t).
+        const double x1 = 0.4, x2 = 0.6, y1 = 0.0, y2 = 1.0;
+        const auto bez = [](double a, double b, double t) {
+            const double omt = 1.0 - t;
+            return 3.0 * omt * omt * t * a + 3.0 * omt * t * t * b + t * t * t;
+        };
+        double lo = 0.0, hi = 1.0;
+        for (int i = 0; i < 40; ++i) {
+            const double mid = 0.5 * (lo + hi);
+            if (bez(x1, x2, mid) < u) lo = mid; else hi = mid;
+        }
+        return bez(y1, y2, 0.5 * (lo + hi));
     }
     }
     return u;
@@ -200,8 +206,18 @@ bool autoFitBone(const float* vertexPositions, int vertexCount,
     const Vec3 a { seg.headX, seg.headY, seg.headZ };
     const Vec3 b { seg.tailX, seg.tailY, seg.tailZ };
     const double boneLen = (b - a).length();
-    // Search radius: bone length (or a floor) × multiplier.
-    const double search = std::max(boneLen, 1e-3) * std::max(0.5, nearMultiplier);
+    // Search radius: bone length × multiplier, floored at a fraction of the
+    // mesh size so a leaf bone (zero/tiny length) still finds its surface.
+    double mn[3] = {1e30, 1e30, 1e30}, mx[3] = {-1e30, -1e30, -1e30};
+    for (int v = 0; v < vertexCount; ++v)
+        for (int k = 0; k < 3; ++k) {
+            mn[k] = std::min<double>(mn[k], vertexPositions[3 * v + k]);
+            mx[k] = std::max<double>(mx[k], vertexPositions[3 * v + k]);
+        }
+    const double meshDiag = std::sqrt((mx[0]-mn[0])*(mx[0]-mn[0]) + (mx[1]-mn[1])*(mx[1]-mn[1])
+                                    + (mx[2]-mn[2])*(mx[2]-mn[2]));
+    const double search = std::max(std::max(boneLen, 1e-3), meshDiag * 0.08)
+                          * std::max(0.5, nearMultiplier);
     const double searchSq = search * search;
 
     std::vector<double> nearHead;

@@ -18,6 +18,8 @@ The MIT License
 // `undoable` true the edit is pushed as the same QUndoCommand the Inspector
 // uses (one Ctrl+Z step, entity resolved by name); with false it runs the
 // SkeletonEditor static directly (CLI: the process exits right after).
+// (The MCP normalize/smooth/limit tools instead go through SkinWeightController
+// so they are one undo step; weightOp is the headless/CLI path.)
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -50,7 +52,7 @@ Result renameBone(Ogre::Entity* entity, const QString& oldName,
 Result duplicateBone(Ogre::Entity* entity, const QString& name, bool undoable);
 Result reparentBone(Ogre::Entity* entity, const QString& name,
                     const QString& newParent, bool keepWorld, bool undoable);
-// srcBones are moved onto dst's skeleton (cross-entity rig sharing).
+// Copies the bones (and their descendants) onto `dst`; the source keeps them.
 Result attachBones(Ogre::Entity* src, const QStringList& srcBones,
                    Ogre::Entity* dst, bool undoable);
 

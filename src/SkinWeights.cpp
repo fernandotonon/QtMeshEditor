@@ -195,13 +195,13 @@ bool SkinWeights::computeWeights(const float* vertexPositions,
 
         std::vector<EnvelopeWeights::BoneEnvelope> envs(bones.size());
         for (size_t i = 0; i < bones.size(); ++i) {
-            if (i < opts.envelopes.size()
-                && opts.envelopes[i].outerRadius > 0.0) {
-                envs[i].headRadius = opts.envelopes[i].headRadius;
-                envs[i].tailRadius = opts.envelopes[i].tailRadius;
-                envs[i].outerRadius = opts.envelopes[i].outerRadius;
-            } else {
-                envs[i] = { defInner, defInner, defOuter };
+            envs[i] = { defInner, defInner, defOuter };
+            if (i < opts.envelopes.size()) {   // per-field: only absent (<=0) values default
+                if (opts.envelopes[i].headRadius > 0.0) envs[i].headRadius = opts.envelopes[i].headRadius;
+                if (opts.envelopes[i].tailRadius > 0.0) envs[i].tailRadius = opts.envelopes[i].tailRadius;
+                if (opts.envelopes[i].outerRadius > 0.0) envs[i].outerRadius = opts.envelopes[i].outerRadius;
+                envs[i].outerRadius = std::max(envs[i].outerRadius,
+                                               std::max(envs[i].headRadius, envs[i].tailRadius));
             }
         }
         std::vector<EnvelopeWeights::BoneSegment> segs(bones.size());
