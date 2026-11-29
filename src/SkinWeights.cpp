@@ -1,4 +1,5 @@
 #include "SkinWeights.h"
+#include "EnvelopeWeights.h"
 #include "GeodesicVoxelBind.h"
 #include "SkinTokensPredictor.h"
 #include "SkinWeightsPost.h"
@@ -174,6 +175,62 @@ bool SkinWeights::computeWeights(const float* vertexPositions,
     ComputeInfo& inf = info ? *info : localInfo;
     inf = {};
     if (!vertexPositions || vertexCount < 1 || bones.empty()) return false;
+
+    if (algo == Algorithm::Envelope) {
+        // Mesh-diagonal default when the caller did not supply radii
+        // (quick bind without an EnvelopeController document).
+        double minX = std::numeric_limits<double>::max(), minY = minX, minZ = minX;
+        double maxX = -minX, maxY = -minX, maxZ = -minX;
+        for (int i = 0; i < vertexCount; ++i) {
+            const float* p = vertexPositions + 3 * i;
+            minX = std::min<double>(minX, p[0]); maxX = std::max<double>(maxX, p[0]);
+            minY = std::min<double>(minY, p[1]); maxY = std::max<double>(maxY, p[1]);
+            minZ = std::min<double>(minZ, p[2]); maxZ = std::max<double>(maxZ, p[2]);
+        }
+        const double diag = std::sqrt((maxX - minX) * (maxX - minX)
+                                    + (maxY - minY) * (maxY - minY)
+                                    + (maxZ - minZ) * (maxZ - minZ));
+        const double defInner = std::max(1e-4, diag * 0.02);
+        const double defOuter = std::max(defInner * 2.0, diag * 0.06);
+
+        std::vector<EnvelopeWeights::BoneEnvelope> envs(bones.size());
+        for (size_t i = 0; i < bones.size(); ++i) {
+            if (i < opts.envelopes.size()
+                && opts.envelopes[i].outerRadius > 0.0) {
+                envs[i].headRadius = opts.envelopes[i].headRadius;
+                envs[i].tailRadius = opts.envelopes[i].tailRadius;
+                envs[i].outerRadius = opts.envelopes[i].outerRadius;
+            } else {
+                envs[i] = { defInner, defInner, defOuter };
+            }
+        }
+        std::vector<EnvelopeWeights::BoneSegment> segs(bones.size());
+        for (size_t i = 0; i < bones.size(); ++i) {
+            segs[i] = { bones[i].headX, bones[i].headY, bones[i].headZ,
+                        bones[i].tailX, bones[i].tailY, bones[i].tailZ };
+        }
+        EnvelopeWeights::Falloff falloff = EnvelopeWeights::Falloff::Smooth;
+        if (opts.envelopeFalloff == 0) falloff = EnvelopeWeights::Falloff::Linear;
+        else if (opts.envelopeFalloff == 2) falloff = EnvelopeWeights::Falloff::Bezier;
+
+        std::vector<EnvelopeWeights::VertexWeights> raw;
+        if (!EnvelopeWeights::computeWeights(
+                vertexPositions, vertexCount, segs, envs, falloff,
+                opts.maxInfluencesPerVertex, raw, opts.paintedMask)) {
+            return false;
+        }
+        outWeights.resize(raw.size());
+        for (size_t v = 0; v < raw.size(); ++v) {
+            VertexWeights& dst = outWeights[v];
+            dst.count = raw[v].count;
+            for (int k = 0; k < dst.count; ++k) {
+                dst.boneIndices[k] = raw[v].boneIndices[k];
+                dst.weights[k] = raw[v].weights[k];
+            }
+        }
+        inf.algorithmUsed = QStringLiteral("envelope");
+        return true;
+    }
 
     if (algo == Algorithm::SkinTokens) {
         // ML path: SkinTokens (see THIRD_PARTY_AI_MODELS.md — it
@@ -554,6 +611,43 @@ SkinWeights::JobResult SkinWeights::runJob(const ComputeJob& job,
         return res;
     }
 
+    // Envelope + paint (#563): painted verts were skipped — restore their
+    // existing assignments and lock them against Laplacian smoothing.
+    if (algo == Algorithm::Envelope && opts.paintedMask) {
+        if (res.locked.size() != res.weights.size())
+            res.locked.assign(res.weights.size(), 0);
+        for (const ComputeJob::Owner& o : job.owners) {
+            for (const ComputeJob::Assign& a : o.existing) {
+                const size_t v = o.baseVertex + a.vertexIndex;
+                if (v >= res.weights.size()) continue;
+                if (!opts.paintedMask[v]) continue;
+                if (!res.locked[v]) {
+                    res.locked[v] = 1;
+                    res.weights[v] = {};
+                }
+                const int bi = (a.boneIndex < job.numBones)
+                    ? job.handleToIdx[a.boneIndex] : -1;
+                if (bi < 0) continue;
+                VertexWeights& vw = res.weights[v];
+                if (vw.count < 8) {
+                    vw.boneIndices[vw.count] = bi;
+                    vw.weights[vw.count] = a.weight;
+                    ++vw.count;
+                }
+            }
+        }
+        for (size_t v = 0; v < res.weights.size(); ++v) {
+            if (!res.locked[v]) continue;
+            double sum = 0.0;
+            for (int k = 0; k < res.weights[v].count; ++k)
+                sum += res.weights[v].weights[k];
+            if (sum > 0.0) {
+                for (int k = 0; k < res.weights[v].count; ++k)
+                    res.weights[v].weights[k] /= sum;
+            }
+        }
+    }
+
     // Merge mode: locked vertices keep their existing weights and act
     // as Dirichlet constraints for the smoothing.
     if (!opts.replaceExisting) {
@@ -770,6 +864,7 @@ QString SkinWeights::algorithmToString(Algorithm algo)
     case Algorithm::InverseDistance: return QStringLiteral("inverse-distance");
     case Algorithm::GeodesicVoxel:   return QStringLiteral("geodesic-voxel");
     case Algorithm::SkinTokens:      return QStringLiteral("skintokens");
+    case Algorithm::Envelope:        return QStringLiteral("envelope");
     }
     return QStringLiteral("skintokens");
 }
@@ -793,6 +888,8 @@ SkinWeights::Algorithm SkinWeights::algorithmFromString(const QString& s)
     if (v == QLatin1String("geodesic-voxel") || v == QLatin1String("geodesic")
         || v == QLatin1String("gvb"))
         return Algorithm::GeodesicVoxel;
+    if (v == QLatin1String("envelope") || v == QLatin1String("envelopes"))
+        return Algorithm::Envelope;
     // "skintokens" / the deprecated "unirig" aliases / anything else
     // → the default (SkinTokens ML).
     return Algorithm::SkinTokens;

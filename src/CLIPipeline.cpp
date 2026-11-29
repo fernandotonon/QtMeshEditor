@@ -968,18 +968,19 @@ void CLIPipeline::printUsage()
         "                                    to pinocchio when its models/ONNX are unavailable. --skin also\n"
         "                                    computes skin weights in the same pass (chains `qtmesh skin`).\n"
         "                                    Works best on upright, single-component, T/A-pose meshes.\n"
-                "  rig <file> --list-bones [--json]    List bones (parent, children, local TRS, weighted-vertex count). Read-only.\n"
+        "  rig <file> --list-bones [--json]    List bones (parent, children, local TRS, weighted-vertex count). Read-only.\n"
         "  rig <file> [--add-bone N [--parent P] [--pos x,y,z]] [--remove-bone N [--transfer-weights] [--remove-children]]\n"
         "             [--rename-bone OLD NEW] [--duplicate-bone N] [--reparent BONE PARENT [--keep-local]]\n"
         "             [--attach-bone BONE --to <target file>] [--capture-rest-pose [--animation A --time T] [--bones a,b]]\n"
         "             [--paint-weights strokes.json] [--reset-rest-pose] [--normalize-weights] [--smooth-weights N] [--limit-weights N] -o <out> [--json]\n"
         "                                    Rig editing (#564). Ops run in command-line order; `-o` is the edited file\n"
         "                                    (the target file for --attach-bone). An empty PARENT detaches to a root.\n"
-"  skin <file> [--algo skintokens|geodesic-voxel|inverse-distance] [--max-influences N] [--falloff F] [--rigid]\n"
+        "  skin <file> [--algo skintokens|geodesic-voxel|inverse-distance|envelope] [--max-influences N] [--falloff F] [--rigid]\n"
         "              [--max-distance D] [--voxel-res N] [--smooth-iterations N] [--skip-unweighted] [--merge] -o <out> [--json]\n"
         "                                    Compute skin weights. Default algo: skintokens (ML skinner, #819 —\n"
         "                                    downloads ~2.3 GB models on first use; falls back to geodesic-voxel\n"
-        "                                    when models/ONNX are unavailable). Weights are Laplacian-smoothed + pruned\n"
+        "                                    when models/ONNX are unavailable). envelope = Maya-style tubular\n"
+        "                                    radii (#563). Weights are Laplacian-smoothed + pruned\n"
         "                                    (--smooth-iterations, 0 = off). Mesh must have a skeleton attached.\n"
         "                                    --merge keeps existing weights instead of replacing them.\n"
         "  skin <file> --evaluate [--voxel-res N] [--json]\n"
@@ -12576,9 +12577,11 @@ int CLIPipeline::cmdSkin(int argc, char* argv[])
             algoName = QString::fromLocal8Bit(argv[++i]).toLower();
             if (algoName != "skintokens" && algoName != "geodesic-voxel"
                 && algoName != "inverse-distance"
+                && algoName != "envelope"
                 && algoName != "unirig") {   // deprecated alias of skintokens
                 err() << "Error: --algo must be 'skintokens', "
-                         "'geodesic-voxel', or 'inverse-distance'." << Qt::endl;
+                         "'geodesic-voxel', 'inverse-distance', or 'envelope'."
+                      << Qt::endl;
                 return 2;
             }
             continue;
@@ -12640,7 +12643,7 @@ int CLIPipeline::cmdSkin(int argc, char* argv[])
     if (inputPath.isEmpty()) {
         err() << "Error: No input file specified." << Qt::endl;
         err() << "Usage: qtmesh skin <file> "
-                 "[--algo skintokens|geodesic-voxel|inverse-distance] "
+                 "[--algo skintokens|geodesic-voxel|inverse-distance|envelope] "
                  "[--max-influences N] [--falloff F] [--max-distance D] "
                  "[--voxel-res N] [--smooth-iterations N] "
                  "[--skip-unweighted] [--merge] -o <out> [--json]\n"

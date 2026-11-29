@@ -123,10 +123,11 @@ QVariantMap SkinWeightsController::computeWeightsForSelected(int maxInfluencesPe
     if (algoName != QLatin1String("skintokens")
         && algoName != QLatin1String("geodesic-voxel")
         && algoName != QLatin1String("inverse-distance")
+        && algoName != QLatin1String("envelope")
         && algoName != QLatin1String("unirig")) {   // deprecated alias
         const auto msg = QStringLiteral(
             "Unknown algorithm '%1' — expected 'skintokens', "
-            "'geodesic-voxel', or 'inverse-distance'.").arg(algorithm);
+            "'geodesic-voxel', 'inverse-distance', or 'envelope'.").arg(algorithm);
         emit error(msg);
         result["applied"] = false;
         result["error"]   = msg;
@@ -287,10 +288,11 @@ bool SkinWeightsController::computeWeightsForSelectedAsync(
     if (algoName != QLatin1String("skintokens")
         && algoName != QLatin1String("geodesic-voxel")
         && algoName != QLatin1String("inverse-distance")
+        && algoName != QLatin1String("envelope")
         && algoName != QLatin1String("unirig")) {
         emit error(QStringLiteral(
             "Unknown algorithm '%1' — expected 'skintokens', "
-            "'geodesic-voxel', or 'inverse-distance'.").arg(algorithm));
+            "'geodesic-voxel', 'inverse-distance', or 'envelope'.").arg(algorithm));
         return false;
     }
 
