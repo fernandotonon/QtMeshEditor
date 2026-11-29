@@ -835,9 +835,7 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
     endif()
     target_link_libraries(qtmesh_test_common PUBLIC ${TEST_SUPPORT_LIBRARIES})
 
-    if(APPLE)
-        target_link_libraries(qtmesh_test_common PUBLIC "-framework Security")
-    elseif(WIN32)
+    if(WIN32)
         target_link_libraries(qtmesh_test_common PUBLIC advapi32)
     endif()
 

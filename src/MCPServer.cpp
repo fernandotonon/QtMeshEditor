@@ -12349,7 +12349,6 @@ QJsonObject MCPServer::toolApplyPoseMasked(const QJsonObject &args)
 QJsonObject MCPServer::toolCloudStatus(const QJsonObject & /*args*/)
 {
     SentryReporter::addBreadcrumb(QStringLiteral("ai.tool_call"), QStringLiteral("cloud_status"));
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const bool connected = CloudCredentialStore::hasSession();
     CloudSession session = CloudCredentialStore::loadSession();
     QtMeshCloudClient::UploadLimitsResult limits;
@@ -12385,7 +12384,6 @@ QJsonObject MCPServer::toolCloudStatus(const QJsonObject & /*args*/)
 QJsonObject MCPServer::toolCloudLimits(const QJsonObject & /*args*/)
 {
     SentryReporter::addBreadcrumb(QStringLiteral("ai.tool_call"), QStringLiteral("cloud_limits"));
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const QString token = CloudCredentialStore::loadSession().token;
     if (token.isEmpty())
         return makeErrorResult("Error: not signed in. Use cloud_login first.");
@@ -12426,7 +12424,6 @@ QJsonObject MCPServer::toolCloudLogin(const QJsonObject &args)
 QJsonObject MCPServer::toolCloudLogout(const QJsonObject & /*args*/)
 {
     SentryReporter::addBreadcrumb(QStringLiteral("ai.tool_call"), QStringLiteral("cloud_logout"));
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const QString token = CloudCredentialStore::loadSession().token;
     if (!token.isEmpty())
         QtMeshCloudClient::logout(token);
@@ -12441,7 +12438,6 @@ QJsonObject MCPServer::toolCloudLogout(const QJsonObject & /*args*/)
 QJsonObject MCPServer::toolCloudListProjects(const QJsonObject & /*args*/)
 {
     SentryReporter::addBreadcrumb(QStringLiteral("ai.tool_call"), QStringLiteral("cloud_list_projects"));
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const QString token = CloudCredentialStore::loadSession().token;
     if (token.isEmpty())
         return makeErrorResult("Error: not signed in. Use cloud_login first.");
@@ -12473,7 +12469,6 @@ QJsonObject MCPServer::toolCloudDeleteProject(const QJsonObject &args)
     if (projectId.isEmpty())
         return makeErrorResult("Error: missing required 'project_id' argument");
 
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const QString token = CloudCredentialStore::loadSession().token;
     if (token.isEmpty())
         return makeErrorResult("Error: not signed in.");
@@ -12498,7 +12493,6 @@ QJsonObject MCPServer::toolCloudUpload(const QJsonObject &args)
     if (!QFileInfo::exists(filePath))
         return makeErrorResult(QString("Error: file not found: %1").arg(filePath));
 
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const QString token = CloudCredentialStore::loadSession().token;
     if (token.isEmpty())
         return makeErrorResult("Error: not signed in.");

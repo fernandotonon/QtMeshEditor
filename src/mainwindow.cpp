@@ -4324,7 +4324,6 @@ void MainWindow::showCloudProjectsDialog()
     SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
                                   QStringLiteral("My Cloud Projects dialog requested"));
 
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     if (!CloudCredentialStore::hasSession()) {
         const int choice = QMessageBox::question(
             this,
@@ -4412,7 +4411,6 @@ void MainWindow::uploadFilesToQtMeshCloud()
     SentryReporter::addBreadcrumb(QStringLiteral("cloud.upload"),
                                   QStringLiteral("QtMesh Cloud upload requested"));
 
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     if (!CloudCredentialStore::hasSession()) {
         const int choice = QMessageBox::question(
             this,

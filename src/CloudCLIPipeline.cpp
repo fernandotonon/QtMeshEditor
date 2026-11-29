@@ -53,7 +53,6 @@ QString sessionToken(const QString& apiKeyFlag)
 {
     if (!apiKeyFlag.trimmed().isEmpty())
         return apiKeyFlag.trimmed();
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     return CloudCredentialStore::loadSession().token;
 }
 
@@ -212,7 +211,6 @@ int cmdCloudLogin(int argc, char* argv[])
 
 int cmdCloudLogout()
 {
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const QString token = CloudCredentialStore::loadSession().token;
     if (!token.isEmpty())
         QtMeshCloudClient::logout(token);
@@ -223,7 +221,6 @@ int cmdCloudLogout()
 
 int cmdCloudStatus(bool jsonOutput)
 {
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const bool signedIn = CloudCredentialStore::hasSession();
     CloudSession session = CloudCredentialStore::loadSession();
     QtMeshCloudClient::UploadLimitsResult limits;
