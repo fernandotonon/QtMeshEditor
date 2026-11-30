@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxcb-shape0 libxcb-xkb1 libxkbcommon-x11-0 \
     libfontconfig1 libfreetype6 \
     libsecret-1-0 \
-    libpulse0 libasound2t64 libva2 \
+    libpulse0 libasound2t64 libva2 libva-drm2 \
     libavformat60 libavcodec60 libavutil58 libswscale7 libswresample4 \
     && rm -rf /var/lib/apt/lists/*
 

@@ -173,6 +173,7 @@ parts:
       - libpulse0
       # VA-API (libva.so.2) — Qt 6.12 libQt6Multimedia links it at startup.
       - libva2
+      - libva-drm2
       # PipeWire client — Qt 6 Multimedia dlopen()s this for camera enumeration.
       - libpipewire-0.3-0t64
       # QtMesh Cloud session storage (CloudCredentialStore); .deb Depends but snap must bundle.
