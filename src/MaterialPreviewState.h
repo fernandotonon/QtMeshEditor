@@ -250,7 +250,7 @@ private:
     MaterialPreviewState() = default;
     ~MaterialPreviewState() override = default;
 
-    struct PassSaved { bool colour = true; bool depth = true; };
+    struct PassSaved { bool r = true, g = true, b = true, a = true; bool depth = true; };   // all 4 colour-write flags
     struct Entry {
         MaterialPreview::Toggles toggles;
         // Original texture name per (technique, pass, unit) while a TUS is off.

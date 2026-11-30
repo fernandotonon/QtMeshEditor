@@ -271,7 +271,7 @@ void MaterialPreviewState::restoreGenerated(Ogre::Material* mat, const Entry& e)
             for (auto it = e.origPass.cbegin(); it != e.origPass.cend(); ++it) {
                 const QStringList k = it.key().split(QLatin1Char('/'));
                 if (k.size() == 2 && k[1].toUInt() == p) {
-                    pass->setColourWriteEnabled(it->colour);
+                    pass->setColourWriteEnabled(it->r, it->g, it->b, it->a);
                     pass->setDepthWriteEnabled(it->depth);
                     break;
                 }
@@ -326,13 +326,18 @@ void MaterialPreviewState::restoreEntry(Ogre::Material* mat, Entry& e)
             auto* pass = tech->getPass(p);
             const auto ps = e.origPass.constFind(passKey(t, p));
             if (ps != e.origPass.constEnd()) {
-                pass->setColourWriteEnabled(ps->colour);
+                pass->setColourWriteEnabled(ps->r, ps->g, ps->b, ps->a);
                 pass->setDepthWriteEnabled(ps->depth);
             }
             for (unsigned u = 0; u < pass->getNumTextureUnitStates(); ++u) {
                 const auto ot = e.origTexture.constFind(unitKey(t, p, u));
-                if (ot != e.origTexture.constEnd())
-                    pass->getTextureUnitState(u)->setTextureName(ot->toStdString());
+                if (ot == e.origTexture.constEnd()) continue;
+                auto* tus = pass->getTextureUnitState(u);
+                // A texture the user bound while the unit was off is the new
+                // original: restoring the stale one would silently undo the edit
+                // (e.g. before the material text is serialized).
+                if (isNeutralName(QString::fromStdString(tus->getTextureName())))
+                    tus->setTextureName(ot->toStdString());
             }
         }
     }
@@ -386,8 +391,10 @@ void MaterialPreviewState::applyEntry(Ogre::Material* mat, Entry& e, bool doRege
         for (unsigned p = 0; p < tech->getNumPasses(); ++p) {
             auto* pass = tech->getPass(p);
             if (!e.toggles.passEnabled(static_cast<int>(p))) {
-                e.origPass.insert(passKey(t, p),
-                                  {pass->getColourWriteEnabled(), pass->getDepthWriteEnabled()});
+                PassSaved saved;
+                pass->getColourWriteEnabled(saved.r, saved.g, saved.b, saved.a);
+                saved.depth = pass->getDepthWriteEnabled();
+                e.origPass.insert(passKey(t, p), saved);
                 pass->setColourWriteEnabled(false);
                 pass->setDepthWriteEnabled(false);
             }
@@ -556,7 +563,9 @@ void MaterialPreviewState::clear(const QString& material)
 
 void MaterialPreviewState::clearAll()
 {
-    const QStringList names = m_entries.keys();
+    // While a viewport override is the edit target, "all" means ITS materials.
+    const auto* vo = editOverride();
+    const QStringList names = vo ? vo->byMaterial.keys() : m_entries.keys();
     for (const QString& n : names) clear(n);
 }
 

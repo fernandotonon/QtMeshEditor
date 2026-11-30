@@ -689,3 +689,54 @@ TEST_F(MaterialPreviewStateTests, ARestoredMaterialThatNeverHadAnEnvBindingHasNo
     s->clear(q());
     EXPECT_FALSE(pass(0)->getUserObjectBindings().getUserAny(HdrIblRtss::kPbrEnvIntensityKey).has_value());
 }
+
+// ---- Review fixes (#1189) ---------------------------------------------------
+
+TEST_F(MaterialPreviewStateTests, PassOffRestoresAPartialColourWriteMask)
+{
+    auto* s = MaterialPreviewState::instance();
+    pass(1)->setColourWriteEnabled(true, false, true, false);
+    ASSERT_TRUE(s->setPassEnabled(q(), 1, false));
+    ASSERT_TRUE(s->setPassEnabled(q(), 1, true));
+    bool r, g, b, a;
+    pass(1)->getColourWriteEnabled(r, g, b, a);
+    EXPECT_TRUE(r); EXPECT_FALSE(g); EXPECT_TRUE(b); EXPECT_FALSE(a);
+}
+
+TEST_F(MaterialPreviewStateTests, ATextureBoundWhileTheUnitIsOffSurvivesAnExportScope)
+{
+    auto* s = MaterialPreviewState::instance();
+    ASSERT_TRUE(s->setTextureUnitEnabled(q(), 0, 0, false));
+    pass(0)->getTextureUnitState(0)->setTextureName("user_new.png");   // the user re-binds it meanwhile
+    {   MaterialPreviewState::ExportScope scope;
+        EXPECT_EQ(tex(0, 0), "user_new.png");                          // serialized with the new texture
+    }
+    EXPECT_EQ(tex(0, 0), neutralTextureName(Role::BaseColor).toStdString());   // still previewed off
+    s->clear(q());
+    EXPECT_EQ(tex(0, 0), "user_new.png");
+}
+
+TEST_F(MaterialPreviewStateTests, ClearAllWhileEditingAViewportClearsThatViewportsOverrides)
+{
+    auto* s = MaterialPreviewState::instance();
+    s->setViewportManual(&vpA, "Viewport A");
+    s->setEditViewport(&vpA);
+    ASSERT_TRUE(s->setPassEnabled(q(), 1, false));                 // override only, no global entry
+    ASSERT_FALSE(s->describeViewport(&vpA, q()).isEmpty());
+    s->clearAll();
+    EXPECT_TRUE(s->describeViewport(&vpA, q()).isEmpty());
+}
+
+TEST_F(PaintLinkTests, SuspendPutsTheRealTexturesBackUntilTheNextSync)
+{
+    auto* s = MaterialPreviewState::instance();
+    paint("basecolor");
+    ASSERT_EQ(tex(0, 1), neutralTextureName(Role::Normal).toStdString());
+    MaterialPreviewPaintLink::instance()->suspend();
+    EXPECT_EQ(tex(0, 1), "hero_n.png");                            // a new paint session sees the real map
+    paint("basecolor");                                            // sync re-isolates
+    EXPECT_EQ(s->currentPreset(q()), "albedo_only");
+    EXPECT_EQ(tex(0, 1), neutralTextureName(Role::Normal).toStdString());
+    stop();
+    EXPECT_EQ(tex(0, 1), "hero_n.png");
+}

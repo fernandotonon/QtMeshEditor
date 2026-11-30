@@ -681,6 +681,17 @@ void TexturePaintController::setAutoIsolateChannel(bool on)
 
 // Paint v2 auto-isolate (#616): show only the channel being painted in the
 // material preview; the previous preview state comes back when painting ends.
+// Runs the enclosed paint-session setup with the real textures bound, then
+// re-isolates (a session created while "albedo only" had replaced the normal map
+// by a 1x1 neutral would capture that neutral as the channel's base texture).
+struct TexturePaintController::PreviewSuspendGuard {
+    explicit PreviewSuspendGuard(TexturePaintController* c) : ctrl(c) {
+        MaterialPreviewPaintLink::instance()->suspend();
+    }
+    ~PreviewSuspendGuard() { ctrl->syncMaterialPreview(); }
+    TexturePaintController* ctrl;
+};
+
 void TexturePaintController::syncMaterialPreview()
 {
     Ogre::Entity* entity = m_paintEnabled ? activeEntity() : nullptr;
@@ -2217,6 +2228,8 @@ void TexturePaintController::setPaintTarget(int target)
 {
     PaintTarget t = static_cast<PaintTarget>(target);
     if (t == m_target) return;
+
+    PreviewSuspendGuard previewOff(this);
 
     // Abort any active stroke first — switching target mid-stroke
     // crashes because beginStroke captured one set of buffers and
@@ -4836,6 +4849,7 @@ void TexturePaintController::setActiveChannel(int channel)
     // the panel shows no active session and the next stroke can't start).
     if (newChannel == m_activeChannel) {
         if (!hasActiveSession() && activeEntity()) {
+            PreviewSuspendGuard previewOff(this);
             const int res = m_buffer.width() > 0 ? m_buffer.width() : 1024;
             ensurePaintableTexture(res);
             restoreChannelSession(newChannel);
@@ -4848,6 +4862,8 @@ void TexturePaintController::setActiveChannel(int channel)
     SentryReporter::addBreadcrumb(
         "paint.channel",
         QStringLiteral("switch to %1").arg(PaintChannelNS::id(newChannel)));
+
+    PreviewSuspendGuard previewOff(this);   // sessions below must see the real textures
 
     // Preserve the working resolution across channel switches (same rationale
     // as setActiveSlotIndex).

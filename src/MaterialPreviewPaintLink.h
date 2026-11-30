@@ -71,6 +71,12 @@ public:
     void sync(const QString& owner, bool paintActive, const QString& channelId,
               const QStringList& materials);
 
+    /// Put the real textures back WITHOUT ending the session (the next sync()
+    /// re-applies the isolate). Paint code that reads the material's current
+    /// textures (a channel switch creating a session, a bake) must run with the
+    /// preview off, else it would capture a 1x1 neutral as the "original".
+    void suspend();
+
     bool sessionActive() const { return m_active; }
     bool manualOverride() const { return m_manual; }
     QString appliedPreset() const { return m_preset; }

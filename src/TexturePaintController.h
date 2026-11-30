@@ -1051,6 +1051,7 @@ private:
     /// Sample the buffer color at a UV and set it as the brush color.
     void pickColorAtUV(const Ogre::Vector2& uv);
 
+    struct PreviewSuspendGuard;
     void syncMaterialPreview();
     bool m_paintEnabled = false;
     /// Composite display buffer uploaded to the GPU.

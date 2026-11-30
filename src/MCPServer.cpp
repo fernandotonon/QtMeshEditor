@@ -4977,7 +4977,13 @@ struct PreviewViewportTarget {
     PreviewViewportTarget(QObject* mainWindowObj, const QJsonObject& args, MaterialPreviewState* st)
         : state(st), previous(st->editViewport())
     {
-        if (!args.contains("viewport")) return;
+        if (!args.contains("viewport")) {
+            // No viewport argument means the GLOBAL state, whatever viewport the
+            // inspector (or an earlier call) left as the edit target.
+            st->setEditViewport(nullptr);
+            engaged = true;
+            return;
+        }
         const void* key = MCPServer_previewViewportKey(mainWindowObj, args.value("viewport").toInt(-1));
         if (!key) { error = QStringLiteral("Error: no viewport %1 (see get_preview_state.viewports)").arg(args.value("viewport").toInt(-1)); return; }
         if (!st->viewportIsManual(key)) {
