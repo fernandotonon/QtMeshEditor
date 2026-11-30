@@ -1437,7 +1437,10 @@ jobs:
     # (build + xvfb + ~25 suites + coverage + sonar). Cap at 90 so a
     # cold ccache build on a large PR still finishes under the limit.
     # ubuntu-26.04 runners: a cold build + the suite alone take ~75 min.
-    timeout-minutes: 120
+    # 150: a dependency bump (new Qt/Ogre headers) misses ccache on every file
+    # and PR runs cannot write the cache, so such a PR builds cold (~50 min) on
+    # every push; build + tests + sonar then ran past 120 min.
+    timeout-minutes: 150
     permissions: read-all
     env: 
           LD_LIBRARY_PATH: gcc_64/lib/:/usr/local/lib/:/usr/local/lib/OGRE/:/usr/local/lib/pkgconfig/:/lib/x86_64-linux-gnu/
