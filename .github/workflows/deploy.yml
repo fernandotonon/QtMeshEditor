@@ -28,7 +28,7 @@ env:
   ASSIMP_DIR_VERSION: '6.0'
   # Bump when scripts/patches/assimp-*.patch changes, so the Assimp caches
   # (whose keys cannot hash files checked out later in the job) are rebuilt.
-  ASSIMP_PATCH_REV: 'p1'
+  ASSIMP_PATCH_REV: 'p2'
   OGRE_VERSION: '14.6.4'
   # Bump to bust the macOS assimp/ogre caches. The cached OGRE/Assimp SDKs bake
   # an absolute Xcode SDK path (e.g. .../usr/lib/libz.tbd) into their CMake
@@ -40,7 +40,7 @@ env:
   # sdkpin2 = bust the stale assimp cache that still baked the Xcode 26.5
   # libz.tbd path — "No rule to make target .../MacOSX26.5.sdk/.../libz.tbd"
   # when OGRE consumed it under the pinned 26.3.)
-  MACOS_CACHE_VERSION: 'sdkpin2-assimp606p1-ogre1464'
+  MACOS_CACHE_VERSION: 'sdkpin2-assimp606p2-ogre1464'
 
 jobs:
 #  send-slack-notification:

@@ -1,5 +1,5 @@
 diff --git a/code/AssetLib/glTF2/glTF2Asset.inl b/code/AssetLib/glTF2/glTF2Asset.inl
-index 6b01359..531f34b 100644
+index 6b01359..7279bf6 100644
 --- a/code/AssetLib/glTF2/glTF2Asset.inl
 +++ b/code/AssetLib/glTF2/glTF2Asset.inl
 @@ -45,6 +45,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
@@ -10,7 +10,7 @@ index 6b01359..531f34b 100644
  #include <assimp/MathFunctions.h>
  #include <rapidjson/document.h>
  #include <rapidjson/schema.h>
-@@ -1903,7 +1904,12 @@ inline void Skin::Read(Value &obj, Asset &r) {
+@@ -1903,7 +1904,15 @@ inline void Skin::Read(Value &obj, Asset &r) {
              }
              for (size_t i = 0; i < inverseBindMatrices->count; ++i) {
                  const float *m = reinterpret_cast<const float *>(ptr + i * stride);
@@ -18,8 +18,11 @@ index 6b01359..531f34b 100644
 +                // Tolerate float rounding: exporters that invert a general 4x4
 +                // matrix write e.g. 0.99999994 instead of 1, and an exact
 +                // comparison refused to load such files at all.
++                // Non-finite values stay rejected (a NaN fails every > test).
 +                constexpr float kAffineTolerance = 1e-5f;
-+                if (std::fabs(m[3]) > kAffineTolerance || std::fabs(m[7]) > kAffineTolerance ||
++                const bool finite = std::isfinite(m[3]) && std::isfinite(m[7]) &&
++                                    std::isfinite(m[11]) && std::isfinite(m[15]);
++                if (!finite || std::fabs(m[3]) > kAffineTolerance || std::fabs(m[7]) > kAffineTolerance ||
 +                    std::fabs(m[11]) > kAffineTolerance || std::fabs(m[15] - 1.0f) > kAffineTolerance) {
                      throw DeadlyImportError("GLTF: inverseBindMatrices[", i, "] fourth row must be [0, 0, 0, 1]");
                  }

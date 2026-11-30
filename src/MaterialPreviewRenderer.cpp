@@ -74,10 +74,14 @@ MaterialPreviewRenderer::~MaterialPreviewRenderer()
             }
 
             // Destroy the preview scene manager (cleans up all its nodes/entities/lights)
-            if (m_sceneMgr) {
+            // Same staleness rule as ensureScene(): after a Root replacement our
+            // manager is no longer registered, and destroySceneManager() would
+            // dereference the freed pointer.
+            if (m_sceneMgr && root->hasSceneManager("MaterialPreviewSM")
+                && root->getSceneManager("MaterialPreviewSM") == m_sceneMgr) {
                 root->destroySceneManager(m_sceneMgr);
-                m_sceneMgr = nullptr;
             }
+            m_sceneMgr = nullptr;
         }
     }
 }
