@@ -100,6 +100,9 @@
 #include "PoseLibrary.h"
 #include "ModelIsometricRenderer.h"
 #include "ModelTurntableRenderer.h"
+#include "MaterialPreviewState.h"
+#include "MaterialPreviewPresets.h"
+#include "MaterialPreviewPaintLink.h"
 #include "QtMeshCloudClient.h"
 #ifdef ENABLE_STABLE_DIFFUSION
 #include "SDManager.h"
@@ -6304,6 +6307,108 @@ bool writeEnvironmentSidecar(const QFileInfo& outFi, const QString& envPath)
 
 } // namespace
 
+int CLIPipeline::cmdMaterialPreview(const QString& inputPath, const QString& outputPath,
+                                    const QString& presetId, const QString& toggleSpec,
+                                    bool listOnly, int width, int height)
+{
+    if (listOnly) {
+        QString out;
+        for (const auto& p : MaterialPreview::allPresets())
+            out += QStringLiteral("%1\t%2\t%3\n").arg(p.id, p.label, p.description);
+        cliWrite(out);
+        return 0;
+    }
+    if (inputPath.isEmpty() || outputPath.isEmpty()) {
+        err() << "Usage: qtmesh material <file> --preview-apply <preset> -o <preview.png>" << Qt::endl;
+        err() << "       qtmesh material <file> --preview-toggle \"pass:0=off,tus:0.1=off\" -o <preview.png>" << Qt::endl;
+        err() << "       qtmesh material --preview-list-presets" << Qt::endl;
+        return 2;
+    }
+    if (!outputPath.endsWith(QLatin1String(".png"), Qt::CaseInsensitive)) {
+        err() << "Error: the preview output must be a .png (it is an image, never the model)." << Qt::endl;
+        return 2;
+    }
+    // Validate everything BEFORE importing: a typo must not cost a model load.
+    MaterialPreview::Preset preset;
+    if (!presetId.isEmpty() && !MaterialPreview::findPreset(presetId, preset)) {
+        err() << "Error: unknown preview preset '" << presetId << "'. Available:" << Qt::endl;
+        for (const auto& p : MaterialPreview::allPresets()) err() << "  " << p.id << Qt::endl;
+        return 2;
+    }
+    QVector<MaterialPreview::SpecOp> ops;
+    QString specError;
+    if (!toggleSpec.isEmpty() && !MaterialPreview::parseSpec(toggleSpec, ops, &specError)) {
+        err() << "Error: --preview-toggle: " << specError << Qt::endl;
+        return 2;
+    }
+    QFileInfo fi(inputPath);
+    if (!fi.exists()) {
+        err() << "Error: File not found: " << inputPath << Qt::endl;
+        return 1;
+    }
+    if (!initOgreHeadless()) return 1;
+    SentryReporter::addBreadcrumb("ai.tool_call",
+        QStringLiteral("CLI material --preview preset=%1 toggles=%2").arg(presetId, toggleSpec));
+    SentryReporter::addBreadcrumb("file.import", fi.absoluteFilePath());
+    MeshImporterExporter::importer({fi.absoluteFilePath()});
+
+    QList<Ogre::Entity*> entities;
+    for (auto* obj : Manager::getSingleton()->getEntities())
+        if (obj && obj->getMovableType() == "Entity") entities.append(static_cast<Ogre::Entity*>(obj));
+    if (entities.isEmpty()) {
+        err() << "Error: Failed to load file: " << inputPath << Qt::endl;
+        return 1;
+    }
+
+    auto* state = MaterialPreviewState::instance();
+    QStringList materials;
+    for (auto* e : entities)
+        for (const QString& m : MaterialPreviewPaintLink::materialsOf(e))
+            if (!materials.contains(m)) materials << m;
+
+    // The preset goes first, the explicit toggles on top (the MCP order).
+    if (!presetId.isEmpty())
+        for (const QString& m : materials) state->applyPreset(m, presetId);
+    int applied = 0;
+    for (const auto& op : ops) {
+        bool any = false;
+        for (const QString& m : materials)
+            any = (op.isPass ? state->setPassEnabled(m, op.pass, op.enabled)
+                             : state->setTextureUnitEnabled(m, op.pass, op.unit, op.enabled)) || any;
+        if (!any) {
+            err() << "Error: " << (op.isPass ? QStringLiteral("pass:%1").arg(op.pass)
+                                              : QStringLiteral("tus:%1.%2").arg(op.pass).arg(op.unit))
+                  << " does not exist on any material of this model (or the unit cannot be swapped)." << Qt::endl;
+            return 1;
+        }
+        ++applied;
+    }
+
+    TurntableOptions options;
+    options.width = qBound(64, width, 4096);
+    options.height = qBound(64, height, 4096);
+    options.frameCount = 1;
+    options.studio = true;
+    QList<QImage> frames;
+    QString renderError;
+    if (!ModelTurntableRenderer::renderToImages(entities, options, &frames, &renderError)
+        || frames.isEmpty()) {
+        ModelTurntableRenderer::shutdown();
+        err() << "Error: " << (renderError.isEmpty() ? QStringLiteral("render failed") : renderError) << Qt::endl;
+        return 1;
+    }
+    ModelTurntableRenderer::shutdown();
+    if (!frames.first().save(outputPath)) {
+        err() << "Error: Failed to write " << outputPath << Qt::endl;
+        return 1;
+    }
+    SentryReporter::addBreadcrumb("file.export", outputPath);
+    cliWrite(QStringLiteral("Wrote preview PNG: %1 (%2 material(s), preset=%3, toggles=%4)\n")
+                 .arg(QFileInfo(outputPath).fileName()).arg(materials.size())
+                 .arg(presetId.isEmpty() ? QStringLiteral("-") : presetId).arg(applied));
+    return 0;
+}
+
 int CLIPipeline::cmdMaterial(int argc, char* argv[])
 {
     // Parse:
@@ -6324,6 +6429,9 @@ int CLIPipeline::cmdMaterial(int argc, char* argv[])
     double controlStrength = 0.9;
     int genWidth = 512, genHeight = 512;
     bool listPresets = false;
+    // #617: non-destructive material preview render.
+    bool previewList = false;
+    QString previewPreset, previewToggle;
     // #406: LLM-assisted material authoring from a natural-language prompt.
     QString describePrompt, llmModel;
     // #404 PBR map synthesis from a diffuse texture.
@@ -6344,6 +6452,9 @@ int CLIPipeline::cmdMaterial(int argc, char* argv[])
         QString arg(argv[i]);
         if (arg == "material" || arg == "--cli") continue;
         if (arg == "--list-presets") { listPresets = true; continue; }
+        if (arg == "--preview-list-presets") { previewList = true; continue; }
+        if (arg == "--preview-apply" && i + 1 < argc) { previewPreset = QString(argv[++i]); continue; }
+        if (arg == "--preview-toggle" && i + 1 < argc) { previewToggle = QString(argv[++i]); continue; }
         if (arg == "--preset" && i + 1 < argc) {
             presetName = QString(argv[++i]);
             continue;
@@ -6489,6 +6600,11 @@ int CLIPipeline::cmdMaterial(int argc, char* argv[])
     if (!describePrompt.isEmpty()) {
         llmModel = sdModel;
         return cmdMaterialDescribe(inputPath, outputPath, describePrompt, llmModel);
+    }
+
+    if (previewList || !previewPreset.isEmpty() || !previewToggle.isEmpty()) {
+        return cmdMaterialPreview(inputPath, outputPath, previewPreset, previewToggle, previewList,
+                                  genWidth, genHeight);
     }
 
     auto* lib = MaterialPresetLibrary::instance();
