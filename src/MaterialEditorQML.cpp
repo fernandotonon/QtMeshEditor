@@ -1,3 +1,5 @@
+#include "MaterialPreviewState.h"
+#include "MaterialPreviewPresets.h"
 #include "MaterialEditorQML.h"
 #include "GamificationManager.h"
 #include "HDR/HdrMaterialScript.h"
@@ -96,6 +98,10 @@ bool isPaintPipelineMaterial(const QString &name)
 MaterialEditorQML::MaterialEditorQML(QObject *parent)
     : QObject(parent)
 {
+    // #610: keep the Preview checkboxes in step with the shared preview state
+    // (an MCP/CLI toggle must show up in the panel).
+    connect(MaterialPreviewState::instance(), &MaterialPreviewState::previewStateChanged,
+            this, [this](const QString&) { ++m_previewRevision; emit previewChanged(); });
     // Track runtime palette swaps (Options → Theme: Light/Dark/Custom).
     // Without this, opening the Material Editor in a separate
     // QQmlApplicationEngine left the window stuck on whatever palette
@@ -279,6 +285,7 @@ void MaterialEditorQML::loadMaterial(const QString &materialName)
         }
 
         // Serialize material to text
+        MaterialPreviewState::ExportScope previewScope;  // #610: never serialize a preview
         Ogre::MaterialSerializer ms;
         ms.queueForExport(m_ogreMaterial, false, false, materialName.toStdString());
         setMaterialText(QString::fromStdString(ms.getQueuedAsString()));
@@ -784,6 +791,81 @@ void MaterialEditorQML::setSelectedTextureUnitIndex(int index)
         updateTextureUnitProperties();
         emit selectedTextureUnitIndexChanged();
     }
+}
+
+bool MaterialEditorQML::previewPassEnabled() const
+{
+    return MaterialPreviewState::instance()->isPassEnabled(m_materialName, m_selectedPassIndex);
+}
+
+bool MaterialEditorQML::setPreviewPassEnabled(bool enabled)
+{
+    if (m_materialName.isEmpty() || m_selectedPassIndex < 0) return false;
+    return MaterialPreviewState::instance()->setPassEnabled(m_materialName, m_selectedPassIndex, enabled);
+}
+
+bool MaterialEditorQML::previewUnitEnabled() const
+{
+    return MaterialPreviewState::instance()->isTextureUnitEnabled(
+        m_materialName, m_selectedPassIndex, m_selectedTextureUnitIndex);
+}
+
+bool MaterialEditorQML::setPreviewUnitEnabled(bool enabled)
+{
+    if (m_materialName.isEmpty() || m_selectedPassIndex < 0 || m_selectedTextureUnitIndex < 0)
+        return false;
+    return MaterialPreviewState::instance()->setTextureUnitEnabled(
+        m_materialName, m_selectedPassIndex, m_selectedTextureUnitIndex, enabled);
+}
+
+bool MaterialEditorQML::previewActive() const
+{
+    return MaterialPreviewState::instance()->hasPreview(m_materialName);
+}
+
+void MaterialEditorQML::clearPreview()
+{
+    MaterialPreviewState::instance()->clear(m_materialName);
+}
+
+QString MaterialEditorQML::previewTargetLabel() const
+{
+    return MaterialPreviewState::instance()->editViewportLabel();
+}
+
+QStringList MaterialEditorQML::previewPresetIds() const
+{
+    return MaterialPreviewState::instance()->presetIds();
+}
+
+QString MaterialEditorQML::previewPresetLabel(const QString& id) const
+{
+    return MaterialPreviewState::instance()->presetLabel(id);
+}
+
+QString MaterialEditorQML::currentPreviewPreset() const
+{
+    return MaterialPreviewState::instance()->currentPreset(m_materialName);
+}
+
+bool MaterialEditorQML::applyPreviewPreset(const QString& id)
+{
+    if (m_materialName.isEmpty()) return false;
+    return MaterialPreviewState::instance()->applyPreset(m_materialName, id);
+}
+
+QString MaterialEditorQML::savePreviewPreset(const QString& label)
+{
+    const QString err = MaterialPreviewState::instance()->saveCurrentAsPreset(m_materialName, label);
+    if (err.isEmpty()) { ++m_previewRevision; emit previewChanged(); }   // refresh pickers
+    return err;
+}
+
+bool MaterialEditorQML::deletePreviewPreset(const QString& id)
+{
+    const bool ok = MaterialPreviewState::instance()->deleteCustomPreset(id);
+    if (ok) { ++m_previewRevision; emit previewChanged(); }
+    return ok;
 }
 
 void MaterialEditorQML::setLightingEnabled(bool enabled)
@@ -1908,6 +1990,7 @@ void MaterialEditorQML::updateMaterialText()
     if (!m_ogreMaterial) return;
 
     try {
+        MaterialPreviewState::ExportScope previewScope;  // #610: never serialize a preview
         Ogre::MaterialSerializer ms;
         ms.queueForExport(m_ogreMaterial, false, false, m_materialName.toStdString());
         QString text = QString::fromStdString(ms.getQueuedAsString());
@@ -2431,6 +2514,7 @@ void MaterialEditorQML::exportMaterial(const QString &fileName)
     }
     
     try {
+        MaterialPreviewState::ExportScope previewScope;  // #610: never serialize a preview
         Ogre::MaterialSerializer ms;
         ms.exportMaterial(m_ogreMaterial, fileName.toStdString());
         emit materialApplied(); // Reuse this signal to indicate success
@@ -5613,6 +5697,7 @@ void MaterialEditorQML::exportMaterial(const QString &fileName, const QString &m
             return;
         }
         
+        MaterialPreviewState::ExportScope previewScope;  // #610: never serialize a preview
         Ogre::MaterialSerializer ms;
         ms.exportMaterial(material, fileName.toStdString());
         

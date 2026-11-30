@@ -39,6 +39,7 @@ class MaterialEditorQML : public QObject
     Q_PROPERTY(QStringList passList READ passList NOTIFY passListChanged)
     Q_PROPERTY(QStringList textureUnitList READ textureUnitList NOTIFY textureUnitListChanged)
     Q_PROPERTY(int selectedTechniqueIndex READ selectedTechniqueIndex WRITE setSelectedTechniqueIndex NOTIFY selectedTechniqueIndexChanged)
+    Q_PROPERTY(int previewRevision READ previewRevision NOTIFY previewChanged)
     Q_PROPERTY(int selectedPassIndex READ selectedPassIndex WRITE setSelectedPassIndex NOTIFY selectedPassIndexChanged)
     Q_PROPERTY(int selectedTextureUnitIndex READ selectedTextureUnitIndex WRITE setSelectedTextureUnitIndex NOTIFY selectedTextureUnitIndexChanged)
     
@@ -287,6 +288,27 @@ public slots:
     void setSelectedPassIndex(int index);
     void setSelectedTextureUnitIndex(int index);
     
+    // Layered preview (#610): non-destructive pass / texture-unit isolation of
+    // the material being edited. Thin forwarders over MaterialPreviewState
+    // (the selected pass / unit); never written to the .material file.
+    int previewRevision() const { return m_previewRevision; }
+    Q_INVOKABLE bool previewPassEnabled() const;
+    Q_INVOKABLE bool setPreviewPassEnabled(bool enabled);
+    Q_INVOKABLE bool previewUnitEnabled() const;
+    Q_INVOKABLE bool setPreviewUnitEnabled(bool enabled);
+    Q_INVOKABLE bool previewActive() const;
+    /// "Viewport 2" while the preview toggles edit one viewport's own override (#615), else "".
+    Q_INVOKABLE QString previewTargetLabel() const;
+    Q_INVOKABLE void clearPreview();
+    // Quick channel-isolate presets (#613)
+    Q_INVOKABLE QStringList previewPresetIds() const;
+    Q_INVOKABLE QString previewPresetLabel(const QString& id) const;
+    Q_INVOKABLE QString currentPreviewPreset() const;
+    Q_INVOKABLE bool applyPreviewPreset(const QString& id);
+    /// "" on success, else the reason (empty name, built-in name, nothing toggled).
+    Q_INVOKABLE QString savePreviewPreset(const QString& label);
+    Q_INVOKABLE bool deletePreviewPreset(const QString& id);
+
     // Pass property setters
     void setLightingEnabled(bool enabled);
     void setDepthWriteEnabled(bool enabled);
@@ -649,6 +671,7 @@ signals:
     void selectedTechniqueIndexChanged();
     void selectedPassIndexChanged();
     void selectedTextureUnitIndexChanged();
+    void previewChanged();
     
     // Pass property change signals
     void lightingEnabledChanged();
@@ -811,6 +834,7 @@ private:
     int m_selectedTechniqueIndex = -1;
     int m_selectedPassIndex = -1;
     int m_selectedTextureUnitIndex = -1;
+    int m_previewRevision = 0;
     
     // Pass properties
     bool m_lightingEnabled = true;

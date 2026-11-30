@@ -137,6 +137,7 @@
 #include "MeshDepthRenderer.h"
 #include "MaterialPresetLibrary.h"
 #include "PaintChannelPresets.h"
+#include "MaterialPreviewState.h"
 #include "SkinWeightController.h"
 #include "MaterialPreviewRenderer.h"
 #include "AIChatManager.h"
@@ -910,6 +911,7 @@ MainWindow::~MainWindow()
         MeshValidator::kill();
         MaterialPresetLibrary::kill();
         PaintChannelPresets::kill();
+        MaterialPreviewState::kill();
         MaterialPreviewRenderer::kill();
         AIChatManager::kill();
         AIAgentManager::kill();
@@ -1226,6 +1228,11 @@ void MainWindow::initToolBar()
         qmlRegisterSingletonType<PaintChannelPresets>("PropertiesPanel", 1, 0, "PaintChannelPresets",
             [](QQmlEngine* engine, QJSEngine*) -> QObject* {
                 return PaintChannelPresets::qmlInstance(engine, nullptr);
+            });
+        // Layered material preview (#610).
+        qmlRegisterSingletonType<MaterialPreviewState>("PropertiesPanel", 1, 0, "MaterialPreviewState",
+            [](QQmlEngine* engine, QJSEngine*) -> QObject* {
+                return MaterialPreviewState::qmlInstance(engine, nullptr);
             });
         // Skel Slice D (#558): skin weight painting.
         qmlRegisterSingletonType<SkinWeightController>("PropertiesPanel", 1, 0, "SkinWeightController",
@@ -3891,6 +3898,7 @@ void MainWindow::initToolBar()
                         ctrl->setActiveWidget(widget);
                     HdrEnvironmentController::instance()->setActiveWidget(widget);
                     ViewportLightSoloController::instance()->setActiveWidget(widget);
+                MaterialPreviewState::instance()->setEditViewport(widget);
                 });
     }
 
@@ -6519,6 +6527,7 @@ void MainWindow::createEditorViewport(/*TODO add the type of view (perspective, 
                     ctrl->setActiveWidget(widget);
                 HdrEnvironmentController::instance()->setActiveWidget(widget);
                 ViewportLightSoloController::instance()->setActiveWidget(widget);
+                MaterialPreviewState::instance()->setEditViewport(widget);
             });
 
     if (!mDockWidgetList.isEmpty())

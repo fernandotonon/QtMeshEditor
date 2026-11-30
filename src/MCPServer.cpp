@@ -1,3 +1,5 @@
+#include "MaterialPreviewState.h"
+#include "MaterialPreviewPresets.h"
 #include "MCPServer.h"
 #include "CharacterGen/CharacterAssets.h"
 #include "CharacterGen/CharacterModel.h"
@@ -70,6 +72,7 @@
 #include "ImageTo3D/Trellis2Predictor.h"
 #include "ImageTo3D/MeshGenBuilder.h"
 #include "OgreWidget.h"
+#include "EditorViewport.h"
 #include "SpaceCamera.h"
 #include "AnimationWidget.h"
 #include "NormalVisualizer.h"
@@ -162,6 +165,9 @@
 #include <OgreTechnique.h>
 #include <OgrePass.h>
 #include <OgreMaterialSerializer.h>
+#include <OgreTechnique.h>
+#include <OgrePass.h>
+#include <OgreTextureUnitState.h>
 #include <OgreTextureManager.h>
 #include <OgreEntity.h>
 #include <OgreSubEntity.h>
@@ -730,6 +736,11 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("toggle_skeleton_debug"), &MCPServer::toolToggleSkeletonDebug},
         {QStringLiteral("toggle_bone_weights"), &MCPServer::toolToggleBoneWeights},
         {QStringLiteral("toggle_normals"), &MCPServer::toolToggleNormals},
+        {QStringLiteral("set_preview_state"), &MCPServer::toolSetPreviewState},
+        {QStringLiteral("get_preview_state"), &MCPServer::toolGetPreviewState},
+        {QStringLiteral("set_viewport_preview"), &MCPServer::toolSetViewportPreview},
+        {QStringLiteral("apply_preview_preset"), &MCPServer::toolApplyPreviewPreset},
+        {QStringLiteral("clear_preview_state"), &MCPServer::toolClearPreviewState},
         {QStringLiteral("toggle_mesh_info"), &MCPServer::toolToggleMeshInfo},
         {QStringLiteral("merge_animations"), &MCPServer::toolMergeAnimations},
         {QStringLiteral("resample_animation"), &MCPServer::toolResampleAnimation},
@@ -1209,6 +1220,7 @@ QJsonObject MCPServer::toolCreateMaterial(const QJsonObject &args)
             name.toStdString(), Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
         applyColorsToPass(mat->getTechnique(0)->getPass(0), args);
         try { mat->load(); } catch (...) { /* headless — no GPU context */ }
+        MaterialPreviewState::ExportScope previewScope;  // #610: never serialize a preview
         Ogre::MaterialSerializer serializer;
         serializer.queueForExport(mat);
         const QString materialScript = QString::fromStdString(serializer.getQueuedAsString());
@@ -1291,6 +1303,7 @@ QJsonObject MCPServer::toolGetMaterial(const QJsonObject &args)
         if (!material) {
             return makeErrorResult(QString("Error: Material '%1' not found").arg(name));
         }
+        MaterialPreviewState::ExportScope previewScope;  // #610: never serialize a preview
         Ogre::MaterialSerializer serializer;
         serializer.queueForExport(material);
         const QString script = QString::fromStdString(serializer.getQueuedAsString());
@@ -4940,6 +4953,232 @@ void MCPServer::onAnimationTick()
         if (anim.rollSpeed != 0)
             anim.node->roll(Ogre::Degree(anim.rollSpeed * dt));
     }
+}
+
+
+static const void* MCPServer_previewViewportKey(QObject* mainWindowObj, int index)
+{
+    auto* mw = qobject_cast<MainWindow*>(mainWindowObj);
+    if (!mw) return nullptr;
+    for (EditorViewport* vp : mw->editorViewports())
+        if (vp && vp->getIndex() == index) return vp->getOgreWidget();
+    return nullptr;
+}
+
+namespace {
+/// Resolve the optional "viewport" argument (the dock's number, "Viewport N") to
+/// its OgreWidget key, and — for the preview tools — make that viewport the
+/// edit target for the duration of the call (#615).
+struct PreviewViewportTarget {
+    MaterialPreviewState* state;
+    const void* previous;
+    QString error;
+    bool engaged = false;
+    PreviewViewportTarget(QObject* mainWindowObj, const QJsonObject& args, MaterialPreviewState* st)
+        : state(st), previous(st->editViewport())
+    {
+        if (!args.contains("viewport")) return;
+        const void* key = MCPServer_previewViewportKey(mainWindowObj, args.value("viewport").toInt(-1));
+        if (!key) { error = QStringLiteral("Error: no viewport %1 (see get_preview_state.viewports)").arg(args.value("viewport").toInt(-1)); return; }
+        if (!st->viewportIsManual(key)) {
+            error = QStringLiteral("Error: viewport %1 follows the global state; set it manual first (set_viewport_preview)").arg(args.value("viewport").toInt(-1));
+            return;
+        }
+        st->setEditViewport(key);
+        engaged = true;
+    }
+    ~PreviewViewportTarget() { if (engaged) state->setEditViewport(previous); }
+};
+} // namespace
+
+QJsonObject MCPServer::toolSetPreviewState(const QJsonObject &args)
+{
+    PreviewViewportTarget target(m_mainWindow, args, MaterialPreviewState::instance());
+    if (!target.error.isEmpty()) return makeErrorResult(target.error);
+    const QString material = args.value("material").toString();
+    if (material.isEmpty())
+        return makeErrorResult("Error: 'material' is required");
+    const QString preset = args.value("preset").toString();
+    const bool hasSpec = args.contains("spec");
+    if (hasSpec && !args.value("spec").isString())
+        return makeErrorResult("Error: 'spec' must be a string, e.g. \"pass:0=off,tus:0.1=off\"");
+    if (!hasSpec && preset.isEmpty())
+        return makeErrorResult("Error: give 'spec' (e.g. \"pass:0=off,tus:0.1=off\"), and/or 'preset' (see get_preview_state)");
+    if (!Ogre::MaterialManager::getSingleton().resourceExists(material.toStdString()))
+        return makeErrorResult(QString("Error: Material '%1' not found").arg(material));
+
+    // Parse the spec BEFORE applying anything: a typo must not leave a preset
+    // half-applied.
+    QVector<MaterialPreview::SpecOp> ops;
+    QString err;
+    if (hasSpec && !MaterialPreview::parseSpec(args.value("spec").toString(), ops, &err))
+        return makeErrorResult("Error: " + err);
+
+    auto* state = MaterialPreviewState::instance();
+    if (!preset.isEmpty() && !state->applyPreset(material, preset))
+        return makeErrorResult(QString("Error: unknown preset '%1' (valid: %2)")
+                                   .arg(preset, state->presetIds().join(", ")));
+    QJsonArray failed;
+    for (const auto& op : ops) {
+        const bool ok = op.isPass
+            ? state->setPassEnabled(material, op.pass, op.enabled)
+            : state->setTextureUnitEnabled(material, op.pass, op.unit, op.enabled);
+        if (!ok) {
+            failed.append(op.isPass ? QString("pass:%1").arg(op.pass)
+                                    : QString("tus:%1.%2").arg(op.pass).arg(op.unit));
+        }
+    }
+
+    QJsonObject payload;
+    payload["material"] = material;
+    payload["applied"] = ops.size() - failed.size();
+    payload["failed"] = failed;
+    payload["state"] = QJsonArray::fromStringList(state->describe(material));
+    payload["persisted"] = false;   // preview state is never written to a .material file
+    payload["preset"] = state->currentPreset(material);
+    if (!failed.isEmpty() && failed.size() == ops.size() && preset.isEmpty())
+        return makeErrorResult("Error: no toggle could be applied (unknown pass/unit, or a unit that cannot be swapped): "
+                               + QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact)));
+    return makeSuccessResult(QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Indented)));
+}
+
+// Thin alias of set_preview_state {material, preset} (#617): the name the epic asks for.
+QJsonObject MCPServer::toolApplyPreviewPreset(const QJsonObject &args)
+{
+    if (!args.contains("preset") || args.value("preset").toString().isEmpty())
+        return makeErrorResult("Error: 'preset' is required (see get_preview_state.presets)");
+    QJsonObject forward;
+    for (auto it = args.begin(); it != args.end(); ++it)
+        if (it.key() == "material" || it.key() == "preset" || it.key() == "viewport")
+            forward.insert(it.key(), it.value());
+    return toolSetPreviewState(forward);
+}
+
+QJsonObject MCPServer::toolSetViewportPreview(const QJsonObject &args)
+{
+    auto* mw = qobject_cast<MainWindow*>(m_mainWindow);
+    if (!mw)
+        return makeErrorResult("Error: MainWindow not available. Run with --with-mcp flag.");
+    const QString mode = args.value("mode").toString().toLower();
+    if (!args.contains("viewport") || mode.isEmpty())
+        return makeErrorResult("Error: 'viewport' (number) and 'mode' (follow|manual|inherit) are required");
+    const int index = args.value("viewport").toInt(-1);
+    EditorViewport* dst = nullptr;
+    for (EditorViewport* vp : mw->editorViewports())
+        if (vp && vp->getIndex() == index) dst = vp;
+    if (!dst || !dst->getOgreWidget())
+        return makeErrorResult(QString("Error: no viewport %1").arg(index));
+
+    auto* state = MaterialPreviewState::instance();
+    const void* key = dst->getOgreWidget();
+    if (mode == "follow") {
+        state->setViewportFollow(key);
+    } else if (mode == "manual") {
+        state->setViewportManual(key, dst->windowTitle());
+    } else if (mode == "inherit") {
+        if (!args.contains("from"))
+            return makeErrorResult("Error: 'from' (source viewport number) is required for mode inherit");
+        const int from = args.value("from").toInt(-1);
+        const void* srcKey = MCPServer_previewViewportKey(m_mainWindow, from);
+        if (!srcKey || !state->inheritViewport(key, dst->windowTitle(), srcKey))
+            return makeErrorResult(QString("Error: cannot inherit from viewport %1 (unknown, or the same viewport)").arg(from));
+    } else {
+        return makeErrorResult("Error: 'mode' must be follow, manual or inherit");
+    }
+    if (mode != "follow") state->setEditViewport(key);   // the inspector edits it, as the menu does
+    else if (state->editViewport() == key) state->setEditViewport(nullptr);
+
+    QJsonObject payload;
+    payload["viewport"] = index;
+    payload["mode"] = state->viewportIsManual(key) ? "manual" : "follow";
+    payload["persisted"] = false;
+    return makeSuccessResult(QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Indented)));
+}
+
+QJsonObject MCPServer::toolGetPreviewState(const QJsonObject &args)
+{
+    auto* state = MaterialPreviewState::instance();
+    state->forgetMissingMaterials();
+    PreviewViewportTarget target(m_mainWindow, args, state);
+    if (!target.error.isEmpty()) return makeErrorResult(target.error);
+    const QString material = args.value("material").toString();
+
+    QJsonObject payload;
+    QJsonArray viewports;
+    if (auto* mw = qobject_cast<MainWindow*>(m_mainWindow)) {
+        for (EditorViewport* vp : mw->editorViewports()) {
+            if (!vp || !vp->getOgreWidget()) continue;
+            const void* key = vp->getOgreWidget();
+            QJsonObject vo;
+            vo["viewport"] = vp->getIndex();
+            vo["mode"] = state->viewportIsManual(key) ? "manual" : "follow";
+            QJsonObject mats;
+            for (const QString& mn : state->viewportMaterials(key))
+                mats[mn] = QJsonArray::fromStringList(state->describeViewport(key, mn));
+            vo["materials"] = mats;
+            viewports.append(vo);
+        }
+    }
+    payload["viewports"] = viewports;
+    if (material.isEmpty()) {
+        payload["activeMaterials"] = state->activeMaterialCount();
+        return makeSuccessResult(QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Indented)));
+    }
+    auto mat = Ogre::MaterialManager::getSingleton().getByName(material.toStdString());
+    if (!mat)
+        return makeErrorResult(QString("Error: Material '%1' not found").arg(material));
+
+    payload["material"] = material;
+    payload["active"] = state->hasPreview(material);
+    payload["preset"] = state->currentPreset(material);
+    QJsonArray presetList;
+    for (const auto& p : MaterialPreview::allPresets())
+        presetList.append(QJsonObject{{"id", p.id}, {"label", p.label}, {"bundled", p.bundled},
+                                      {"description", p.description}});
+    payload["presets"] = presetList;
+    payload["state"] = QJsonArray::fromStringList(state->describe(material));
+    QJsonArray passes;
+    for (unsigned t = 0; t < mat->getNumTechniques(); ++t) {
+        auto* tech = mat->getTechnique(t);
+        if (tech->getSchemeName() == Ogre::MSN_SHADERGEN) continue;   // generated copy
+        for (unsigned p = 0; p < tech->getNumPasses(); ++p) {
+            QJsonObject po;
+            po["pass"] = static_cast<int>(p);
+            po["enabled"] = state->isPassEnabled(material, static_cast<int>(p));
+            QJsonArray units;
+            for (unsigned u = 0; u < tech->getPass(p)->getNumTextureUnitStates(); ++u) {
+                auto* tus = tech->getPass(p)->getTextureUnitState(u);
+                QJsonObject uo;
+                uo["unit"] = static_cast<int>(u);
+                uo["name"] = QString::fromStdString(tus->getName());
+                uo["role"] = state->unitRole(material, static_cast<int>(p), static_cast<int>(u));
+                uo["enabled"] = state->isTextureUnitEnabled(material, static_cast<int>(p), static_cast<int>(u));
+                units.append(uo);
+            }
+            po["units"] = units;
+            passes.append(po);
+        }
+        break;   // one source technique is enough: passes are addressed by index
+    }
+    payload["passes"] = passes;
+    return makeSuccessResult(QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Indented)));
+}
+
+QJsonObject MCPServer::toolClearPreviewState(const QJsonObject &args)
+{
+    auto* state = MaterialPreviewState::instance();
+    PreviewViewportTarget target(m_mainWindow, args, state);
+    if (!target.error.isEmpty()) return makeErrorResult(target.error);
+    const QString material = args.value("material").toString();
+    if (material.isEmpty()) {
+        const int n = state->activeMaterialCount();
+        state->clearAll();
+        return makeSuccessResult(QString("Cleared preview state on %1 material(s)").arg(n));
+    }
+    if (!state->hasPreview(material))
+        return makeSuccessResult(QString("Material '%1' has no preview state").arg(material));
+    state->clear(material);
+    return makeSuccessResult(QString("Cleared preview state on '%1'").arg(material));
 }
 
 QJsonObject MCPServer::toolToggleNormals(const QJsonObject &args)
@@ -12857,6 +13096,80 @@ QJsonArray MCPServer::buildToolsList()
             props,
             QJsonArray{"entity"}
         );
+    }
+
+    // set_preview_state / get_preview_state / clear_preview_state (#610)
+    {
+        QJsonObject props;
+        props["material"] = QJsonObject{{"type", "string"}, {"description", "Material name."}};
+        props["preset"] = QJsonObject{{"type", "string"}, {"description",
+            "Quick channel-isolate preset id applied first (default, albedo_only, clay, lit_grey, pbr_sans_normal, "
+            "emissive_only, roughness_preview, toon_outline_off, or a saved custom id; get_preview_state lists them). "
+            "'default' clears. A spec given too is applied on top."}};
+        props["viewport"] = QJsonObject{{"type", "integer"}, {"description",
+            "Optional viewport number (the dock title, \"Viewport 2\"): edit that viewport's OWN override instead of the "
+            "global state. The viewport must be manual (set_viewport_preview)."}};
+        props["spec"] = QJsonObject{{"type", "string"}, {"description",
+            "Comma-separated toggles: pass:<N>=on|off and tus:<pass>.<unit>=on|off, e.g. \"pass:0=off,tus:0.1=off\". "
+            "A texture unit that is off renders with a neutral 1x1 texture for its channel (white base colour, "
+            "flat normal, mid roughness, black emissive)."}};
+        appendTool(
+            "set_preview_state",
+            "NON-DESTRUCTIVE material preview: switch passes / texture units of a material off or on to isolate "
+            "channels (e.g. show only the base colour). In-memory only: never saved to a .material file or an "
+            "export, no undo entry. Use get_preview_state to see pass/unit indices and clear_preview_state to undo.",
+            props, QJsonArray{"material"});
+    }
+    {
+        QJsonObject props;
+        props["material"] = QJsonObject{{"type", "string"}, {"description", "Material name."}};
+        props["preset"] = QJsonObject{{"type", "string"}, {"description",
+            "Preset id: default, albedo_only (also switches the HDR/IBL contribution off), clay, lit_grey, pbr_sans_normal, "
+            "emissive_only, roughness_preview, normal_isolate, metallic_isolate, ao_isolate, toon_outline_off, or a saved custom id."}};
+        props["viewport"] = QJsonObject{{"type", "integer"}, {"description", "Optional manual viewport number (see set_viewport_preview)."}};
+        appendTool(
+            "apply_preview_preset",
+            "Apply a bundled/custom channel-isolate preset to a material's preview (non-destructive, in-memory, never "
+            "saved). Same as set_preview_state with only 'preset'.",
+            props, QJsonArray{"material", "preset"});
+    }
+    {
+        QJsonObject props;
+        props["viewport"] = QJsonObject{{"type", "integer"}, {"description", "Viewport number (dock title \"Viewport N\")."}};
+        props["mode"] = QJsonObject{{"type", "string"}, {"description",
+            "follow = use the global preview state (default); manual = this viewport keeps its own toggles (seeded with the "
+            "current global state; then edit it with set_preview_state {viewport}); inherit = manual + one-shot snapshot of "
+            "viewport 'from'."}, {"enum", QJsonArray{"follow", "manual", "inherit"}}};
+        props["from"] = QJsonObject{{"type", "integer"}, {"description", "Source viewport number for mode inherit."}};
+        appendTool(
+            "set_viewport_preview",
+            "Per-viewport material preview override: show the same material with different preview states in different "
+            "viewports (e.g. one fully lit, one albedo only). In-memory only, dropped when the viewport closes, never "
+            "saved. get_preview_state lists every viewport's mode and overrides.",
+            props, QJsonArray{"viewport", "mode"});
+    }
+    {
+        QJsonObject props;
+        props["material"] = QJsonObject{{"type", "string"}, {"description",
+            "Material name. Omit to get just the number of materials currently carrying a preview."}};
+        props["viewport"] = QJsonObject{{"type", "integer"}, {"description",
+            "Optional viewport number (the dock title, \"Viewport 2\"): edit that viewport's OWN override instead of the "
+            "global state. The viewport must be manual (set_viewport_preview)."}};
+        appendTool(
+            "get_preview_state",
+            "Report a material's preview toggles plus its passes and texture units (index, name, channel role, enabled).",
+            props);
+    }
+    {
+        QJsonObject props;
+        props["material"] = QJsonObject{{"type", "string"}, {"description", "Material name. Omit to clear every material."}};
+        props["viewport"] = QJsonObject{{"type", "integer"}, {"description",
+            "Optional viewport number (the dock title, \"Viewport 2\"): edit that viewport's OWN override instead of the "
+            "global state. The viewport must be manual (set_viewport_preview)."}};
+        appendTool(
+            "clear_preview_state",
+            "Restore a material (or all of them) to its real passes and textures.",
+            props);
     }
 
     // toggle_normals

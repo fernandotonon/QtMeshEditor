@@ -170,6 +170,8 @@ public:
     QAction* actionShowMeshInfo() const;
     QAction* actionShowViewCube() const;
     QAction* actionShowLightIcons() const;
+    /// Open viewports (per-viewport material preview menu: inherit-from-N).
+    QList<EditorViewport*> editorViewports() const { return mDockWidgetList; }
     Q_INVOKABLE void revealBottomTool(const QString& toolId);
 
 private:
