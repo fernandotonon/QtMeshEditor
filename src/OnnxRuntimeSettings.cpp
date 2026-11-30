@@ -1,4 +1,5 @@
 #include "OnnxRuntimeSettings.h"
+#include <QJSEngine>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -128,7 +129,12 @@ OnnxRuntimeSettings* OnnxRuntimeSettings::qmlInstance(QQmlEngine* engine,
 {
     Q_UNUSED(engine)
     Q_UNUSED(scriptEngine)
-    return instance();
+    // The engine owns whatever a singleton factory returns unless told
+    // otherwise, and deletes it with the engine: the process-wide instance
+    // would then dangle for the next engine / MainWindow (Qt 6.12 crash).
+    auto* obj = instance();
+    QJSEngine::setObjectOwnership(obj, QJSEngine::CppOwnership);
+    return obj;
 }
 
 bool OnnxRuntimeSettings::defaultPreferGpu()

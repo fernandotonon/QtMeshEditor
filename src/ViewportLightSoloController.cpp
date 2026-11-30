@@ -1,4 +1,5 @@
 #include "ViewportLightSoloController.h"
+#include <QJSEngine>
 
 #include "LightManager.h"
 #include "OgreWidget.h"
@@ -19,7 +20,12 @@ ViewportLightSoloController* ViewportLightSoloController::instance()
 
 ViewportLightSoloController* ViewportLightSoloController::qmlInstance(QQmlEngine*, QJSEngine*)
 {
-    return instance();
+    // The engine owns whatever a singleton factory returns unless told
+    // otherwise, and deletes it with the engine: the process-wide instance
+    // would then dangle for the next engine / MainWindow (Qt 6.12 crash).
+    auto* obj = instance();
+    QJSEngine::setObjectOwnership(obj, QJSEngine::CppOwnership);
+    return obj;
 }
 
 void ViewportLightSoloController::kill()

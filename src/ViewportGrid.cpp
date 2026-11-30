@@ -69,10 +69,16 @@ ViewportGrid::ViewportGrid(const Ogre::ColourValue& colour, const unsigned int s
 
 ViewportGrid::~ViewportGrid()
 {
-    Ogre::SceneManager* pSceneMgr = m_pGridLine->getParentSceneNode()->getCreator();
-
+    // Code that wipes the root node (scene clears, test teardowns) destroys our
+    // node and leaves the grid object detached: ask the object for its manager
+    // and only destroy the node while the scene still holds it.
+    Ogre::SceneManager* pSceneMgr = m_pGridLine ? m_pGridLine->_getManager() : nullptr;
+    if (!pSceneMgr)
+        return;
     pSceneMgr->destroyManualObject(m_pGridLine);
-    pSceneMgr->destroySceneNode(m_pGridLineNode);
+    if (m_pGridLineNode && pSceneMgr->hasSceneNode("GridLine_node")
+        && pSceneMgr->getSceneNode("GridLine_node") == m_pGridLineNode)
+        pSceneMgr->destroySceneNode(m_pGridLineNode);
 }
 
 

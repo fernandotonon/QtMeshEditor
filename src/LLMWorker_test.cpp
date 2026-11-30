@@ -1,11 +1,14 @@
-#ifdef ENABLE_LOCAL_LLM
-
+// The chat-format tests at the end run without llama.cpp too, so the
+// includes sit outside the ENABLE_LOCAL_LLM block.
 #include <gtest/gtest.h>
 #include <QApplication>
 #include <QCoreApplication>
 #include <QSignalSpy>
+#include <QString>
 #include "LLMWorker.h"
 #include <iostream>
+
+#ifdef ENABLE_LOCAL_LLM
 
 class LLMWorkerTest : public ::testing::Test
 {

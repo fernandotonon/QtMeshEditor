@@ -167,6 +167,15 @@ TransformOperator::TransformOperator() : QObject(nullptr)
         mPivotMode = static_cast<PivotMode>(pivotVal);
 }
 
+// The operator's nodes live in the shared scene, so code that wipes the root
+// (scene clears, test teardowns calling removeAndDestroyAllChildren) can free
+// them under us. Only trust a cached pointer while the scene still holds it
+// under its name.
+static bool sceneHoldsNode(Ogre::SceneManager* sceneMgr, Ogre::SceneNode* node, const char* name)
+{
+    return sceneMgr && node && sceneMgr->hasSceneNode(name) && sceneMgr->getSceneNode(name) == node;
+}
+
 TransformOperator::~TransformOperator()
 {
     QtInputManager::getInstance().RemoveMouseListener(this);
@@ -182,7 +191,9 @@ TransformOperator::~TransformOperator()
     {
         if (auto sceneMgr = manager->getSceneMgr())
         {
-            if (m_pSelectionBoxNode)
+            const bool boxNodeAlive =
+                sceneHoldsNode(sceneMgr, m_pSelectionBoxNode, SELECTIONBOX_OBJECT_NAME);
+            if (boxNodeAlive)
             {
                 m_pSelectionBoxNode->detachAllObjects();
             }
@@ -191,16 +202,16 @@ TransformOperator::~TransformOperator()
                 sceneMgr->destroyManualObject(m_pSelectionBox);
                 m_pSelectionBox = nullptr;
             }
-            if (m_pSelectionBoxNode)
+            if (boxNodeAlive)
             {
                 sceneMgr->destroySceneNode(m_pSelectionBoxNode);
-                m_pSelectionBoxNode = nullptr;
             }
-            if (m_pTransformNode)
+            m_pSelectionBoxNode = nullptr;
+            if (sceneHoldsNode(sceneMgr, m_pTransformNode, TRANSFORM_OBJECT_NAME))
             {
                 sceneMgr->destroySceneNode(m_pTransformNode);
-                m_pTransformNode = nullptr;
             }
+            m_pTransformNode = nullptr;
             if (m_pVolQuery)
             {
                 sceneMgr->destroyQuery(m_pVolQuery);
@@ -760,6 +771,11 @@ void TransformOperator::tickTransformGizmoScale(const Ogre::Camera* camera)
 
 void TransformOperator::updateGizmoPosition()
 {
+    {
+        auto* manager = Manager::getSingletonPtr();
+        if (!manager || !sceneHoldsNode(manager->getSceneMgr(), m_pTransformNode, TRANSFORM_OBJECT_NAME))
+            return; // our node was destroyed with the rest of the scene
+    }
     Ogre::Vector3 currentPosition = Ogre::Vector3::ZERO;
     Ogre::Vector3 currentOrientation = Ogre::Vector3::ZERO;
     Ogre::Vector3 currentScale = Ogre::Vector3::UNIT_SCALE;

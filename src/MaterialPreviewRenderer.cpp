@@ -54,14 +54,22 @@ MaterialPreviewRenderer::~MaterialPreviewRenderer()
     if (m_initialized) {
         auto* root = Ogre::Root::getSingletonPtr();
         if (root) {
-            // Remove the render textures first.
-            if (m_rttTexture) {
-                Ogre::TextureManager::getSingleton().remove(m_rttTexture);
-                m_rttTexture.reset();
-            }
+            // Remove the render textures first. Only through the manager that
+            // created them: after an Ogre restart (tests re-init the root) the
+            // texture belongs to a manager that no longer exists, and Ogre 14.6
+            // throws from remove() for a foreign resource — fatal in a dtor.
+            auto removeOwned = [](Ogre::TexturePtr& tex) {
+                if (!tex) return;
+                auto* tm = Ogre::TextureManager::getSingletonPtr();
+                if (tm && tex->getCreator() == tm) {
+                    try { tm->remove(tex); }
+                    catch (const Ogre::Exception&) { /* already gone */ }
+                }
+                tex.reset();
+            };
+            removeOwned(m_rttTexture);
             if (m_interactiveRtt) {
-                Ogre::TextureManager::getSingleton().remove(m_interactiveRtt);
-                m_interactiveRtt.reset();
+                removeOwned(m_interactiveRtt);
                 m_interactiveRenderTarget = nullptr;
             }
 

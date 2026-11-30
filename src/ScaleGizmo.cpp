@@ -39,10 +39,13 @@ ScaleGizmo::ScaleGizmo(Ogre::SceneNode* linkNode, const Ogre::String &name, Ogre
 
 ScaleGizmo::~ScaleGizmo()
 {
-    Ogre::SceneManager* pSceneMgr = m_pXaxis->getParentSceneNode()->getCreator();
+    // Ask each object for its own manager: when the gizmo's node was destroyed
+    // first the axes are only detached, so getParentSceneNode() is null.
     GizmoAxisHelpers::forEachAxis(m_pXaxis, m_pYaxis, m_pZaxis,
-                                  [pSceneMgr](Ogre::ManualObject* axis) {
-                                      pSceneMgr->destroyManualObject(axis);
+                                  [](Ogre::ManualObject* axis) {
+                                      if (!axis) return;
+                                      if (auto* sceneMgr = axis->_getManager())
+                                          sceneMgr->destroyManualObject(axis);
                                   });
 }
 
