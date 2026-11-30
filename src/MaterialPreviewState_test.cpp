@@ -105,6 +105,7 @@ class MaterialPreviewStateTests : public ::testing::Test {
 protected:
     void SetUp() override {
         ASSERT_NE(qobject_cast<QApplication*>(QCoreApplication::instance()), nullptr);
+        ASSERT_TRUE(tryInitOgre()) << "Ogre init failed (Xvfb/GL required in CI)";   // each suite runs in its own process
         auto& mm = Ogre::MaterialManager::getSingleton();
         m_name = "MPS_Test_Material";
         if (mm.resourceExists(m_name)) mm.remove(m_name);
