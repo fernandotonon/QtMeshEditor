@@ -709,11 +709,19 @@ ELSEIF(UNIX)
         SET (QTPLATFORMSLIST
                 qminimal
                 qxcb
-                qeglfs
-                qwayland-generic)
+                qeglfs)
         FOREACH(platform ${QTPLATFORMSLIST})
                 INSTALL(FILES ${QT_DIR}/../../../plugins/platforms/lib${platform}.so DESTINATION ${CMAKE_INSTALL_PREFIX}/platforms/)
         ENDFOREACH(platform)
+        # Wayland: the plugin name changed across Qt versions (qwayland-generic up
+        # to 6.9; Qt 6.12 no longer ships that file), so install whichever
+        # libqwayland*.so this Qt provides instead of naming one.
+        file(GLOB QT_WAYLAND_PLATFORM_PLUGINS "${QT_DIR}/../../../plugins/platforms/libqwayland*.so")
+        if(QT_WAYLAND_PLATFORM_PLUGINS)
+                INSTALL(FILES ${QT_WAYLAND_PLATFORM_PLUGINS} DESTINATION ${CMAKE_INSTALL_PREFIX}/platforms/)
+        else()
+                message(WARNING "No Qt Wayland platform plugin found; the package will run on X11/XWayland only")
+        endif()
         # Qt 6: HTTPS requires TLS backend plugins (otherwise QNetworkAccessManager: "TLS initialization failed")
         if(IS_DIRECTORY "${QT_DIR}/../../../plugins/tls")
                 install(DIRECTORY "${QT_DIR}/../../../plugins/tls/" DESTINATION "${CMAKE_INSTALL_PREFIX}/tls")
