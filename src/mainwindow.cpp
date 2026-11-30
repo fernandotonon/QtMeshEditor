@@ -4878,8 +4878,19 @@ void MainWindow::tabifyBottomToolDocks()
         if (!dock || dock == anchor || dock->isFloating() || dockWidgetArea(dock) != Qt::BottomDockWidgetArea)
             continue;
 
-        if (!anchorTabs.contains(dock) && !tabifiedDockWidgets(dock).contains(anchor))
-            tabifyDockWidget(anchor, dock);
+        if (anchorTabs.contains(dock) || tabifiedDockWidgets(dock).contains(anchor))
+            continue;
+
+        // Since Qt 6.12, tabifyDockWidget() does nothing when the dock already
+        // sits in ANOTHER tab group (e.g. Dope Sheet + Curve Editor, tabbed at
+        // startup): it stays in its own group. Take it out of that group first.
+        if (!tabifiedDockWidgets(dock).isEmpty()) {
+            const bool wasVisible = !dock->isHidden();
+            removeDockWidget(dock);
+            addDockWidget(Qt::BottomDockWidgetArea, dock);
+            dock->setVisible(wasVisible);
+        }
+        tabifyDockWidget(anchor, dock);
     }
 }
 
