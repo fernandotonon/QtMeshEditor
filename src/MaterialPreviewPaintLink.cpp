@@ -115,17 +115,6 @@ void MaterialPreviewPaintLink::applyPreset(const QString& presetId, const QStrin
                                   QStringLiteral("%1 -> %2").arg(channelId, presetId));
 }
 
-void MaterialPreviewPaintLink::suspend()
-{
-    if (!m_active || m_manual || m_preset.isEmpty()) return;
-    auto* st = MaterialPreviewState::instance();
-    m_applying = true;
-    for (auto it = m_snapshots.cbegin(); it != m_snapshots.cend(); ++it)
-        st->restoreGlobal(it.key(), it.value());
-    m_applying = false;
-    m_preset.clear();   // sync() sees "nothing applied" and isolates again
-}
-
 void MaterialPreviewPaintLink::end()
 {
     if (!m_active) return;

@@ -6590,7 +6590,7 @@ int CLIPipeline::cmdMaterial(int argc, char* argv[])
     int genWidth = 512, genHeight = 512;
     bool listPresets = false;
     // #617: non-destructive material preview render.
-    bool previewList = false;
+    bool previewList = false, previewSeen = false;
     QString previewPreset, previewToggle;
     // #406: LLM-assisted material authoring from a natural-language prompt.
     QString describePrompt, llmModel;
@@ -6613,8 +6613,17 @@ int CLIPipeline::cmdMaterial(int argc, char* argv[])
         if (arg == "material" || arg == "--cli") continue;
         if (arg == "--list-presets") { listPresets = true; continue; }
         if (arg == "--preview-list-presets") { previewList = true; continue; }
-        if (arg == "--preview-apply" && i + 1 < argc) { previewPreset = QString(argv[++i]); continue; }
-        if (arg == "--preview-toggle" && i + 1 < argc) { previewToggle = QString(argv[++i]); continue; }
+        if (arg == "--preview-apply" || arg == "--preview-toggle") {
+            // A preview option without a value must not fall through to the ordinary
+            // material path, which would default its output to the input model.
+            if (i + 1 >= argc) {
+                err() << "Error: " << arg << " needs a value." << Qt::endl;
+                return 2;
+            }
+            (arg == "--preview-apply" ? previewPreset : previewToggle) = QString(argv[++i]);
+            previewSeen = true;
+            continue;
+        }
         if (arg == "--preset" && i + 1 < argc) {
             presetName = QString(argv[++i]);
             continue;
@@ -6719,6 +6728,22 @@ int CLIPipeline::cmdMaterial(int argc, char* argv[])
         if (!arg.startsWith("-") && inputPath.isEmpty()) {
             inputPath = arg;
             continue;
+        }
+    }
+
+    // Preview options are a PNG-only request: reject them next to anything that
+    // would export the model (those paths default their output to the input).
+    if (previewList || previewSeen) {
+        if (previewSeen && !previewList && previewPreset.isEmpty() && previewToggle.isEmpty()) {
+            err() << "Error: --preview-apply / --preview-toggle need a non-empty value." << Qt::endl;
+            return 2;
+        }
+        if (!photoDepthSrc.isEmpty() || inpaint || !inpaintMask.isEmpty() || upscaleFactor != 0
+            || generatePbr || !genPrompt.isEmpty() || !describePrompt.isEmpty() || !presetName.isEmpty()
+            || listPresets || !envName.isEmpty() || hasEnvIntensity || hasEnvTint) {
+            err() << "Error: --preview-* cannot be combined with other material operations "
+                     "(they only write a preview PNG)." << Qt::endl;
+            return 2;
         }
     }
 

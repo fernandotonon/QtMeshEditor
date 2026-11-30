@@ -46,6 +46,7 @@
 #include <QQuickWindow>
 #include <QSettings>
 #include "MaterialPreviewPaintLink.h"
+#include "MaterialPreviewState.h"
 #include <QSet>
 #include <QTimer>
 #include <QByteArray>
@@ -673,15 +674,16 @@ void TexturePaintController::setAutoIsolateChannel(bool on)
 
 // Paint v2 auto-isolate (#616): show only the channel being painted in the
 // material preview; the previous preview state comes back when painting ends.
-// Runs the enclosed paint-session setup with the real textures bound, then
-// re-isolates (a session created while "albedo only" had replaced the normal map
-// by a 1x1 neutral would capture that neutral as the channel's base texture).
+// Runs the enclosed paint-session setup with the REAL textures bound (an
+// ExportScope puts every material's real values back — whatever the user's own
+// toggles are — and re-applies the preview afterwards), then re-syncs the
+// auto-isolate. Without it a session created while a preview is applied would
+// capture a 1x1 neutral as the channel's original/base texture.
 struct TexturePaintController::PreviewSuspendGuard {
-    explicit PreviewSuspendGuard(TexturePaintController* c) : ctrl(c) {
-        MaterialPreviewPaintLink::instance()->suspend();
-    }
+    explicit PreviewSuspendGuard(TexturePaintController* c) : ctrl(c) {}
     ~PreviewSuspendGuard() { ctrl->syncMaterialPreview(); }
     TexturePaintController* ctrl;
+    MaterialPreviewState::ExportScope realTextures;   // destroyed after the sync above
 };
 
 void TexturePaintController::syncMaterialPreview()
@@ -2262,6 +2264,7 @@ void TexturePaintController::setActiveSlotIndex(int index)
 {
     if (index < 0 || index >= m_slots.size()) return;
     if (m_activeSlot == index) return;
+    PreviewSuspendGuard previewOff(this);
     // Preserve the user's current buffer resolution across slot
     // switches — without this, jumping slots always falls back to 1024
     // even after the user picked 2048.

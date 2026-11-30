@@ -33,6 +33,8 @@ THE SOFTWARE.
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QFile>
+#include <QFileInfo>
 #include <QStandardPaths>
 
 #include <algorithm>
@@ -299,6 +301,17 @@ QString saveCustomPreset(const Preset& in)
         if (b.id == p.id) return QStringLiteral("'%1' is a built-in preset name").arg(p.label);
     const QString path = fileFor(p.id);
     if (path.isEmpty()) return QStringLiteral("No writable preset directory");
+    // "My Pattern!" and "my pattern" share a slug: never silently replace another
+    // preset — only the same label may overwrite (an explicit update).
+    if (QFileInfo::exists(path)) {
+        QFile existing(path);
+        Preset old;
+        if (existing.open(QIODevice::ReadOnly)
+            && fromJson(QJsonDocument::fromJson(existing.readAll()).object(), old)
+            && old.label != p.label)
+            return QStringLiteral("A preset named '%1' already exists (same file name as '%2')")
+                .arg(old.label, p.label);
+    }
     QSaveFile f(path);   // atomic: a short write must not truncate an existing preset
     if (!f.open(QIODevice::WriteOnly)) return QStringLiteral("Cannot write %1").arg(path);
     const QByteArray bytes = QJsonDocument(toJson(p)).toJson(QJsonDocument::Indented);

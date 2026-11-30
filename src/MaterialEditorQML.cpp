@@ -398,6 +398,7 @@ bool MaterialEditorQML::applyMaterial()
         // Remove existing material if it exists
         if (Ogre::MaterialManager::getSingleton().resourceExists(m_materialName.toStdString())) {
             Ogre::MaterialManager::getSingleton().remove(m_materialName.toStdString());
+            MaterialPreviewState::notifyMaterialReplaced(m_materialName);   // #610: the preview state of the old one is void
         }
 
         // Parse the new material script
@@ -883,6 +884,16 @@ void MaterialEditorQML::setLightingEnabled(bool enabled)
     }
 }
 
+// While a pass is previewed off, a flag the editor writes is its new real value.
+void MaterialEditorQML::notePreviewPassFlags(Ogre::Pass* pass)
+{
+    if (!pass) return;
+    bool r, g, b, a;
+    pass->getColourWriteEnabled(r, g, b, a);
+    MaterialPreviewState::noteAuthoredPassFlags(m_materialName, m_selectedPassIndex, r, g, b, a,
+                                                pass->getDepthWriteEnabled());
+}
+
 void MaterialEditorQML::setDepthWriteEnabled(bool enabled)
 {
     if (m_depthWriteEnabled != enabled) {
@@ -891,6 +902,7 @@ void MaterialEditorQML::setDepthWriteEnabled(bool enabled)
         Ogre::Pass* pass = getCurrentPass();
         if (pass) {
             pass->setDepthWriteEnabled(enabled);
+            notePreviewPassFlags(pass);
             updateMaterialText();
         }
         
@@ -2750,6 +2762,7 @@ void MaterialEditorQML::setColourWriteRed(bool enabled)
         Ogre::Pass* pass = getCurrentPass();
         if (pass) {
             pass->setColourWriteEnabled(enabled, m_colourWriteGreen, m_colourWriteBlue, m_colourWriteAlpha);
+            notePreviewPassFlags(pass);
             updateMaterialText();
         }
         emit colourWriteRedChanged();
@@ -2763,6 +2776,7 @@ void MaterialEditorQML::setColourWriteGreen(bool enabled)
         Ogre::Pass* pass = getCurrentPass();
         if (pass) {
             pass->setColourWriteEnabled(m_colourWriteRed, enabled, m_colourWriteBlue, m_colourWriteAlpha);
+            notePreviewPassFlags(pass);
             updateMaterialText();
         }
         emit colourWriteGreenChanged();
@@ -2776,6 +2790,7 @@ void MaterialEditorQML::setColourWriteBlue(bool enabled)
         Ogre::Pass* pass = getCurrentPass();
         if (pass) {
             pass->setColourWriteEnabled(m_colourWriteRed, m_colourWriteGreen, enabled, m_colourWriteAlpha);
+            notePreviewPassFlags(pass);
             updateMaterialText();
         }
         emit colourWriteBlueChanged();
@@ -2789,6 +2804,7 @@ void MaterialEditorQML::setColourWriteAlpha(bool enabled)
         Ogre::Pass* pass = getCurrentPass();
         if (pass) {
             pass->setColourWriteEnabled(m_colourWriteRed, m_colourWriteGreen, m_colourWriteBlue, enabled);
+            notePreviewPassFlags(pass);
             updateMaterialText();
         }
         emit colourWriteAlphaChanged();

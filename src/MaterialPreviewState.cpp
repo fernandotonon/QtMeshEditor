@@ -162,6 +162,7 @@ bool parseSpec(const QString& spec, QVector<SpecOp>& out, QString* error)
 using namespace MaterialPreview;
 
 MaterialPreviewState* MaterialPreviewState::m_pSingleton = nullptr;
+int MaterialPreviewState::s_exportDepth = 0;
 
 MaterialPreviewState* MaterialPreviewState::instance()
 {
@@ -261,37 +262,37 @@ bool isNeutralName(const QString& n)
 // (forEachNamedTexture visits every technique), and regenerating it after a
 // toggle copied the preview into it. Its originals are the SOURCE record's:
 // a generated (pass, unit) maps to the same (pass, unit) of the source.
-void MaterialPreviewState::restoreGenerated(Ogre::Material* mat, const Entry& e)
+void MaterialPreviewState::restoreGenerated(Ogre::Material* mat, Entry& e)
 {
-    for (unsigned t = 0; t < mat->getNumTechniques(); ++t) {
+    // Originals are recorded on the generated technique's OWN passes/units (its
+    // layout can differ from the source's); stale keys (a regenerated technique)
+    // are skipped, and a unit is restored only while it still holds our neutral.
+    for (auto it = e.origGenPass.cbegin(); it != e.origGenPass.cend(); ++it) {
+        const QStringList k = it.key().split(QLatin1Char('/'));
+        if (k.size() != 2) continue;
+        const unsigned t = k[0].toUInt(), p = k[1].toUInt();
+        if (t >= mat->getNumTechniques() || isSourceTechnique(mat->getTechnique(t))) continue;
         auto* tech = mat->getTechnique(t);
-        if (isSourceTechnique(tech)) continue;
-        for (unsigned p = 0; p < tech->getNumPasses(); ++p) {
-            auto* pass = tech->getPass(p);
-            for (auto it = e.origPass.cbegin(); it != e.origPass.cend(); ++it) {
-                const QStringList k = it.key().split(QLatin1Char('/'));
-                if (k.size() == 2 && k[1].toUInt() == p) {
-                    pass->setColourWriteEnabled(it->r, it->g, it->b, it->a);
-                    pass->setDepthWriteEnabled(it->depth);
-                    break;
-                }
-            }
-            for (unsigned u = 0; u < pass->getNumTextureUnitStates(); ++u) {
-                auto* tus = pass->getTextureUnitState(u);
-                if (!isNeutralName(QString::fromStdString(tus->getTextureName()))) continue;
-                for (auto it = e.origTexture.cbegin(); it != e.origTexture.cend(); ++it) {
-                    const QStringList k = it.key().split(QLatin1Char('/'));
-                    if (k.size() == 3 && k[1].toUInt() == p && k[2].toUInt() == u) {
-                        tus->setTextureName(it->toStdString());
-                        break;
-                    }
-                }
-            }
-        }
+        if (p >= tech->getNumPasses()) continue;
+        tech->getPass(p)->setColourWriteEnabled(it->r, it->g, it->b, it->a);
+        tech->getPass(p)->setDepthWriteEnabled(it->depth);
     }
+    for (auto it = e.origGenTexture.cbegin(); it != e.origGenTexture.cend(); ++it) {
+        const QStringList k = it.key().split(QLatin1Char('/'));
+        if (k.size() != 3) continue;
+        const unsigned t = k[0].toUInt(), p = k[1].toUInt(), u = k[2].toUInt();
+        if (t >= mat->getNumTechniques() || isSourceTechnique(mat->getTechnique(t))) continue;
+        auto* tech = mat->getTechnique(t);
+        if (p >= tech->getNumPasses() || u >= tech->getPass(p)->getNumTextureUnitStates()) continue;
+        auto* tus = tech->getPass(p)->getTextureUnitState(u);
+        if (isNeutralName(QString::fromStdString(tus->getTextureName())))
+            tus->setTextureName(it->toStdString());
+    }
+    e.origGenPass.clear();
+    e.origGenTexture.clear();
 }
 
-void MaterialPreviewState::applyGenerated(Ogre::Material* mat, const Entry& e)
+void MaterialPreviewState::applyGenerated(Ogre::Material* mat, Entry& e)
 {
     for (unsigned t = 0; t < mat->getNumTechniques(); ++t) {
         auto* tech = mat->getTechnique(t);
@@ -299,6 +300,10 @@ void MaterialPreviewState::applyGenerated(Ogre::Material* mat, const Entry& e)
         for (unsigned p = 0; p < tech->getNumPasses(); ++p) {
             auto* pass = tech->getPass(p);
             if (!e.toggles.passEnabled(static_cast<int>(p))) {
+                PassSaved saved;
+                pass->getColourWriteEnabled(saved.r, saved.g, saved.b, saved.a);
+                saved.depth = pass->getDepthWriteEnabled();
+                e.origGenPass.insert(passKey(t, p), saved);
                 pass->setColourWriteEnabled(false);
                 pass->setDepthWriteEnabled(false);
             }
@@ -310,6 +315,7 @@ void MaterialPreviewState::applyGenerated(Ogre::Material* mat, const Entry& e)
                 const Role role = roleFromName(QString::fromStdString(tus->getName()), orig,
                                                static_cast<int>(u));
                 ensureNeutral(role);
+                e.origGenTexture.insert(unitKey(t, p, u), orig);
                 tus->setTextureName(neutralTextureName(role).toStdString());
             }
         }
@@ -454,7 +460,7 @@ bool MaterialPreviewState::setPassEnabled(const QString& material, int passIndex
     if (enabled) e.toggles.passesOff.remove(passIndex);
     else         e.toggles.passesOff.insert(passIndex);
 
-    if (m_suspend == 0) applyEntry(mat.get(), e, true);
+    if (!suspended()) applyEntry(mat.get(), e, true);
     if (e.toggles.isEmpty() && e.origPass.isEmpty() && e.origTexture.isEmpty() && e.origEnv.isEmpty())
         m_entries.remove(material);
 
@@ -502,7 +508,7 @@ bool MaterialPreviewState::setTextureUnitEnabled(const QString& material, int pa
     if (enabled) e.toggles.tusOff.remove(key);
     else         e.toggles.tusOff.insert(key);
 
-    if (m_suspend == 0) applyEntry(mat.get(), e, true);
+    if (!suspended()) applyEntry(mat.get(), e, true);
     if (e.toggles.isEmpty() && e.origPass.isEmpty() && e.origTexture.isEmpty() && e.origEnv.isEmpty())
         m_entries.remove(material);
 
@@ -551,7 +557,7 @@ void MaterialPreviewState::clear(const QString& material)
     auto it = m_entries.find(material);
     if (it == m_entries.end()) return;
     if (auto mat = findMaterial(material)) {
-        if (m_suspend == 0) {
+        if (!suspended()) {
             restoreEntry(mat.get(), *it);
             regenerate(mat.get());
         }
@@ -636,7 +642,7 @@ bool MaterialPreviewState::setToggles(const QString& material, const Toggles& to
     Entry& e = m_entries[material];
     e.preset.clear();
     e.toggles = toggles;
-    if (m_suspend == 0) applyEntry(mat.get(), e, true);
+    if (!suspended()) applyEntry(mat.get(), e, true);
     if (e.toggles.isEmpty() && e.origPass.isEmpty() && e.origTexture.isEmpty() && e.origEnv.isEmpty())
         m_entries.remove(material);
     emit previewStateChanged(material);
@@ -756,13 +762,17 @@ void MaterialPreviewState::suspendAll()
 void MaterialPreviewState::resumeAll()
 {
     if (m_suspend > 0) --m_suspend;
-    if (m_suspend != 0) return;
+    if (m_suspend != 0 || s_exportDepth > 0) return;   // an outer scope is still open
     for (auto it = m_entries.begin(); it != m_entries.end(); ++it)
         if (auto mat = findMaterial(it.key())) applyEntry(mat.get(), *it, false);
 }
 
 MaterialPreviewState::ExportScope::ExportScope()
 {
+    // Counted even when nothing is previewed yet: a toggle that arrives while the
+    // save pumps the event loop must update the state without touching the live
+    // materials (applied when the outermost scope ends).
+    ++s_exportDepth;
     // Never construct the singleton just to find out there is nothing to do.
     if (!m_pSingleton || m_pSingleton->m_entries.isEmpty()) return;
     m_active = true;
@@ -771,7 +781,15 @@ MaterialPreviewState::ExportScope::ExportScope()
 
 MaterialPreviewState::ExportScope::~ExportScope()
 {
-    if (m_active && m_pSingleton) m_pSingleton->resumeAll();
+    if (s_exportDepth > 0) --s_exportDepth;
+    if (!m_pSingleton) return;
+    if (m_active) {
+        m_pSingleton->resumeAll();
+    } else if (s_exportDepth == 0 && m_pSingleton->m_suspend == 0) {
+        // Entries created mid-scope were recorded but not applied: do it now.
+        for (auto it = m_pSingleton->m_entries.begin(); it != m_pSingleton->m_entries.end(); ++it)
+            if (auto mat = findMaterial(it.key())) m_pSingleton->applyEntry(mat.get(), *it, true);
+    }
 }
 
 // ------------------------------------------------- per-viewport overrides ---
@@ -930,7 +948,7 @@ void MaterialPreviewState::notifyViewportClosed(const void* key)
 // generated technique is mirrored by applyEntry.
 void MaterialPreviewState::beginViewportPass(const void* key)
 {
-    if (m_suspend > 0 || !m_activePass.isEmpty()) return;
+    if (suspended() || !m_activePass.isEmpty()) return;
     const auto vit = m_viewports.constFind(key);
     if (vit == m_viewports.constEnd()) return;
     for (auto it = vit->byMaterial.cbegin(); it != vit->byMaterial.cend(); ++it) {
@@ -1009,4 +1027,29 @@ bool MaterialPreviewState::restoreGlobal(const QString& material, const Snapshot
     }
     m_editViewport = target;
     return ok;
+}
+
+void MaterialPreviewState::notifyMaterialReplaced(const QString& material)
+{
+    if (!m_pSingleton) return;
+    m_pSingleton->m_entries.remove(material);   // the old material is gone: nothing to restore
+    for (auto it = m_pSingleton->m_viewports.begin(); it != m_pSingleton->m_viewports.end(); ++it) {
+        it->byMaterial.remove(material);
+        it->preset.remove(material);
+    }
+    emit m_pSingleton->previewStateChanged(material);
+}
+
+void MaterialPreviewState::noteAuthoredPassFlags(const QString& material, int passIndex,
+                                                 bool r, bool g, bool b, bool a, bool depth)
+{
+    if (!m_pSingleton) return;
+    auto it = m_pSingleton->m_entries.find(material);
+    if (it == m_pSingleton->m_entries.end()) return;
+    for (auto o = it->origPass.begin(); o != it->origPass.end(); ++o) {
+        const QStringList k = o.key().split(QLatin1Char('/'));
+        if (k.size() == 2 && k[1].toInt() == passIndex) {
+            o->r = r; o->g = g; o->b = b; o->a = a; o->depth = depth;
+        }
+    }
 }

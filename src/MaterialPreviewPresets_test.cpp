@@ -221,3 +221,20 @@ TEST(MaterialPreviewPresets, OnlyAlbedoOnlySwitchesIblOffAndItSurvivesAJsonRound
     EXPECT_NE(a, b);
     EXPECT_FALSE(b.isEmpty());   // "IBL off" alone is a preview state
 }
+
+TEST(MaterialPreviewPresets, TwoNamesWithTheSameSlugNeverOverwriteEachOther)
+{
+    Preset a;
+    a.label = "ZZ Slug Test!"; a.tusMode = Preset::TusMode::OffRoles; a.roles.insert(static_cast<int>(Role::Normal));
+    ASSERT_TRUE(saveCustomPreset(a).isEmpty());
+    Preset b = a;
+    b.label = "zz slug test";                      // same slug, different label
+    b.roles = {static_cast<int>(Role::Roughness)};
+    EXPECT_FALSE(saveCustomPreset(b).isEmpty());   // refused, the first one survives
+    Preset found;
+    ASSERT_TRUE(findPreset(slugFor(a.label), found));
+    EXPECT_EQ(found.label, a.label);
+    EXPECT_TRUE(found.roles.contains(static_cast<int>(Role::Normal)));
+    EXPECT_TRUE(saveCustomPreset(a).isEmpty());    // the same label may update itself
+    EXPECT_TRUE(deleteCustomPreset(slugFor(a.label)));
+}

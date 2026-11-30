@@ -17,6 +17,7 @@
 #include <QApplication>
 #include <QStandardPaths>
 #include <QSignalSpy>
+#include <QSettings>
 
 using namespace MaterialPreview;
 
@@ -122,8 +123,9 @@ protected:
         MaterialPreviewState::instance()->forgetViewport(&vpA);
         MaterialPreviewState::instance()->forgetViewport(&vpB);
         MaterialPreviewState::instance()->clearAll();
-        auto& mm = Ogre::MaterialManager::getSingleton();
-        if (mm.resourceExists(m_name)) mm.remove(m_name);   // a test may have removed it already
+        // Fatal setup failure (no Ogre) still runs TearDown: never touch a missing manager.
+        if (auto* mm = Ogre::MaterialManager::getSingletonPtr())
+            if (mm->resourceExists(m_name)) mm->remove(m_name);   // a test may have removed it already
     }
 
     Ogre::Pass* pass(int i) { return m_mat->getTechnique(0)->getPass(i); }
@@ -569,19 +571,24 @@ class PaintLinkTests : public MaterialPreviewStateTests {
 protected:
     void SetUp() override {
         MaterialPreviewStateTests::SetUp();
-        m_wasEnabled = MaterialPreviewPaintLink::instance()->enabled();
+        QSettings st;   // the preference lives in the user's settings: restore it exactly (absent stays absent)
+        m_hadKey = st.contains(kKey);
+        m_oldValue = st.value(kKey);
         MaterialPreviewPaintLink::instance()->setEnabled(true);
     }
     void TearDown() override {
         MaterialPreviewPaintLink::instance()->sync("texture", false, "", {});
-        MaterialPreviewPaintLink::instance()->setEnabled(m_wasEnabled);
+        QSettings st;
+        if (m_hadKey) st.setValue(kKey, m_oldValue); else st.remove(kKey);
         MaterialPreviewStateTests::TearDown();
     }
+    static constexpr const char* kKey = "Paint/autoIsolateChannel";
+    bool m_hadKey = false;
+    QVariant m_oldValue;
     void paint(const char* channel) {
         MaterialPreviewPaintLink::instance()->sync("texture", true, channel, {q()});
     }
     void stop() { MaterialPreviewPaintLink::instance()->sync("texture", false, "", {}); }
-    bool m_wasEnabled = true;
 };
 
 TEST_F(PaintLinkTests, EnteringBaseColorPaintAppliesAlbedoOnlyAndExitRestoresExactly)
@@ -729,16 +736,69 @@ TEST_F(MaterialPreviewStateTests, ClearAllWhileEditingAViewportClearsThatViewpor
     EXPECT_TRUE(s->describeViewport(&vpA, q()).isEmpty());
 }
 
-TEST_F(PaintLinkTests, SuspendPutsTheRealTexturesBackUntilTheNextSync)
+
+TEST_F(MaterialPreviewStateTests, ClearingAViewportOverrideGoesBackToFollowingTheGlobalState)
 {
     auto* s = MaterialPreviewState::instance();
-    paint("basecolor");
-    ASSERT_EQ(tex(0, 1), neutralTextureName(Role::Normal).toStdString());
-    MaterialPreviewPaintLink::instance()->suspend();
-    EXPECT_EQ(tex(0, 1), "hero_n.png");                            // a new paint session sees the real map
-    paint("basecolor");                                            // sync re-isolates
-    EXPECT_EQ(s->currentPreset(q()), "albedo_only");
-    EXPECT_EQ(tex(0, 1), neutralTextureName(Role::Normal).toStdString());
-    stop();
-    EXPECT_EQ(tex(0, 1), "hero_n.png");
+    s->setViewportManual(&vpA, "Viewport A");
+    s->setEditViewport(&vpA);
+    ASSERT_TRUE(s->setPassEnabled(q(), 1, true));     // explicit all-on override
+    s->clear(q());                                    // removed: follows global again
+    s->setEditViewport(nullptr);
+    ASSERT_TRUE(s->setPassEnabled(q(), 1, false));    // a LATER global change
+    MaterialPreviewState::ViewportPass vpass(&vpA);
+    EXPECT_FALSE(pass(1)->getColourWriteEnabled());
+}
+
+TEST_F(MaterialPreviewStateTests, ATogglePressedWhileASaveStartedWithNoPreviewIsAppliedAfterIt)
+{
+    auto* s = MaterialPreviewState::instance();
+    ASSERT_FALSE(s->hasPreview(q()));
+    {   MaterialPreviewState::ExportScope scope;      // nothing previewed when the save starts
+        ASSERT_TRUE(s->setTextureUnitEnabled(q(), 0, 0, false));   // arrives while the save pumps events
+        EXPECT_EQ(tex(0, 0), "hero_albedo.png");      // the live material is untouched mid-save
+    }
+    EXPECT_EQ(tex(0, 0), neutralTextureName(Role::BaseColor).toStdString());
+}
+
+TEST_F(MaterialPreviewStateTests, EditorAuthoredPassFlagsSurviveAnExportScopeWhileThePassIsOff)
+{
+    auto* s = MaterialPreviewState::instance();
+    pass(1)->setDepthWriteEnabled(true);
+    ASSERT_TRUE(s->setPassEnabled(q(), 1, false));
+    pass(1)->setDepthWriteEnabled(false);              // the user unticks "depth write" in the editor...
+    MaterialPreviewState::noteAuthoredPassFlags(q(), 1, true, true, true, true, false);   // ...which reports it
+    {   MaterialPreviewState::ExportScope scope;
+        EXPECT_FALSE(pass(1)->getDepthWriteEnabled());   // serialized with the edit, not the stale true
+    }
+    s->clear(q());
+    EXPECT_FALSE(pass(1)->getDepthWriteEnabled());
+}
+
+TEST_F(MaterialPreviewStateTests, AReplacedMaterialDropsItsGlobalEntryAndViewportOverrides)
+{
+    auto* s = MaterialPreviewState::instance();
+    s->setViewportManual(&vpA, "Viewport A");
+    s->setEditViewport(&vpA);
+    s->setPassEnabled(q(), 1, false);
+    s->setEditViewport(nullptr);
+    s->setPassEnabled(q(), 0, false);
+    MaterialPreviewState::notifyMaterialReplaced(q());
+    EXPECT_FALSE(s->hasPreview(q()));
+    EXPECT_TRUE(s->describeViewport(&vpA, q()).isEmpty());
+    EXPECT_TRUE(s->viewportMaterials(&vpA).isEmpty());
+}
+
+TEST_F(MaterialPreviewStateTests, TheGeneratedTechniqueRestoresItsOwnOriginals)
+{
+    auto* s = MaterialPreviewState::instance();
+    // A generated-style technique whose unit layout differs from the source's.
+    auto* gen = m_mat->createTechnique();
+    gen->setSchemeName(Ogre::MSN_SHADERGEN);
+    auto* gp = gen->createPass();
+    gp->createTextureUnitState("gen_only.png")->setName("albedo");
+    ASSERT_TRUE(s->setTextureUnitEnabled(q(), 0, 0, false));
+    EXPECT_EQ(gp->getTextureUnitState(0)->getTextureName(), neutralTextureName(Role::BaseColor).toStdString());
+    s->clear(q());
+    EXPECT_EQ(gp->getTextureUnitState(0)->getTextureName(), "gen_only.png");   // not the source's hero_albedo.png
 }

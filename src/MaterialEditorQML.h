@@ -297,6 +297,7 @@ public slots:
     Q_INVOKABLE bool previewUnitEnabled() const;
     Q_INVOKABLE bool setPreviewUnitEnabled(bool enabled);
     Q_INVOKABLE bool previewActive() const;
+    void notePreviewPassFlags(Ogre::Pass* pass);
     /// "Viewport 2" while the preview toggles edit one viewport's own override (#615), else "".
     Q_INVOKABLE QString previewTargetLabel() const;
     Q_INVOKABLE void clearPreview();

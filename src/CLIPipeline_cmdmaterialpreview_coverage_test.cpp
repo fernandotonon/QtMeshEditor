@@ -12,6 +12,8 @@ The MIT License — see other project sources for the full header.
 -----------------------------------------------------------------------------------
 */
 #include <gtest/gtest.h>
+#include <string>
+#include <vector>
 
 #include "CLIPipeline.h"
 
@@ -45,4 +47,19 @@ TEST(CLIPipelineMaterialPreview, MalformedToggleSpecIsRejectedWhole)
 TEST(CLIPipelineMaterialPreview, MissingModelFileIsARuntimeError)
 {
     EXPECT_EQ(CLIPipeline::cmdMaterialPreview("/no/such/model.fbx", "out.png", "clay", "", false, 512, 512), 1);
+}
+
+TEST(CLIPipelineMaterialPreview, PreviewOptionsNeverFallThroughToAModelExport)
+{
+    // A trailing option without a value, or a preview request next to an
+    // operation that exports the model, must be a usage error (those paths would
+    // default their output to the input file).
+    std::vector<std::string> a1{"qtmesh", "material", "m.fbx", "--env-tint", "#fff", "--preview-toggle"};
+    std::vector<std::string> a2{"qtmesh", "material", "m.fbx", "--preview-apply", "clay", "--describe", "red"};
+    std::vector<std::string> a3{"qtmesh", "material", "m.fbx", "--preview-apply", "clay", "--preset", "Plastic"};
+    for (auto* args : {&a1, &a2, &a3}) {
+        std::vector<char*> argv;
+        for (auto& s : *args) argv.push_back(s.data());
+        EXPECT_EQ(CLIPipeline::cmdMaterial(static_cast<int>(argv.size()), argv.data()), 2);
+    }
 }

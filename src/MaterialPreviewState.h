@@ -220,6 +220,15 @@ public:
     /// Materials a viewport overrides / their toggles ("pass:0=off" lines).
     QStringList viewportMaterials(const void* key) const;
     QStringList describeViewport(const void* key, const QString& material) const;
+    /// The material was removed and re-created under the same name (a re-parse):
+    /// forget everything held for the OLD one (no restore: it is gone) — global
+    /// entry and every viewport override.
+    static void notifyMaterialReplaced(const QString& material);
+    /// The editor wrote this pass's colour/depth flags itself: while the pass is
+    /// previewed off, those are its new "real" values (static, never constructs).
+    static void noteAuthoredPassFlags(const QString& material, int passIndex,
+                                      bool r, bool g, bool b, bool a, bool depth);
+
     /// Static so a closing OgreWidget can call it without constructing the singleton.
     static void notifyViewportClosed(const void* key);
 
@@ -259,6 +268,9 @@ private:
         QHash<QString, PassSaved> origPass;
         // pbr_environment_intensity per (technique, pass) while iblOff (NaN = no binding existed).
         QHash<QString, float> origEnv;
+        // The RTSS-generated technique's OWN originals (its layout can differ from the source's).
+        QHash<QString, QString> origGenTexture;
+        QHash<QString, PassSaved> origGenPass;
         // Preset the toggles came from; cleared by any hand edit.
         QString preset;
     };
@@ -287,8 +299,9 @@ private:
                           const Entry* entry) const;
     void applyEntry(Ogre::Material* mat, Entry& e, bool regenerate);
     void restoreEntry(Ogre::Material* mat, Entry& e);
-    void restoreGenerated(Ogre::Material* mat, const Entry& e);
-    void applyGenerated(Ogre::Material* mat, const Entry& e);
+    void restoreGenerated(Ogre::Material* mat, Entry& e);
+    void applyGenerated(Ogre::Material* mat, Entry& e);
+    bool suspended() const { return m_suspend > 0 || s_exportDepth > 0; }
     void regenerate(Ogre::Material* mat);
     static void ensureNeutral(MaterialPreview::Role r);
     void suspendAll();
@@ -299,6 +312,7 @@ private:
     const void* m_editViewport = nullptr;
     QVector<PassRecord> m_activePass;
     int m_suspend = 0;
+    static int s_exportDepth;   // ExportScopes alive, even when no preview existed at their start
     static MaterialPreviewState* m_pSingleton;
 };
 
