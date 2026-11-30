@@ -1033,7 +1033,10 @@ jobs:
         key: ${{ runner.os }}-build-${{ env.cache-name }}
 
     - name: Install Sentry dependencies
-      run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libsecret-1-dev libvulkan-dev glslang-tools glslc libshaderc-dev
+      run: |
+        # libva2: Qt 6.12's libQt6Multimedia links libva.so.2 (VA-API); without it
+        # the link fails with "undefined reference to vaErrorStr".
+        sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libsecret-1-dev libvulkan-dev glslang-tools glslc libshaderc-dev libva2
 
     - name: Configure CMake
       run: |
@@ -1571,7 +1574,7 @@ jobs:
             timeout 600 sudo apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
                 libxcb-cursor0 libxcb-xinerama0 libx11-dev xvfb \
                 mesa-utils libgl1-mesa-dri libegl-mesa0 libgbm1 libglx-mesa0 \
-                libsecret-1-dev libsodium-dev
+                libsecret-1-dev libsodium-dev libva2
             # Start Xvfb with GLX support for Ogre GL initialization
             Xvfb :99 -screen 0 1024x768x24 +extension GLX > /dev/null 2>&1 &
             sleep 3
