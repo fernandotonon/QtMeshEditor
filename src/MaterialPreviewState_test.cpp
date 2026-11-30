@@ -122,7 +122,8 @@ protected:
         MaterialPreviewState::instance()->forgetViewport(&vpA);
         MaterialPreviewState::instance()->forgetViewport(&vpB);
         MaterialPreviewState::instance()->clearAll();
-        Ogre::MaterialManager::getSingleton().remove(m_name);
+        auto& mm = Ogre::MaterialManager::getSingleton();
+        if (mm.resourceExists(m_name)) mm.remove(m_name);   // a test may have removed it already
     }
 
     Ogre::Pass* pass(int i) { return m_mat->getTechnique(0)->getPass(i); }
@@ -234,8 +235,8 @@ TEST_F(MaterialPreviewStateTests, TextureReboundWhileOffBecomesTheNewOriginal)
     s->setTextureUnitEnabled(q(), 0, 0, false);
     pass(0)->getTextureUnitState(0)->setTextureName("repainted.png");   // editor re-binds
     s->setTextureUnitEnabled(q(), 0, 1, false);                         // any later apply
-    EXPECT_EQ(tex(0, 0), "repainted.png");                              // user's change survived
-    s->setTextureUnitEnabled(q(), 0, 0, true);
+    EXPECT_EQ(tex(0, 0), neutralTextureName(Role::BaseColor).toStdString());   // still previewed off...
+    s->setTextureUnitEnabled(q(), 0, 0, true);                          // ...and turning it on restores the NEW original
     EXPECT_EQ(tex(0, 0), "repainted.png");
 }
 
