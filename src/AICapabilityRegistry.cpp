@@ -52,7 +52,7 @@ QHash<QString, QString> buildTaxonomy()
                      "list_files", "search_files", "read_file"});
     add("view", {"take_screenshot", "get_camera_info", "camera_control", "toggle_skeleton_debug",
                  "toggle_bone_weights", "toggle_normals", "toggle_mesh_info"});
-    add("materials", {"create_material", "modify_material", "get_material", "list_materials", "apply_material",
+    add("materials", {"set_viewport_preview", "apply_preview_preset", "set_preview_state", "get_preview_state", "clear_preview_state", "create_material", "modify_material", "get_material", "list_materials", "apply_material",
                       "list_material_presets", "apply_material_preset", "describe_material", "list_textures",
                       "set_texture"});
     add("lighting", {"create_light", "delete_light", "list_lights", "set_light_property", "apply_light_rig",

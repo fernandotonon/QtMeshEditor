@@ -26,6 +26,7 @@ THE SOFTWARE.
 -----------------------------------------------------------------------------------
 */
 
+#include "MaterialPreviewState.h"
 #include "MeshImporterExporter.h"
 #include "AlembicImporter.h"
 #include "AlembicExporter.h"
@@ -183,6 +184,7 @@ void MeshImporterExporter::configureCamera(const Ogre::Entity *en)
 
 void MeshImporterExporter::exportMaterial(const Ogre::Entity* e, const QFileInfo& file)
 {
+    MaterialPreviewState::ExportScope previewScope;  // #610: never serialize a preview
     Ogre::MaterialSerializer ms;
     std::set<std::string, std::less<>> queued;
     for (const auto &subEntity : e->getSubEntities())
@@ -4521,6 +4523,7 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
 
     QFileInfo file;
     file.setFile(_uri);
+    MaterialPreviewState::ExportScope previewScope;  // #610
 
     if(!Manager::getSingleton()->getSceneMgr()->hasEntity(_sn->getName())) {
         return -1;
@@ -5792,6 +5795,7 @@ int MeshImporterExporter::sceneExporter(const QString &_uri, const ProgressCallb
     if (_uri.isEmpty()) return -1;
 
     QFileInfo file(_uri);
+    MaterialPreviewState::ExportScope previewScope;  // #610
 
     auto reportProgress = [&](int pct, const QString& status) {
         if (progress) progress(pct, status);

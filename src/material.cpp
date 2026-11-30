@@ -1,3 +1,4 @@
+#include "MaterialPreviewState.h"
 #include "material.h"
 #include "MaterialEditorQML.h"
 #include "ui_material.h"
@@ -135,6 +136,7 @@ void Material::on_buttonExport_clicked()
     {
 
         Ogre::MaterialPtr material = Ogre::static_pointer_cast<Ogre::Material>(Ogre::MaterialManager::getSingleton().getByName(ui->listMaterial->selectedItems()[0]->text().toStdString()));
+        MaterialPreviewState::ExportScope previewScope;  // #610: never serialize a preview
         Ogre::MaterialSerializer ms;
         ms.exportMaterial(material,fileName.toStdString());
     }

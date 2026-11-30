@@ -266,6 +266,11 @@ private:
     QJsonObject toolToggleSkeletonDebug(const QJsonObject &args);
     QJsonObject toolToggleBoneWeights(const QJsonObject &args);
     QJsonObject toolToggleNormals(const QJsonObject &args);
+    QJsonObject toolSetPreviewState(const QJsonObject &args);
+    QJsonObject toolGetPreviewState(const QJsonObject &args);
+    QJsonObject toolSetViewportPreview(const QJsonObject &args);
+    QJsonObject toolApplyPreviewPreset(const QJsonObject &args);
+    QJsonObject toolClearPreviewState(const QJsonObject &args);
     QJsonObject toolToggleMeshInfo(const QJsonObject &args);
     QJsonObject toolMergeAnimations(const QJsonObject &args);
     QJsonObject toolResampleAnimation(const QJsonObject &args);

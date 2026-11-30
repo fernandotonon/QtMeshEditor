@@ -45,6 +45,8 @@
 #include <QQmlError>
 #include <QQuickWindow>
 #include <QSettings>
+#include "MaterialPreviewPaintLink.h"
+#include "MaterialPreviewState.h"
 #include <QSet>
 #include <QTimer>
 #include <QByteArray>
@@ -654,6 +656,45 @@ void TexturePaintController::setTexturePaintEnabled(bool enabled)
     SentryReporter::addBreadcrumb("ui.action",
         enabled ? "Texture paint: enabled" : "Texture paint: disabled");
     emit texturePaintChanged();
+    syncMaterialPreview();
+}
+
+bool TexturePaintController::autoIsolateChannel() const
+{
+    return MaterialPreviewPaintLink::instance()->enabled();
+}
+
+void TexturePaintController::setAutoIsolateChannel(bool on)
+{
+    if (autoIsolateChannel() == on) return;
+    MaterialPreviewPaintLink::instance()->setEnabled(on);
+    syncMaterialPreview();   // turning it on mid-session isolates the current channel
+    emit autoIsolateChanged();
+}
+
+// Paint v2 auto-isolate (#616): show only the channel being painted in the
+// material preview; the previous preview state comes back when painting ends.
+// Runs the enclosed paint-session setup with the REAL textures bound (an
+// ExportScope puts every material's real values back — whatever the user's own
+// toggles are — and re-applies the preview afterwards), then re-syncs the
+// auto-isolate. Without it a session created while a preview is applied would
+// capture a 1x1 neutral as the channel's original/base texture.
+struct TexturePaintController::PreviewSuspendGuard {
+    explicit PreviewSuspendGuard(TexturePaintController* c) : ctrl(c) {}
+    ~PreviewSuspendGuard() { ctrl->syncMaterialPreview(); }
+    TexturePaintController* ctrl;
+    MaterialPreviewState::ExportScope realTextures;   // destroyed after the sync above
+};
+
+void TexturePaintController::syncMaterialPreview()
+{
+    Ogre::Entity* entity = m_paintEnabled ? activeEntity() : nullptr;
+    const QString channel = m_target == TargetVertex
+        ? QStringLiteral("vertexcolor")
+        : QString::fromLatin1(PaintChannelNS::id(m_activeChannel));
+    MaterialPreviewPaintLink::instance()->sync(
+        QStringLiteral("texture"), entity != nullptr, channel,
+        MaterialPreviewPaintLink::materialsOf(entity));
 }
 
 void TexturePaintController::setBrushTool(int tool)
@@ -2182,6 +2223,8 @@ void TexturePaintController::setPaintTarget(int target)
     PaintTarget t = static_cast<PaintTarget>(target);
     if (t == m_target) return;
 
+    PreviewSuspendGuard previewOff(this);
+
     // Abort any active stroke first — switching target mid-stroke
     // crashes because beginStroke captured one set of buffers and
     // updateStroke would write into the other.
@@ -2214,12 +2257,14 @@ void TexturePaintController::setPaintTarget(int target)
     emit paintTargetChanged();
     emit sessionChanged();
     emit smartSelectChanged();  // the mask UI is texture-only
+    syncMaterialPreview();
 }
 
 void TexturePaintController::setActiveSlotIndex(int index)
 {
     if (index < 0 || index >= m_slots.size()) return;
     if (m_activeSlot == index) return;
+    PreviewSuspendGuard previewOff(this);
     // Preserve the user's current buffer resolution across slot
     // switches — without this, jumping slots always falls back to 1024
     // even after the user picked 2048.
@@ -4809,6 +4854,7 @@ void TexturePaintController::setActiveChannel(int channel)
     // the panel shows no active session and the next stroke can't start).
     if (newChannel == m_activeChannel) {
         if (!hasActiveSession() && activeEntity()) {
+            PreviewSuspendGuard previewOff(this);
             const int res = m_buffer.width() > 0 ? m_buffer.width() : 1024;
             ensurePaintableTexture(res);
             restoreChannelSession(newChannel);
@@ -4821,6 +4867,8 @@ void TexturePaintController::setActiveChannel(int channel)
     SentryReporter::addBreadcrumb(
         "paint.channel",
         QStringLiteral("switch to %1").arg(PaintChannelNS::id(newChannel)));
+
+    PreviewSuspendGuard previewOff(this);   // sessions below must see the real textures
 
     // Preserve the working resolution across channel switches (same rationale
     // as setActiveSlotIndex).
@@ -4865,6 +4913,7 @@ void TexturePaintController::setActiveChannel(int channel)
     emit activeChannelChanged();
     emit layersChanged();
     emit slotsChanged();
+    syncMaterialPreview();
 }
 
 namespace {

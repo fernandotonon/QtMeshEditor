@@ -145,6 +145,14 @@ public:
     /// Exit 1 when built without ENABLE_ONNX.
     static int cmdMaterialInpaint(const QString& srcPath, const QString& maskPath,
                                   QString outputPath, int maskDilatePx);
+    /// Epic #610 / #617: non-destructive material preview render.
+    /// `--preview-list-presets` prints the presets; `--preview-apply <id>` and/or
+    /// `--preview-toggle "pass:0=off,tus:0.1=off"` apply them to every material of
+    /// the model and render ONE PNG to \p outputPath. Nothing is written back to
+    /// the model or its materials.
+    static int cmdMaterialPreview(const QString& inputPath, const QString& outputPath,
+                                  const QString& presetId, const QString& toggleSpec,
+                                  bool listOnly, int width, int height);
     static int cmdMaterialUpscale(const QString& srcPath, QString outputPath,
                                   int scale);
     /// #406: LLM-assisted material authoring. Headless equivalent of the

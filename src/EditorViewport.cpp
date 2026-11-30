@@ -31,6 +31,7 @@ THE SOFTWARE.
 #include <QtDebug>
 
 #include "EditorViewport.h"
+#include "MaterialPreviewState.h"
 #include "OgreWidget.h"
 #include "ViewportTitleBar.h"
 #include "mainwindow.h"
@@ -78,6 +79,60 @@ EditorViewport::EditorViewport(MainWindow* parent, int index)
     setTitleBarWidget(m_titleBar);
     if (layout())
         layout()->setContentsMargins(0, 0, 0, 0);
+
+    setupPreviewOverrideMenu();
+}
+
+// Per-viewport material preview override (#615): Follow global / Manual /
+// Inherit-from-viewport-N (one-shot snapshot).
+void EditorViewport::setupPreviewOverrideMenu()
+{
+    QToolButton* button = m_titleBar ? m_titleBar->previewButton() : nullptr;
+    if (!button || !m_pOgreWidget) return;
+    auto* menu = new QMenu(button);
+    button->setMenu(menu);
+    const void* key = m_pOgreWidget;
+
+    connect(menu, &QMenu::aboutToShow, this, [this, menu, key]() {
+        menu->clear();
+        auto* state = MaterialPreviewState::instance();
+        const bool manual = state->viewportIsManual(key);
+        QAction* follow = menu->addAction(tr("Follow global"));
+        follow->setCheckable(true);
+        follow->setChecked(!manual);
+        connect(follow, &QAction::triggered, this, [this, key]() {
+            MaterialPreviewState::instance()->setViewportFollow(key);
+        });
+        QAction* own = menu->addAction(tr("Manual (this viewport only)"));
+        own->setCheckable(true);
+        own->setChecked(manual);
+        connect(own, &QAction::triggered, this, [this, key]() {
+            auto* st = MaterialPreviewState::instance();
+            st->setViewportManual(key, windowTitle());
+            st->setEditViewport(key);   // the inspector now edits this viewport
+        });
+        menu->addSeparator();
+        if (m_pMainWindow) {
+            for (EditorViewport* other : m_pMainWindow->editorViewports()) {
+                if (!other || other == this || !other->getOgreWidget()) continue;
+                const void* srcKey = other->getOgreWidget();
+                QAction* a = menu->addAction(tr("Inherit from %1 (snapshot now)").arg(other->windowTitle()));
+                connect(a, &QAction::triggered, this, [this, key, srcKey]() {
+                    auto* st = MaterialPreviewState::instance();
+                    st->inheritViewport(key, windowTitle(), srcKey);
+                    st->setEditViewport(key);
+                });
+            }
+        }
+    });
+
+    // Reflect the mode on the button (checked = has its own override).
+    auto refresh = [button, key]() {
+        const bool manual = MaterialPreviewState::instance()->viewportIsManual(key);
+        button->setChecked(manual);
+    };
+    connect(MaterialPreviewState::instance(), &MaterialPreviewState::previewStateChanged,
+            button, [refresh](const QString&) { refresh(); });
 }
 
 EditorViewport::~EditorViewport()

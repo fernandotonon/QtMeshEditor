@@ -1,5 +1,6 @@
 // LCOV_EXCL_START — requires initialized Ogre RTSS with GPU/render system
 
+#include "MaterialPreviewState.h"
 #include "RTShaderHelper.h"
 #include "EmbeddedTextureCache.h"
 #include "HDR/HDREnvironmentManager.h"
@@ -704,6 +705,7 @@ void RTShaderHelper::syncMaterialForViewport(Ogre::MaterialPtr& mat)
     const Ogre::String matGroup = mat->getGroup();
 
     try {
+        MaterialPreviewState::ExportScope previewScope;  // #610: never serialize a preview
         Ogre::MaterialSerializer serializer;
         serializer.queueForExport(mat, false, false, matName);
         const std::string script = serializer.getQueuedAsString();

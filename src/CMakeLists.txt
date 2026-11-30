@@ -135,6 +135,9 @@ ThemeManager.cpp
 BatchExporter.cpp
 MaterialPresetLibrary.cpp
 PaintChannelPresets.cpp
+MaterialPreviewState.cpp
+MaterialPreviewPresets.cpp
+MaterialPreviewPaintLink.cpp
 SymmetryMirrorMap.cpp
 MeshLodController.cpp
 MeshOptimizerLod.cpp
@@ -501,6 +504,9 @@ ThemeManager.h
 BatchExporter.h
 MaterialPresetLibrary.h
 PaintChannelPresets.h
+MaterialPreviewState.h
+MaterialPreviewPresets.h
+MaterialPreviewPaintLink.h
 MeshLodController.h
 MeshOptimizerLod.h
 ExportOptimizer.h

@@ -73,6 +73,8 @@ class TexturePaintController : public QObject
     QML_SINGLETON
 
     Q_PROPERTY(bool texturePaintEnabled READ texturePaintEnabled WRITE setTexturePaintEnabled NOTIFY texturePaintChanged)
+    /// Preview auto-isolate while painting a channel (#616); a user preference, default on.
+    Q_PROPERTY(bool autoIsolateChannel READ autoIsolateChannel WRITE setAutoIsolateChannel NOTIFY autoIsolateChanged)
     // Brush params are mirrored from EditModeController so the toolbar brush
     // popup is the single source of truth — read-only here, used by QML for
     // live preview text in the Texture Paint section.
@@ -218,6 +220,8 @@ public:
     /// @name Paint-mode toggle (mirrors vertex-paint toggle on EditMode)
     /// @{
     bool texturePaintEnabled() const { return m_paintEnabled; }
+    bool autoIsolateChannel() const;
+    void setAutoIsolateChannel(bool on);
     void setTexturePaintEnabled(bool enabled);
     /// @}
 
@@ -866,6 +870,7 @@ signals:
     void stampChanged();
     void layersChanged();
     void activeChannelChanged();
+    void autoIsolateChanged();
     /// Fires whenever the paintChannels() picker model may have changed —
     /// on channel switch AND on layer add/remove/paint (so hasLayers badges
     /// stay live without a channel switch).
@@ -1046,6 +1051,8 @@ private:
     /// Sample the buffer color at a UV and set it as the brush color.
     void pickColorAtUV(const Ogre::Vector2& uv);
 
+    struct PreviewSuspendGuard;
+    void syncMaterialPreview();
     bool m_paintEnabled = false;
     /// Composite display buffer uploaded to the GPU.
     TexturePaintBuffer m_buffer;

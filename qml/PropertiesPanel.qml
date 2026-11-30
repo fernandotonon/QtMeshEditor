@@ -7732,6 +7732,13 @@ Rectangle {
                     }
                 }
             }
+            InspectorCheckBox {
+                text: "Auto-isolate channel when painting"
+                checked: TexturePaintController.autoIsolateChannel
+                onToggled: TexturePaintController.autoIsolateChannel = checked
+                ToolTip.visible: hovered
+                ToolTip.text: "Material preview shows only the channel you paint (e.g. roughness) and goes back to what it was when you stop. Turn off to paint against the full material."
+            }
             // Scalar channels are painted grayscale (bright = high); "Bake"
             // collapses the active channel into its real PBR slot under IBL.
             Row {
