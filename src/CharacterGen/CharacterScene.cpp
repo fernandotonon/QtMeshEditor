@@ -257,6 +257,8 @@ QString bakeSkinFile(const Dna::Rig& rig, const Params& params, const QString& u
     options.nipples = build.nipples;
     options.bodyHair = params.bodyHair;
     options.hairDensity = build.bodyHair;
+    options.scalp = build.scalp;
+    options.scalpColour = params.hairColour;
     if (params.openEyes) options.brows = build.brows;   // the closed lids have no layer to frame the brows on
     const QImage image = bakeSkinAlbedo(rig.meshes.front(), params.skin, options);
     if (image.isNull()) return QString();
@@ -340,8 +342,7 @@ Ogre::SceneNode* createCharacterInScene(const Assets& assets, const Params& para
     if (!lashFile.isEmpty()) pruneGeneratedTextures(QFileInfo(lashFile).absolutePath(), QStringLiteral("lash_*.png"), kKeptHairTextures, lashFile);
     if (!eyeFile.isEmpty()) pruneGeneratedTextures(QFileInfo(eyeFile).absolutePath(), QStringLiteral("eye_*.png"), kKeptHairTextures, eyeFile);
     if (!hairFile.isEmpty()) pruneGeneratedTextures(QFileInfo(hairFile).absolutePath(), QStringLiteral("hair_*.png"), kKeptHairTextures, hairFile);
-    for (auto it = node->getAttachedObjectIterator(); it.hasMoreElements();) {
-        Ogre::MovableObject* mo = it.getNext();
+    for (Ogre::MovableObject* mo : node->getAttachedObjects()) {
         if (mo->getMovableType() == "Entity") applyTints(static_cast<Ogre::Entity*>(mo), params, QString::fromStdString(node->getName()), skinFile, hairFile, eyeFile, lashFile);   // node names are unique: a reused material would keep the old tint
     }
     SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.character"),

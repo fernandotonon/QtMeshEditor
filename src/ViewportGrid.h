@@ -45,7 +45,7 @@ class ViewportGrid : public QObject
     Q_OBJECT
 
 public:
-    ViewportGrid(const Ogre::ColourValue &colour = Ogre::ColourValue::White, const unsigned int scale = 10);
+    explicit ViewportGrid(const Ogre::ColourValue &colour = Ogre::ColourValue::White, const unsigned int scale = 10);
     ~ViewportGrid();
 
 private:

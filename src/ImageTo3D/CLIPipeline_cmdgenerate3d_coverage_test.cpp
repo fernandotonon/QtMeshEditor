@@ -16,6 +16,7 @@
 #include <initializer_list>
 
 #include "CLIPipeline.h"
+#include "ImageTo3D/MeshGenPredictor.h"
 
 namespace {
 
@@ -80,6 +81,35 @@ TEST(CLIPipelineCmdGenerate3dCoverage, QualityRequiresValue)
 {
     Gen3dArgv args({"generate3d", kMissingImage, "--quality"});
     EXPECT_EQ(CLIPipeline::cmdGenerate3d(args.argc(), args.argv()), 2);
+}
+
+TEST(CLIPipelineCmdGenerate3dCoverage, UvLayoutIsValidated)
+{
+    Gen3dArgv bad({"generate3d", kMissingImage, "--uv-layout", "islands"});
+    EXPECT_EQ(CLIPipeline::cmdGenerate3d(bad.argc(), bad.argv()), 2);
+    Gen3dArgv missing({"generate3d", kMissingImage, "--uv-layout"});
+    EXPECT_EQ(CLIPipeline::cmdGenerate3d(missing.argc(), missing.argv()), 2);
+    // both layouts parse; the missing image is the (runtime) failure
+    for (const char* ok : {"parts", "xatlas", "XATLAS"}) {
+        Gen3dArgv a({"generate3d", kMissingImage, "--uv-layout", ok});
+        EXPECT_EQ(CLIPipeline::cmdGenerate3d(a.argc(), a.argv()), 1) << ok;
+    }
+}
+
+TEST(CLIPipelineCmdGenerate3dCoverage, UvLayoutMapsToTheBakeOption)
+{
+    // The parser both --uv-layout and MCP uv_layout use: the two layouts must
+    // select DIFFERENT values (the CLI cases above stop at the missing image).
+    bool parts = false;
+    ASSERT_TRUE(MeshGenPredictor::parseUvLayout("parts", &parts));
+    EXPECT_TRUE(parts);
+    bool xatlas = true;
+    ASSERT_TRUE(MeshGenPredictor::parseUvLayout(" XAtlas ", &xatlas));
+    EXPECT_FALSE(xatlas);
+    bool untouched = true;
+    EXPECT_FALSE(MeshGenPredictor::parseUvLayout("islands", &untouched));
+    EXPECT_TRUE(untouched);
+    EXPECT_FALSE(MeshGenPredictor::parseUvLayout("", nullptr));
 }
 
 // ── Runtime failures (return 1), no crash ───────────────────────────────────
@@ -318,4 +348,100 @@ TEST(CLIPipelineCmdGenerate3dCoverage, ListGamePresetsNeedsNoImage)
 {
     Gen3dArgv a({"generate3d", "--list-game-presets"});
     EXPECT_EQ(CLIPipeline::cmdGenerate3d(a.argc(), a.argv()), 0);
+}
+
+// ── TripoSplat backend arguments ────────────────────────────────────────────
+
+TEST(CLIPipelineCmdGenerate3dCoverage, TripoSplatBackendIsAccepted)
+{
+    // Valid backend + missing image: gets past argument parsing (exit 1 =
+    // image not found, not 2 = usage error).
+    Gen3dArgv args({"generate3d", kMissingImage, "--backend", "triposplat"});
+    EXPECT_EQ(CLIPipeline::cmdGenerate3d(args.argc(), args.argv()), 1);
+}
+
+TEST(CLIPipelineCmdGenerate3dCoverage, GaussiansValidated)
+{
+    Gen3dArgv missing({"generate3d", kMissingImage, "--backend", "triposplat", "--gaussians"});
+    EXPECT_EQ(CLIPipeline::cmdGenerate3d(missing.argc(), missing.argv()), 2);
+    Gen3dArgv low({"generate3d", kMissingImage, "--gaussians", "1000"});
+    EXPECT_EQ(CLIPipeline::cmdGenerate3d(low.argc(), low.argv()), 2);
+    Gen3dArgv high({"generate3d", kMissingImage, "--gaussians", "999999"});
+    EXPECT_EQ(CLIPipeline::cmdGenerate3d(high.argc(), high.argv()), 2);
+}
+
+TEST(CLIPipelineCmdGenerate3dCoverage, SplatOutRequiresValue)
+{
+    Gen3dArgv args({"generate3d", kMissingImage, "--backend", "triposplat", "--splat-out"});
+    EXPECT_EQ(CLIPipeline::cmdGenerate3d(args.argc(), args.argv()), 2);
+}
+
+namespace {
+// A real (tiny) input image, so the run gets past the image-exists check and
+// reaches the backend-specific validation (which happens before any model
+// download).
+QString makeInputImage(const QTemporaryDir& dir)
+{
+    QImage img(8, 8, QImage::Format_RGB32);
+    img.fill(Qt::white);
+    const QString path = dir.filePath(QStringLiteral("in.png"));
+    img.save(path);
+    return path;
+}
+} // namespace
+
+TEST(CLIPipelineCmdGenerate3dCoverage, SplatOptionsRejectedForOtherBackends)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QByteArray in = makeInputImage(dir).toLocal8Bit();
+    Gen3dArgv args({"generate3d", in.constData(), "--backend", "triposr",
+                    "--gaussians", "65536"});
+    EXPECT_EQ(CLIPipeline::cmdGenerate3d(args.argc(), args.argv()), 2);
+    Gen3dArgv noSplats({"generate3d", in.constData(), "--backend", "triposg", "--no-splats"});
+    EXPECT_EQ(CLIPipeline::cmdGenerate3d(noSplats.argc(), noSplats.argv()), 2);
+}
+
+TEST(CLIPipelineCmdGenerate3dCoverage, SplatOutRejectsAnOptionAsItsPath)
+{
+    Gen3dArgv args({"generate3d", kMissingImage, "--backend", "triposplat",
+                    "--splat-out", "--no-splats"});
+    EXPECT_EQ(CLIPipeline::cmdGenerate3d(args.argc(), args.argv()), 2);
+}
+
+TEST(CLIPipelineCmdGenerate3dCoverage, TripoSplatFlowStepsCappedAt100)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QByteArray in = makeInputImage(dir).toLocal8Bit();
+    Gen3dArgv args({"generate3d", in.constData(), "--backend", "triposplat",
+                    "--flow-steps", "150"});
+    EXPECT_EQ(CLIPipeline::cmdGenerate3d(args.argc(), args.argv()), 2);
+}
+
+TEST(CLIPipelineCmdGenerate3dCoverage, SplatPathMayNotOverwriteMeshOrInput)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString inPath = makeInputImage(dir);
+    const QByteArray in = inPath.toLocal8Bit();
+    const QByteArray out = dir.filePath(QStringLiteral("m.ply")).toLocal8Bit();
+    Gen3dArgv sameAsMesh({"generate3d", in.constData(), "--backend", "triposplat",
+                          "-o", out.constData(), "--splat-out", out.constData()});
+    EXPECT_EQ(CLIPipeline::cmdGenerate3d(sameAsMesh.argc(), sameAsMesh.argv()), 2);
+    Gen3dArgv sameAsInput({"generate3d", in.constData(), "--backend", "triposplat",
+                           "--splat-out", in.constData()});
+    EXPECT_EQ(CLIPipeline::cmdGenerate3d(sameAsInput.argc(), sameAsInput.argv()), 2);
+    EXPECT_TRUE(QFileInfo::exists(inPath));   // and the input is untouched
+}
+
+TEST(CLIPipelineCmdGenerate3dCoverage, TripoSGGuideNeedsATrellisBackend)
+{
+    // `--guide triposg` is not a file: it must reach the backend check (not
+    // fail as "guide not found") and be refused on a non-TRELLIS backend.
+    Gen3dArgv args({"generate3d", kMissingImage, "--backend", "triposr",
+                    "--guide", "triposg"});
+    EXPECT_EQ(CLIPipeline::cmdGenerate3d(args.argc(), args.argv()), 2);
+    Gen3dArgv list({"generate3d", "--list-guides"});
+    EXPECT_EQ(CLIPipeline::cmdGenerate3d(list.argc(), list.argv()), 0);
 }

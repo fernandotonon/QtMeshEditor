@@ -8,7 +8,8 @@
 #include <unordered_map>
 
 std::vector<SubMeshOps::FaceGroup>
-SubMeshOps::groupFacesByLabel(const std::vector<int>& faceLabels)
+SubMeshOps::groupFacesByLabel(const std::vector<int>& faceLabels,
+                              const std::vector<QString>& labelNames)
 {
     std::map<int, FaceGroup> byLabel; // ordered by label so Unknown(0) is first
     for (uint32_t tri = 0; tri < faceLabels.size(); ++tri) {
@@ -17,7 +18,9 @@ SubMeshOps::groupFacesByLabel(const std::vector<int>& faceLabels)
         if (it == byLabel.end()) {
             FaceGroup g;
             g.label = label;
-            g.name = MeshSegmenter::partName(label);
+            g.name = labelNames.empty() ? MeshSegmenter::partName(label)
+                     : (label >= 0 && label < int(labelNames.size()) ? labelNames[size_t(label)]
+                                                                     : QStringLiteral("unknown"));
             it = byLabel.emplace(label, std::move(g)).first;
         }
         it->second.triangles.push_back(tri);
@@ -307,8 +310,7 @@ SubMeshOps::JoinResult SubMeshOps::joinParts(const std::vector<JoinPart>& parts)
         // for correctness under non-uniform scale; for the common rigid case
         // this equals the rotation).
         const Ogre::Matrix4& M = part.transform;
-        Ogre::Matrix3 linear;
-        M.extract3x3Matrix(linear);
+        const Ogre::Matrix3 linear = M.linear();
         Ogre::Matrix3 normalMat = linear.Inverse().Transpose();
         // A negative-determinant (orientation-reversing) transform — e.g. a
         // negative scale on one axis — mirrors positions but leaves the

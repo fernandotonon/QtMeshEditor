@@ -53,6 +53,7 @@
 #include "GamificationManager.h"
 #include "GamificationToast.h"
 #include "CloudCredentialStore.h"
+#include "QtMeshId.h"
 #include "CloudDeepLink.h"
 #include "AppLaunchHandler.h"
 #include "CloudProjectsController.h"
@@ -134,6 +135,8 @@
 #include "LightPropertiesController.h"
 #include "AutoRigController.h"
 #include "SkeletonEditor.h"
+#include "BoneDisplayController.h"
+#include "EnvelopeController.h"
 #include "MeshDepthRenderer.h"
 #include "MaterialPresetLibrary.h"
 #include "PaintChannelPresets.h"
@@ -159,6 +162,7 @@
 #include "CharacterGen/CharacterController.h"
 #include "MotionGraphManager.h"
 #include "ImageTo3D/MeshGenController.h"
+#include "ImageTo3D/ShapeGuide.h"
 #include "Mocap/MocapController.h"
 #include "MorphAnimationManager.h"
 #include "VertexAnimationManager.h"
@@ -890,6 +894,7 @@ MainWindow::~MainWindow()
         UVEditorController::kill();
         QuadRetopoController::kill();
         SkinWeightsController::kill();
+        EnvelopeController::kill();
         FaceRigController::kill();
         LipsyncController::kill();
         LightsController::kill();
@@ -955,7 +960,7 @@ void MainWindow::initToolBar()
         if (!EditModeController::instance()->isEditModeActive())
             TransformOperator::getSingleton()->removeSelected();
     });
-    connect(ui->actionToggle_Transform_Space, &QAction::toggled, this, [this](bool checked){
+    connect(ui->actionToggle_Transform_Space, &QAction::toggled, this, [](bool checked){
         TransformOperator::getSingleton()->setTransformSpace(
             checked ? TransformOperator::SPACE_LOCAL : TransformOperator::SPACE_WORLD);
     });
@@ -1190,6 +1195,16 @@ void MainWindow::initToolBar()
             "PropertiesPanel", 1, 0, "SkeletonEditor",
             [](QQmlEngine* engine, QJSEngine*) -> QObject* {
                 return SkeletonEditor::qmlInstance(engine, nullptr);
+            });
+        qmlRegisterSingletonType<BoneDisplayController>(
+            "PropertiesPanel", 1, 0, "BoneDisplayController",
+            [](QQmlEngine* engine, QJSEngine*) -> QObject* {
+                return BoneDisplayController::qmlInstance(engine, nullptr);
+            });
+        qmlRegisterSingletonType<EnvelopeController>(
+            "PropertiesPanel", 1, 0, "EnvelopeController",
+            [](QQmlEngine* engine, QJSEngine*) -> QObject* {
+                return EnvelopeController::qmlInstance(engine, nullptr);
             });
 #ifdef ENABLE_AUTO_UPDATER
         qmlRegisterSingletonType<UpdaterController>(
@@ -1832,7 +1847,7 @@ void MainWindow::initToolBar()
         connect(m_welcomeController, &WelcomeScreenController::requestOpenFileDialog,
                 this, &MainWindow::on_actionImport_triggered);
         connect(m_welcomeController, &WelcomeScreenController::requestNewScene,
-                this, [this]() {
+                this, []() {
             Manager::getSingleton()->CreateEmptyScene();
         });
 
@@ -1910,6 +1925,26 @@ void MainWindow::initToolBar()
     addPrimitiveMenu->addAction(pAddIcoSphere);
     addPrimitiveMenu->addAction(pAddRoundedBox);
     addPrimitiveMenu->addAction(pAddSpring);
+
+    // Blockouts: rough shapes built from boxes (houses, vehicles, props, a
+    // humanoid). Plain editable meshes; select one and use it as the shape
+    // guide of an image-to-3D generation (AI: Image -> 3D, TRELLIS.2).
+    addPrimitiveMenu->addSeparator();
+    QMenu* blockoutMenu = addPrimitiveMenu->addMenu(QIcon(":/icones/cube.png"), tr("Blockouts"));
+    blockoutMenu->setToolTipsVisible(true);
+    QMap<QString, QMenu*> blockoutCategories;
+    for (const ShapeGuide::PresetInfo& p : ShapeGuide::presets()) {
+        QMenu*& cat = blockoutCategories[p.category];
+        if (!cat)
+            cat = blockoutMenu->addMenu(p.category);
+        QAction* a = cat->addAction(p.label);
+        a->setToolTip(p.hint);
+        const QString id = p.id;
+        connect(a, &QAction::triggered, this, [id] {
+            if (MeshGenController* mg = MeshGenController::instance())
+                mg->insertGuidePreset(id);
+        });
+    }
 
     addPrimitiveButton->setMenu(addPrimitiveMenu);
     QAction* addPrimitiveAction = ui->objectsToolbar->addWidget(addPrimitiveButton);
@@ -2392,7 +2427,7 @@ void MainWindow::initToolBar()
         radLabel->setText(tr("Radius (local): %1").arg(emPaint->vertexPaintRadius(), 0, 'f', 3));
     };
     syncRad();
-    connect(radSlider, &QSlider::valueChanged, this, [this, emPaint, radLabel](int v) {
+    connect(radSlider, &QSlider::valueChanged, this, [emPaint, radLabel](int v) {
         emPaint->setVertexPaintRadius(v / 1000.0);
         radLabel->setText(tr("Radius (local): %1").arg(emPaint->vertexPaintRadius(), 0, 'f', 3));
     });
@@ -2409,7 +2444,7 @@ void MainWindow::initToolBar()
         strLabel->setText(tr("Strength: %1").arg(emPaint->vertexPaintStrength(), 0, 'f', 2));
     };
     syncStr();
-    connect(strSlider, &QSlider::valueChanged, this, [this, emPaint, strLabel](int v) {
+    connect(strSlider, &QSlider::valueChanged, this, [emPaint, strLabel](int v) {
         emPaint->setVertexPaintStrength(v / 100.0);
         strLabel->setText(tr("Strength: %1").arg(emPaint->vertexPaintStrength(), 0, 'f', 2));
     });
@@ -2427,7 +2462,7 @@ void MainWindow::initToolBar()
         falloffLabel->setText(tr("Falloff: %1").arg(emPaint->vertexPaintFalloff(), 0, 'f', 2));
     };
     syncFalloff();
-    connect(falloffSlider, &QSlider::valueChanged, this, [this, emPaint, falloffLabel](int v) {
+    connect(falloffSlider, &QSlider::valueChanged, this, [emPaint, falloffLabel](int v) {
         emPaint->setVertexPaintFalloff(v / 100.0);
         falloffLabel->setText(tr("Falloff: %1").arg(emPaint->vertexPaintFalloff(), 0, 'f', 2));
     });
@@ -3450,7 +3485,6 @@ void MainWindow::initToolBar()
     paintColors->setToolTip(tr("Foreground / Background colors\n"
                                "Click either swatch to change. The 'Erase' brush\n"
                                "paints with the BG color."));
-    auto repaintSwatch = [paintColors]() { paintColors->update(); };
     paintColors->installEventFilter(this);
     // Custom paint via overridden paintEvent on a private subclass would
     // be cleaner, but a single inline filter avoids growing the class.
@@ -4097,6 +4131,23 @@ void MainWindow::setupCloudAccountStatusControl()
 
     QAction* cloudAction = ui->objectsToolbar->addWidget(m_cloudAccountControl);
     cloudAction->setObjectName(QStringLiteral("modeAnyCloudAccountAction"));
+    // Sign-in/out may happen on any surface (account button, Welcome screens,
+    // Cloud dialogs); keep every account view and the Cloud session in step.
+    connect(QtMeshId::instance(), &QtMeshId::sessionChanged, this, [this]() {
+        if (m_cloudSession && !CloudCredentialStore::hasSession()) {
+            m_cloudSession->deleteLater();
+            m_cloudSession = nullptr;
+            // A listing still in flight on that session will never report back
+            // (its callback drops results once the session is gone): reset the
+            // state its handler would have reset, or uploads stay blocked.
+            if (m_cloudUploadListingInFlight) {
+                m_cloudUploadListingInFlight = false;
+                m_cloudUploadProgress->hideProgress();
+                statusBar()->clearMessage();
+            }
+        }
+        updateCloudAuthActions();
+    });
     updateCloudAuthActions();
     updateCloudUploadActionState();
 
@@ -4165,7 +4216,7 @@ void MainWindow::setupCloudAccountStatusControl()
             prompt->setText(tr("Did you get what you came for today?"));
             break;
         case FeedbackPromptController::Trigger::FirstImport:
-            prompt->setText(tr("How is QtMeshEditor working out so far?"));
+            prompt->setText(tr("How is QtMesh Editor working out so far?"));
             break;
         }
         prompt->setInformativeText(tr(
@@ -4207,6 +4258,8 @@ void MainWindow::setupCloudAccountStatusControl()
 
 void MainWindow::updateCloudAuthActions()
 {
+    // Picks up changes made outside QtMeshId (legacy migration, API-key login).
+    QtMeshId::instance()->refresh();
     GamificationManager::instance()->handleSessionChanged();
     if (m_cloudAccountControl)
         m_cloudAccountControl->refresh();
@@ -4256,188 +4309,18 @@ void MainWindow::showSendFeedbackDialog(const FeedbackPrefill& prefill)
 
 void MainWindow::signInToQtMeshCloud()
 {
-    SentryReporter::addBreadcrumb(QStringLiteral("cloud.auth"),
-                                  QStringLiteral("QtMesh Cloud sign-in started"));
-
-    const auto code = QtMeshCloudClient::requestDeviceCode();
-    if (!code.ok) {
-        QMessageBox::warning(this, tr("QtMesh Cloud Sign In"),
-                             tr("Could not start sign in.\n\n%1").arg(code.errorString));
+    // The device-code flow lives in QtMeshId so the Welcome screens share it.
+    if (!QtMeshId::instance()->signIn(this))
         return;
-    }
-
-    QDialog prompt(this);
-    prompt.setWindowTitle(tr("Sign in to QtMesh Cloud"));
-    prompt.setWindowModality(Qt::WindowModal);
-    auto* layout = new QVBoxLayout(&prompt);
-    auto* label = new QLabel(
-        tr("Enter this code on the QtMesh Cloud website, or click Open Browser.\n\n"
-           "Code: %1")
-            .arg(code.userCode),
-        &prompt);
-    label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(label);
-
-    auto* statusLabel = new QLabel(tr("Waiting for approval…"), &prompt);
-    statusLabel->setWordWrap(true);
-    layout->addWidget(statusLabel);
-
-    auto* buttons = new QHBoxLayout();
-    auto* copyButton = new QPushButton(tr("Copy Code"), &prompt);
-    auto* openButton = new QPushButton(tr("Open Browser"), &prompt);
-    auto* cancelButton = new QPushButton(tr("Cancel"), &prompt);
-    buttons->addWidget(copyButton);
-    buttons->addStretch();
-    buttons->addWidget(cancelButton);
-    buttons->addWidget(openButton);
-    layout->addLayout(buttons);
-
-    QTimer pollTimer(&prompt);
-    bool signedIn = false;
-    int intervalMs = qMax(1, code.intervalSeconds) * 1000;
-    const int maxAttempts = qMax(1, code.expiresInSeconds / qMax(1, code.intervalSeconds) + 2);
-    int attempts = 0;
-
-    const auto applyToken = [&](const QtMeshCloudClient::DeviceTokenResult& token) -> bool {
-        CloudSession session;
-        session.token = token.token;
-        session.expiresAt = token.expiresAt;
-        session.email = token.user.value(QStringLiteral("email")).toString();
-        if (!CloudCredentialStore::saveSession(session)) {
-            QMessageBox::warning(this, tr("QtMesh Cloud Sign In"),
-                                 tr("Signed in, but the session could not be saved securely."));
-            return false;
-        }
-
-        QSettings settings;
-        settings.setValue(AppSettingsKeys::cloudUserName(),
-                          token.user.value(QStringLiteral("name")).toString());
-        settings.setValue(AppSettingsKeys::cloudUserSlug(),
-                          token.user.value(QStringLiteral("slug")).toString());
-        // NB: do NOT remove the cloudToken / cloudTokenExpiresAt / cloudUserEmail
-        // keys here. CloudCredentialStore now persists the session in exactly
-        // those QSettings keys (it no longer uses the OS keychain), so removing
-        // them would erase the session we just saved and log the user out on the
-        // next launch.
-        settings.sync();
-        updateCloudAuthActions();
-        return true;
-    };
-
-    const auto failSignIn = [&](const QString& message) {
-        pollTimer.stop();
-        if (!prompt.isVisible())
-            return;
-        QMessageBox::warning(this, tr("QtMesh Cloud Sign In"), message);
-        prompt.reject();
-    };
-
-    const auto pollOnce = [&]() {
-        if (attempts >= maxAttempts) {
-            failSignIn(tr("The sign-in request expired. Start sign in again."));
-            return;
-        }
-        ++attempts;
-
-        const auto token = QtMeshCloudClient::pollDeviceToken(code.deviceCode);
-        if (token.ok) {
-            pollTimer.stop();
-            if (applyToken(token)) {
-                signedIn = true;
-                prompt.accept();
-            } else {
-                prompt.reject();
-            }
-            return;
-        }
-
-        if (token.errorCode == QStringLiteral("authorization_pending")) {
-            statusLabel->setText(tr("Waiting for approval…"));
-            return;
-        }
-        if (token.errorCode == QStringLiteral("slow_down")) {
-            intervalMs = qMax(intervalMs + 2000, qMax(1, token.intervalSeconds) * 1000);
-            pollTimer.setInterval(intervalMs);
-            statusLabel->setText(tr("Waiting for approval…"));
-            return;
-        }
-        if (token.errorCode == QStringLiteral("access_denied")) {
-            failSignIn(tr("Sign in was denied in the browser."));
-            return;
-        }
-        if (token.errorCode == QStringLiteral("expired_token")) {
-            failSignIn(tr("The sign-in code expired. Start sign in again."));
-            return;
-        }
-        failSignIn(tr("Sign in failed.\n\n%1").arg(token.errorString));
-    };
-
-    connect(copyButton, &QPushButton::clicked, this, [userCode = code.userCode]() {
-        SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
-                                      QStringLiteral("Cloud sign-in: Copy Code"));
-        if (QApplication::clipboard())
-            QApplication::clipboard()->setText(userCode);
-    });
-    connect(cancelButton, &QPushButton::clicked, &prompt, [&pollTimer, &prompt]() {
-        SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
-                                      QStringLiteral("Cloud sign-in: Cancel"));
-        pollTimer.stop();
-        prompt.reject();
-    });
-    connect(openButton, &QPushButton::clicked, &prompt, [this, statusLabel, verificationUri = code.verificationUriComplete]() {
-        SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
-                                      QStringLiteral("Cloud sign-in: Open Browser"));
-        if (!QDesktopServices::openUrl(QUrl(verificationUri))) {
-            SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
-                                          QStringLiteral("Cloud sign-in: Open Browser failed"));
-            QMessageBox::warning(this, tr("QtMesh Cloud"),
-                                 tr("Could not open QtMesh Cloud in your browser."));
-            return;
-        }
-        statusLabel->setText(tr("Complete sign-in in your browser…"));
-    });
-    connect(&pollTimer, &QTimer::timeout, pollOnce);
-
-    openButton->setDefault(true);
-    prompt.resize(420, prompt.sizeHint().height());
-
-    pollTimer.start(intervalMs);
-    QTimer::singleShot(0, &prompt, pollOnce);
-    prompt.exec();
-    pollTimer.stop();
-
-    if (signedIn) {
-        QMessageBox::information(this, tr("QtMesh Cloud Sign In"),
-                                 tr("Signed in to QtMesh Cloud as %1.")
-                                     .arg(storedCloudDisplayName()));
-        SentryReporter::addBreadcrumb(QStringLiteral("cloud.auth"),
-                                      QStringLiteral("QtMesh Cloud sign-in completed"));
-    }
+    QMessageBox::information(this, tr("QtMesh ID"),
+                             tr("Signed in with QtMesh ID as %1.")
+                                 .arg(QtMeshId::instance()->displayName()));
 }
 
 void MainWindow::signOutOfQtMeshCloud()
 {
-    const QString token = CloudCredentialStore::loadSession().token;
-    if (!token.isEmpty())
-        QtMeshCloudClient::logout(token, /*timeoutMs=*/10000);
-
-    CloudCredentialStore::clearSession();
-
-    QSettings settings;
-    settings.remove(AppSettingsKeys::cloudToken());
-    settings.remove(AppSettingsKeys::cloudTokenExpiresAt());
-    settings.remove(AppSettingsKeys::cloudUserName());
-    settings.remove(AppSettingsKeys::cloudUserEmail());
-    settings.remove(AppSettingsKeys::cloudUserSlug());
-    settings.sync();
-    if (m_cloudSession) {
-        m_cloudSession->deleteLater();
-        m_cloudSession = nullptr;
-    }
-    updateCloudAuthActions();
-    SentryReporter::addBreadcrumb(QStringLiteral("cloud.auth"),
-                                  QStringLiteral("QtMesh Cloud signed out"));
-    QMessageBox::information(this, tr("QtMesh Cloud"), tr("Signed out of QtMesh Cloud."));
+    QtMeshId::instance()->signOut();
+    QMessageBox::information(this, tr("QtMesh ID"), tr("Signed out of QtMesh ID."));
 }
 
 QtMeshCloudSession* MainWindow::cloudSessionForToken(const QString& token)
@@ -4456,7 +4339,6 @@ void MainWindow::showCloudProjectsDialog()
     SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
                                   QStringLiteral("My Cloud Projects dialog requested"));
 
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     if (!CloudCredentialStore::hasSession()) {
         const int choice = QMessageBox::question(
             this,
@@ -4544,7 +4426,6 @@ void MainWindow::uploadFilesToQtMeshCloud()
     SentryReporter::addBreadcrumb(QStringLiteral("cloud.upload"),
                                   QStringLiteral("QtMesh Cloud upload requested"));
 
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     if (!CloudCredentialStore::hasSession()) {
         const int choice = QMessageBox::question(
             this,
@@ -4595,29 +4476,29 @@ void MainWindow::uploadFilesToQtMeshCloud()
                 self->statusBar()->clearMessage();
 
                 if (!listError.isEmpty()) {
-                    QMessageBox::warning(self, self->tr("QtMesh Cloud Upload"),
-                                         self->tr("Could not load your cloud projects.\n\n%1")
+                    QMessageBox::warning(self, MainWindow::tr("QtMesh Cloud Upload"),
+                                         MainWindow::tr("Could not load your cloud projects.\n\n%1")
                                              .arg(listError));
                     return;
                 }
                 if (projects.isEmpty()) {
                     QMessageBox::information(
-                        self, self->tr("QtMesh Cloud Upload"),
-                        self->tr("You do not have any cloud projects yet. Create a project on "
+                        self, MainWindow::tr("QtMesh Cloud Upload"),
+                        MainWindow::tr("You do not have any cloud projects yet. Create a project on "
                                  "QtMesh Cloud first, then upload files into it."));
                     return;
                 }
 
                 if (!CloudCredentialStore::hasSession()) {
-                    QMessageBox::warning(self, self->tr("QtMesh Cloud Upload"),
-                                         self->tr("Your QtMesh Cloud session expired. Sign in again."));
+                    QMessageBox::warning(self, MainWindow::tr("QtMesh Cloud Upload"),
+                                         MainWindow::tr("Your QtMesh Cloud session expired. Sign in again."));
                     self->updateCloudAuthActions();
                     return;
                 }
                 const QString currentToken = CloudCredentialStore::loadSession().token;
                 if (currentToken.isEmpty() || currentToken != token) {
-                    QMessageBox::warning(self, self->tr("QtMesh Cloud Upload"),
-                                         self->tr("Your QtMesh Cloud session changed while loading "
+                    QMessageBox::warning(self, MainWindow::tr("QtMesh Cloud Upload"),
+                                         MainWindow::tr("Your QtMesh Cloud session changed while loading "
                                                   "projects. Sign in again and retry."));
                     self->updateCloudAuthActions();
                     return;
@@ -4632,8 +4513,8 @@ void MainWindow::uploadFilesToQtMeshCloud()
                     return;
 
                 if (!dialog.hasSelectedProject()) {
-                    QMessageBox::warning(self, self->tr("QtMesh Cloud Upload"),
-                                         self->tr("Select a cloud project."));
+                    QMessageBox::warning(self, MainWindow::tr("QtMesh Cloud Upload"),
+                                         MainWindow::tr("Select a cloud project."));
                     return;
                 }
 
@@ -5494,7 +5375,6 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         // is Scale mode (Unity convention). The Ctrl modifier
         // disambiguates without disturbing the existing shortcut.
         if (event->modifiers() & Qt::ControlModifier) {
-            auto* editCtrl = EditModeController::instance();
             if (editCtrl->isEditModeActive()
                 && editCtrl->selectionMode() == EditModeController::EdgeMode
                 && editCtrl->selectedEdgeCount() > 0) {
@@ -5517,7 +5397,6 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         // In edit mode, F fills selected vertices / edge loop (Blender
         // convention). Object mode + edit mode without a fillable
         // selection both fall through to "frame selection" (zoom-to-fit).
-        auto* editCtrl = EditModeController::instance();
         if (editCtrl->isEditModeActive()) {
             const int mode = editCtrl->selectionMode();
             const bool fillable =
@@ -6249,7 +6128,7 @@ void MainWindow::on_actionMaterial_Editor_triggered()
         qDebug() << "Attempting to load QML Material List Modal from:" << qmlUrl.toString();
         
         // Connect to check for loading errors
-        connect(engine, &QQmlApplicationEngine::objectCreated, this, [this, engine](QObject *obj, const QUrl &objUrl) {
+        connect(engine, &QQmlApplicationEngine::objectCreated, this, [this, engine](QObject *obj, const QUrl &/*objUrl*/) {
             if (!obj) {
                 qDebug() << "QML Material List Modal failed to load";
                 engine->deleteLater();
@@ -6419,7 +6298,9 @@ void MainWindow::on_actionMerge_Animations_triggered()
 
 void MainWindow::on_actionAbout_triggered()
 {
-    About *m = new About(this);
+    SentryReporter::addBreadcrumb("ui.action", "Help: About");
+    auto *m = new About(this);
+    m->setAttribute(Qt::WA_DeleteOnClose);
     m->show();
 }
 
@@ -6755,11 +6636,11 @@ void MainWindow::on_actionAdd_Resource_location_triggered()
         QString path = QFileDialog::getExistingDirectory(this, "", "", QFileDialog::DontUseNativeDialog|QFileDialog::ShowDirsOnly);
 
         try{
-            Ogre::ResourceGroupManager::getSingleton().destroyResourceGroup(path.toStdString().data());
+            Ogre::ResourceGroupManager::getSingleton().destroyResourceGroup(path.toStdString());
         }catch(...){}
 
-        Ogre::ResourceGroupManager::getSingleton().createResourceGroup(path.toStdString().data());
-        Ogre::ResourceGroupManager::getSingleton().addResourceLocation(path.toStdString().data(),"FileSystem",path.toStdString().data(),false, true);
+        Ogre::ResourceGroupManager::getSingleton().createResourceGroup(path.toStdString());
+        Ogre::ResourceGroupManager::getSingleton().addResourceLocation(path.toStdString(),"FileSystem",path.toStdString(),false, true);
         Ogre::ResourceGroupManager::getSingleton().initialiseAllResourceGroups();
     }catch(const Ogre::Exception& ex)
     {

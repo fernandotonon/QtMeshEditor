@@ -27,9 +27,9 @@ public:
     virtual const EmuFramebuffer &framebuffer() const = 0;
     virtual void setHooks(EmuHooks *hooks) = 0;
     /** Refresh hook-visible mirrors (VRAM, etc.) immediately before capture/dump. */
-    virtual void syncCaptureMirrors() {}
+    virtual void syncCaptureMirrors() { /* default: no mirrors to refresh; overridden by cores that have them */ }
     /** Re-scan emulated RAM for GPU packets into the capture buffer (libretro path). */
-    virtual void ingestCaptureFrame() {}
+    virtual void ingestCaptureFrame() { /* default: core has no RAM scan path; overridden by the libretro core */ }
     virtual PsxVramMirrorMode lastVramMirrorMode() const { return PsxVramMirrorMode::Unknown; }
     virtual QString lastError() const { return QString(); }
     /** True when the loaded core exposes the qtmesh rip ABI and the host

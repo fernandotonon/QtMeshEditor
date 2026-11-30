@@ -148,7 +148,7 @@ int matchVocab(const QString& prompt, const QStringList& vocab, QString* matched
         if (p.contains(QLatin1String(s.word))) {
             const QString act = QString::fromLatin1(s.action);
             const int idx = vocab.indexOf(act);
-            if (idx >= 0) { if (matched) *matched = act; return idx; }
+            if (idx >= 0) { if (matched) { *matched = act; } return idx; }
         }
     return -1;
 }

@@ -42,14 +42,10 @@ public:
     static void setLastUploadAt(qint64 epochMs);
     static qint64 lastUploadAt();
 
-    /** Moves legacy Cloud/token* values from QSettings into secure storage. */
-    static void migrateLegacySettingsIfNeeded();
-
     /**
      * Drops the in-process secret cache so the next read hits the backing
-     * store again. The cache collapses the 3-4 startup reads into a single OS
-     * access (each macOS keychain query can raise a confirmation prompt).
-     * Only needed by tests that mutate the backing file directly.
+     * store again. The cache collapses the 3-4 startup reads into a single
+     * QSettings read. Only needed by tests that change QSettings directly.
      */
     static void resetCacheForTesting();
 };

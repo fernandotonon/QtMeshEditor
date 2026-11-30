@@ -2,6 +2,7 @@
 #define MESH_GEN_PREDICTOR_H
 
 #include "BackgroundRemover.h"
+#include "MeshGenBaker.h"   // ColorSampler (shared colour bake)
 #include <QImage>
 #include <QString>
 #include <cstdint>
@@ -67,7 +68,11 @@ public:
     // as an alternative conditioning path. Same samplers and byte-identical
     // decoders; only the four flow models differ, so one model directory serves
     // both families (flow weights take a `pixal3d_` prefix, decoders are shared).
-    enum class Backend { TripoSR, TripoSG, Trellis2, Pixal3D };
+    // TripoSplat = VAST-AI TripoSplat (MIT code+weights): generates 3D
+    // Gaussians natively over ONNX; TripoSplatPredictor + SplatToMesh turn
+    // them into a closed mesh, and the splat colours are baked into the
+    // diffuse texture. Can also write the raw splats as a 3DGS .ply.
+    enum class Backend { TripoSR, TripoSG, Trellis2, Pixal3D, TripoSplat };
 
     // True for the backends served by the trellis-cli runtime. Both share the
     // Trellis2Predictor path, the game-ready pass and the native PBR bake —
@@ -78,6 +83,11 @@ public:
     // The backend a surface should preselect when the user didn't choose one:
     // Trellis2 when its runtime is available on this machine, else TripoSR.
     static Backend defaultBackend();
+
+    // Parses a UV layout name ("parts" / "xatlas", case-insensitive) into
+    // Options::partUvIslands. Returns false (and leaves *partIslands alone)
+    // for anything else. Shared by the CLI --uv-layout and MCP uv_layout.
+    static bool parseUvLayout(const QString& name, bool* partIslands);
 
     struct Options {
         Options();                    // out-of-line (same idiom as UniRig::Options)
@@ -90,12 +100,13 @@ public:
         // the image is used as-is. Recommended for photos; harmless for
         // already-segmented inputs.
         bool  removeBackground = false;
-        // #1016: matting tier used when removeBackground is on. Fast = U²-Net
-        // 320² (default, unchanged behaviour); Best = BiRefNet 1024² (MIT,
-        // ~930 MB, measured ~3x crisper at the edge). Best degrades to Fast
-        // when its model is not available.
+        // #1016: matting tier used when removeBackground is on. Best =
+        // BiRefNet 1024² (MIT, ~930 MB, ~3x crisper edges) is the default for
+        // GUI / CLI / MCP generation; Fast = U²-Net 320² is the opt-out
+        // (`--matting fast` / uncheck). Best degrades to Fast when its model
+        // is not available.
         BackgroundRemover::Quality mattingQuality =
-            BackgroundRemover::Quality::Fast;
+            BackgroundRemover::Quality::Best;
         // Decoder query-point chunk size (points per decoder Run). Bounds memory
         // on the resolution^3 grid; 0 → one shot (only for tiny grids).
         int   chunkPoints   = 262144;
@@ -117,6 +128,16 @@ public:
         // to vertex colours (Result::warning set) if the unwrap/bake fails.
         bool bakeTexture = true;
         int  textureSize = 1024;
+        // UV layout of the baked texture. true: part-based islands
+        // (PartUnwrap — regions by colour, cut to discs, area-preserving
+        // flattening), so the texture reads as face / hands / clothes and can
+        // be painted on; false: plain xatlas charts (hundreds of near-planar
+        // scraps, ~10 % tighter packing). Applies wherever a texture is baked
+        // (TRELLIS.2, Pixal3D, TripoSR, TripoSplat, TripoSG's GUI colour
+        // bake); no effect when nothing is baked (TripoSG on CLI/MCP is
+        // geometry-only). Falls back to xatlas on its own when the unwrap
+        // cannot handle a mesh.
+        bool partUvIslands = true;
         // #1017: after baking, AI-fill the texels no chart covered (the atlas
         // gutter) with LaMa, so bilinear filtering and MIPs pull continued
         // texture across UV seams instead of the dilation pass's smeared
@@ -144,6 +165,17 @@ public:
         Backend backend = Backend::TripoSR;
         int   flowSteps = 25;
         float guidanceScale = 7.0f;
+
+        // ---- TripoSplat-only options (Backend::TripoSplat) -------------------
+        // Its own sampler defaults (the TripoSG ones above do not fit it):
+        // 20 Euler steps with guidance 3 is the reference setting. Guidance
+        // must stay > 1 — without it some seeds come out as fragments.
+        int   splatFlowSteps = 20;
+        float splatGuidance  = 3.0f;
+        int   numGaussians   = 262144;   // 32768..262144
+        // When set, the generated Gaussians are also written here as a
+        // standard 3DGS .ply (opens in SuperSplat / SparkJS).
+        QString splatPlyPath;
 
         // ---- TRELLIS.2-only options (Backend::Trellis2) -----------------------
         unsigned seed = 42;                 // deterministic generation seed
@@ -188,12 +220,33 @@ public:
         // Empty = don't keep. The kept path lands in Result::sourceInterchangePath.
         QString trellis2SourceKeepDir;
         QString trellis2SourceKeepBaseName;
+        // Shape guide (TRELLIS.2 / Pixal3D) — see Trellis2Predictor::Options and
+        // ShapeGuide.h. Editor-frame mesh; empty = none.
+        std::vector<float>    guidePositions;
+        std::vector<uint32_t> guideIndices;
+        float   guideStrength = 0.33f;
+        bool    bakeOntoGuide = false;
+        float   guideRayReach = 0.08f;
+        bool    guideKeepPlacement = true;
+        QString guideEncoderPath;
+        // TRELLIS.2 / Pixal3D: build the guide with TripoSG from the same image
+        // first (ShapeGuide::kTripoSGGuideId; overrides guidePositions/Indices).
+        // Needs ENABLE_ONNX and the TripoSG models already on disk (callers run
+        // TripoSGPredictor::ensureModelBlocking on a thread with an event loop).
+        // Resolution 384, not TripoSG's 256: see ShapeGuide::kTripoSGGuideResolution.
+        // The guide is simplified to targetTriangles (or
+        // ShapeGuide::kTripoSGGuideDefaultTriangles when that is 0).
+        bool    guideFromTripoSG = false;
+        int     guideTripoSGResolution = 384;
     };
 
     struct Result {
         bool ok = false;
         QString error;                 // populated when !ok
         QString warning;               // non-fatal (e.g. bake fell back to vertex colours)
+        QString guideNote;             // what the shape guide did (empty = no guide)
+        int  uvCharts = 0;             // UV islands of the baked atlas (0 = no bake)
+        bool partUvIslands = false;    // islands came from PartUnwrap (else plain xatlas)
         std::vector<float>    positions; // Nx3, world space
         std::vector<uint32_t> indices;   // Mx3
         std::vector<float>    colors;    // Nx3 in [0,1], empty if not generated
@@ -225,6 +278,11 @@ public:
         //   -90°X: (x, y, z) -> (x, z, -y)   (a proper rotation, det +1, so
         //   triangle winding and normals are unaffected).
         bool bakeTrellisUprightX = false;
+        // Scale MeshGenBuilder puts on the scene node. Generations come out in
+        // a unit-ish box and get x2 to arrive at a workable size; a result
+        // already in its own units (a baked shape guide handed back at the
+        // guide's size, a blockout put into the scene) must keep 1.
+        float nodeScale = 2.0f;
 
         // ---- TRELLIS.2 extras (empty/null for the other backends) -------------
         // Real baked PBR maps from the sparse attribute volume (Trellis2Bake).
@@ -237,6 +295,17 @@ public:
         // Phase 9: the preserved full-resolution generation (QTM3D interchange)
         // so textures/LODs can be re-baked later without re-running inference.
         QString sourceInterchangePath;
+        // False = MeshGenBuilder must NOT guess normal/roughness maps from
+        // the baked diffuse (#404 PbrMapSynth). The guess runs on the UV
+        // atlas, and the atlas of a dense marching-cubes mesh is thousands
+        // of tiny charts: the model reads every chart border as an edge and
+        // draws a ridge there, which renders as dark speckle along every UV
+        // seam (measured on TripoSplat goblins at 512^3). Real baked maps
+        // (normalMap & co.) are still bound.
+        bool synthesizePbrMaps = true;
+        // TripoSplat: the .ply written for Options::splatPlyPath (empty if
+        // none was requested or the write failed — see warning).
+        QString splatPlyPath;
     };
 
     // True only when built with ENABLE_ONNX. (Model presence is checked per call.)
@@ -310,6 +379,18 @@ public:
     static std::vector<float> buildGridPoints(int resolution, float radius);
 
 private:
+    // Colour bake + detail normal shared by the colour-field backends
+    // (TripoSR, TripoSplat). Returns false only when cancelled.
+    static bool bakeTextureAndDetail(Result& out,
+                                     const MeshGenBaker::ColorSampler& sampler,
+                                     const Options& opts,
+                                     const ProgressFn& progress,
+                                     int chunkPoints,
+                                     bool gameReady,
+                                     const std::vector<float>& srcPos,
+                                     const std::vector<uint32_t>& srcIdx);
+    static Result predictTripoSplat(const QImage& image, const Options& opts,
+                                    const ProgressFn& progress);
     // The per-backend implementation; predict() wraps it with the
     // Options::maxTextureSize cap so every backend's images obey it.
     static Result predictImpl(const QImage& image,

@@ -241,8 +241,7 @@ MultiViewTextureBaker::fromEntity(Ogre::Entity* entity, QString* errorOut)
     Ogre::Matrix4 world = Ogre::Matrix4::IDENTITY;
     if (Ogre::Node* node = entity->getParentNode())
         world = Ogre::Matrix4(node->_getFullTransform());  // derived world matrix
-    Ogre::Matrix3 world3;
-    world.extract3x3Matrix(world3);
+    Ogre::Matrix3 world3 = world.linear();
     Ogre::Matrix3 normalMat = world3.Inverse().Transpose();
 
     bool sawUv = false;

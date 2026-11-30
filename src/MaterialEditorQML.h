@@ -866,7 +866,7 @@ private:
     // same preview PNG on every call — a re-entrant GPU-buffer / file race that
     // crashed on macOS. Cache the resolved path so repeat lookups are cheap and
     // touch neither Ogre nor disk. Mutable: the getter is const.
-    mutable QHash<QString, QString> m_previewPathCache;
+    mutable QHash<QString, QString> m_previewPathCache; // NOSONAR(cpp:S8379): main-thread only (QML property getters + GUI slots)
     // Re-entrancy guard for computeTexturePreviewPath(): convertToImage() can
     // pump the event loop, which could re-enter the getter and run a second
     // GPU-buffer readback nested inside the first. Refuse to recurse.

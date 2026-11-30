@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QJsonObject>
+#include "MeshSegmenter.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QFile>
@@ -278,11 +279,15 @@ private:
     QJsonObject toolBakeAnimationFps(const QJsonObject &args);
     QJsonObject toolMotionInBetween(const QJsonObject &args);
     QJsonObject toolGenerateMotion(const QJsonObject &args);    // #411 text-to-motion
-    QJsonObject toolGenerateMotionKimodo(const QJsonObject &args);   // NVIDIA Kimodo backend / saved motion files
+    QJsonObject toolGenerateMotionKimodo(const QJsonObject &args);
+    QJsonObject toolGenerateMotionT2M(const QJsonObject &args);      // experimental QtMesh T2M backend   // NVIDIA Kimodo backend / saved motion files
     QJsonObject runKimodoGeneration(const QJsonObject& args, QStringList* files, QJsonObject* manifest, QString* outputDir);
     QJsonObject applyKimodoMotion(const QJsonObject& args, Ogre::Entity* entity, const QStringList& files, const QJsonObject& manifest);
     QJsonObject toolAdjustArmSpace(const QJsonObject &args);    // #854 arm-space
     QJsonObject toolPinFeet(const QJsonObject &args);           // #856 foot-contact pin
+    bool applyGenericSegmentArgs(const QJsonObject& args, bool generic,
+                                 MeshSegmenter::Options& opts, QString& error);
+    MeshSegmenter::ProgressFn segmentProgressPump(const QString& tool);
     QJsonObject toolSegmentMesh(const QJsonObject &args);
     QJsonObject toolSplitMeshBySegments(const QJsonObject &args);
     // Lattice deformer (free-form deformation)
@@ -379,6 +384,7 @@ private:
     /// `qtmesh vat` CLI subcommand: file, anim, fps, encoding,
     /// target, normals, output_dir, basename.
     QJsonObject toolBakeVat(const QJsonObject &args);
+    QJsonObject toolBakeBoneTexture(const QJsonObject &args);
     QJsonObject toolRetargetAnimation(const QJsonObject &args);   // #523
 
     /// Morph A6: list named morph targets / blend shapes on a mesh
@@ -481,6 +487,7 @@ private:
     QJsonObject toolGetDnaCorrectives(const QJsonObject &args);
     QJsonObject toolSetDnaCorrectives(const QJsonObject &args);
     QJsonObject toolAddConstraint(const QJsonObject &args);
+    QJsonObject toolCreateIkChain(const QJsonObject &args);
     QJsonObject toolSetConstraint(const QJsonObject &args);
     QJsonObject toolMoveConstraint(const QJsonObject &args);
     QJsonObject toolRemoveConstraint(const QJsonObject &args);
@@ -520,6 +527,32 @@ private:
     /// Mirror skin weights across a plane, swapping left/right BONE pairs.
     /// Args: `plane` ("x"/"y"/"z", default x), `position_only` (bool).
     QJsonObject toolMirrorSkinWeights(const QJsonObject &args);
+
+    // Skel slice J (#564): rig-editing tools, implemented in MCPServerRig.cpp
+    // over the shared RigOps core (the same one `qtmesh rig` uses).
+    QJsonObject toolRigOp(const QString &op, const QJsonObject &args);
+    QJsonObject toolListBones(const QJsonObject &args);
+    QJsonObject toolAddBone(const QJsonObject &args);
+    QJsonObject toolRemoveBone(const QJsonObject &args);
+    QJsonObject toolRenameBone(const QJsonObject &args);
+    QJsonObject toolDuplicateBone(const QJsonObject &args);
+    QJsonObject toolReparentBone(const QJsonObject &args);
+    QJsonObject toolAttachBoneToEntity(const QJsonObject &args);
+    QJsonObject toolCaptureRestPose(const QJsonObject &args);
+    QJsonObject toolResetRestPose(const QJsonObject &args);
+    QJsonObject toolSnapBonesToPose(const QJsonObject &args);
+    QJsonObject toolNormalizeWeights(const QJsonObject &args);
+    QJsonObject toolSmoothWeights(const QJsonObject &args);
+    QJsonObject toolLimitWeights(const QJsonObject &args);
+    QJsonObject toolPaintSkinWeight(const QJsonObject &args);
+    QJsonObject toolSetBoneDisplay(const QJsonObject &args);
+    QJsonObject toolAddBoneGroup(const QJsonObject &args);
+    QJsonObject toolSetBoneLayer(const QJsonObject &args);
+    void appendRigToolDefs(QJsonArray &tools);
+public:
+    static QJsonObject makeErrorResultPublic(const QString &message);
+    static QJsonObject makeSuccessResultPublic(const QString &message);
+private:
 
     /// Pose-lib D-Project: write the first-selected entity's pose
     /// library to a `.poselib` sidecar JSON file. Args: `path`.

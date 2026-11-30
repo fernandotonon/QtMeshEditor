@@ -17,6 +17,7 @@ while IFS='=' read -r key value; do
     install_root) install_root="$value" ;;
     payload_dir) payload_dir="$value" ;;
     executable_path) executable_path="$value" ;;
+    *) ;;
   esac
 done < "$manifest"
 

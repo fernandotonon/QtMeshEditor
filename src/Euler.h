@@ -41,7 +41,7 @@ namespace Ogre {
        @param p Starting value for pitch
        @param r Starting value for roll
        */
-       Euler(const Radian &y, const Radian &p = Radian(0.0f), const Radian &r = Radian(0.0f))
+       explicit Euler(const Radian &y, const Radian &p = Radian(0.0f), const Radian &r = Radian(0.0f))
           : mYaw(y), mPitch(p), mRoll(r), mChanged(true)
        {
        }
@@ -52,7 +52,7 @@ namespace Ogre {
        @param p Starting value for pitch [radian]
        @param r Starting value for roll [radian]
        */
-       Euler(Real y, Real p = 0.0f, Real r = 0.0f)
+       explicit Euler(Real y, Real p = 0.0f, Real r = 0.0f)
           : mYaw(Radian(y)), mPitch(Radian(p)), mRoll(Radian(r)), mChanged(true)
        {
        }
@@ -350,7 +350,7 @@ namespace Ogre {
        @details This has the same effect as multiplying quaternions.
        @returns The result is a quaternion.
        */
-       inline Quaternion operator*( Euler rhs) const
+       inline Quaternion operator*(const Euler& rhs) const
        {
           Euler e1(*this), e2(rhs);
           return e1.toQuaternion()*e2.toQuaternion();

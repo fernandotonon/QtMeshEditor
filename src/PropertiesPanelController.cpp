@@ -528,7 +528,7 @@ Ogre::MaterialPtr materialForReceiveShadowEdit(Ogre::SubEntity* sub)
         return mat;
 
     Ogre::MaterialPtr clone =
-        mat->clone(instanceName.toStdString(), false, mat->getGroup());
+        mat->clone(instanceName.toStdString(), mat->getGroup());
     sub->setMaterial(clone);
     return clone;
 }
@@ -1154,7 +1154,7 @@ void PropertiesPanelController::toggleAnimationEnabled(const QString& entityName
         if (state)
         {
             state->setEnabled(enabled);
-            if (enabled) state->setLoop(true);
+            if (enabled) { state->setLoop(true); }
             emit animationStateChanged();
         }
     }

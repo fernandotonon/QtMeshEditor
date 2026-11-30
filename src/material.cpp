@@ -91,7 +91,7 @@ void Material::on_buttonEdit_clicked()
         qDebug() << "Attempting to load QML from:" << qmlUrl.toString();
         
         // Connect to check for loading errors
-        connect(engine, &QQmlApplicationEngine::objectCreated, this, [this, engine](QObject *obj, const QUrl &objUrl) {
+        connect(engine, &QQmlApplicationEngine::objectCreated, this, [this, engine](QObject *obj, const QUrl & /*objUrl*/) {
             if (!obj) {
                 qDebug() << "QML failed to load";
                 engine->deleteLater();
@@ -135,10 +135,10 @@ void Material::on_buttonExport_clicked()
     if(fileName.size())
     {
 
-        Ogre::MaterialPtr material = Ogre::static_pointer_cast<Ogre::Material>(Ogre::MaterialManager::getSingleton().getByName(ui->listMaterial->selectedItems()[0]->text().toStdString().data()));
+        Ogre::MaterialPtr material = Ogre::static_pointer_cast<Ogre::Material>(Ogre::MaterialManager::getSingleton().getByName(ui->listMaterial->selectedItems()[0]->text().toStdString()));
         MaterialPreviewState::ExportScope previewScope;  // #610: never serialize a preview
         Ogre::MaterialSerializer ms;
-        ms.exportMaterial(material,fileName.toStdString().data());
+        ms.exportMaterial(material,fileName.toStdString());
     }
 }
 
@@ -175,7 +175,7 @@ void Material::on_buttonNew_clicked()
         QUrl qmlUrl("qrc:/MaterialEditorQML/MaterialEditorWindow.qml");
         
         // Connect to check for loading errors
-        connect(engine, &QQmlApplicationEngine::objectCreated, this, [this, engine](QObject *obj, const QUrl &objUrl) {
+        connect(engine, &QQmlApplicationEngine::objectCreated, this, [this, engine](QObject *obj, const QUrl & /*objUrl*/) {
             if (!obj) {
                 qDebug() << "QML failed to load";
                 engine->deleteLater();
@@ -219,7 +219,7 @@ void Material::on_pushButton_clicked()
             QFileInfo file;
             file.setFile(filePath);
 
-            Ogre::ResourceGroupManager::getSingleton().addResourceLocation(file.path().toStdString().data(),"FileSystem",file.filePath().toStdString().data(),true);
+            Ogre::ResourceGroupManager::getSingleton().addResourceLocation(file.path().toStdString(),"FileSystem",file.filePath().toStdString(),true);
             Ogre::ResourceGroupManager::getSingleton().initialiseAllResourceGroups();
 
             Ogre::MaterialManager::getSingleton().reloadAll(true);
@@ -230,7 +230,7 @@ void Material::on_pushButton_clicked()
     }
 }
 
-void Material::on_listMaterial_itemDoubleClicked(QListWidgetItem *item)
+void Material::on_listMaterial_itemDoubleClicked(QListWidgetItem * /*item*/)
 {
     // Use the QML editor when double-clicking a material
     on_buttonEdit_clicked();

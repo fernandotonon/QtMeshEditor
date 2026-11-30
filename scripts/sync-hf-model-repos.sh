@@ -22,15 +22,20 @@
 #   skintokens → QtMeshEditor-skintokens-onnx  (MIT,    VAST-AI SkinTokens/TokenRig)
 #   triposr    → QtMeshEditor-triposr-onnx     (MIT,    Stability/Tripo TripoSR)
 #   triposg    → QtMeshEditor-triposg-onnx     (MIT,    VAST-AI TripoSG; int8 tier NOT mirrored — deprecated)
+#   triposplat → QtMeshEditor-triposplat-onnx  (MIT + DINOv3 License for the image encoder; VAST-AI TripoSplat)
 #   u2net      → QtMeshEditor-u2net-onnx       (Apache, U²-Net / rembg)
 #   birefnet   → QtMeshEditor-birefnet-onnx    (MIT,    BiRefNet high-quality matting)
 #   lama       → QtMeshEditor-lama-onnx        (Apache, LaMa texture inpainting)
+#   ssencoder  → QtMeshEditor-trellis-ss-encoder-onnx (MIT, Microsoft TRELLIS SS-VAE encoder; shape guide —
+#                                               upload with upload-shape-guide-encoder.sh, which also writes the card)
 #   smolvlm    → QtMeshEditor-smolvlm-gguf     (Apache, HuggingFaceTB SmolVLM Q8_0)
 #   motion     → QtMeshEditor-t2m              (CC0,    in-house; template clip library)
 #   segveg     → QtMeshEditor-mesh-segmentation-vegetation (CC-BY-4.0, in-house #818 B2)
 #   segveh     → QtMeshEditor-mesh-segmentation-vehicle    (CC-BY-4.0, in-house #818 B2)
 #   segbld     → QtMeshEditor-mesh-segmentation-building   (CC-BY-4.0, in-house #818 B2)
 #   segcls     → QtMeshEditor-mesh-segmentation-category   (CC-BY-4.0, in-house #818 B2 Auto dispatcher)
+#   sam2       → QtMeshEditor-sam2-onnx        (Apache, Meta SAM 2.1 Hiera-Small; generic segmentation #1179 —
+#                                               upload with upload-sam2-models.sh, which also writes the card)
 #   sam3dbody  → QtMeshEditor-sam3dbody-onnx   (SAM License + Apache-2.0 MHR data; #1100 — upload with
 #                                               upload-sam3dbody-models.sh, which also writes the card)
 #   mocap-* (5, #869; Apache, converted Google MediaPipe graphs):
@@ -53,6 +58,7 @@ declare -A REPOS=(
   [skintokens]=QtMeshEditor-skintokens-onnx
   [triposr]=QtMeshEditor-triposr-onnx
   [triposg]=QtMeshEditor-triposg-onnx
+  [triposplat]=QtMeshEditor-triposplat-onnx
   [u2net]=QtMeshEditor-u2net-onnx
   [smolvlm]=QtMeshEditor-smolvlm-gguf
   [motion]=QtMeshEditor-t2m
@@ -68,7 +74,9 @@ declare -A REPOS=(
   [depthanything]=QtMeshEditor-depthanything-onnx
   [birefnet]=QtMeshEditor-birefnet-onnx
   [lama]=QtMeshEditor-lama-onnx
+  [ssencoder]=QtMeshEditor-trellis-ss-encoder-onnx
   [sam3dbody]=QtMeshEditor-sam3dbody-onnx
+  [sam2]=QtMeshEditor-sam2-onnx
 )
 declare -A FILES=(
   [pbrify]="1x-PBRify_NormalV3.onnx 1x-PBRify_RoughnessV2.onnx 1x-PBRify_Height.onnx"
@@ -77,6 +85,7 @@ declare -A FILES=(
   [skintokens]="skintokens/skintokens.json skintokens/mesh_cond.onnx skintokens/vae_cond.onnx skintokens/embed.onnx skintokens/skin_decode.onnx skintokens/decoder.onnx skintokens/decoder.onnx.data"
   [triposr]="triposr/triposr_encoder.onnx triposr/triposr_encoder_int8.onnx triposr/triposr_decoder.onnx"
   [triposg]="triposg/triposg_image_encoder.onnx triposg/triposg_dit_step.onnx triposg/triposg_dit_step.onnx.data triposg/triposg_vae_latents.onnx triposg/triposg_vae_decoder.onnx"
+  [triposplat]="triposplat/triposplat_dinov3.onnx triposplat/triposplat_dinov3.onnx.data triposplat/triposplat_vae.onnx triposplat/triposplat_vae.onnx.data triposplat/triposplat_flow.onnx triposplat/triposplat_flow.onnx.data triposplat/triposplat_octree.onnx triposplat/triposplat_octree.onnx.data triposplat/triposplat_gs.onnx triposplat/triposplat_gs.onnx.data triposplat/LICENSE-TripoSplat.txt triposplat/LICENSE-DINOv3.txt triposplat/LICENSE-Apache-2.0.txt"
   [u2net]="rembg/u2net.onnx"
   [smolvlm]="caption/SmolVLM-500M-Instruct-Q8_0.gguf caption/mmproj-SmolVLM-500M-Instruct-Q8_0.gguf"
   [motion]="motion/motion-library.json"
@@ -92,6 +101,8 @@ declare -A FILES=(
   [depthanything]="depth/da2_small.onnx"
   [birefnet]="rembg/birefnet.onnx"
   [lama]="pbr/lama.onnx"
+  [ssencoder]="trellis2/ss_encoder.onnx trellis2/LICENSE-TRELLIS.txt"
+  [sam2]="segment/sam2.1_hiera_small_encoder.onnx segment/sam2.1_hiera_small_decoder.onnx segment/LICENSE-SAM2.txt"
   [sam3dbody]="sam3dbody/sam3d_backbone.onnx sam3dbody/sam3d_backbone.onnx.data sam3dbody/sam3d_decoder.onnx sam3dbody/mhr_body.onnx sam3dbody/mhr_faces.i32 sam3dbody/mhr_uv.bin sam3dbody/LICENSE-SAM.txt sam3dbody/LICENSE-MHR.txt"
 )
 

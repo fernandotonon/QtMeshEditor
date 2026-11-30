@@ -31,8 +31,14 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/QtInputManager.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SpaceCamera.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SkeletonDebug.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/BoneDisplay.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/BoneDisplayController.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/EnvelopeWeights.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/EnvelopeController.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/EnvelopeDocCommand.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SkeletonTransform.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SkeletonEditor.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/RigOps.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshImporterExporter.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshDracoEncoder.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/EditorViewport.cpp
@@ -115,6 +121,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/Mocap/MocapCameraHints.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/Mocap/OneEuroFilter.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/Mocap/FaceCapMapper.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/Mocap/FaceExpressionCalibration.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/Mocap/FaceCapPose.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/Mocap/FaceCapGeom.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/Mocap/FaceCapPredictor.cpp
@@ -145,6 +152,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/Mocap/HandCapPredictor.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/RecordMocapClipCommand.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPServer.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPServerRig.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPSettingsDialog.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshInfoOverlay.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CLIPipeline.cpp
@@ -217,6 +225,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MultiViewTextureBaker.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexColorBaker.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VATBaker.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/BoneTextureBaker.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VATBakerController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/IsometricSpritesController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VATShaderEmitter.cpp
@@ -241,6 +250,8 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/PoseLibraryCommands.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexAnimationManager.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AlembicImporter.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AlembicExporter.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/UsdBridge.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PoseSpaceRbf.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/DNA/DnaReader.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/QmcBundle.cpp
@@ -252,12 +263,21 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/SkinTexture_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/HairTint.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/HairTint_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/ProceduralHair.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/HairFitting.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/HairLibrary.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/HairImport.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/ProceduralHair_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/HairFitting_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/HairLibrary_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/EyeTexture.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/EyeTexture_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/Eyelashes.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/Eyelashes_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/LidClose.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/LidClose_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/MouthMorphRepair.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/MouthMorphRepair_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/Clothing.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/Clothing_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/CharacterCLI.cpp
@@ -267,6 +287,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/DNA/DnaScene.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/DNA/DnaCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BodyFromPhoto/SamBodyPredictor.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/BodyFromPhoto/SamBodyHands.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BodyFromPhoto/BodyFromPhotoCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BodyFromPhoto/SamBodyMotion.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BodyFromPhoto/SamBodyRetarget.cpp
@@ -279,17 +300,24 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/MotionSceneApply.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/KimodoController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/KimodoMath.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/KimodoLoop.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/HandShapes.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/KimodoTextEncoder.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/KimodoNative.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/QtMeshT2M.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/MotionInterchange_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/SomaSkeleton_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/KimodoPredictor_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/KimodoController_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/KimodoMath_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/KimodoLoop_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/HandShapes_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/KimodoNative_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIMotion/QtMeshT2M_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BodyFromPhoto/SamBodyRetarget_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BodyFromPhoto/SamBodyMotion_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BodyFromPhoto/SamBodyPredictor_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/BodyFromPhoto/SamBodyHands_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/DNA/DnaRigLogic.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/DNA/DnaArkitMap.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/DNA/DnaFaceBake.cpp
@@ -310,16 +338,24 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/UvSeamOps.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ApplyAtlas.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/EmbeddedTextureCache.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/GlbImageEmbed.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/WebPImage.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/NormalMapGenerator.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MarchingCubes.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshRefine.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshGenCleanup.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshGenBaker.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/PartUnwrap.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/PillowResample.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshGenPredictor.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/GameReadyPresets.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/TripoSGPredictor.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/TripoSplatPredictor.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/SplatToMesh.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/Trellis2Interchange.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/Trellis2Bake.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/ShapeGuide.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/ShapeGuideScene.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/Trellis2Predictor.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshGenBuilder.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshGenController.cpp
@@ -346,6 +382,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/QuadRemesh/QuadriFlowRunner.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/QuadRemesh/QuadRemeshEntity.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SkinWeights.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/EnvelopeWeights_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SkinWeightsPost.cpp
 
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BoneNamingMap.cpp
@@ -372,12 +409,24 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/TextureInpaint.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/TextureInpaint_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshGenControllerSave_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshGenBuilderOrm_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MotionComposer_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MotionGenerator.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshSegmenter.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/GenericSeg/TriangleBvh.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/GenericSeg/SegMesh.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/GenericSeg/MeshRaster.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/GenericSeg/ShapeDiameter.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/GenericSeg/Leiden.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/GenericSeg/GraphCut.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/GenericSeg/GenericSegmenter.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/GenericSeg/SamMasks.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/GenericSeg/SamMaskProvider.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshDepthRenderer.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshOptimizerLod.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ExportOptimizer.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshQuality.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/GltfMeshQuality.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/UvUnwrap.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/UvProject.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/UvPipeline.cpp
@@ -395,6 +444,10 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AppStorage.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/WelcomeScreenController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/WelcomeDialog.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/QtMeshEcosystem.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/EcosystemWidgets.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/QtMeshId.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/QtMeshIdPanel.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SubMeshTransform.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SubEntityHighlight.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ScanConfig.cpp
@@ -559,6 +612,8 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshLodController.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshOptimizerLod.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ExportOptimizer.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshQuality.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/GltfMeshQuality.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/UvUnwrap.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/UvProject.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/UvPipeline.h
@@ -567,6 +622,11 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIModelCatalog.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/WelcomeScreenController.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/WelcomeDialog.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/QtMeshEcosystem.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/EcosystemWidgets.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/QtMeshId.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/QtMeshIdPanel.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AppBranding.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SubMeshTransform.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SubEntityHighlight.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ScanConfig.h
@@ -712,6 +772,7 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
         Qt::QuickControls2
         meshoptimizer
         xatlas
+        qtmesh_webp
         qtmesh_sodium
         qtmesh_updater
     )
@@ -738,6 +799,9 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
     endif()
     if(ENABLE_ALEMBIC)
         list(APPEND TEST_SUPPORT_LIBRARIES qtmesh_alembic)
+    endif()
+    if(ENABLE_USD)
+        list(APPEND TEST_SUPPORT_LIBRARIES qtmesh_usd)
     endif()
     # epic #1095: DnaReader.cpp links OpenRigLogic when ENABLE_OPENRIGLOGIC is set
     # (the importer in MeshImporterExporter.cpp pulls it into every test binary).
@@ -783,9 +847,7 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
     endif()
     target_link_libraries(qtmesh_test_common PUBLIC ${TEST_SUPPORT_LIBRARIES})
 
-    if(APPLE)
-        target_link_libraries(qtmesh_test_common PUBLIC "-framework Security")
-    elseif(WIN32)
+    if(WIN32)
         target_link_libraries(qtmesh_test_common PUBLIC advapi32)
     endif()
 

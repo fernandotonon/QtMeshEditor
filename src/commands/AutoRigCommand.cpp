@@ -13,7 +13,7 @@ AutoRigCommand::AutoRigCommand(std::string entityName,
                                QUndoCommand* parent)
     : QUndoCommand(parent)
     , mEntityName(std::move(entityName))
-    , mOpts(opts)
+    , mOpts(std::move(opts))
     , mMarkers(std::move(markers))
     , mAlsoSkin(alsoSkin)
 {

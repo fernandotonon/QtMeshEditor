@@ -216,7 +216,7 @@ void AnimationProcessor::processAnimation(aiAnimation* animation, const aiScene*
         skeleton->removeAnimation(animation->mName.C_Str());
 }
 
-void AnimationProcessor::processAnimationChannel(aiNodeAnim* nodeAnim, Ogre::Animation* animation, const aiScene* scene, unsigned int channelIndex, Ogre::Real mTicksPerSecond) {
+void AnimationProcessor::processAnimationChannel(aiNodeAnim* nodeAnim, Ogre::Animation* animation, const aiScene* scene, unsigned int /*channelIndex*/, Ogre::Real mTicksPerSecond) {
     if(!skeleton->hasBone(nodeAnim->mNodeName.C_Str())) return;
 
     // Create the animation track

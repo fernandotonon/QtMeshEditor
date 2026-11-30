@@ -20,8 +20,13 @@ OgreWidget.cpp
 QtInputManager.cpp
 SpaceCamera.cpp
 SkeletonDebug.cpp
+BoneDisplay.cpp
+BoneDisplayController.cpp
+EnvelopeWeights.cpp
+EnvelopeController.cpp
 SkeletonTransform.cpp
 SkeletonEditor.cpp
+RigOps.cpp
 MeshImporterExporter.cpp
 MeshDracoEncoder.cpp
 EditorViewport.cpp
@@ -63,6 +68,7 @@ ModelDownloader.cpp
 ModelFetch.cpp
 LLMSettingsWidget.cpp
 MCPServer.cpp
+MCPServerRig.cpp
 MCPSettingsDialog.cpp
 SentryReporter.cpp
 BoneWeightOverlay.cpp
@@ -109,6 +115,7 @@ commands/NodeAnimCommands.cpp
 commands/PoseLibraryCommands.cpp
 commands/SkeletonResolver.cpp
 commands/ComputeSkinWeightsCommand.cpp
+commands/EnvelopeDocCommand.cpp
 commands/AutoRigCommand.cpp
 commands/SplitMeshCommand.cpp
 commands/ReplaceEntityMeshCommand.cpp
@@ -135,6 +142,8 @@ SymmetryMirrorMap.cpp
 MeshLodController.cpp
 MeshOptimizerLod.cpp
 ExportOptimizer.cpp
+MeshQuality.cpp
+GltfMeshQuality.cpp
 UvUnwrap.cpp
 UvUnwrapController.cpp
 UvProject.cpp
@@ -190,6 +199,15 @@ CreatureMotionRetarget.cpp
 MotionComposer.cpp
 MotionGenerator.cpp
 MeshSegmenter.cpp
+GenericSeg/TriangleBvh.cpp
+GenericSeg/SegMesh.cpp
+GenericSeg/MeshRaster.cpp
+GenericSeg/ShapeDiameter.cpp
+GenericSeg/Leiden.cpp
+GenericSeg/GraphCut.cpp
+GenericSeg/GenericSegmenter.cpp
+GenericSeg/SamMasks.cpp
+GenericSeg/SamMaskProvider.cpp
 MeshDepthRenderer.cpp
 MultiViewTextureBaker.cpp
 ProjectionPainter.cpp
@@ -211,6 +229,7 @@ TexturePaintBuffer.cpp
 TexturePaintController.cpp
 VertexColorBaker.cpp
 VATBaker.cpp
+BoneTextureBaker.cpp
 VATBakerController.cpp
 VATShaderEmitter.cpp
 IsometricSpritesController.cpp
@@ -232,6 +251,8 @@ NodeAnimationManager.cpp
 PoseLibrary.cpp
 VertexAnimationManager.cpp
 AlembicImporter.cpp
+AlembicExporter.cpp
+UsdBridge.cpp
 PoseSpaceRbf.cpp
 DNA/DnaReader.cpp
 CharacterGen/QmcBundle.cpp
@@ -241,14 +262,20 @@ CharacterGen/CharacterModel.cpp
 CharacterGen/CharacterScene.cpp
 CharacterGen/SkinTexture.cpp
 CharacterGen/HairTint.cpp
+CharacterGen/ProceduralHair.cpp
+CharacterGen/HairFitting.cpp
+CharacterGen/HairLibrary.cpp
+CharacterGen/HairImport.cpp
 CharacterGen/EyeTexture.cpp
 CharacterGen/Eyelashes.cpp
 CharacterGen/LidClose.cpp
+CharacterGen/MouthMorphRepair.cpp
 CharacterGen/Clothing.cpp
 CharacterGen/CharacterCLI.cpp
 DNA/DnaScene.cpp
 DNA/DnaCLI.cpp
 BodyFromPhoto/SamBodyPredictor.cpp
+BodyFromPhoto/SamBodyHands.cpp
 BodyFromPhoto/BodyFromPhotoCLI.cpp
 BodyFromPhoto/SamBodyMotion.cpp
 BodyFromPhoto/SamBodyRetarget.cpp
@@ -261,8 +288,11 @@ AIMotion/AIMotionCLI.cpp
 AIMotion/MotionSceneApply.cpp
 AIMotion/KimodoController.cpp
 AIMotion/KimodoMath.cpp
+AIMotion/KimodoLoop.cpp
+AIMotion/HandShapes.cpp
 AIMotion/KimodoTextEncoder.cpp
 AIMotion/KimodoNative.cpp
+AIMotion/QtMeshT2M.cpp
 DNA/DnaRigLogic.cpp
 DNA/DnaArkitMap.cpp
 DNA/DnaFaceBake.cpp
@@ -272,6 +302,7 @@ DNA/DnaCorrectiveManager.cpp
 Mocap/VideoFrameSource.cpp
 Mocap/OneEuroFilter.cpp
 Mocap/FaceCapMapper.cpp
+Mocap/FaceExpressionCalibration.cpp
 Mocap/FaceCapPose.cpp
 Mocap/FaceCapGeom.cpp
 Mocap/FaceCapPredictor.cpp
@@ -288,16 +319,24 @@ commands/RecordMocapClipCommand.cpp
 commands/LipsyncClipCommand.cpp
 ApplyAtlas.cpp
 EmbeddedTextureCache.cpp
+GlbImageEmbed.cpp
+WebPImage.cpp
 NormalMapGenerator.cpp
 ImageTo3D/MarchingCubes.cpp
 ImageTo3D/MeshRefine.cpp
 ImageTo3D/MeshGenCleanup.cpp
 ImageTo3D/MeshGenBaker.cpp
+ImageTo3D/PartUnwrap.cpp
+ImageTo3D/PillowResample.cpp
 ImageTo3D/MeshGenPredictor.cpp
 ImageTo3D/GameReadyPresets.cpp
 ImageTo3D/TripoSGPredictor.cpp
+ImageTo3D/TripoSplatPredictor.cpp
+ImageTo3D/SplatToMesh.cpp
 ImageTo3D/Trellis2Interchange.cpp
 ImageTo3D/Trellis2Bake.cpp
+ImageTo3D/ShapeGuide.cpp
+ImageTo3D/ShapeGuideScene.cpp
 ImageTo3D/Trellis2Predictor.cpp
 ImageTo3D/MeshGenBuilder.cpp
 ImageTo3D/MeshGenController.cpp
@@ -324,6 +363,10 @@ AIModelCatalog.cpp
 AppStorage.cpp
 WelcomeScreenController.cpp
 WelcomeDialog.cpp
+QtMeshEcosystem.cpp
+EcosystemWidgets.cpp
+QtMeshId.cpp
+QtMeshIdPanel.cpp
 ScanConfig.cpp
 ScanEngine.cpp
 PlatformProfile.cpp
@@ -467,6 +510,8 @@ MaterialPreviewPaintLink.h
 MeshLodController.h
 MeshOptimizerLod.h
 ExportOptimizer.h
+MeshQuality.h
+GltfMeshQuality.h
 UvUnwrap.h
 UvUnwrapController.h
 UvProject.h
@@ -479,6 +524,8 @@ QuadRetopo.h
 QuadRetopoController.h
 SkinWeights.h
 SkinWeightsPost.h
+EnvelopeWeights.h
+EnvelopeController.h
 BoneNamingMap.h
 PoseMirror.h
 WeightPaintOps.h
@@ -500,6 +547,15 @@ PhotoDepth.h
 TextureInpaint.h
 MotionGenerator.h
 MeshSegmenter.h
+GenericSeg/TriangleBvh.h
+GenericSeg/SegMesh.h
+GenericSeg/MeshRaster.h
+GenericSeg/ShapeDiameter.h
+GenericSeg/Leiden.h
+GenericSeg/GraphCut.h
+GenericSeg/GenericSegmenter.h
+GenericSeg/SamMasks.h
+GenericSeg/SamMaskProvider.h
 MeshDepthRenderer.h
 MultiViewTextureBaker.h
 ProjectionPainter.h
@@ -524,6 +580,8 @@ TexturePaintController.h
 VertexColorBaker.h
 ApplyAtlas.h
 EmbeddedTextureCache.h
+GlbImageEmbed.h
+WebPImage.h
 NormalMapGenerator.h
 MemoryEstimator.h
 DrawCallAnalyzer.h
@@ -546,6 +604,11 @@ AIToolRouter.h
 AIModelCatalog.h
 WelcomeScreenController.h
 WelcomeDialog.h
+QtMeshEcosystem.h
+EcosystemWidgets.h
+QtMeshId.h
+QtMeshIdPanel.h
+AppBranding.h
 ScanConfig.h
 ScanEngine.h
 PlatformProfile.h
@@ -843,12 +906,6 @@ else()
     message(STATUS "OGRE Codec_Assimp not found, using built-in Assimp integration")
 endif()
 
-# Cloud session secrets are stored in QSettings (see CloudCredentialStore.cpp).
-# The platform secret stores are no longer the backend, but the migration path
-# still does a ONE-TIME read of the OS store to carry over a pre-QSettings
-# session — macOS needs the Security framework and Windows needs advapi32 for
-# that read. libsecret is fully dropped (no Linux secret-store read-back).
-
 target_link_libraries(${CMAKE_PROJECT_NAME}
 ${CODEC_ASSIMP_LINK_LIB}
 ${OGRE_LIBRARIES}
@@ -863,6 +920,7 @@ Qt::QuickWidgets
 Qt::QuickControls2
 meshoptimizer
 xatlas
+qtmesh_webp
 qtmesh_sodium
 )
 
@@ -882,10 +940,8 @@ if(ENABLE_AUTO_UPDATER)
     target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_updater)
 endif()
 
-# One-time legacy secret-store read for migration (see CloudCredentialStore).
-if(APPLE)
-    target_link_libraries(${CMAKE_PROJECT_NAME} "-framework Security")
-elseif(WIN32)
+# Windows registry reads (updater/InstallFlavor).
+if(WIN32)
     target_link_libraries(${CMAKE_PROJECT_NAME} advapi32)
 endif()
 
@@ -922,6 +978,9 @@ endif()
 # won't be found at runtime.
 if(ENABLE_ALEMBIC)
     target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_alembic)
+endif()
+if(ENABLE_USD)
+    target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_usd)
 endif()
 
 if(ENABLE_OPENRIGLOGIC)
@@ -1164,7 +1223,7 @@ if(BUILD_TESTS)
     ${OGRE_LIBRARIES}
     ${ASSIMP_LIBRARIES}
     Qt::Widgets Qt::Core Qt::Gui Qt::Test Qt::Network Qt::Qml Qt::Quick Qt::QuickWidgets Qt::QuickControls2
-    meshoptimizer xatlas qtmesh_sodium qtmesh_updater)
+    meshoptimizer xatlas qtmesh_webp qtmesh_sodium qtmesh_updater)
 
     if(stb_SOURCE_DIR)
         target_include_directories(UnitTests PRIVATE ${stb_SOURCE_DIR})
@@ -1178,13 +1237,8 @@ if(BUILD_TESTS)
         endif()
     endif()
 
-    # CloudCredentialStore.cpp (compiled into the tests) does a one-time legacy
-    # secret-store read in migrateLegacySettingsIfNeeded(), which
-    # CloudCredentialStore_test.cpp exercises — so the test binary needs the
-    # same platform link as the app or macOS/Windows test builds fail to link.
-    if(APPLE)
-        target_link_libraries(UnitTests "-framework Security")
-    elseif(WIN32)
+    # Windows registry reads (updater/InstallFlavor), same as the app.
+    if(WIN32)
         target_link_libraries(UnitTests advapi32)
     endif()
 
@@ -1204,6 +1258,10 @@ if(BUILD_TESTS)
 
     if(ENABLE_ALEMBIC)
         target_link_libraries(UnitTests qtmesh_alembic)
+    endif()
+
+    if(ENABLE_USD)
+        target_link_libraries(UnitTests qtmesh_usd)
     endif()
 
     if(ENABLE_OPENRIGLOGIC)

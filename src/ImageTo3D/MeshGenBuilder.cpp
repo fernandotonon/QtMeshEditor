@@ -3,12 +3,14 @@
 #include "AppStorage.h"
 #include "Manager.h"
 #include "AIAssistManager.h"   // #404 PBR map synthesis (normal + roughness)
+#include "MeshGenBaker.h"
 #include "MeshImporterExporter.h"  // applyNormalMapsToEntity (tangents + RTSS)
 #include "RTShaderHelper.h"    // canonical-slot FFP wiring + RTSS normal map
 
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QImage>
 #include <QStandardPaths>
 
 #include <OgreEntity.h>
@@ -24,6 +26,7 @@
 #include <OgreSceneNode.h>
 #include <OgreSubMesh.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -66,6 +69,47 @@ std::vector<float> computeNormals(const std::vector<float>& pos,
 } // namespace
 
 namespace MeshGenBuilder {
+
+// Pack the two real baked scalar maps into one glTF-convention
+// metallic-roughness texture: .r = occlusion (WHITE — we bake none, and a 0
+// lane darkens the whole surface; the Unreal ORM rule in PaintBakeTargets),
+// .g = roughness, .b = metallic. Ogre's Cook-Torrance SRS samples exactly
+// these lanes off whatever texture sits on the `metallic` slot, so the two
+// grayscale PNGs cannot be bound there directly.
+//
+// Sizes are expected to match (both come from the same bake at the same
+// atlas resolution); a mismatched or missing map falls back to a neutral
+// lane rather than failing the build, since a generated asset with slightly
+// wrong shading beats no asset at all.
+QImage packOcclusionRoughnessMetallic(const QImage& roughness,
+                                      const QImage& metallic)
+{
+    if (roughness.isNull() && metallic.isNull())
+        return QImage();
+    const QImage r = roughness.isNull()
+        ? QImage() : roughness.convertToFormat(QImage::Format_Grayscale8);
+    const QImage m = metallic.isNull()
+        ? QImage() : metallic.convertToFormat(QImage::Format_Grayscale8);
+    const int w = std::max(r.width(), m.width());
+    const int h = std::max(r.height(), m.height());
+    if (w <= 0 || h <= 0)
+        return QImage();
+    QImage out(w, h, QImage::Format_RGB888);
+    for (int y = 0; y < h; ++y) {
+        const uchar* rl = (!r.isNull() && y < r.height())
+            ? r.constScanLine(y) : nullptr;
+        const uchar* ml = (!m.isNull() && y < m.height())
+            ? m.constScanLine(y) : nullptr;
+        uchar* ol = out.scanLine(y);
+        for (int x = 0; x < w; ++x) {
+            ol[x * 3 + 0] = 255;                                  // occlusion
+            ol[x * 3 + 1] = (rl && x < r.width()) ? rl[x] : 204;   // roughness
+            ol[x * 3 + 2] = (ml && x < m.width()) ? ml[x] : 0;     // metallic
+        }
+    }
+    return out;
+}
+
 
 Ogre::Mesh* buildMesh(const MeshGenPredictor::Result& result, const QString& meshName,
                       const QString& texturePngPath)
@@ -116,11 +160,20 @@ Ogre::Mesh* buildMesh(const MeshGenPredictor::Result& result, const QString& mes
     size_t offset = 0;
     offset += decl->addElement(0, offset, Ogre::VET_FLOAT3, Ogre::VES_POSITION).getSize();
     offset += decl->addElement(0, offset, Ogre::VET_FLOAT3, Ogre::VES_NORMAL).getSize();
+    // Tangents for normal mapping, computed here instead of by Ogre's
+    // buildTangentVectors, which leaves zero tangents (black speckle) on
+    // vertices whose triangles are all sub-texel in UV — see
+    // MeshGenBaker::computeTangents.
+    std::vector<float> tangents;
     if (hasUv)
+        tangents = MeshGenBaker::computeViewportTangents(result.positions, result.indices,
+                                                         result.uvs, normals);
+    if (hasUv) {
         offset += decl->addElement(0, offset, Ogre::VET_FLOAT2,
                                    Ogre::VES_TEXTURE_COORDINATES, 0).getSize();
-    else if (hasColor)
-        offset += decl->addElement(0, offset, Ogre::VET_COLOUR, Ogre::VES_DIFFUSE).getSize();
+        decl->addElement(0, offset, Ogre::VET_FLOAT4, Ogre::VES_TANGENT);
+    } else if (hasColor)
+        decl->addElement(0, offset, Ogre::VET_COLOUR, Ogre::VES_DIFFUSE);
 
     auto vbuf = Ogre::HardwareBufferManager::getSingleton().createVertexBuffer(
         decl->getVertexSize(0), vd->vertexCount,
@@ -183,11 +236,18 @@ Ogre::Mesh* buildMesh(const MeshGenPredictor::Result& result, const QString& mes
                 uv[0] = result.uvs[2*i+0];
                 uv[1] = result.uvs[2*i+1];
                 p += 2 * sizeof(float);
+                // Rotated with the same orientation as the normal; the
+                // rotation is proper, so the handedness (w) is unchanged.
+                float* tg = reinterpret_cast<float*>(p);
+                float tx = tangents[4*i+0], ty = tangents[4*i+1], tz = tangents[4*i+2];
+                orient(tx, ty, tz);
+                tg[0] = tx; tg[1] = ty; tg[2] = tz; tg[3] = tangents[4*i+3];
+                p += 4 * sizeof(float);
             } else if (hasColor) {
                 Ogre::ColourValue cv(result.colors[3*i+0], result.colors[3*i+1],
                                      result.colors[3*i+2], 1.0f);
                 Ogre::RGBA packed;
-                if (root) root->convertColourValue(cv, &packed);
+                if (root) packed = cv.getAsBYTE();
                 else      packed = cv.getAsARGB();
                 *reinterpret_cast<Ogre::RGBA*>(p) = packed;
                 p += sizeof(Ogre::RGBA);
@@ -344,7 +404,6 @@ Ogre::SceneNode* buildSceneNode(const MeshGenPredictor::Result& result,
             if (opts.generatePbrMaps) {
                 normalPath   = saveMap(result.normalMap,   "normal");
                 roughnessPath = saveMap(result.roughnessMap, "roughness");
-                metallicPath = saveMap(result.metallicMap, "metallic");
             }
 
             // Optional PBR stage (#404): synthesize normal + roughness from the
@@ -355,7 +414,7 @@ Ogre::SceneNode* buildSceneNode(const MeshGenPredictor::Result& result,
             // Synthesize ONLY the maps the predictor didn't bake for real:
             // TRELLIS.2 provides all three; the game-ready TripoSR path bakes
             // a real detail normal but still wants the #404 roughness guess.
-            if (opts.generatePbrMaps
+            if (opts.generatePbrMaps && result.synthesizePbrMaps
                 && (normalPath.isEmpty() || roughnessPath.isEmpty())) {
                 PbrMapSynth::Options po;
                 po.generateHeight = false;
@@ -374,6 +433,31 @@ Ogre::SceneNode* buildSceneNode(const MeshGenPredictor::Result& result,
                          + pr.error + ") — continuing with diffuse only.")
                             .toStdString());
                 }
+            }
+
+            // The `metallic` slot is read by Ogre's Cook-Torrance SRS as
+            // a PACKED glTF metallic-roughness map (.r=AO, .g=roughness,
+            // .b=metallic — see RTShaderHelper, which passes exactly this
+            // texture to the SRS). Binding the single-channel metallic
+            // PNG there made a grey image expand to R=G=B, so the shader
+            // read ROUGHNESS from the metallic lane and ignored the real
+            // roughness map entirely: a generated box whose TRELLIS
+            // metallic was 0.75 rendered as chrome with roughness 0.75
+            // instead of its baked 0.62. Pack the two real maps into one
+            // RGB texture so each lane carries what the shader expects.
+            // Packed AFTER the synthesis above, from the FINAL roughness map:
+            // when only the roughness was synthesized, packing the predictor's
+            // (absent) one would freeze the neutral 204 into the lane glTF
+            // consumers read, leaving the synthesized map unused.
+            if (opts.generatePbrMaps && !result.metallicMap.isNull()) {
+                QImage rough = result.roughnessMap;
+                if (rough.isNull() && !roughnessPath.isEmpty())
+                    rough = QImage(roughnessPath);
+                if (!rough.isNull() && rough.size() != result.metallicMap.size())
+                    rough = rough.scaled(result.metallicMap.size(), Qt::IgnoreAspectRatio,
+                                         Qt::SmoothTransformation);
+                metallicPath = saveMap(packOcclusionRoughnessMetallic(rough, result.metallicMap),
+                                       "metallic");
             }
 
             // Register the directory so Ogre's resource system (and the
@@ -479,7 +563,8 @@ Ogre::SceneNode* buildSceneNode(const MeshGenPredictor::Result& result,
     // model quite small in the editor scene; scale x2 so it arrives at a
     // workable size (matches TripoSR + TripoSG). Applied on the node, so it's
     // baked into any export via the node transform.
-    node->setScale(2.0f, 2.0f, 2.0f);
+    const float sc = result.nodeScale > 0.0f ? result.nodeScale : 1.0f;
+    node->setScale(sc, sc, sc);
     return node;
 }
 

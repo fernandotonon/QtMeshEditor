@@ -26,7 +26,7 @@ Vec3 vert(const std::vector<float>& v, int i)
 // 4th "normal" vertex: v4 = v1 + n/√|n|, n = (v2-v1)×(v3-v1)
 Vec3 normalV4(const Vec3& a, const Vec3& b, const Vec3& c)
 {
-    const Vec3 n = cross(sub(b, a), sub(c, a));
+    const Vec3 n = cross(sub(b, a), sub(c, a)); // NOSONAR(cpp:S2234): edge vectors b-a, c-a
     const double ln = norm(n);
     const double s = ln > 1e-12 ? 1.0 / std::sqrt(ln) : 0.0;
     return {a[0]+n[0]*s, a[1]+n[1]*s, a[2]+n[2]*s};
@@ -35,7 +35,7 @@ Vec3 normalV4(const Vec3& a, const Vec3& b, const Vec3& c)
 // frame V = [v2-v1, v3-v1, v4-v1] as columns (row-major 3x3)
 Mat3 frame(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d)
 {
-    const Vec3 e1 = sub(b,a), e2 = sub(c,a), e3 = sub(d,a);
+    const Vec3 e1 = sub(b,a), e2 = sub(c,a), e3 = sub(d,a); // NOSONAR(cpp:S2234): edge vectors from vertex a
     return {e1[0], e2[0], e3[0],
             e1[1], e2[1], e3[1],
             e1[2], e2[2], e3[2]};

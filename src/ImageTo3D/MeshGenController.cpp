@@ -5,7 +5,13 @@
 #include "MeshGenPredictor.h"
 #include "GameReadyPresets.h"
 #include "TripoSGPredictor.h"
+#include "TripoSplatPredictor.h"
 #include "Trellis2Predictor.h"
+#include "ShapeGuide.h"
+#include "ShapeGuideScene.h"
+#include "SelectionSet.h"
+#include <OgreEntity.h>
+#include <memory>
 #include "MeshGenBuilder.h"
 #include "BackgroundRemover.h"
 #include "MeshImporterExporter.h"
@@ -22,7 +28,10 @@
 #include <QByteArray>
 #include <QApplication>
 #include <QFileDialog>
+#include <QDateTime>
 #include <QDir>
+
+#include <algorithm>
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QImage>
@@ -33,6 +42,20 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QUrl>
+
+namespace {
+// The selected mesh entity, resolved like the rest of the editor resolves a
+// selection (an entity, the parent of a selected submesh, or a mesh on a
+// selected node or one of its descendants).
+Ogre::Entity* selectedMeshEntity()
+{
+    auto* sel = SelectionSet::getSingletonPtr();
+    if (!sel)
+        return nullptr;
+    const QList<Ogre::Entity*> ents = sel->getResolvedEntities();
+    return ents.isEmpty() ? nullptr : ents.first();
+}
+} // namespace
 
 #include <thread>
 #include "AppStorage.h"
@@ -526,20 +549,22 @@ void MeshGenController::startCaptioning(const QString& path)
     m_captioning = true;
     emit captionChanged();
 
-    // Detached worker: ensure the model (first-use download) + caption, then
-    // marshal the result back to the main thread via a queued invocation.
+    // Detached worker: ensure the model (first-use download; ModelFetch hands
+    // the transfer to the main-thread downloader) + caption, then hand the
+    // result back through a queued call on qApp. The QPointer is read on the
+    // main thread there, never on the worker.
     QPointer<MeshGenController> self(this);
-    std::thread([self, path]() {
+    std::thread([self, path]() {   // NOSONAR(cpp:S5962): owns its inputs; results return via a queued call that re-checks the QPointer on the main thread
         QString cap;
-        const QString model = ImageCaptioner::ensureModelBlocking();
-        if (!model.isEmpty()) {
+        if (!ImageCaptioner::ensureModelBlocking().isEmpty()) {
             QImage img(path);
             if (!img.isNull())
                 cap = ImageCaptioner::caption(img);
         }
-        if (!self) return;
-        QMetaObject::invokeMethod(self, "setCaptionResult", Qt::QueuedConnection,
-                                  Q_ARG(QString, cap), Q_ARG(QString, path));
+        QMetaObject::invokeMethod(qApp, [self, cap, path]() {
+            if (self)
+                self->setCaptionResult(cap, path);
+        }, Qt::QueuedConnection);
     }).detach();
 }
 
@@ -583,6 +608,30 @@ void MeshGenController::pickImageAndGenerate(int resolution, bool removeBackgrou
     generate(path, resolution, removeBackground, quality, options);
 }
 
+// Ensure the matting model(s) on the main thread (the worker cannot download).
+// Best-effort: a failed BiRefNet fetch degrades to U²-Net. When Best is wanted,
+// U²-Net is cached too so a BiRefNet INFERENCE failure on the worker can still
+// fall back (removeBackgroundWithFallback). Stop is polled during the ~930 MB
+// transfer. Returns false (after resetting busy) only when the user cancelled.
+bool MeshGenController::ensureMatteModels(bool wantBest)
+{
+    const auto cancelPoll = [this]() { return m_cancel.load(); };
+    BackgroundRemover::Quality ensuredQ = BackgroundRemover::Quality::Fast;
+    BackgroundRemover::resolveModelBlocking(
+        wantBest ? BackgroundRemover::Quality::Best
+                 : BackgroundRemover::Quality::Fast,
+        &ensuredQ, cancelPoll);
+    if (wantBest && !m_cancel.load())
+        BackgroundRemover::resolveModelBlocking(BackgroundRemover::Quality::Fast,
+                                                nullptr, cancelPoll);
+    if (m_cancel.load()) {
+        setBusy(false);
+        emit statusMessage(tr("Cancelled."));
+        return false;
+    }
+    return true;
+}
+
 void MeshGenController::generate(const QString& imagePath, int resolution,
                                  bool removeBackground, int quality,
                                  const QVariantMap& options)
@@ -606,15 +655,16 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
         return options.contains(QLatin1String(key))
             ? options.value(QLatin1String(key)).toBool() : def;
     };
-    // #1016: matting tier. "best" = BiRefNet 1024² (MIT, ~930 MB, ~3x crisper
-    // edges on hair/fur); anything else keeps U²-Net 320². Only meaningful when
-    // background removal is on.
+    // #1016: matting tier. BiRefNet Best is the default; only an explicit
+    // "fast" opts out to U²-Net. Only meaningful when background removal is on.
     const bool wantBestMatte =
         options.value(QLatin1String("matting")).toString().toLower()
-            == QLatin1String("best");
+            != QLatin1String("fast");
     const bool wantSmooth  = optBool("smooth", true);
     const bool wantRefine  = optBool("refine", true);
     const bool wantBake    = optBool("bake_texture", true);
+    const bool wantPartUv  =
+        options.value(QLatin1String("uv_layout")).toString().toLower() != QLatin1String("xatlas");
     const bool wantClean   = optBool("remove_degenerates", true);
     m_upscaleTexture       = optBool("upscale_texture", false);
     m_generatePbr          = optBool("generate_pbr", true) && wantBake;
@@ -635,7 +685,10 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
         backend = MeshGenPredictor::Backend::Trellis2;
     else if (backendStr.startsWith(QLatin1String("pixal")))
         backend = MeshGenPredictor::Backend::Pixal3D;
+    else if (backendStr == QLatin1String("triposplat"))
+        backend = MeshGenPredictor::Backend::TripoSplat;
     const bool useSG = (backend == MeshGenPredictor::Backend::TripoSG);
+    const bool useSplat = (backend == MeshGenPredictor::Backend::TripoSplat);
     // Pixal3D shares the trellis-cli runtime, so every useT2 gate applies.
     const bool useT2 = MeshGenPredictor::isTrellisRuntime(backend);
     const int flowSteps = options.contains(QLatin1String("flow_steps"))
@@ -711,15 +764,42 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
         // (no nested event loop off the main thread), so without the Fast
         // fallback HERE it would find nothing and skip matting entirely.
         matteEnsured = true;
-        BackgroundRemover::Quality ensuredQ = BackgroundRemover::Quality::Fast;
-        BackgroundRemover::resolveModelBlocking(
-            wantBestMatte ? BackgroundRemover::Quality::Best
-                          : BackgroundRemover::Quality::Fast,
-            &ensuredQ);
+        if (!ensureMatteModels(wantBestMatte))
+            return;
+    } else if (useSplat) {
+        QString dlErr;
+        emit statusMessage(tr("Checking TripoSplat models (~6 GB on first use)…"));
+        // Forward Stop into ModelFetch's 200 ms cancel poll — without this the
+        // ~6 GB first-use download ignores m_cancel until every graph finishes.
+        if (!TripoSplatPredictor::ensureModelsBlocking(
+                &dlErr, [this]() { return m_cancel.load(); })) {
+            setBusy(false);
+            if (m_cancel.load() || dlErr == QLatin1String("cancelled"))
+                emit statusMessage(tr("Cancelled."));
+            else
+                emit error(tr("TripoSplat models unavailable: %1").arg(dlErr));
+            return;
+        }
+        if (m_cancel.load()) {
+            setBusy(false);
+            emit statusMessage(tr("Cancelled."));
+            return;
+        }
+        // TripoSplat mattes on the WORKER — which can only read models already
+        // on disk, so ensure the matte here.
+        matteEnsured = true;
+        if (!ensureMatteModels(wantBestMatte))
+            return;
     } else if (useSG) {
         // TripoSG always runs the fp32 DiT — the int8 tier is dropped
         // (quantized geometry degrades to blobs; no ARM speed win).
-        const QString enc = TripoSGPredictor::ensureModelBlocking(false);
+        const QString enc = TripoSGPredictor::ensureModelBlocking(
+            false, [this]() { return m_cancel.load(); });
+        if (m_cancel.load()) {
+            setBusy(false);
+            emit statusMessage(tr("Cancelled."));
+            return;
+        }
         if (enc.isEmpty()) {
             setBusy(false);
             emit error(tr("TripoSG models unavailable — they download on first "
@@ -748,13 +828,8 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
     // Skip when the TRELLIS.2 branch above already ensured it: repeating a
     // failed Best fetch would burn a SECOND ~930 MB / 40-minute timeout before
     // generation even starts.
-    if (removeBackground && !matteEnsured) {
-        BackgroundRemover::Quality ensuredQ2 = BackgroundRemover::Quality::Fast;
-        BackgroundRemover::resolveModelBlocking(   // best-effort, Best -> Fast
-            wantBestMatte ? BackgroundRemover::Quality::Best
-                          : BackgroundRemover::Quality::Fast,
-            &ensuredQ2);
-    }
+    if (removeBackground && !matteEnsured && !ensureMatteModels(wantBestMatte))
+        return;
 
     // The optional post-bake upscale runs on the WORKER, so its model must be
     // ensured here on the main thread (event loop) first. Best-effort: an empty
@@ -763,6 +838,73 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
     if (m_upscaleTexture) {
         emit statusMessage(tr("Checking upscale model…"));
         m_upscaleModelPath = AIAssistManager::instance()->ensureUpscaleModel(2);
+    }
+
+    // Shape guide: resolved HERE (main thread — scene access, and the encoder
+    // download needs the downloader's event loop); the worker only reads it.
+    auto guide = std::make_shared<ShapeGuide::Mesh>();
+    const QString guideSpec = options.value(QLatin1String("guide")).toString().trimmed();
+    const float guideStrength = options.contains(QLatin1String("guide_strength"))
+        ? std::clamp(options.value(QLatin1String("guide_strength")).toFloat(), 0.0f, 1.0f)
+        : 0.33f;
+    const bool bakeOntoGuide = options.value(QLatin1String("bake_onto_guide")).toBool();
+    const float guideReach = options.contains(QLatin1String("guide_reach"))
+        ? std::clamp(options.value(QLatin1String("guide_reach")).toFloat(), 0.0f, 1.0f)
+        : 0.08f;
+    QString guideEncoder;
+    const bool guideFromTripoSG = useT2 && ShapeGuide::isTripoSGGuide(guideSpec);
+    if (useT2 && !guideSpec.isEmpty() && guideSpec != QLatin1String("none")) {
+        QString gerr;
+        bool okGuide = false;
+        if (guideFromTripoSG) {
+            // Generated from the image on the worker; the graphs download HERE
+            // (the downloader needs the main thread).
+            emit statusMessage(tr("Checking TripoSG models…"));
+            okGuide = TripoSGPredictor::isAvailable()
+                && !TripoSGPredictor::ensureModelBlocking(
+                       false, [this]() { return m_cancel.load(); }).isEmpty();
+            if (m_cancel.load()) {
+                setBusy(false);
+                emit statusMessage(tr("Cancelled."));
+                return;
+            }
+            if (!okGuide)
+                gerr = TripoSGPredictor::isAvailable()
+                    ? tr("TripoSG models unavailable")
+                    : tr("the TripoSG guide needs an ONNX-enabled build");
+        } else if (guideSpec == QLatin1String("selected")) {
+            Ogre::Entity* e = selectedMeshEntity();
+            if (e) {
+                okGuide = ShapeGuideScene::fromEntity(e, *guide, &gerr);
+            } else {
+                gerr = tr("select a mesh to use as the shape guide");
+                okGuide = false;
+            }
+        } else {
+            okGuide = ShapeGuideScene::resolve(guideSpec, *guide, &gerr);
+        }
+        if (!okGuide) {
+            setBusy(false);
+            emit error(tr("Shape guide: %1").arg(gerr));
+            return;
+        }
+        if (guideStrength > 0.0f) {
+            emit statusMessage(tr("Checking shape-guide encoder…"));
+            guideEncoder = ShapeGuide::ensureEncoderBlocking(
+                &gerr, [this]() { return m_cancel.load(); });
+            if (m_cancel.load()) {
+                setBusy(false);
+                emit statusMessage(tr("Cancelled."));
+                return;
+            }
+            if (guideEncoder.isEmpty())
+                emit statusMessage(tr("Shape-guide encoder unavailable (%1) — the guide "
+                                      "will only be used for the bake.").arg(gerr));
+        }
+        SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.shape_guide"),
+            QStringLiteral("gui guide=%1 strength=%2 bake=%3 tris=%4")
+                .arg(guideSpec.startsWith('/') ? QStringLiteral("file") : guideSpec)
+                .arg(guideStrength).arg(bakeOntoGuide).arg(guide->indices.size() / 3));
     }
 
     SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.image_to_3d"),
@@ -786,10 +928,14 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
     // connection so the GUI thread updates the bar.
     m_pending->worker = std::thread([this, image, res, rembg, wantBestMatte,
                                      wantSmooth, wantRefine, wantBake,
-                                     textureSize, useSG, useT2, flowSteps,
+                                     textureSize, useSG, useT2, useSplat,
+                                     flowStepsSet = options.contains(QLatin1String("flow_steps")),
+                                     flowSteps,
                                      backend, t2Seed, t2Preset, t2TargetTris,
                                      t2TargetTrisStrict, t2MaxTexture,
-                                     t2Supersample, wantClean,
+                                     t2Supersample, wantClean, wantPartUv,
+                                     guide, guideStrength, bakeOntoGuide,
+                                     guideReach, guideEncoder, guideFromTripoSG,
                                      imageStem = fi.completeBaseName()]() {
         auto post = [this](const QString& stage, int done, int total) {
             QMetaObject::invokeMethod(this, "progress", Qt::QueuedConnection,
@@ -800,10 +946,10 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
         // worker started), so this thread only reads files — no event loop
         // needed. (The encode stage is reported by the predictor itself.)
         QImage subject = image;
-        if (rembg && !useSG && !useT2) {
+        if (rembg && !useSG && !useT2 && !useSplat) {
             // TripoSR path: composite over gray-128 (its training background).
-            // The TripoSG path leaves removal to the predictor dispatch, which
-            // composites over WHITE per its reference pipeline.
+            // TripoSG / TripoSplat / TRELLIS.2 leave removal to the predictor
+            // dispatch (white / keep-alpha-over-black / keep-alpha respectively).
             post(QStringLiteral("background"), 0, 1);
             QMetaObject::invokeMethod(this, "statusMessage", Qt::QueuedConnection,
                 Q_ARG(QString, tr("Removing background…")));
@@ -819,7 +965,7 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
             BackgroundRemover::Options bgo;
             bgo.quality = mq;
             const QString bgModel = BackgroundRemover::modelPath(mq);
-            const auto br = BackgroundRemover::removeBackground(image, bgModel, bgo);
+            const auto br = BackgroundRemover::removeBackgroundWithFallback(image, bgModel, bgo);
             subject = br.image;
             post(QStringLiteral("background"), 1, 1);
         }
@@ -827,19 +973,20 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
         MeshGenPredictor::Options opts;
         opts.sdfResolution   = res;
         opts.vertexColor     = true;
-        // TripoSR removal already ran above; TripoSG's white-background and
-        // TRELLIS.2's keep-alpha matte removal happen inside the predictor
-        // dispatch. TRELLIS.2 ALWAYS gets the matte (the CLI forces it too):
-        // its preprocess needs an alpha channel to keep the non-commercial
-        // rembg model unused, so the GUI checkbox only governs the Tripo
-        // backends.
-        opts.removeBackground = useT2 || (rembg && useSG);
+        // TripoSR removal already ran above; TripoSG (white), TripoSplat
+        // (keep-alpha → black via prepareImage) and TRELLIS.2 (keep-alpha)
+        // matte inside their predictor dispatch. TRELLIS.2 ALWAYS gets the
+        // matte (the CLI forces it too): its preprocess needs an alpha
+        // channel to keep the non-commercial rembg model unused. The GUI
+        // checkbox governs TripoSR / TripoSG / TripoSplat.
+        opts.removeBackground = useT2 || (rembg && (useSG || useSplat));
         opts.mattingQuality  = wantBestMatte
             ? BackgroundRemover::Quality::Best
             : BackgroundRemover::Quality::Fast;
         opts.smoothMesh      = wantSmooth;
         opts.refineSurface   = wantRefine;
         opts.bakeTexture     = wantBake;
+        opts.partUvIslands   = wantPartUv;
         opts.removeDegenerates = wantClean;
         opts.textureSize     = textureSize;
         opts.backend         = backend;
@@ -852,6 +999,29 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
         opts.targetTrianglesStrict = t2TargetTrisStrict;
         opts.maxTextureSize  = t2MaxTexture;
         opts.bakeNormalMap   = m_generatePbr;
+        if (useSplat) {
+            // TripoSplat defaults (TripoSplatPredictor::kDefault*): a 150k
+            // game-ready target unless the picker set one, and the raw
+            // Gaussians kept as a .ply. The splat→mesh grid resolution comes
+            // from the shared Resolution picker (GUI) / --resolution (CLI) —
+            // same control as TripoSR/TripoSG; 1024 is the recommended default
+            // (matches splat spacing) and is what the QML combo snaps to when
+            // this backend is selected.
+            if (opts.targetTriangles <= 0)
+                opts.targetTriangles = TripoSplatPredictor::kDefaultTargetTriangles;
+            opts.seed = t2Seed;
+            if (flowStepsSet)
+                opts.splatFlowSteps = std::clamp(flowSteps, 1, 100);
+            const QString dir = QDir(AppStorage::persistentRoot())
+                                    .filePath(QStringLiteral("generated_splats"));
+            QDir().mkpath(dir);
+            // Unique per run (each costs ~25 min): a re-run with another seed,
+            // or a same-named photo from another folder, must not replace it.
+            opts.splatPlyPath = QDir(dir).filePath(
+                QStringLiteral("%1_%2_splats.ply")
+                    .arg(imageStem)
+                    .arg(QDateTime::currentMSecsSinceEpoch()));
+        }
         if (useT2) {
             opts.seed            = t2Seed;
             opts.trellis2Preset  = t2Preset;
@@ -862,6 +1032,15 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
                 QDir(AppStorage::persistentRoot())
                     .filePath(QStringLiteral("generated_sources"));
             opts.trellis2SourceKeepBaseName = imageStem;
+            if (!guide->empty() || guideFromTripoSG) {
+                opts.guideFromTripoSG = guideFromTripoSG;
+                opts.guidePositions = guide->positions;
+                opts.guideIndices = guide->indices;
+                opts.guideStrength = guideStrength;
+                opts.bakeOntoGuide = bakeOntoGuide;
+                opts.guideRayReach = guideReach;
+                opts.guideEncoderPath = guideEncoder;
+            }
         }
 
         QMetaObject::invokeMethod(this, "statusMessage", Qt::QueuedConnection,
@@ -981,6 +1160,15 @@ void MeshGenController::buildOnMainThread()
             out["entityName"] = QString::fromStdString(obj->getName());
     }
     if (!r.warning.isEmpty()) out["warning"] = r.warning;
+    if (!r.guideNote.isEmpty()) out["guideNote"] = r.guideNote;
+    if (!r.splatPlyPath.isEmpty()) out["splatPath"] = r.splatPlyPath;
+    if (r.uvCharts > 0) {
+        out["uvCharts"] = r.uvCharts;
+        SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.image_to_3d"),
+            QStringLiteral("uv layout %1, %2 islands")
+                .arg(r.partUvIslands ? QStringLiteral("parts") : QStringLiteral("xatlas"))
+                .arg(r.uvCharts));
+    }
     emit statusMessage(!r.warning.isEmpty()
                            ? tr("Generated %1 verts, %2 tris (%3)")
                                  .arg(r.vertexCount).arg(r.triangleCount).arg(r.warning)
@@ -1015,4 +1203,50 @@ int MeshGenController::gameReadyDefaultIndex() const
 {
     const int i = GameReady::indexOf(GameReady::defaultId());
     return i < 0 ? 0 : i;
+}
+
+QVariantList MeshGenController::guidePresets() const
+{
+    QVariantList out;
+    for (const ShapeGuide::PresetInfo& p : ShapeGuide::presets())
+        out.append(QVariantMap{{QStringLiteral("id"), p.id},
+                               {QStringLiteral("label"), p.label},
+                               {QStringLiteral("category"), p.category},
+                               {QStringLiteral("hint"), p.hint}});
+    return out;
+}
+
+QString MeshGenController::insertGuidePreset(const QString& id)
+{
+    if (!ShapeGuide::isPreset(id))
+        return {};
+    Ogre::SceneNode* node =
+        ShapeGuideScene::insert(ShapeGuide::preset(id), QStringLiteral("blockout_") + id);
+    if (!node)
+        return {};
+    SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
+                                  QStringLiteral("insert shape guide %1").arg(id));
+    if (auto* sel = SelectionSet::getSingleton()) {
+        sel->clear();
+        sel->append(node);
+    }
+    return QString::fromStdString(node->getName());
+}
+
+double MeshGenController::bakeOnGuideMinStrength() const
+{
+    return ShapeGuide::kBakeOnGuideMinStrength;
+}
+
+QString MeshGenController::selectedMeshName() const
+{
+    Ogre::Entity* e = selectedMeshEntity();
+    return e ? QString::fromStdString(e->getName()) : QString();
+}
+
+QString MeshGenController::pickGuideFile()
+{
+    return QFileDialog::getOpenFileName(
+        nullptr, tr("Choose a shape-guide mesh"), QString(),
+        tr("Meshes (*.obj *.glb *.gltf *.fbx *.dae *.mesh *.ply *.stl);;All files (*)"));
 }

@@ -105,15 +105,6 @@ inline const QString& cloudUserSlug()
     return k;
 }
 
-/** @brief Set once the one-time pre-QSettings secret-store migration has been
- *  attempted, so the OS keychain is never probed again (which would prompt on
- *  every launch). */
-inline const QString& cloudLegacyMigrationDone()
-{
-    static const QString k(QStringLiteral("Cloud/legacyMigrationDone"));
-    return k;
-}
-
 /** @brief Epoch-ms timestamp of the last successful QtMesh Cloud upload on this machine. */
 inline const QString& cloudLastUploadAt()
 {

@@ -13,8 +13,10 @@ namespace Ogre{
 class RotationGizmo
 {
 public:
-    RotationGizmo(Ogre::SceneNode* linkNode, const Ogre::String &name = "RotationGizmo", Ogre::Real scale = 1.0);
+    explicit RotationGizmo(Ogre::SceneNode* linkNode, const Ogre::String &name = "RotationGizmo", Ogre::Real scale = 1.0);
     virtual ~RotationGizmo();
+    RotationGizmo(const RotationGizmo&) = delete;
+    RotationGizmo& operator=(const RotationGizmo&) = delete;
 
 private:
     Ogre::Real              mScale;

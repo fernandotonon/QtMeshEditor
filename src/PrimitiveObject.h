@@ -67,6 +67,8 @@ public:
     explicit PrimitiveObject(const QString& name);
     PrimitiveObject(const QString& name, PrimitiveType type);
     ~PrimitiveObject();
+    PrimitiveObject(const PrimitiveObject&) = delete;
+    PrimitiveObject& operator=(const PrimitiveObject&) = delete;
 
     Ogre::SceneNode* createPrimitive();
 

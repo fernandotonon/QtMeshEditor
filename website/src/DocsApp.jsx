@@ -184,7 +184,7 @@ export default function DocsApp() {
 
           <section className={s.section} id="installation">
             <h2 className={s.sectionTitle}>Installation</h2>
-            <p className={s.para}>qtmesh is the command-line interface bundled with QtMeshEditor. It supports 40+ 3D formats and runs on Windows, macOS, and Linux.</p>
+            <p className={s.para}>qtmesh is the command-line interface bundled with QtMesh Editor. It supports 40+ 3D formats and runs on Windows, macOS, and Linux.</p>
 
             <h3 className={s.subsection}>Package Managers</h3>
             <CodeBlock>{`# Windows (WinGet)
@@ -197,6 +197,16 @@ brew install qtmesheditor
 
 # Linux (Snap)
 sudo snap install qtmesheditor
+
+# Linux (Flatpak) — download the .flatpak from GitHub Releases
+flatpak install --user ./io.github.fernandotonon.QtMeshEditor.flatpak
+# CLI: flatpak run --command=qtmesh io.github.fernandotonon.QtMeshEditor --help
+
+# Fedora / RHEL (RPM from GitHub Releases; use _arm64 on aarch64)
+sudo dnf install ./qtmesheditor_amd64.rpm
+
+# Debian / Ubuntu (.deb from GitHub Releases; use _arm64 on aarch64)
+sudo apt install ./qtmesheditor_amd64.deb
 
 # Docker
 docker pull ghcr.io/fernandotonon/qtmesh`}</CodeBlock>
@@ -212,7 +222,7 @@ cmake --build build --target QtMeshEditor -j4
           <section className={s.section} id="file-associations">
             <h2 className={s.sectionTitle}>Open 3D Files from the OS</h2>
             <p className={s.para}>
-              QtMeshEditor registers as a document handler on macOS, Windows, and Linux. After install,
+              QtMesh Editor registers as a document handler on macOS, Windows, and Linux. After install,
               double-click supported models or use your file manager&apos;s <strong>Open With</strong> menu.
               Launching with a file path loads it in the GUI; if the app is already running, the existing
               window is focused and the new file is imported (single-instance).
@@ -236,7 +246,7 @@ cmake --build build --target QtMeshEditor -j4
               <li><strong>Linux</strong> — <Code>.fbx</Code>, <Code>.glb</Code>/<Code>.gltf</Code>, <Code>.obj</Code>,
                   <Code>.dae</Code>, <Code>.stl</Code>, <Code>.ply</Code>, <Code>.mesh</Code>, <Code>.rsd</Code>, <Code>.tmd</Code>,
                   <Code>.scene.glb</Code>/<Code>.scene.gltf</Code> via <Code>.desktop</Code> + XDG MIME in
-                  <Code>.deb</Code> and Snap; postinstall runs <Code>update-mime-database</Code> and
+                  <Code>.deb</Code>, RPM, Snap, and Flatpak; postinstall runs <Code>update-mime-database</Code> and
                   <Code>update-desktop-database</Code>.</li>
             </ul>
             <p className={s.para}>
@@ -546,6 +556,7 @@ qtmesh turntable <file> -o frame_%02d.png [--frames N] [--axis y|x|z]`}
               ['--max-vertices <n>', 'Override max_vertex_count for this run (0 = no limit)'],
               ['--min-vertices <n>', 'Override min_vertex_count for this run (0 = no limit)'],
               ['--max-acmr <n>', 'Override max_acmr for this run (e.g. 1.5; 0 = no limit)'],
+              ['--fix-mesh <list|all>', 'Also rewrite glTF/GLB mesh buffers (implies --fix): degenerates, weld, vertex-cache, overdraw, vertex-fetch (all = these five, lossless) and simplify (destructive)'],
               ['--require-skeleton / --no-require-skeleton', 'Enable/disable require_skeleton for this run'],
               ['--require-animations / --no-require-animations', 'Enable/disable require_animations for this run'],
               ['--allow-embedded-textures / --disallow-embedded-textures', 'Enable/disable embedded textures for this run'],
@@ -602,7 +613,7 @@ Summary:
           <section className={s.section} id="perf-overview">
             <h2 className={s.sectionTitle}>Performance Concepts</h2>
             <p className={s.para}>
-              QtMeshEditor ships three first-class performance analyses, all accessible from the
+              QtMesh Editor ships three first-class performance analyses, all accessible from the
               CLI, the MCP server, and the Inspector's <Code>Run Validation</Code> checklist.
               They never modify your source files unless you explicitly ask — analysis is
               read-only by default, rewrites are opt-in.
@@ -1219,6 +1230,21 @@ rules:
   detect_overlapping_uvs_pct: 5.0        # warn at >= 5% overlapping UV0 AABBs
   detect_non_manifold_edges_pct: 1.0     # warn at >= 1% non-manifold edges
 
+  # Mesh-buffer quality — ON by default (0 disables); glTF/GLB read from the file
+  detect_degenerate_tris_pct: 0.1        # zero-area / repeated-corner triangles
+  detect_redundant_verts_pct: 5          # exact duplicate vertices (glTF)
+  detect_acmr_gain_pct: 25               # reordering would cut vertex shading by >= 25%
+  detect_overdraw_gain_pct: 25           # reordering would cut overdraw by >= 25%
+  detect_vertex_fetch_gain_pct: 25       # reordering would cut vertex fetch by >= 25%
+  mesh_quality_min_triangles: 500        # ordering rules skip smaller primitives
+  max_triangles_per_submesh: 0           # per-submesh budget (off by default)
+
+# Mesh fixes run only when asked (--fix-mesh, or here)
+fix:
+  optimize_meshes: false                 # true = every lossless mesh fix
+  mesh_fixes: [weld, vertex-cache]       # or pick them; add simplify for the budget
+  simplify_target_tris: 0                # 0 = max_triangles_per_submesh
+
 # Path-specific rule overrides
 scopes:
   "characters/**":
@@ -1471,6 +1497,44 @@ redundant_keyframes_scale_tol: 0.001`} />
                 open boundaries in your DCC.</>}
               example={`detect_non_manifold_edges_pct: 1.0    # 1% manifold-violation tolerance`} />
 
+            <h3 className={s.subsection}>Mesh-Buffer Rules</h3>
+            <p className={s.para}>
+              These rules are <strong>on by default</strong> and only warn. For glTF / GLB they read the
+              index and vertex buffers exactly as stored in the file (the buffers an engine uploads), not the
+              editor's import. The three ordering rules compare the file with what meshoptimizer reaches on the
+              same mesh and fire on the <em>gain</em>, because a mesh's shape alone can force overdraw or cache
+              misses. On a sample of real files: a TRELLIS.2 mesh (963k triangles) drew at 2.63x overdraw,
+              1.38x after reordering (-48%); a Sketchfab car (286k triangles) had ACMR 1.16, 0.71 after reordering
+              (-39% vertex shader runs); small props and files this editor exported stayed quiet.
+            </p>
+            <RuleCard name="detect_degenerate_tris_pct" type="number" severity="warning"
+              description={<>Warn when at least this percentage of triangles are degenerate: a repeated corner, or a
+                height below 1e-5 of the longest edge (scale-invariant). Every format; the auto-fix covers glTF/GLB.</>}
+              example={`detect_degenerate_tris_pct: 0.1    # default`} />
+            <RuleCard name="detect_redundant_verts_pct" type="number" severity="warning"
+              description={<>glTF/GLB: warn when at least this percentage of vertices are exact duplicates of another
+                vertex. Every attribute must match, skin weights and morph-target deltas included, so welding never
+                changes the surface.</>}
+              example={`detect_redundant_verts_pct: 5    # default`} />
+            <RuleCard name="detect_acmr_gain_pct" type="number" severity="warning"
+              description={<>glTF/GLB: warn when reordering the triangles for the GPU vertex cache would cut vertex
+                shader runs (ACMR, 32-entry cache) by at least this percentage. Primitives under{' '}
+                <Code>mesh_quality_min_triangles</Code> (500) are ignored. The absolute <Code>max_acmr</Code> ceiling
+                is still available.</>}
+              example={`detect_acmr_gain_pct: 25    # default`} />
+            <RuleCard name="detect_overdraw_gain_pct" type="number" severity="warning"
+              description={<>glTF/GLB: warn when drawing the triangles front to back would cut overdraw by at least this
+                percentage (meshoptimizer's analyzer, primitives up to 1M triangles).</>}
+              example={`detect_overdraw_gain_pct: 25    # default`} />
+            <RuleCard name="detect_vertex_fetch_gain_pct" type="number" severity="warning"
+              description={<>glTF/GLB: warn when reordering the vertex buffer by first use would cut the bytes the GPU
+                fetches by at least this percentage.</>}
+              example={`detect_vertex_fetch_gain_pct: 25    # default`} />
+            <RuleCard name="max_triangles_per_submesh" type="number" severity="warning"
+              description={<>Per-submesh (glTF primitive) triangle budget. Off by default. Fixable with the destructive{' '}
+                <Code>simplify</Code> mesh fix.</>}
+              example={`max_triangles_per_submesh: 20000`} />
+
             <h3 className={s.subsection}>Naming Rules</h3>
             <RuleCard name="file_name_case" type="string" severity="warning"
               description={<>Enforce file naming convention. Supported: <Code>snake_case</Code>, <Code>kebab-case</Code>, <Code>camelCase</Code>, <Code>PascalCase</Code>, <Code>lowercase</Code>. This rule is auto-fixable.</>}
@@ -1583,10 +1647,23 @@ scopes:
                     rewrite would be materially larger than the original.
                   </td>
                 </tr>
+                <tr>
+                  <td>Mesh-buffer rules</td>
+                  <td>
+                    glTF/GLB only, and only when asked: <Code>--fix-mesh all</Code> (or a list such as
+                    <Code> --fix-mesh weld,vertex-cache</Code>), or <Code>fix.optimize_meshes: true</Code>. A plain
+                    <Code> --fix</Code> leaves meshes alone and says so. The fixes rewrite the index and vertex accessors in
+                    place (degenerate removal, welding, vertex-cache / overdraw / fetch order; <Code>simplify</Code> is
+                    destructive and never part of <Code>all</Code>), recompute accessor min/max and repack the buffer; materials,
+                    skins, morph targets, animations and extensions are untouched. Primitives with shared or sparse
+                    buffers, compression, or <Code>FB_ngon_encoding</Code> (whose triangle order encodes polygons) are left
+                    alone with a note. Every fixed file was checked against the Khronos glTF validator and keeps the same set of triangles.
+                  </td>
+                </tr>
               </tbody>
             </table>
             <p className={s.para}>
-              Additional fix capabilities (mesh optimization, format conversion) are planned. Use <Code>qtmesh fix</Code> for per-file mesh optimization.
+              Use <Code>qtmesh fix</Code> for a full re-import / re-export of a single file.
             </p>
           </section>
 
@@ -1645,7 +1722,7 @@ scopes:
           <section className={s.section} id="cloud-privacy">
             <h2 className={s.sectionTitle}>QtMesh Cloud — Privacy &amp; Security</h2>
             <p className={s.para}>
-              QtMeshEditor can upload <strong>asset projects</strong> from the GUI, CLI (<Code>qtmesh cloud upload</Code>),
+              QtMesh Editor can upload <strong>asset projects</strong> from the GUI, CLI (<Code>qtmesh cloud upload</Code>),
               or MCP (<Code>cloud_upload</Code>). This is separate from CI scan-badge ingestion above — both use your
               QtMesh Cloud account, but upload different payloads.
             </p>
@@ -1660,7 +1737,7 @@ scopes:
             <h3 className={s.subsection}>What does not get uploaded</h3>
             <ul className={s.para} style={{ marginTop: '0.6rem', paddingLeft: '1.25rem' }}>
               <li>Your OS username, home directory, or full local paths (paths are sanitised before upload).</li>
-              <li>Access or refresh tokens — these stay in your local QtMeshEditor preferences file on this machine (per-user <Code>QSettings</Code> store), not in upload payloads.</li>
+              <li>Access or refresh tokens — these stay in your local QtMesh Editor preferences file on this machine (per-user <Code>QSettings</Code> store), not in upload payloads.</li>
               <li>Files outside the resolved dependency set unless you explicitly include them via <Code>--include</Code> globs.</li>
               <li>Anything until you confirm an upload (GUI dialog, CLI prompt, or MCP explicit call).</li>
             </ul>
@@ -1883,7 +1960,7 @@ fi`}</CodeBlock>
           </section>
 
           <footer style={{ borderTop: '1px solid var(--stroke)', padding: '2rem 0', marginTop: '3rem', color: 'var(--text-muted)', fontSize: '0.85rem', textAlign: 'center' }}>
-            <a href="./index.html" style={{ color: 'var(--accent-1)', textDecoration: 'none' }}>QtMeshEditor</a>
+            <a href="./index.html" style={{ color: 'var(--accent-1)', textDecoration: 'none' }}>QtMesh Editor</a>
             {' '}&middot;{' '}
             <a href="https://github.com/fernandotonon/QtMeshEditor" target="_blank" rel="noopener" style={{ color: 'var(--accent-1)', textDecoration: 'none' }}>GitHub</a>
             {' '}&middot;{' '}

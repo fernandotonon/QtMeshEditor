@@ -7,6 +7,9 @@
 #include <QImage>
 #include <QString>
 
+#include <cstdint>
+#include <vector>
+
 // Microsoft TRELLIS.2 image-to-3D backend — the project's highest-quality
 // generation tier and the DEFAULT backend whenever its runtime is installed.
 //
@@ -62,6 +65,7 @@ public:
         bool manifoldRemesh = true;
         bool bakeTexture   = true;  // false → per-vertex colours only
         int  textureSize   = 2048;  // 1024 / 2048 / 4096
+        bool partUvIslands = true;  // PartUnwrap islands (see MeshGenPredictor::Options)
         int  supersample   = 1;     // 1 or 2 (2 = 2×2 subsamples per texel)
         bool bakeNormalMap = true;  // source detail normals onto the simplified target
         int  texVolumeRes  = 0;     // 0 = sidecar default | 512 | 1024
@@ -82,17 +86,37 @@ public:
         bool noNaf         = false;
         bool removeBackground = true;   // alpha matte (skipped if the input
                                         // already carries real alpha)
-        // #1016: which matting model. Fast = U²-Net 320² (default); Best =
-        // BiRefNet 1024² (MIT, ~930 MB, ~3x crisper edges). Best degrades to
-        // Fast when its model is unavailable.
+        // #1016: which matting model. Best = BiRefNet 1024² (MIT, ~930 MB,
+        // ~3x crisper edges) is the generation default; Fast = U²-Net 320²
+        // is the opt-out. Best degrades to Fast when its model is unavailable.
         BackgroundRemover::Quality mattingQuality =
-            BackgroundRemover::Quality::Fast;
+            BackgroundRemover::Quality::Best;
         // Phase 9: persist the raw generation (QTM3D) here so textures/LODs can
         // be re-baked later without re-running inference. Empty = don't keep.
         QString sourceKeepDir;
         QString sourceKeepBaseName; // file stem for the kept interchange
         // Test hook — run the sidecar's --mock synthetic generation (no GPU).
         bool mock = false;
+        // ---- shape guide (ShapeGuide.h) ------------------------------------------
+        // A rough mesh in the EDITOR frame (+Y up, front +Z). Empty = no guide.
+        std::vector<float>    guidePositions;
+        std::vector<uint32_t> guideIndices;
+        // Fraction of the sparse-structure flow steps the guide replaces
+        // (trellis-cli --ss-control-strength). 0 = the guide does not steer the
+        // generation (it can still be the bake target). trellis.cpp only.
+        float guideStrength = 0.33f;
+        // Bake the generation's textures onto the guide itself instead of the
+        // simplified generated mesh: the result keeps the guide's topology.
+        bool  bakeOntoGuide = false;
+        // Projection reach for that bake, as a fraction of the guide's bbox
+        // diagonal (Trellis2Bake::BakeOptions::rayProjectFraction).
+        float guideRayReach = 0.08f;
+        // Give the baked guide back in the guide's own coordinates (size and
+        // placement), instead of the generation's normalised frame.
+        bool  guideKeepPlacement = true;
+        // Encoder graph (ShapeGuide::ensureEncoderBlocking, resolved on the
+        // MAIN thread by the caller). Empty = use the file if it is installed.
+        QString guideEncoderPath;
     };
 
     // Compiled in unconditionally (no ONNX needed). What actually gates the

@@ -1,9 +1,9 @@
 
-# <img width=30 align="top" src="https://user-images.githubusercontent.com/996529/209745977-7b797223-46ce-4bce-aa70-707a88f2aaf2.png"> QtMeshEditor 
+# <img width=30 align="top" src="https://user-images.githubusercontent.com/996529/209745977-7b797223-46ce-4bce-aa70-707a88f2aaf2.png"> QtMesh Editor 
 
 Automate your 3D asset pipeline — scan, validate, convert, fix, and merge 3D assets with GUI + CLI + CI/CD support.
 
-**Open 3D files from your OS** — after install, double-click `.fbx`, `.glb`, `.gltf`, `.obj`, `.dae`, `.stl`, `.ply`, `.mesh`, and PS1 `.rsd`/`.tmd` in Finder, Explorer, or your Linux file manager (or use **Open With**). QtMeshEditor loads the model in the running window; a second launch focuses the existing instance instead of spawning another process. Portable Windows ZIP users can run `bin/scripts/register-windows-file-associations.ps1` to register handlers without admin rights.
+**Open 3D files from your OS** — after install, double-click `.fbx`, `.glb`, `.gltf`, `.obj`, `.dae`, `.stl`, `.ply`, `.mesh`, and PS1 `.rsd`/`.tmd` in Finder, Explorer, or your Linux file manager (or use **Open With**). QtMesh Editor loads the model in the running window; a second launch focuses the existing instance instead of spawning another process. Portable Windows ZIP users can run `bin/scripts/register-windows-file-associations.ps1` to register handlers without admin rights.
 
 [![GitHub stars](https://img.shields.io/github/stars/fernandotonon/QtMeshEditor.svg?style=social&label=Star&maxAge=2592000)](https://GitHub.com/fernandotonon/QtMeshEditor/stargazers) Star if you like it!
 
@@ -30,7 +30,7 @@ Available on the [GitHub Actions Marketplace](https://github.com/marketplace/act
 **Versioning**
 
 - **Always follow the latest GitHub release** — use the Marketplace floating tag `fernandotonon/QtMeshEditor@v1` (same pattern as the [Marketplace example](https://github.com/marketplace/actions/qtmesheditor)). The composite action defaults to `image-tag: latest`, so the Docker CLI tracks the newest published `ghcr.io/fernandotonon/qtmesh` image.
-- **Reproducible builds** — pin the action and the container to the same semver as this repository’s `project(QtMeshEditor VERSION …)` in `CMakeLists.txt` (currently **3.59.0**). After bumping the version in CMake, run `./scripts/sync-doc-versions-from-cmake.sh` to refresh the pinned refs in `README.md` and the docs site fallback; CI enforces the match with `./scripts/sync-doc-versions-from-cmake.sh --check`.
+- **Reproducible builds** — pin the action and the container to the same semver as this repository’s `project(QtMeshEditor VERSION …)` in `CMakeLists.txt` (currently **3.73.0**). After bumping the version in CMake, run `./scripts/sync-doc-versions-from-cmake.sh` to refresh the pinned refs in `README.md` and the docs site fallback; CI enforces the match with `./scripts/sync-doc-versions-from-cmake.sh --check`.
 
 Pinned workflow template (action + `ghcr.io` image aligned):
 
@@ -48,10 +48,10 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run QtMesh scan
-        uses: fernandotonon/QtMeshEditor@3.59.0
+        uses: fernandotonon/QtMeshEditor@3.73.0
         with:
           command: scan
-          image-tag: "3.59.0"
+          image-tag: "3.73.0"
         env:
           QTMESH_CLOUD_TOKEN: ${{ secrets.QTMESH_CLOUD_TOKEN }}
 ```
@@ -76,37 +76,37 @@ Release tags are listed on the [releases page](https://github.com/fernandotonon/
 
 ```yaml
 # Validate a specific mesh
-- uses: fernandotonon/QtMeshEditor@3.59.0
+- uses: fernandotonon/QtMeshEditor@3.73.0
   with:
     command: validate
     input-file: ./models/character.fbx
-    image-tag: "3.59.0"
+    image-tag: "3.73.0"
 
 # Convert FBX → glTF
-- uses: fernandotonon/QtMeshEditor@3.59.0
+- uses: fernandotonon/QtMeshEditor@3.73.0
   with:
     command: convert
     input-file: ./models/character.fbx
     output-file: ./output/character.gltf2
-    image-tag: "3.59.0"
+    image-tag: "3.73.0"
 
 # Resample Mixamo animations (200+ keyframes → 30)
-- uses: fernandotonon/QtMeshEditor@3.59.0
+- uses: fernandotonon/QtMeshEditor@3.73.0
   with:
     command: anim
     input-file: ./animations/dance.fbx
     output-file: ./output/dance_optimized.fbx
     options: --resample 30
-    image-tag: "3.59.0"
+    image-tag: "3.73.0"
 
 # Get mesh info as JSON
-- uses: fernandotonon/QtMeshEditor@3.59.0
+- uses: fernandotonon/QtMeshEditor@3.73.0
   id: info
   with:
     command: info
     input-file: ./models/character.fbx
     options: --json
-    image-tag: "3.59.0"
+    image-tag: "3.73.0"
 
 # Docker (alternative — :latest tracks newest image; pin :3.4.0 to match semver action ref)
 # The image is multi-arch (linux/amd64 + linux/arm64), so it runs natively on
@@ -322,7 +322,7 @@ them (glTF preferred — verified round-trip).
 
 ### ✨ Merge Mixamo Animations in Seconds
 
-Download animations from [Mixamo](https://www.mixamo.com), drop them into QtMeshEditor, and merge into a single file — export as glTF, FBX, Collada, OBJ, or Ogre Mesh.
+Download animations from [Mixamo](https://www.mixamo.com), drop them into QtMesh Editor, and merge into a single file — export as glTF, FBX, Collada, OBJ, or Ogre Mesh.
 
 ![Merge Animations Demo](https://github.com/user-attachments/assets/441f90c5-1968-4838-8001-4ca24856a501)
 
@@ -370,8 +370,13 @@ Split View|Skeleton Animation Controls
 |----------|---------|
 | **Windows** | `winget install FernandoTonon.QtMeshEditor` |
 | **macOS** | `brew tap fernandotonon/qtmesheditor && brew trust fernandotonon/qtmesheditor && brew install qtmesheditor` |
-| **Linux** | `sudo snap install qtmesheditor` |
+| **Linux (Snap)** | `sudo snap install qtmesheditor` |
+| **Linux (Flatpak)** | Download `io.github.fernandotonon.QtMeshEditor.flatpak` from [Releases](https://github.com/fernandotonon/QtMeshEditor/releases/latest), then `flatpak install --user ./io.github.fernandotonon.QtMeshEditor.flatpak` |
+| **Fedora / RHEL (RPM)** | `sudo dnf install ./qtmesheditor_amd64.rpm` (from [Releases](https://github.com/fernandotonon/QtMeshEditor/releases/latest)) |
+| **Debian / Ubuntu (.deb)** | `sudo apt install ./qtmesheditor_amd64.deb` (from [Releases](https://github.com/fernandotonon/QtMeshEditor/releases/latest)) |
 | **Docker** | `docker run --rm ghcr.io/fernandotonon/qtmesh --help` |
+
+Flatpak CLI: `flatpak run --command=qtmesh io.github.fernandotonon.QtMeshEditor --help`
 
 📥 [Download latest release](https://github.com/fernandotonon/QtMeshEditor/releases/latest) · 📖 [Website & docs](https://fernandotonon.github.io/QtMeshEditor/)
 

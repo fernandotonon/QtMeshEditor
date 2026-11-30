@@ -1,7 +1,7 @@
 #pragma once
 
-// QML_SINGLETON behind the Animation panel's "NVIDIA Kimodo" text-to-motion
-// block. Generation (native runtime or the Python sidecar) runs on a WORKER thread (minutes of
+// QML_SINGLETON behind the Animation panel's text-to-motion block: NVIDIA Kimodo (the default) or the smaller,
+// experimental QtMesh T2M model (`backend`, persisted as ai/textToMotionBackend). Generation (native runtime or the Python sidecar) runs on a WORKER thread (minutes of
 // diffusion must not freeze the editor); the result is applied on the main
 // thread (Ogre and the undo stack live there) as one clip per variation, one
 // undo step for the batch. A saved motion (motion_NN.npz) can be re-applied
@@ -40,6 +40,16 @@ class KimodoController : public QObject
     /// The native (Python-free) runtime is built in but its models are not downloaded yet.
     Q_PROPERTY(bool nativeDownloadable READ nativeDownloadable NOTIFY runtimeChanged)
     Q_PROPERTY(QString nativeDownloadSize READ nativeDownloadSize NOTIFY runtimeChanged)
+    /// "kimodo" (default) | "qtmesh_t2m".
+    Q_PROPERTY(QString backend READ backend WRITE setBackend NOTIFY backendChanged)
+    /// Kimodo hand shape (HandShapes.h): auto | relaxed | open | fist | grip | point; persisted as ai/kimodoHands.
+    Q_PROPERTY(QString hands READ hands WRITE setHands NOTIFY handsChanged)
+    Q_PROPERTY(QStringList handModes READ handModes CONSTANT)
+    /// Write hand shapes at all (default on, persisted as ai/kimodoHandsEnabled). Off = Kimodo's own relaxed hands.
+    Q_PROPERTY(bool handsEnabled READ handsEnabled WRITE setHandsEnabled NOTIFY handsChanged)
+    Q_PROPERTY(bool t2mSupported READ t2mSupported CONSTANT)
+    Q_PROPERTY(bool t2mReady READ t2mReady NOTIFY runtimeChanged)
+    Q_PROPERTY(QString t2mDownloadSize READ t2mDownloadSize NOTIFY runtimeChanged)
 
 public:
     static KimodoController* instance();
@@ -57,13 +67,29 @@ public:
     QString lastMotionDir() const { return m_lastMotionDir; }
     bool nativeDownloadable() const;
     QString nativeDownloadSize() const;
+    QString backend() const { return m_backend; }
+    void setBackend(const QString& b);
+    QString hands() const { return m_hands; }
+    void setHands(const QString& h);
+    bool handsEnabled() const { return m_handsEnabled; }
+    void setHandsEnabled(bool on);
+    /// What generation applies: the picked shape, or "relaxed" when the checkbox is off.
+    QString effectiveHands() const { return m_handsEnabled ? m_hands : QStringLiteral("relaxed"); }
+    static QStringList handModes();
+    bool t2mSupported() const;
+    bool t2mReady() const;
+    QString t2mDownloadSize() const;
+    static QStringList backends() { return {QStringLiteral("kimodo"), QStringLiteral("qtmesh_t2m")}; }
 
     /// Generate on the selected rig. `prompt` is one prompt, or one segment per
     /// line ("walk forward @3" — a trailing @SECONDS sets that line's duration,
     /// otherwise `duration` is used). `seed` < 0 = random. Returns false when
-    /// it could not start (the reason is in `status`).
+    /// it could not start (the reason is in `status`). `loop` makes each
+    /// variation a seamless loop of about `duration` seconds (Kimodo native, one prompt; see KimodoLoop.h).
     Q_INVOKABLE bool generate(const QString& prompt, double duration, int variations, int seed,
-                              bool rootMotion, bool footPin);
+                              bool rootMotion, bool footPin, bool loop = false);
+    /// Download the QtMesh T2M model (~740 MB, explicit request; main thread, like downloadNativeModels).
+    Q_INVOKABLE void downloadT2MModels();
     Q_INVOKABLE void cancel();
     /// Pick saved motion_NN.npz file(s) and apply them to the selected rig with the panel's settings.
     Q_INVOKABLE bool applyMotionFile(bool rootMotion = true, bool footPin = true);
@@ -85,6 +111,8 @@ signals:
     void progressChanged();
     void statusChanged();
     void runtimeChanged();
+    void backendChanged();
+    void handsChanged();
     /// Clips were added to `entity` (the panel refreshes its list and selects the first).
     void applied(const QString& entity, const QStringList& clips);
 
@@ -97,7 +125,11 @@ private:
     Ogre::Entity* entityByName(const std::string& name) const;
     void setStatus(const QString& s, bool ok);
     void setBusy(bool b);
-    bool applyFiles(Ogre::Entity* entity, const QStringList& files, bool rootMotion, bool footPin);
+    /// `hands` empty = the current picker value (saved-motion application); generation passes the one it started with.
+    bool applyFiles(Ogre::Entity* entity, const QStringList& files, bool rootMotion, bool footPin, bool loop = false,
+                    const QString& hands = QString());
+    bool generateT2M(Ogre::Entity* entity, const QString& prompt, double duration, int variations, int seed, bool rootMotion,
+                     bool footPin);
 
     bool m_busy = false;
     QString m_stage;
@@ -108,6 +140,9 @@ private:
     QString m_runtimeDescription;
     QStringList m_lastClips;
     QString m_lastMotionDir;
+    QString m_backend;
+    QString m_hands = QStringLiteral("auto");
+    bool m_handsEnabled = true;
     QThread* m_worker = nullptr;
     std::atomic<bool> m_cancel{false};
 };

@@ -227,6 +227,10 @@ Rectangle {
         // Apply the text being typed now (value only updates on Enter / focus loss): call before reading
         // `value` from an action that the user can trigger while still editing.
         function commit() { iifInput.editingFinished() }
+        // editingFinished assigns `text`, which drops its binding to `value`; keep the two in sync
+        // when `value` is set from outside (e.g. a Random button), or the next commit() restores the
+        // stale text.
+        onValueChanged: iifInput.text = String(value)
         width: 56; height: 22; radius: 3
         color: PropertiesPanelController.inputColor
         border.color: iifInput.activeFocus ? PropertiesPanelController.highlightColor
@@ -1326,7 +1330,14 @@ Rectangle {
                 if (animList.indexOf(animName) < 0)
                     animName = animList.length > 0 ? animList[0] : ""
             }
-            onModeIdChanged: refreshAnimList()
+            onModeIdChanged: {
+                refreshAnimList()
+                // Each mode has its own encodings (#1166: the bone
+                // texture only takes float EXR); keep a valid one.
+                var encs = VATBakerController.encodingsForMode(modeId)
+                if (encs.indexOf(encoding) < 0)
+                    encoding = modeId === "bone-texture" ? "rgba32f" : "rgba16"
+            }
 
             Connections {
                 target: VATBakerController
@@ -1619,11 +1630,12 @@ Rectangle {
                     width: parent.width - animToolsCol.labelWidth - 6
                     height: 22
                     font.pixelSize: 11
-                    model: ["RGBA8 PNG (smallest)", "RGBA16 PNG (default)", "EXR float32 (lossless)"]
-                    currentIndex: Math.max(0, VATBakerController.encodingIds.indexOf(animToolsCol.encoding))
+                    property var encIds: VATBakerController.encodingsForMode(animToolsCol.modeId)
+                    model: VATBakerController.encodingLabelsForMode(animToolsCol.modeId)
+                    currentIndex: Math.max(0, encIds.indexOf(animToolsCol.encoding))
                     onActivated: function(index) {
-                        if (index >= 0 && index < VATBakerController.encodingIds.length)
-                            animToolsCol.encoding = VATBakerController.encodingIds[index]
+                        if (index >= 0 && index < encIds.length)
+                            animToolsCol.encoding = encIds[index]
                     }
                     enabled: !VATBakerController.isBaking
                 }
@@ -2471,13 +2483,12 @@ Rectangle {
                 wrapMode: Text.WordWrap
             }
 
-            // Resolution picker — marching-cubes grid resolution. Cost grows with
-            // the cube of the value (the decoder queries resolution³ points), so
-            // higher = more detail but much slower. Labels flag the trade-off.
+            // Resolution picker — marching-cubes / splat→mesh grid. Cost grows
+            // with the cube of the value, so higher = more detail but much
+            // slower. Labels flag the trade-off. Hidden for TRELLIS.2 (its
+            // resolution comes from the Quality preset).
             Row {
                 spacing: 6
-                // Marching-cubes grid — local ONNX backends only (TRELLIS.2's
-                // resolution comes from its Quality preset instead).
                 visible: !mgBackendCombo.t2Selected
                 Text {
                     text: "Resolution"
@@ -2489,9 +2500,14 @@ Rectangle {
                     id: mgResCombo
                     width: 150
                     enabled: !MeshGenController.busy
-                    model: ["128 (fast)", "192", "256 (default)", "320",
-                            "384", "448", "512 (slow, detailed)",
-                            "640 (~1 GB)", "768 (~1.7 GB)", "1024 (~4 GB, very slow)"]
+                    // Stable model list: swapping the array on backend change
+                    // resets ComboBox.currentIndex to 0 on Qt 6.8, which would
+                    // leave TripoSplat at 128 after we snap to 1024. Labels
+                    // name both defaults; the backend handler sets the index.
+                    model: ["128 (fast)", "192", "256 (TripoSR default)", "320",
+                            "384", "448", "512",
+                            "640 (~1 GB)", "768 (~1.7 GB)",
+                            "1024 (TripoSplat default, ~4 GB)"]
                     currentIndex: 2
                     readonly property var resValues: [128, 192, 256, 320, 384, 448, 512,
                                                       640, 768, 1024]
@@ -2525,7 +2541,7 @@ Rectangle {
                     // these rather than a positional currentIndex — the list
                     // previously hardcoded `currentIndex === 0/2` in 14 places,
                     // so inserting an entry silently rewired all of them.
-                    readonly property var backendIds: ["trellis2", "pixal3d", "triposr", "triposg"]
+                    readonly property var backendIds: ["trellis2", "pixal3d", "triposr", "triposg", "triposplat"]
                     readonly property string backendId: backendIds[currentIndex]
                     // Pixal3D rides the SAME trellis-cli runtime as TRELLIS.2,
                     // so every trellis-only control applies to both.
@@ -2533,18 +2549,44 @@ Rectangle {
                                                     || backendId === "pixal3d"
                     readonly property bool pxSelected: backendId === "pixal3d"
                     readonly property bool sgSelected: backendId === "triposg"
+                    readonly property bool splatSelected: backendId === "triposplat"
                     model: ["TRELLIS.2 (high quality" + (t2Ready ? ")" : ", needs runtime)"),
                             "Pixal3D" + (t2Ready ? "" : " (needs runtime)"),
                             "TripoSR (fast, textured)",
-                            "TripoSG (best geometry)"]
+                            "TripoSG (best geometry)",
+                            "TripoSplat (Gaussians, detailed)"]
                     currentIndex: t2Ready ? 0 : 2
                     // Switching to TripoSG snaps the tier picker to fp32 (its
                     // only geometry tier); the int8 option is meaningless there.
+                    // TripoSplat's splat→mesh grid wants 1024 by default
+                    // (matches splat spacing); TripoSR/TripoSG stay on 256.
+                    property int _lastSplat: -1
                     onCurrentIndexChanged: {
                         if (sgSelected)
                             mgQualityCombo.currentIndex = 0
+                        if (splatSelected && _lastSplat !== 1) {
+                            mgResCombo.currentIndex = mgResCombo.resValues.indexOf(1024)
+                            _lastSplat = 1
+                        } else if (!splatSelected && _lastSplat !== 0) {
+                            if (_lastSplat === 1)
+                                mgResCombo.currentIndex = mgResCombo.resValues.indexOf(256)
+                            _lastSplat = 0
+                        }
                     }
                 }
+            }
+            // TripoSplat: what to expect (it is a long CPU run) and where the
+            // raw Gaussians go.
+            Text {
+                visible: mgBackendCombo.splatSelected
+                text: "  Generates 262k 3D Gaussians, meshes them on the Resolution grid "
+                    + "(1024³ recommended) and bakes their colours (~6 GB download once; "
+                    + "~25 min on CPU at 20 flow steps). The raw splats are also saved "
+                    + "as a .ply (generated_splats/). Uses Remove background."
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 10
+                wrapMode: Text.WordWrap
+                width: parent.width - 16
             }
             // Runtime hint when TRELLIS.2 is selected but not installed.
             Text {
@@ -2648,7 +2690,9 @@ Rectangle {
             }
             Row {
                 spacing: 6
-                visible: mgBackendCombo.t2Selected
+                // TRELLIS.2 and TripoSplat bake a texture whose size is chosen
+                // here (TripoSplat: 2048 default, its splat colour is dense).
+                visible: mgBackendCombo.t2Selected || mgBackendCombo.splatSelected
                 Text {
                     text: "Texture"
                     color: PropertiesPanelController.textColor
@@ -2714,6 +2758,208 @@ Rectangle {
                     property int superValue: superValues[currentIndex]
                 }
             }
+            // Seed: TRELLIS.2 results vary a lot between seeds (the 1024
+            // texture model in particular can make cloth look metallic on
+            // some seeds and not others), so the seed is exposed for re-rolls.
+            Row {
+                spacing: 6
+                visible: mgBackendCombo.t2Selected
+                Text {
+                    text: "Seed"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                InspectorIntField {
+                    id: mgT2Seed
+                    width: 90
+                    from: 0; to: 2147483647; value: 42
+                    enabled: !MeshGenController.busy
+                    accessibleLabel: "TRELLIS.2 seed"
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                InspectorButton {
+                    text: "Random"
+                    width: 70   // InspectorButton sizes from parent.width; a Row has none
+                    clickEnabled: !MeshGenController.busy
+                    anchors.verticalCenter: parent.verticalCenter
+                    onClicked: mgT2Seed.value = Math.floor(Math.random() * 1000000)
+                }
+            }
+            Text {
+                visible: mgBackendCombo.t2Selected
+                text: "  Known TRELLIS.2 issue: the 1024 texture model can make cloth look metallic "
+                    + "or shift colours on some seeds. If it does, try another seed."
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 10
+                wrapMode: Text.WordWrap
+                width: parent.width - 16
+            }
+
+            // ---- Shape guide (TRELLIS.2 / Pixal3D) ------------------------------
+            // A rough blockout (the selected mesh, or a mesh file) steers where
+            // the generation puts its volume, and can be the mesh the textures
+            // are baked onto (keeps your low-poly topology). Ready-made
+            // blockouts (houses, vehicles, ...) are in Add Primitive >
+            // Blockouts. See src/ImageTo3D/ShapeGuide.h.
+            Row {
+                spacing: 6
+                visible: mgBackendCombo.t2Selected
+                Text {
+                    text: "Shape guide"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                InspectorComboBox {
+                    id: mgGuide
+                    width: 190
+                    enabled: !MeshGenController.busy
+                    model: ["None", "Selected mesh in scene", "Mesh file…",
+                            "TripoSG (from the image)"]
+                    currentIndex: 0
+                    property string filePath: ""
+                    readonly property bool isSelected: currentIndex === 1
+                    readonly property bool isFile: currentIndex === 2
+                    readonly property bool isTripoSG: currentIndex === 3
+                    readonly property bool active: currentIndex > 0
+                    readonly property string spec: isSelected ? "selected"
+                                                 : isFile ? filePath
+                                                 : isTripoSG ? "triposg" : ""
+                    // Re-read on every selection change (selectedMeshName() is
+                    // a plain call, not a property).
+                    readonly property string selectedName:
+                        (PropertiesPanelController.selectionName, MeshGenController.selectedMeshName())
+                    onActivated: function(index) {
+                        if (index === 2) {
+                            var f = MeshGenController.pickGuideFile()
+                            if (f.length > 0) filePath = f
+                            else if (filePath.length === 0) currentIndex = 0
+                        } else if (index === 3) {
+                            // Measured: 0.8 keeps TRELLIS.2 on TripoSG's shape
+                            // (ShapeGuide::kTripoSGGuideDefaultStrength).
+                            mgGuideStrength.value = 0.8
+                        }
+                    }
+                }
+            }
+            Text {
+                visible: mgBackendCombo.t2Selected
+                text: "  " + (mgGuide.isSelected
+                              ? ("Uses: " + (mgGuide.selectedName || "(select a mesh)")
+                                 + ", as shown (scale and rotation count). ")
+                              : mgGuide.isFile ? (mgGuide.filePath || "(no file)") + ". "
+                              : mgGuide.isTripoSG ? "TripoSG builds the shape from the same image first "
+                                 + "(grid 384, adds ~30 min on CPU); bake onto it to keep TripoSG's mesh "
+                                 + "with TRELLIS.2's textures. "
+                              : "Ready-made blockouts: Add Primitive > Blockouts. ")
+                      + (mgGuide.active && !mgGuide.isTripoSG ? "The image should show the same kind of object, front-on." : "")
+                color: PropertiesPanelController.textColor
+                opacity: mgGuide.active ? 1.0 : 0.7
+                font.pixelSize: 10
+                wrapMode: Text.WordWrap
+                width: parent.width - 16
+            }
+            Row {
+                spacing: 6
+                visible: mgBackendCombo.t2Selected && mgGuide.active
+                Text {
+                    text: "Guide strength " + mgGuideStrength.value.toFixed(2)
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    width: 120
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Slider {
+                    id: mgGuideStrength
+                    width: 120
+                    from: 0.0; to: 0.9; stepSize: 0.05
+                    value: 0.35
+                    enabled: !MeshGenController.busy
+                    // Groove split at the bake-onto-guide threshold: left of the
+                    // tick the shape follows the image, right of it the shape
+                    // hugs the guide (and baking onto the guide is offered). The
+                    // zone is lit in the highlight colour while that bake is on,
+                    // since there the strength only changes the texture.
+                    background: Item {
+                        x: mgGuideStrength.leftPadding
+                        y: mgGuideStrength.topPadding
+                           + mgGuideStrength.availableHeight / 2 - height / 2
+                        width: mgGuideStrength.availableWidth
+                        height: 14
+                        readonly property real tickX: width
+                            * (mgBakeOnGuide.minStrength - mgGuideStrength.from)
+                            / (mgGuideStrength.to - mgGuideStrength.from)
+                        Rectangle {    // groove
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width; height: 4; radius: 2
+                            color: PropertiesPanelController.textColor
+                            opacity: 0.25
+                        }
+                        Rectangle {    // "follows the guide" zone
+                            anchors.verticalCenter: parent.verticalCenter
+                            // Wider than the groove so it stays visible
+                            // around the value fill drawn on top of it.
+                            x: parent.tickX; width: parent.width - parent.tickX
+                            height: 8; radius: 4
+                            color: mgBakeOnGuide.effective
+                                   ? PropertiesPanelController.highlightColor
+                                   : "#c8962e"
+                            opacity: mgBakeOnGuide.effective ? 0.75 : 0.5
+                        }
+                        Rectangle {    // value fill
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: mgGuideStrength.visualPosition * parent.width
+                            height: 4; radius: 2
+                            color: PropertiesPanelController.highlightColor
+                            opacity: 0.6
+                        }
+                        Rectangle {    // threshold tick
+                            x: parent.tickX - 1; width: 2; height: parent.height
+                            color: PropertiesPanelController.textColor
+                            opacity: 0.8
+                        }
+                    }
+                    ToolTip.visible: hovered
+                    ToolTip.text: "Morphs the generated shape from what the image alone "
+                                + "would give (0) towards the guide (0.9). Below ~0.5 the "
+                                + "guide only nudges the result. Past the tick "
+                                + "(" + mgBakeOnGuide.minStrength.toFixed(1) + "): the shape "
+                                + "follows the guide closely and can be baked onto the guide. "
+                                + "Same seed + image = comparable steps."
+                }
+            }
+            // Baking onto the guide OUTPUTS THE GUIDE MESH, so the strength
+            // no longer changes the result's shape: below ~0.6 the generation
+            // follows the image and its texture lands stretched on a shape it
+            // does not match. Only offered where the generation hugs the guide.
+            InspectorCheck {
+                id: mgBakeOnGuide
+                readonly property real minStrength: MeshGenController.bakeOnGuideMinStrength
+                readonly property bool usable: mgGuideStrength.value >= minStrength - 1e-6
+                // Needs the texture bake: without it the guide mesh would come
+                // back untextured.
+                readonly property bool effective: checked && usable && mgBake.checked
+                visible: mgBackendCombo.t2Selected && mgGuide.active
+                text: "Bake onto the guide (keep its low-poly mesh)"
+                checked: false
+                enabled: !MeshGenController.busy && mgBake.checked && usable
+            }
+            Text {
+                visible: mgBackendCombo.t2Selected && mgGuide.active
+                text: mgBakeOnGuide.usable
+                      ? (mgBakeOnGuide.checked
+                         ? "The result is the guide mesh itself: the strength only changes the texture."
+                         : "The result is the generated shape, morphed towards the guide by the strength.")
+                      : "Bake onto the guide needs strength " + mgBakeOnGuide.minStrength.toFixed(1)
+                        + "+: below that the shape follows the image and its texture would stretch "
+                        + "over the guide."
+                color: PropertiesPanelController.textColor
+                opacity: 0.7
+                font.pixelSize: 10
+                wrapMode: Text.WordWrap
+                width: parent.width - 16
+            }
 
             // Model quality/size tier. TripoSR: fp32 (best/largest) vs int8
             // (smallest), 1:1 with the MeshGenController quality int. TripoSG:
@@ -2724,8 +2970,9 @@ Rectangle {
                 spacing: 6
                 property bool isSG: mgBackendCombo.sgSelected
                 // The TRELLIS.2 sidecar manages its own weights — the local
-                // tier picker doesn't apply, so the row hides entirely.
-                visible: !mgBackendCombo.t2Selected
+                // tier picker doesn't apply, so the row hides entirely (and
+                // TripoSplat ships a single fp32 set).
+                visible: !mgBackendCombo.t2Selected && !mgBackendCombo.splatSelected
                 Text {
                     text: "Model"
                     color: PropertiesPanelController.textColor
@@ -2756,13 +3003,13 @@ Rectangle {
                 checked: true
             }
             // #1016: matting tier. BiRefNet (1024²) cuts hair/fur far cleaner
-            // than U²-Net (320²) — measured ~3x fewer ambiguous edge pixels —
-            // but it is a ~930 MB download and several CPU-seconds, so it is
-            // opt-in. Only meaningful while background removal is on.
+            // than U²-Net (320²) — measured ~3x fewer ambiguous edge pixels.
+            // Default ON (downloads ~930 MB on first use); uncheck for the
+            // lighter U²-Net path. Only meaningful while background removal is on.
             InspectorCheck {
                 id: mgBestMatte
                 text: "High-quality matte (BiRefNet, ~930 MB)"
-                checked: false
+                checked: true
                 enabled: mgRemoveBg.checked || mgBackendCombo.t2Selected
             }
             InspectorCheck {
@@ -2777,7 +3024,7 @@ Rectangle {
                 id: mgRefine
                 text: "Refine surface (re-project)"
                 checked: true
-                visible: !mgBackendCombo.t2Selected
+                visible: !mgBackendCombo.t2Selected && !mgBackendCombo.splatSelected
             }
             // ---- Colour / texture stages, in execution order ----------------
             // TripoSG (geometry-only) gets its colour SOLELY from the AI
@@ -2796,7 +3043,8 @@ Rectangle {
             InspectorCheck {
                 id: mgAiTexture
                 text: "Generate texture (AI, front photo + generated back)"
-                visible: !parent.t2Selected
+                // TripoSplat colours come from its own Gaussians.
+                visible: !parent.t2Selected && !mgBackendCombo.splatSelected
                 checked: parent.sgSelected
                 enabled: !MeshGenController.busy
                     && MaterialEditorQML.stableDiffusionEnabled
@@ -2819,6 +3067,15 @@ Rectangle {
                 checked: true
                 visible: !parent.sgSelected
                 enabled: !MeshGenController.busy
+            }
+            // UV layout of the bake: islands that follow the model's parts and
+            // materials (face, hands, clothes) instead of xatlas's scraps.
+            InspectorCheck {
+                id: mgPartUv
+                text: "Part-based UV islands (easier to paint)"
+                checked: true
+                visible: !parent.sgSelected
+                enabled: !MeshGenController.busy && mgBake.checked
             }
             InspectorCheck {
                 id: mgPbr
@@ -2864,12 +3121,13 @@ Rectangle {
                     // path and so emit the same progress stages.
                     var t2 = mgBackendCombo.t2Selected
                     var sg = mgBackendCombo.sgSelected
+                    var splat = mgBackendCombo.splatSelected
                     var steps = [{ key: "prep", label: "Prepare models" }]
                     // The worker only posts a "background" stage on the TripoSR
                     // path; TripoSG/TRELLIS.2 remove the bg inside their
                     // predict() dispatch without a discrete progress event, so
                     // a "background" row there would never resolve.
-                    if (mgRemoveBg.checked && !sg && !t2)
+                    if (mgRemoveBg.checked && !sg && !t2 && !splat)
                         steps.push({ key: "background", label: "Remove background" })
                     steps.push({ key: "encode",
                                  label: t2 ? "Prepare subject + load model"
@@ -2878,15 +3136,20 @@ Rectangle {
                         steps.push({ key: "denoise", label: "Denoise (flow steps)" })
                     if (t2)
                         steps.push({ key: "denoise", label: "Generate (TRELLIS.2)" })
+                    if (splat)
+                        steps.push({ key: "denoise", label: "Generate splats (flow steps)" })
                     steps.push({ key: "decode",
                                  label: t2 ? "Transfer + optimize mesh"
-                                           : "Reconstruct 3D" })
-                    if (mgRefine.checked && !t2)
+                                           : splat ? "Place + decode Gaussians"
+                                                   : "Reconstruct 3D" })
+                    if (splat)
+                        steps.push({ key: "refine", label: "Splats → mesh" })
+                    else if (mgRefine.checked && !t2)
                         steps.push({ key: "refine", label: "Refine surface" })
                     // AI texture requested + available? (TripoSG's ONLY colour
                     // source; optional extra for TripoSR. TRELLIS.2 never needs
                     // it — its PBR attributes are baked natively.)
-                    var aiTex = mgAiTexture.checked && !t2
+                    var aiTex = mgAiTexture.checked && !t2 && !splat
                         && MaterialEditorQML.stableDiffusionEnabled
 
                     // Colour stages. For TripoSG we do NOT bake colour at build
@@ -2921,6 +3184,7 @@ Rectangle {
                                          label: "PBR maps from AI texture" })
                     }
                     mgRoot.mgSteps = steps
+                    mgWarning.text = ""
                     mgRoot.mgActiveIdx = 0
                     mgRoot.mgActiveProgress = -1
                     mgRoot.mgAiPending = aiTex   // gate onCompleted's AI kickoff
@@ -2929,6 +3193,7 @@ Rectangle {
                         "smooth": mgSmooth.checked,
                         "refine": mgRefine.checked,
                         "bake_texture": buildBake,
+                        "uv_layout": mgPartUv.checked ? "parts" : "xatlas",
                         "generate_pbr": buildPbr,
                         "upscale_texture": mgUpscale.checked && buildBake,
                         "remove_degenerates": mgCleanDegen.checked,
@@ -2940,10 +3205,19 @@ Rectangle {
                         "target_tris": mgT2Mesh.triValue,
                         "game_preset": mgT2Mesh.presetId
                     }
+                    if (splat)
+                        genOptions["texture_size"] = mgT2Tex.sizeValue
                     if (t2) {
                         genOptions["preset"] = mgT2Preset.presetValue
                         genOptions["texture_size"] = mgT2Tex.sizeValue
                         genOptions["texture_supersample"] = mgT2Super.superValue
+                        mgT2Seed.commit()
+                        genOptions["seed"] = mgT2Seed.value
+                        if (mgGuide.active && mgGuide.spec.length > 0) {
+                            genOptions["guide"] = mgGuide.spec
+                            genOptions["guide_strength"] = mgGuideStrength.value
+                            genOptions["bake_onto_guide"] = mgBakeOnGuide.effective
+                        }
                     }
                     genOptions["matting"] = mgBestMatte.checked ? "best" : "fast"
                     MeshGenController.generateSelected(
@@ -3043,6 +3317,43 @@ Rectangle {
                 // there is a selection; Cmd+A selects the whole message.
                 persistentSelection: true
             }
+            // Generation warning (e.g. part UV islands fell back to xatlas).
+            TextEdit {
+                id: mgWarning
+                width: parent.width - 16
+                wrapMode: TextEdit.Wrap
+                visible: text.length > 0
+                color: "#d9a441"
+                font.pixelSize: 10
+                text: ""
+                readOnly: true
+                selectByMouse: true
+                activeFocusOnPress: true
+                cursorVisible: false
+                persistentSelection: true
+            }
+
+            // Copy the status + warning to the clipboard. Selecting text in the
+            // Inspector's QQuickWidget is unreliable and Cmd/Ctrl+C can be
+            // taken by the main window's Copy shortcut, so give errors a button.
+            TextEdit { id: mgClipboard; visible: false }
+            InspectorButton {
+                id: mgCopyBtn
+                text: "Copy message"
+                visible: !MeshGenController.busy
+                    && (mgStatus.text.length > 0 || mgWarning.text.length > 0)
+                onClicked: {
+                    var parts = []
+                    if (mgStatus.text.length > 0) parts.push(mgStatus.text)
+                    if (mgWarning.text.length > 0) parts.push(mgWarning.text)
+                    mgClipboard.text = parts.join("\n")
+                    mgClipboard.selectAll()
+                    mgClipboard.copy()
+                    text = "Copied"
+                    mgCopyReset.restart()
+                }
+                Timer { id: mgCopyReset; interval: 1500; onTriggered: mgCopyBtn.text = "Copy message" }
+            }
 
             // Cancel (only while busy)
             InspectorButton {
@@ -3073,6 +3384,11 @@ Rectangle {
                     mgRoot.mgActiveIdx = mgRoot.mgSteps.length   // all ✓
                     mgStatus.text = "Done: " + result.vertexCount + " verts, "
                         + result.triangleCount + " tris"
+                        + (result.guideNote ? " — shape guide: " + result.guideNote : "")
+                    // Non-fatal degradations (e.g. the part UV layout fell back
+                    // to xatlas) stay in their own line: later AI-texture status
+                    // updates replace mgStatus, not this.
+                    mgWarning.text = result.warning ? "Warning: " + result.warning : ""
 
                     // Optional AI texture pass: front from the input photo,
                     // back/sides SD-generated (depth-ControlNet), then PBR from
@@ -3260,6 +3576,17 @@ Rectangle {
                         onActivated: MocapController.bodyBackend = currentIndex
                     }
                 }
+                InspectorCheckBox {
+                    text: "Refine hands (slower, better fingers)"
+                    visible: MocapController.bodyBackend === 1
+                    enabled: MocapController.state === 0 && !MocapController.busy
+                    checked: MocapController.refineHands
+                    onToggled: MocapController.refineHands = checked
+                    ToolTip.visible: hovered
+                    ToolTip.text: "Meta's hand pass: each hand is cropped and run through a dedicated hand decoder, then the "
+                                  + "wrists are fed back into the body. About 2 extra model runs per frame; hands smaller "
+                                  + "than 64 px in the image are skipped."
+                }
                 Text {
                     width: parent.width
                     wrapMode: Text.Wrap
@@ -3368,6 +3695,48 @@ Rectangle {
                     color: PropertiesPanelController.textColor
                     font.pixelSize: 9
                     text: "Lower Hz = smoother (less shake). Raise if motion feels laggy."
+                }
+            }
+
+            // Face weight strength, applied after the per-take calibration.
+            Row {
+                width: parent.width - 16
+                spacing: 6
+                visible: mocapReady && MocapController.faceEnabled
+                Text {
+                    width: 72
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 10
+                    verticalAlignment: Text.AlignVCenter
+                    text: "Expression"
+                }
+                Slider {
+                    id: mocapExprSlider
+                    width: parent.width - 72 - 44
+                    height: 22
+                    from: 0.0
+                    to: 2.0
+                    stepSize: 0.05
+                    enabled: MocapController.state === 0 && !MocapController.busy
+                    value: MocapController.expressionStrength
+                    onMoved: MocapController.expressionStrength = value
+                    ToolTip.visible: hovered
+                    ToolTip.text: "Scales every face channel after calibration (1 = as captured, >1 exaggerates)."
+                    Connections {
+                        target: MocapController
+                        function onSmoothingChanged() {
+                            if (!mocapExprSlider.pressed)
+                                mocapExprSlider.value = MocapController.expressionStrength
+                        }
+                    }
+                }
+                Text {
+                    width: 38
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 10
+                    verticalAlignment: Text.AlignVCenter
+                    horizontalAlignment: Text.AlignRight
+                    text: mocapExprSlider.value.toFixed(2) + "x"
                 }
             }
 
@@ -4113,6 +4482,278 @@ Rectangle {
                 }
 
         }
+            // ---- Skel Slice I (#563): envelope weights -------------------
+            Rectangle {
+                width: parent.width - 16
+                height: 1
+                color: PropertiesPanelController.borderColor
+                opacity: 0.5
+            }
+
+            Text {
+                width: parent.width - 16
+                wrapMode: Text.Wrap
+                opacity: 0.8
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 10
+                text: "Maya-style tubular envelopes: each bone has head/tail "
+                    + "inner radii and an outer falloff. Auto-fit sizes them "
+                    + "from the mesh; Apply bakes into weights. Undoable."
+            }
+
+            Row {
+                spacing: 6
+                Rectangle {
+                    width: envOnLbl.implicitWidth + 18
+                    height: 24
+                    radius: 3
+                    color: EnvelopeController.enabled
+                         ? PropertiesPanelController.highlightColor
+                         : PropertiesPanelController.inputColor
+                    border.width: 1
+                    opacity: EnvelopeController.hasSkinnedSelection ? 1.0 : 0.45
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: "Envelopes"
+                    Accessible.checked: EnvelopeController.enabled
+                    Keys.onSpacePressed: if (EnvelopeController.hasSkinnedSelection) EnvelopeController.enabled = !EnvelopeController.enabled
+                    Keys.onReturnPressed: if (EnvelopeController.hasSkinnedSelection) EnvelopeController.enabled = !EnvelopeController.enabled
+                    border.color: activeFocus ? PropertiesPanelController.textColor : PropertiesPanelController.borderColor
+                    Text {
+                        id: envOnLbl
+                        anchors.centerIn: parent
+                        text: EnvelopeController.enabled ? "Envelopes: ON" : "Envelopes: OFF"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: EnvelopeController.hasSkinnedSelection
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ForbiddenCursor
+                        onClicked: EnvelopeController.enabled = !EnvelopeController.enabled
+                    }
+                }
+                Rectangle {
+                    width: envVizLbl.implicitWidth + 14
+                    height: 24
+                    radius: 3
+                    visible: EnvelopeController.enabled
+                    color: EnvelopeController.showCapsules
+                         ? PropertiesPanelController.highlightColor
+                         : PropertiesPanelController.inputColor
+                    border.width: 1
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: "Capsules"
+                    Accessible.checked: EnvelopeController.showCapsules
+                    Keys.onSpacePressed: EnvelopeController.showCapsules = !EnvelopeController.showCapsules
+                    Keys.onReturnPressed: EnvelopeController.showCapsules = !EnvelopeController.showCapsules
+                    border.color: activeFocus ? PropertiesPanelController.textColor : PropertiesPanelController.borderColor
+                    Text {
+                        id: envVizLbl
+                        anchors.centerIn: parent
+                        text: "Capsules"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: EnvelopeController.showCapsules =
+                                   !EnvelopeController.showCapsules
+                    }
+                }
+            }
+
+            Column {
+                width: parent.width - 16
+                spacing: 4
+                visible: EnvelopeController.enabled && EnvelopeController.hasSkinnedSelection
+
+                Row {
+                    width: parent.width
+                    spacing: 6
+                    Text {
+                        width: 72
+                        height: 26
+                        verticalAlignment: Text.AlignVCenter
+                        text: "Falloff"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    ThemedComboBox {
+                        width: parent.width - 78
+                        height: 26
+                        font.pixelSize: 11
+                        model: EnvelopeController.falloffIds
+                        currentIndex: EnvelopeController.falloffIndex
+                        onActivated: EnvelopeController.setFalloffIndex(currentIndex)
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: 6
+                    visible: EnvelopeController.hasBone
+                    Text {
+                        width: 72
+                        height: 22
+                        verticalAlignment: Text.AlignVCenter
+                        text: "Head r"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    Slider {
+                        id: envHeadSlider
+                        width: parent.width - 72 - 44
+                        height: 22
+                        from: 0.001
+                        to: 1.0
+                        value: EnvelopeController.headRadius
+                        onMoved: EnvelopeController.setHeadRadius(value)
+                        Connections {
+                            target: EnvelopeController
+                            function onEnvelopeChanged() {
+                                if (!envHeadSlider.pressed)
+                                    envHeadSlider.value = EnvelopeController.headRadius
+                            }
+                        }
+                    }
+                    Text {
+                        width: 40
+                        text: EnvelopeController.headRadius.toFixed(3)
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+                Row {
+                    width: parent.width
+                    spacing: 6
+                    visible: EnvelopeController.hasBone
+                    Text {
+                        width: 72
+                        height: 22
+                        verticalAlignment: Text.AlignVCenter
+                        text: "Tail r"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    Slider {
+                        id: envTailSlider
+                        width: parent.width - 72 - 44
+                        height: 22
+                        from: 0.001
+                        to: 1.0
+                        value: EnvelopeController.tailRadius
+                        onMoved: EnvelopeController.setTailRadius(value)
+                        Connections {
+                            target: EnvelopeController
+                            function onEnvelopeChanged() {
+                                if (!envTailSlider.pressed)
+                                    envTailSlider.value = EnvelopeController.tailRadius
+                            }
+                        }
+                    }
+                    Text {
+                        width: 40
+                        text: EnvelopeController.tailRadius.toFixed(3)
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+                Row {
+                    width: parent.width
+                    spacing: 6
+                    visible: EnvelopeController.hasBone
+                    Text {
+                        width: 72
+                        height: 22
+                        verticalAlignment: Text.AlignVCenter
+                        text: "Outer r"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    Slider {
+                        id: envOuterSlider
+                        width: parent.width - 72 - 44
+                        height: 22
+                        from: 0.001
+                        to: 2.0
+                        value: EnvelopeController.outerRadius
+                        onMoved: EnvelopeController.setOuterRadius(value)
+                        Connections {
+                            target: EnvelopeController
+                            function onEnvelopeChanged() {
+                                if (!envOuterSlider.pressed)
+                                    envOuterSlider.value = EnvelopeController.outerRadius
+                            }
+                        }
+                    }
+                    Text {
+                        width: 40
+                        text: EnvelopeController.outerRadius.toFixed(3)
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+
+                InspectorCheckBox {
+                    text: "Preserve painted weights"
+                    checked: EnvelopeController.preservePaint
+                    onToggled: EnvelopeController.preservePaint = checked
+                }
+
+                Flow {
+                    width: parent.width
+                    spacing: 6
+                    InspectorButton {
+                        text: "Auto-fit"
+                        onClicked: EnvelopeController.autoFitSelected()
+                    }
+                    InspectorButton {
+                        text: "Apply to weights"
+                        onClicked: EnvelopeController.applyToWeights()
+                    }
+                }
+                Flow {
+                    width: parent.width
+                    spacing: 6
+                    InspectorButton {
+                        text: "Reset painted → envelope"
+                        onClicked: EnvelopeController.resetPaintedToEnvelope()
+                    }
+                    InspectorButton {
+                        text: "Clear paint mask"
+                        onClicked: EnvelopeController.clearPaintedMask()
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    visible: EnvelopeController.status !== ""
+                    text: EnvelopeController.status
+                        + (EnvelopeController.paintedVertexCount > 0
+                           ? ("  ·  painted verts: " + EnvelopeController.paintedVertexCount)
+                           : "")
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 9
+                    opacity: 0.7
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    visible: !EnvelopeController.hasBone
+                    text: "Select a bone to edit its radii. Capsules draw for the selected bone."
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 9
+                    opacity: 0.65
+                }
+            }
+
             // ---- Skel Slice D (#558): weight painting -------------------
             Rectangle {
                 width: parent.width - 16
@@ -5053,6 +5694,469 @@ Rectangle {
                 }
             }
 
+            Rectangle {
+                width: skeletonToolsCol.width - 16
+                height: 1
+                color: PropertiesPanelController.borderColor
+                opacity: 0.5
+            }
+
+            CollapsibleSection {
+                title: "Bone Display"
+                expanded: false
+                width: skeletonToolsCol.width
+                Component.onCompleted: content = boneDisplayForm
+            }
+
+            Component {
+                id: boneDisplayForm
+                Column {
+                    id: boneDisplayFields
+                    width: skeletonToolsCol.width
+                    spacing: 6
+                    padding: 4
+                    // colorToHex writes #rrggbbaa. Qt Quick reads #aarrggbb.
+                    function displayColor(hex) {
+                        if (hex.length === 9 && hex.charAt(0) === "#")
+                            return "#" + hex.substring(7, 9) + hex.substring(1, 7)
+                        return hex
+                    }
+                    function finiteNumber(raw) {
+                        const t = String(raw).trim()
+                        if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(t))
+                            return NaN
+                        const v = Number(t)
+                        return isFinite(v) ? v : NaN
+                    }
+
+            Text {
+                width: parent.width - 16
+                wrapMode: Text.Wrap
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 10
+                opacity: 0.75
+                text: "Shape, colour, groups, and the 32 display layers are saved with the asset."
+            }
+
+            Row {
+                width: skeletonToolsCol.width - 16
+                spacing: 6
+                Text {
+                    text: "Shape"
+                    width: 52
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                ThemedComboBox {
+                    width: parent.width - 58
+                    height: 22
+                    font.pixelSize: 11
+                    model: BoneDisplayController.shapeIds
+                    currentIndex: BoneDisplayController.shapeIndex
+                    enabled: BoneDisplayController.hasBone
+                    onActivated: function(index) { BoneDisplayController.setShapeIndex(index) }
+                }
+            }
+
+            Row {
+                width: skeletonToolsCol.width - 16
+                spacing: 6
+                visible: BoneDisplayController.shapeIds[BoneDisplayController.shapeIndex] === "custom-mesh"
+                Text {
+                    text: "Mesh"
+                    width: 52
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                ThemedComboBox {
+                    width: parent.width - 58
+                    height: 22
+                    font.pixelSize: 11
+                    model: BoneDisplayController.proxyChoices
+                    currentIndex: Math.max(0, BoneDisplayController.customMeshIndex)
+                    enabled: BoneDisplayController.hasBone
+                    onActivated: function(index) { BoneDisplayController.setCustomMeshIndex(index) }
+                }
+            }
+
+            Row {
+                width: skeletonToolsCol.width - 16
+                spacing: 4
+                Text { text: "Scale"; width: 52; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.scaleX.toFixed(2)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.scaleX.toFixed(2)
+                        else BoneDisplayController.setScaleAxis(0, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.scaleY.toFixed(2)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.scaleY.toFixed(2)
+                        else BoneDisplayController.setScaleAxis(1, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.scaleZ.toFixed(2)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.scaleZ.toFixed(2)
+                        else BoneDisplayController.setScaleAxis(2, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+            }
+            Row {
+                width: skeletonToolsCol.width - 16
+                spacing: 4
+                Text { text: "Offset"; width: 52; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.offsetX.toFixed(2)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.offsetX.toFixed(2)
+                        else BoneDisplayController.setOffsetAxis(0, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.offsetY.toFixed(2)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.offsetY.toFixed(2)
+                        else BoneDisplayController.setOffsetAxis(1, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.offsetZ.toFixed(2)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.offsetZ.toFixed(2)
+                        else BoneDisplayController.setOffsetAxis(2, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+            }
+            Row {
+                width: skeletonToolsCol.width - 16
+                spacing: 4
+                Text { text: "Rotate"; width: 52; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.rotationX.toFixed(0)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.rotationX.toFixed(0)
+                        else BoneDisplayController.setRotationAxis(0, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.rotationY.toFixed(0)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.rotationY.toFixed(0)
+                        else BoneDisplayController.setRotationAxis(1, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.rotationZ.toFixed(0)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.rotationZ.toFixed(0)
+                        else BoneDisplayController.setRotationAxis(2, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+            }
+
+            Row {
+                width: skeletonToolsCol.width - 16
+                spacing: 6
+                Rectangle {
+                    width: 18; height: 18; radius: 2
+                    color: boneDisplayFields.displayColor(BoneDisplayController.colorHex)
+                    border.color: PropertiesPanelController.borderColor
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                TextField {
+                    width: parent.width - 24
+                    height: 22
+                    font.pixelSize: 11
+                    text: BoneDisplayController.colorHex
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    placeholderText: "#rrggbb"
+                    onEditingFinished: BoneDisplayController.setColorHex(text)
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+            }
+            InspectorCheckBox {
+                text: "Use group colour"
+                enabled: BoneDisplayController.hasBone
+                checked: BoneDisplayController.useGroupColor
+                onToggled: BoneDisplayController.setUseGroupColor(checked)
+            }
+            InspectorCheckBox {
+                text: "Visible"
+                enabled: BoneDisplayController.hasBone
+                checked: BoneDisplayController.boneVisible
+                onToggled: BoneDisplayController.setBoneVisible(checked)
+            }
+            InspectorCheckBox {
+                text: "Lock from selection"
+                enabled: BoneDisplayController.hasBone
+                checked: BoneDisplayController.selectionLocked
+                onToggled: BoneDisplayController.setSelectionLocked(checked)
+            }
+            Row {
+                spacing: 8
+                InspectorCheckBox {
+                    text: "Lock T"
+                    enabled: BoneDisplayController.hasBone
+                    checked: BoneDisplayController.lockTranslation
+                    onToggled: BoneDisplayController.setLockTranslation(checked)
+                }
+                InspectorCheckBox {
+                    text: "Lock R"
+                    enabled: BoneDisplayController.hasBone
+                    checked: BoneDisplayController.lockRotation
+                    onToggled: BoneDisplayController.setLockRotation(checked)
+                }
+                InspectorCheckBox {
+                    text: "Lock S"
+                    enabled: BoneDisplayController.hasBone
+                    checked: BoneDisplayController.lockScale
+                    onToggled: BoneDisplayController.setLockScale(checked)
+                }
+            }
+
+            Text {
+                text: "Bone layers"
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+            }
+            Grid {
+                columns: 8
+                spacing: 2
+                Repeater {
+                    model: 32
+                    delegate: Rectangle {
+                        required property int index
+                        width: 18; height: 16; radius: 2
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.CheckBox
+                        Accessible.name: "Bone layer " + index
+                        Accessible.checkable: true
+                        Accessible.checked: BoneDisplayController.boneLayerBits.charAt(index) === "1"
+                        color: BoneDisplayController.boneLayerBits.charAt(index) === "1"
+                               ? PropertiesPanelController.highlightColor
+                               : PropertiesPanelController.inputColor
+                        border.color: activeFocus ? PropertiesPanelController.highlightColor
+                                                  : PropertiesPanelController.borderColor
+                        Keys.onPressed: function(event) {
+                            if (!BoneDisplayController.hasBone) return
+                            if (event.key !== Qt.Key_Space && event.key !== Qt.Key_Return
+                                    && event.key !== Qt.Key_Enter)
+                                return
+                            BoneDisplayController.setBoneOnLayer(
+                                index, BoneDisplayController.boneLayerBits.charAt(index) !== "1")
+                            event.accepted = true
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            text: index
+                            font.pixelSize: 8
+                            color: PropertiesPanelController.textColor
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: BoneDisplayController.hasBone
+                            onClicked: BoneDisplayController.setBoneOnLayer(
+                                           index, BoneDisplayController.boneLayerBits.charAt(index) !== "1")
+                        }
+                    }
+                }
+            }
+            Text {
+                text: "Visible layers"
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+            }
+            Grid {
+                columns: 8
+                spacing: 2
+                Repeater {
+                    model: 32
+                    delegate: Rectangle {
+                        required property int index
+                        width: 18; height: 16; radius: 2
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.CheckBox
+                        Accessible.name: "Visible layer " + index
+                        Accessible.checkable: true
+                        Accessible.checked: BoneDisplayController.visibleLayerBits.charAt(index) === "1"
+                        color: BoneDisplayController.visibleLayerBits.charAt(index) === "1"
+                               ? PropertiesPanelController.highlightColor
+                               : PropertiesPanelController.inputColor
+                        border.color: activeFocus ? PropertiesPanelController.highlightColor
+                                                  : PropertiesPanelController.borderColor
+                        Keys.onPressed: function(event) {
+                            if (event.key !== Qt.Key_Space && event.key !== Qt.Key_Return
+                                    && event.key !== Qt.Key_Enter)
+                                return
+                            BoneDisplayController.setLayerVisible(
+                                index, BoneDisplayController.visibleLayerBits.charAt(index) !== "1")
+                            event.accepted = true
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            text: index
+                            font.pixelSize: 8
+                            color: PropertiesPanelController.textColor
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: BoneDisplayController.setLayerVisible(
+                                           index, BoneDisplayController.visibleLayerBits.charAt(index) !== "1")
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: "Groups"
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+            }
+            Row {
+                width: skeletonToolsCol.width - 16
+                spacing: 4
+                TextField {
+                    id: newBoneGroupName
+                    width: parent.width - 52
+                    height: 22
+                    font.pixelSize: 11
+                    placeholderText: "Face Controls"
+                    color: PropertiesPanelController.textColor
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+                Rectangle {
+                    width: 48; height: 22; radius: 3
+                    color: PropertiesPanelController.headerColor
+                    border.color: PropertiesPanelController.borderColor
+                    Text { anchors.centerIn: parent; text: "Add"; color: PropertiesPanelController.textColor; font.pixelSize: 10 }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            if (BoneDisplayController.addGroup(newBoneGroupName.text) === "")
+                                newBoneGroupName.text = ""
+                        }
+                    }
+                }
+            }
+            Text {
+                width: skeletonToolsCol.width - 16
+                wrapMode: Text.Wrap
+                visible: BoneDisplayController.groupError.length > 0
+                text: BoneDisplayController.groupError
+                color: "#e07070"
+                font.pixelSize: 10
+            }
+            Repeater {
+                model: BoneDisplayController.groupNames
+                delegate: Row {
+                    required property int index
+                    required property string modelData
+                    width: skeletonToolsCol.width - 16
+                    spacing: 4
+                    TextField {
+                        width: 64
+                        height: 20
+                        font.pixelSize: 9
+                        text: BoneDisplayController.groupColors[index]
+                        color: PropertiesPanelController.textColor
+                        onEditingFinished: BoneDisplayController.setGroupColorHex(modelData, text)
+                        background: Rectangle {
+                            color: PropertiesPanelController.inputColor
+                            border.color: boneDisplayFields.displayColor(BoneDisplayController.groupColors[index])
+                            border.width: 2
+                            radius: 2
+                        }
+                    }
+                    InspectorCheckBox {
+                        text: modelData
+                        width: parent.width - 168
+                        enabled: BoneDisplayController.hasBone
+                        checked: BoneDisplayController.boneGroups.indexOf(modelData) >= 0
+                        onToggled: BoneDisplayController.setGroupMember(modelData, checked)
+                    }
+                    Rectangle {
+                        width: 52; height: 20; radius: 3
+                        color: PropertiesPanelController.headerColor
+                        border.color: PropertiesPanelController.borderColor
+                        Text {
+                            anchors.centerIn: parent
+                            text: BoneDisplayController.isolatedGroup === modelData ? "Show all" : "Isolate"
+                            color: PropertiesPanelController.textColor
+                            font.pixelSize: 9
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: BoneDisplayController.isolateGroup(modelData)
+                        }
+                    }
+                    Rectangle {
+                        width: 20; height: 20; radius: 3
+                        color: PropertiesPanelController.headerColor
+                        border.color: PropertiesPanelController.borderColor
+                        Text { anchors.centerIn: parent; text: "×"; color: PropertiesPanelController.textColor; font.pixelSize: 12 }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: BoneDisplayController.removeGroup(modelData)
+                        }
+                    }
+                }
+            }
+
+                }
+            }
+
             // Bone action buttons — two rows so labels stay readable in the
             // narrow Inspector dock.
             Column {
@@ -5451,8 +6555,12 @@ Rectangle {
             // Manual category override (#818): the escape hatch for meshes
             // the Auto classifier gets wrong (e.g. a car with detached
             // wheels). Lowercase ids match the CLI --category values.
-            property var sbpCategoryIds: ["auto", "body", "vegetation", "vehicle", "building"]
+            property var sbpCategoryIds: ["auto", "body", "vegetation", "vehicle", "building", "generic"]
             property int sbpCategoryIndex: 0
+            // Generic (#1179): any object, unnamed parts, SAM 2.1 (about a minute).
+            readonly property bool sbpGeneric: sbpCategoryIds[sbpCategoryIndex] === "generic"
+            property var sbpGranularityIds: ["coarse", "medium", "fine"]
+            property int sbpGranularityIndex: 1
 
             Row {
                 spacing: 6; width: parent.width - 16
@@ -5465,11 +6573,37 @@ Rectangle {
                     width: parent.width - 66
                     height: 22
                     font.pixelSize: 11
-                    model: ["Auto (AI)", "Body", "Vegetation", "Vehicle", "Building"]
+                    model: ["Auto (AI)", "Body", "Vegetation", "Vehicle", "Building", "Generic (any object)"]
                     currentIndex: editToolsCol.sbpCategoryIndex
                     onCurrentIndexChanged: editToolsCol.sbpCategoryIndex = currentIndex
                     enabled: !EditModeController.segmentBusy
                 }
+            }
+            Row {
+                visible: editToolsCol.sbpGeneric
+                spacing: 6; width: parent.width - 16
+                Text {
+                    text: "Detail:"
+                    color: PropertiesPanelController.textColor; font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                ThemedComboBox {
+                    width: parent.width - 66
+                    height: 22
+                    font.pixelSize: 11
+                    model: ["Coarse (few big parts)", "Medium", "Fine (small parts)"]
+                    currentIndex: editToolsCol.sbpGranularityIndex
+                    onCurrentIndexChanged: editToolsCol.sbpGranularityIndex = currentIndex
+                    enabled: !EditModeController.segmentBusy
+                }
+            }
+            Text {
+                visible: editToolsCol.sbpGeneric
+                width: parent.width - 16; wrapMode: Text.Wrap
+                font.pixelSize: 9; opacity: 0.75
+                color: PropertiesPanelController.textColor
+                text: "Splits any object into unnamed parts (part_01 = largest) with SAM 2.1. "
+                    + "About a minute; the model (~160 MB) downloads on first use."
             }
 
             Connections {
@@ -5503,7 +6637,8 @@ Rectangle {
                         return
                     editToolsCol.selectByPartStatus = ""
                     EditModeController.selectByPart(
-                        "y", editToolsCol.sbpCategoryIds[editToolsCol.sbpCategoryIndex])
+                        "y", editToolsCol.sbpCategoryIds[editToolsCol.sbpCategoryIndex],
+                        editToolsCol.sbpGranularityIds[editToolsCol.sbpGranularityIndex])
                 }
                 Keys.onPressed: function(event) {
                     if (event.key === Qt.Key_Space || event.key === Qt.Key_Return
@@ -8912,15 +10047,23 @@ Rectangle {
 
             // Category id list, index-aligned with partOpsCategoryCombo.
             readonly property var partOpsCategories:
-                ["auto", "body", "vegetation", "vehicle", "building"]
+                ["auto", "body", "vegetation", "vehicle", "building", "generic"]
+            // Generic (#1179): any object, unnamed parts, SAM 2.1 on a worker.
+            readonly property bool partOpsGeneric:
+                partOpsCategories[partOpsCategoryCombo.currentIndex] === "generic"
+            readonly property var partOpsGranularities: ["coarse", "medium", "fine"]
 
             Text {
                 width: parent.width - 16
                 wrapMode: Text.WordWrap
                 color: PropertiesPanelController.textColor
                 font.pixelSize: 11
-                text: "Split the selected mesh into named part submeshes "
-                    + "(head, torso, arms, legs). Undoable."
+                text: partOpsSplitContent.partOpsGeneric
+                    ? "Split the selected mesh (any object) into unnamed part submeshes "
+                      + "(part_01 = largest) with SAM 2.1. About a minute; the model "
+                      + "(~160 MB) downloads on first use. Undoable."
+                    : "Split the selected mesh into named part submeshes "
+                      + "(head, torso, arms, legs). Undoable."
             }
 
             Row {
@@ -8938,6 +10081,27 @@ Rectangle {
                     font.pixelSize: 11
                     model: partOpsSplitContent.partOpsCategories
                     currentIndex: 0
+                    enabled: !PartOpsController.splitBusy
+                }
+            }
+
+            Row {
+                spacing: 6
+                visible: partOpsSplitContent.partOpsGeneric
+                Text {
+                    text: "Detail:"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                ThemedComboBox {
+                    id: partOpsGranularityCombo
+                    width: 140
+                    height: 22
+                    font.pixelSize: 11
+                    model: ["coarse", "medium", "fine"]
+                    currentIndex: 1
+                    enabled: !PartOpsController.splitBusy
                 }
             }
 
@@ -8951,6 +10115,7 @@ Rectangle {
                 id: partOpsAiCheck
                 text: "AI assisted"
                 checked: true
+                visible: !partOpsSplitContent.partOpsGeneric   // generic is AI only
             }
 
             // Thin-shell game assets are single-sided surfaces with no wall
@@ -8968,7 +10133,7 @@ Rectangle {
             // to another section's tree, not this top-level Component).
             Rectangle {
                 id: partOpsSplitBtn
-                property bool clickEnabled: PartOpsController.hasSelection
+                property bool clickEnabled: PartOpsController.hasSelection && !PartOpsController.splitBusy
                 width: Math.min(parent ? parent.width - 16 : 200,
                                 partOpsSplitBtnLabel.implicitWidth + 20)
                 height: 26
@@ -8996,12 +10161,58 @@ Rectangle {
                     onClicked: {
                         partOpsSplitFeedback.color = PropertiesPanelController.textColor
                         partOpsSplitFeedback.text = "Splitting…"
-                        // noModel is the inverse of "AI assisted".
+                        // noModel is the inverse of "AI assisted" (generic is AI only).
                         PartOpsController.splitSelectedIntoParts(
                             "y",
                             partOpsSplitContent.partOpsCategories[partOpsCategoryCombo.currentIndex],
-                            !partOpsAiCheck.checked,
-                            partOpsSolidifyCheck.checked)
+                            !partOpsSplitContent.partOpsGeneric && !partOpsAiCheck.checked,
+                            partOpsSolidifyCheck.checked,
+                            partOpsSplitContent.partOpsGranularities[partOpsGranularityCombo.currentIndex])
+                    }
+                }
+            }
+
+            // Generic split progress (worker thread) + Cancel.
+            Column {
+                width: parent.width - 16
+                spacing: 4
+                visible: PartOpsController.splitBusy
+                Text {
+                    width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 9
+                    color: PropertiesPanelController.textColor
+                    text: PartOpsController.splitDownloading
+                        ? "Downloading the SAM 2.1 model (first use only, ~160 MB)…"
+                        : (PartOpsController.splitTotal > 0
+                            ? ("Segmenting… view " + PartOpsController.splitProgress
+                               + " / " + PartOpsController.splitTotal)
+                            : "Preparing…")
+                }
+                Rectangle {
+                    width: parent.width; height: 6; radius: 3
+                    color: PropertiesPanelController.inputColor
+                    border.color: PropertiesPanelController.borderColor; border.width: 1
+                    Rectangle {
+                        height: parent.height - 2; y: 1; x: 1; radius: 2
+                        color: PropertiesPanelController.highlightColor
+                        readonly property real frac: PartOpsController.splitTotal > 0
+                            ? Math.max(0, Math.min(1, PartOpsController.splitProgress
+                                                      / PartOpsController.splitTotal))
+                            : 0
+                        width: (parent.width - 2) * frac
+                        Behavior on width { NumberAnimation { duration: 120 } }
+                    }
+                }
+                Rectangle {
+                    width: partOpsCancelTxt.implicitWidth + 16; height: 18; radius: 3
+                    color: partOpsCancelMa.containsMouse ? PropertiesPanelController.highlightColor
+                                                         : PropertiesPanelController.headerColor
+                    border.color: PropertiesPanelController.borderColor
+                    Text { id: partOpsCancelTxt; anchors.centerIn: parent; text: "Cancel"
+                           font.pixelSize: 10; color: PropertiesPanelController.textColor }
+                    MouseArea {
+                        id: partOpsCancelMa; anchors.fill: parent; hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: PartOpsController.cancelSplit()
                     }
                 }
             }
@@ -12387,8 +13598,8 @@ Rectangle {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: root.openAnimationPicker() }
             }
-            // ── Generate from text: NVIDIA Kimodo (the only text-to-motion model in the panel until our own
-            // model matches it; then the user picks the model here). Runs on a worker thread (KimodoController);
+            // ── Generate from text: NVIDIA Kimodo (default) or the smaller, experimental QtMesh T2M model, picked
+            // here (KimodoController.backend, persisted). Runs on a worker thread (KimodoController);
             // every variation lands
             // as its own clip, one undo step. One prompt, or one segment per
             // line ("walk forward @3") for a continuous multi-step motion.
@@ -12403,12 +13614,49 @@ Rectangle {
                 }
             }
             Text {
-                text: "— or generate from text (NVIDIA Kimodo):"
+                text: "— or generate from text:"
                 color: PropertiesPanelController.textColor; opacity: 0.7; font.pixelSize: 10
                 topPadding: 6
             }
+            Row {
+                id: t2mBackendRow
+                width: parent.width - 16; spacing: 6
+                readonly property var ids: KimodoController.t2mSupported ? ["kimodo", "qtmesh_t2m"] : ["kimodo"]
+                readonly property bool isT2M: KimodoController.backend === "qtmesh_t2m"
+                Text { id: t2mModelLbl; text: "Model"; color: PropertiesPanelController.textColor; font.pixelSize: 10
+                       anchors.verticalCenter: parent.verticalCenter }
+                ThemedComboBox {
+                    width: parent.width - t2mModelLbl.width - 6
+                    height: 22
+                    font.pixelSize: 11
+                    model: KimodoController.t2mSupported ? ["NVIDIA Kimodo (default)", "QtMesh T2M (experimental, small)"]
+                                                         : ["NVIDIA Kimodo (default)"]
+                    currentIndex: Math.max(0, t2mBackendRow.ids.indexOf(KimodoController.backend))
+                    onActivated: function(index) {
+                        if (index >= 0 && index < t2mBackendRow.ids.length)
+                            KimodoController.backend = t2mBackendRow.ids[index]
+                    }
+                    enabled: !KimodoController.busy
+                }
+            }
+            // QtMesh T2M: our own model. Experimental, but ~12x smaller than Kimodo and fast: meant for lower-end machines.
             Text {
-                visible: !KimodoController.runtimeAvailable
+                visible: t2mBackendRow.isT2M
+                width: parent.width - 16; wrapMode: Text.Wrap
+                text: "Experimental: QtMesh T2M is our own model, trained on Kimodo, CMU and CC0 motion. It is much smaller "
+                      + "and faster than Kimodo (about 740 MB, seconds per clip), so it is intended for lower-end machines; "
+                      + "expect lower quality. One prompt per clip, up to 5 s; root motion is estimated from the feet."
+                color: "#d9a441"; font.pixelSize: 9
+            }
+            InspectorButton {
+                visible: t2mBackendRow.isT2M && !KimodoController.t2mReady && !KimodoController.busy
+                width: parent.width - 16
+                text: "Download QtMesh T2M (" + KimodoController.t2mDownloadSize + ")"
+                clickEnabled: !KimodoController.busy
+                onClicked: KimodoController.downloadT2MModels()
+            }
+            Text {
+                visible: !t2mBackendRow.isT2M && !KimodoController.runtimeAvailable
                 width: parent.width - 16; wrapMode: Text.Wrap
                 text: KimodoController.runtimeDescription
                 color: PropertiesPanelController.textColor; opacity: 0.6; font.pixelSize: 9
@@ -12417,7 +13665,7 @@ Rectangle {
             InspectorButton {
                 // InspectorButton sizes from parent.width: never put it in a Row without an explicit width
                 // (a Row's width comes from its children: a binding loop that broke this tab's layout).
-                visible: KimodoController.nativeDownloadable && !KimodoController.busy
+                visible: !t2mBackendRow.isT2M && KimodoController.nativeDownloadable && !KimodoController.busy
                 width: parent.width - 16
                 text: "Download Kimodo models (" + KimodoController.nativeDownloadSize + ")"
                 clickEnabled: !KimodoController.busy
@@ -12425,6 +13673,7 @@ Rectangle {
             }
             Text {
                 // Meta Llama 3 Community License 1.b.i(B): the text encoder is a Llama 3 derivative.
+                visible: !t2mBackendRow.isT2M
                 width: parent.width - 16; wrapMode: Text.Wrap
                 text: "Built with Meta Llama 3. Kimodo by NVIDIA (Open Model License); text encoder: Meta Llama 3 Community License."
                 color: PropertiesPanelController.textColor; opacity: 0.45; font.pixelSize: 9
@@ -12450,7 +13699,8 @@ Rectangle {
                     Text {
                         visible: !kimodoPromptIn.text && !kimodoPromptIn.activeFocus
                         width: parent.width; wrapMode: Text.Wrap
-                        text: "a person walks forward and waves\n(or one segment per line: sit down @2)"
+                        text: t2mBackendRow.isT2M ? "a person walks forward"
+                                                  : "a person walks forward and waves\n(or one segment per line: sit down @2)"
                         color: PropertiesPanelController.textColor; opacity: 0.4; font.pixelSize: 10
                     }
                 }
@@ -12469,21 +13719,50 @@ Rectangle {
             Row {
                 spacing: 10
                 InspectorCheckBox { id: kimodoRootChk; text: "Root motion"; checked: false }
+                InspectorCheckBox {
+                    id: kimodoLoopChk; text: "Loop"; checked: false; visible: !t2mBackendRow.isT2M
+                    ToolTip.visible: hovered; ToolTip.delay: 500
+                    ToolTip.text: "Make a seamless loop about 'Seconds' long: a cycle is cut from the motion, or the motion is generated again with the same pose pinned at both ends (one prompt)."
+                }
                 InspectorCheckBox { id: kimodoSeedChk; text: "Fixed seed"; checked: false }
                 InspectorIntField { id: kimodoSeed; visible: kimodoSeedChk.checked; from: 0; to: 999999; value: 1
                                      width: 64; accessibleLabel: "Kimodo seed"; anchors.verticalCenter: parent.verticalCenter }
             }
             Row {
                 spacing: 6
+                visible: !t2mBackendRow.isT2M
+                InspectorCheckBox {
+                    id: kimodoHandsChk
+                    text: "Hands"
+                    checked: KimodoController.handsEnabled
+                    onToggled: KimodoController.handsEnabled = checked
+                    anchors.verticalCenter: parent.verticalCenter
+                    ToolTip.visible: hovered; ToolTip.delay: 500
+                    ToolTip.text: "Shape the fingers (fist, grip, point, open). Untick for Kimodo's own relaxed hands."
+                }
+                ThemedComboBox {
+                    id: kimodoHandsBox
+                    enabled: KimodoController.handsEnabled
+                    width: 110
+                    model: KimodoController.handModes
+                    currentIndex: Math.max(0, KimodoController.handModes.indexOf(KimodoController.hands))
+                    onActivated: KimodoController.hands = KimodoController.handModes[currentIndex]
+                    ToolTip.visible: hovered; ToolTip.delay: 500
+                    ToolTip.text: "Finger shape (Kimodo itself drives no fingers). auto = from the prompt: punch/fist → fist, grab/hold/carry → grip, point → point, wave/open/clap → open; 'with the right hand' shapes that hand only. relaxed = Kimodo's own hands."
+                }
+            }
+            Row {
+                spacing: 6
                 InspectorButton {
                     width: 128
-                    text: KimodoController.busy ? "Generating…" : "Generate (Kimodo)"
+                    text: KimodoController.busy ? "Generating…" : (t2mBackendRow.isT2M ? "Generate (QtMesh T2M)" : "Generate (Kimodo)")
                     clickEnabled: !KimodoController.busy && kimodoPromptIn.text.trim().length > 0
                     onClicked: {
                         kimodoDuration.commit(); kimodoVariations.commit(); kimodoSeed.commit()
                         KimodoController.generate(kimodoPromptIn.text, kimodoDuration.value, kimodoVariations.value,
                                                   kimodoSeedChk.checked ? kimodoSeed.value : -1,
-                                                  kimodoRootChk.checked, true)   // feet always pinned (foot-contact cleanup)
+                                                  kimodoRootChk.checked, true,   // feet always pinned (foot-contact cleanup)
+                                                  kimodoLoopChk.visible && kimodoLoopChk.checked)
                     }
                 }
                 InspectorButton {
@@ -12503,7 +13782,7 @@ Rectangle {
                 visible: KimodoController.busy || KimodoController.status.length > 0
                 width: parent.width - 16; wrapMode: Text.Wrap
                 text: KimodoController.busy && KimodoController.stage.length > 0
-                      ? "Kimodo: " + KimodoController.stage + "…" : KimodoController.status
+                      ? (t2mBackendRow.isT2M ? "QtMesh T2M: " : "Kimodo: ") + KimodoController.stage + "…" : KimodoController.status
                 color: KimodoController.lastOk ? PropertiesPanelController.textColor : "#e06c6c"
                 font.pixelSize: 10
             }

@@ -306,6 +306,58 @@ QString UniRigPredictor::applyLabeling(std::vector<Joint>& joints, int upAxis, L
     return QStringLiteral("humanoid");
 }
 
+namespace {
+
+// Does an arm chain (proximal -> distal, from the spine) begin with a clavicle? The hand is where the chain fans
+// out into fingers: 4th joint = clavicle, upper arm, forearm, hand. Without a finger fan (UniRig sometimes gives a
+// hand one finger), a clavicle ROOT sits right beside the spine — within 15 % of the arm's sideways reach (`side`
+// = distance from the body's centre plane; a shoulder joint is half a chest away). Segment lengths alone are not
+// evidence: a short upper arm would read as a clavicle and shift every name outwards.
+template <typename KidList, typename SideFn>
+bool armStartsAtClavicle(const std::vector<int>& chain, const KidList& kids, const SideFn& side)
+{
+    if (chain.size() < 4) return false;
+    for (size_t i = 2; i < chain.size() && i < 5; ++i)
+        if (kids[size_t(chain[i])].size() >= 3) return i == 3;
+    const double reach = std::abs(side(chain.back()));
+    return reach > 1e-6 && std::abs(side(chain.front())) < 0.15 * reach;
+}
+
+// The facing vote of the legs' toe joints along the forward axis F: +1 / -1
+// when EVERY leg with a verified toe points the same way, 0 otherwise. A toe
+// is verified when the ankle has exactly one child (no competing branch the
+// longest-path walk might have picked instead), and the ankle -> toe step is
+// mostly FORWARD (not up/down, not sideways) and at least 2 % of the body
+// height. Degenerate axes give 0. Legs pointing in
+// opposite directions, or no verified toe at all, give 0.
+template <typename LimbList, typename JointList, typename KidList>
+int toeFacingVote(const LimbList& limbs, const JointList& joints, const KidList& kids,
+                  int U, int F, int SIDE, double bodyH)
+{
+    // degenerate axes (e.g. a skeleton with no measurable extent): no vote
+    if (U < 0 || U > 2 || F < 0 || F > 2 || SIDE < 0 || SIDE > 2 || U == F || U == SIDE || F == SIDE)
+        return 0;
+    int sign = 0;
+    for (const auto& l : limbs) {
+        if (l.isArm || l.chain.size() < 4) continue;
+        const int ankle = l.chain[2], toe = l.chain[3];
+        if (kids[size_t(ankle)].size() != 1) return 0;
+        const double dF = joints[size_t(toe)].pos[F] - joints[size_t(ankle)].pos[F];
+        const double dU = joints[size_t(toe)].pos[U] - joints[size_t(ankle)].pos[U];
+        const double dS = joints[size_t(toe)].pos[SIDE] - joints[size_t(ankle)].pos[SIDE];
+        // the step must point mostly FORWARD: not up/down, not sideways
+        if (std::fabs(dF) < 0.02 * bodyH || std::fabs(dF) < 0.5 * std::fabs(dU)
+            || std::fabs(dF) < std::fabs(dS))
+            return 0;
+        const int s = dF > 0 ? 1 : -1;
+        if (sign != 0 && s != sign) return 0;
+        sign = s;
+    }
+    return sign;
+}
+
+}  // namespace
+
 bool UniRigPredictor::labelJointsAnatomically(std::vector<Joint>& joints, int upAxis)
 {
     const int n = static_cast<int>(joints.size());
@@ -404,20 +456,13 @@ bool UniRigPredictor::labelJointsAnatomically(std::vector<Joint>& joints, int up
     (void)upAxis;
 
     auto up   = [&](int i) { return joints[i].pos[U]; };
-    // SIDE SIGN → LEFT/RIGHT. Name bones ANATOMICALLY: a character's LEFT is on
-    // the −X side under the glTF/Ogre Y-up, faces-+Z convention this mesh uses,
-    // so −SIDE = Left. (We negate the raw SIDE so positive→Left.) This makes the
-    // LABELS correct. The text-to-motion RETARGET separately detects whether the
-    // rig's handedness matches the CMU data and swaps L/R in its OWN mapping if
-    // not (AnimationMerger::applyMotionClip) — so correct labels do NOT mirror
-    // the motion. Decoupling label-side from retarget-side is the fix for "labels
-    // flipped vs animation mirrored" being in tension.
-    // Measured RELATIVE TO THE ROOT (review on #1013): a rig whose local origin
-    // is off its sagittal plane — every joint at, say, x > 0 — would otherwise
-    // put all four limbs on one "side", mis-naming them AND failing the
-    // plausibility check below; translation must not change either.
+    // Signed offset on the SIDE axis, measured RELATIVE TO THE ROOT (review on
+    // #1013): a rig whose local origin is off its sagittal plane — every joint
+    // at, say, x > 0 — would otherwise put all four limbs on one "side",
+    // mis-naming them AND failing the plausibility check below. Which sign is
+    // the character's LEFT is decided once the limb chains are known (below).
     const double sideOrigin = joints[root].pos[SIDE];
-    auto side = [&](int i) { return -(joints[i].pos[SIDE] - sideOrigin); };
+    auto side = [&joints, SIDE, sideOrigin](int i) { return joints[i].pos[SIDE] - sideOrigin; };
     // setName ENFORCES UNIQUENESS — Ogre::Skeleton::createBone rejects duplicate
     // names ("RightArm already exists"). When the geometric classification lands
     // two joints on the same anatomical role (e.g. a clavicle + upper-arm both
@@ -500,8 +545,10 @@ bool UniRigPredictor::labelJointsAnatomically(std::vector<Joint>& joints, int up
     for (int i = 0; i < n; ++i) { topUp2 = std::max(topUp2, up(i)); botUp2 = std::min(botUp2, up(i)); }
     const double bodyH = std::max(1e-6, topUp2 - botUp2);
 
-    // #1013 plausibility bookkeeping: how many chains landed on each role/side.
-    int armL = 0, armR = 0, legL = 0, legR = 0;
+    // Classify every limb chain first and name it afterwards: which side is the
+    // character's LEFT depends on all of them (see leftIsPositive below).
+    struct Limb { std::vector<int> chain; bool isArm; bool positive; };
+    std::vector<Limb> limbs;
     // Limb roots = unclaimed children of any spine joint OR the root.
     std::vector<int> attach = spine; attach.push_back(root);
     for (int a : attach) {
@@ -528,16 +575,74 @@ bool UniRigPredictor::labelJointsAnatomically(std::vector<Joint>& joints, int up
                 isArm = false;   // attached at/below the hips → leg
             else
                 isArm = (sideReach >= upDrop) && (dropFrac < 0.25);
-            const bool left  = (side(chain.front()) >= 0.0);
-            (isArm ? (left ? armL : armR) : (left ? legL : legR)) += 1;
-            const QString pre = left ? QStringLiteral("Left") : QStringLiteral("Right");
-            const QStringList armN = { pre + "Arm", pre + "ForeArm", pre + "Hand" };
-            const QStringList legN = { pre + "UpLeg", pre + "Leg", pre + "Foot" };
-            const QStringList& seq = isArm ? armN : legN;
-            for (int idx = 0; idx < static_cast<int>(chain.size()); ++idx) {
-                if (idx < seq.size()) setName(chain[idx], seq[idx]);
-                // extra distal joints (fingers/toes) keep their positional name
+            const bool positive = side(chain.front()) >= 0.0;
+            limbs.push_back({ std::move(chain), isArm, positive });
+        }
+    }
+
+    // LEFT/RIGHT. Name bones ANATOMICALLY (a character's own left), because
+    // name-keyed retargets (Kimodo, QtMesh T2M, #523) take the side from the
+    // name: a swapped pair turns into a mirrored clip whose gait runs
+    // backwards ("moonwalk") relative to the body.
+    //  1. UniRig's own evidence: it emits body joints in the mixamo template
+    //     order, where every Left chain comes before its Right twin, and it
+    //     learned the sides from the meshes it was trained on. So within the
+    //     arms (and within the legs) the FIRST-emitted chain is the left one.
+    //     Joints are in emission order here (index = emission index).
+    //  2. When that evidence is missing or the arms and legs disagree, the
+    //     glTF/Ogre convention: Y up, the character faces +Z, so its left is
+    //     up x forward = +X — Mixamo rigs measure LeftArm at x > 0 and
+    //     TRELLIS.2 characters face +Z. (Before #977 the importer mirrored
+    //     every asset and this rule said −X; it was never flipped back.)
+    bool leftIsPositive;
+    {
+        int votes = 0;   // +1: the positive side is left, −1: the negative side is
+        for (const bool arms : { true, false }) {
+            int firstPos = -1, firstNeg = -1, nPos = 0, nNeg = 0;
+            for (const auto& l : limbs) {
+                if (l.isArm != arms) continue;
+                int& first = l.positive ? firstPos : firstNeg;
+                (l.positive ? nPos : nNeg) += 1;
+                if (first < 0 || l.chain.front() < first) first = l.chain.front();
             }
+            if (nPos == 1 && nNeg == 1) votes += (firstPos < firstNeg) ? 1 : -1;
+        }
+        const int F = 3 - SIDE - U;   // the remaining (forward) axis
+        // Levi-Civita sign of (U, F, SIDE): +1 when e_U x e_F = +e_SIDE.
+        const bool cyclic = (F == (U + 1) % 3);
+        // Which way the body faces along F: the toes (foot -> toe points
+        // forward). Only VERIFIED toes count, and only when every leg agrees;
+        // otherwise the glTF convention (faces +F) stands.
+        const int toeVote = toeFacingVote(limbs, joints, kids, U, F, SIDE, bodyH);
+        const double toeAlongF = toeVote;
+        const bool facesNegativeF = toeVote < 0;
+        // left = up x forward
+        const bool conventionPositive = facesNegativeF ? !cyclic : cyclic;
+        leftIsPositive = votes > 0 ? true : votes < 0 ? false : conventionPositive;
+        if (qEnvironmentVariableIsSet("QTMESH_RETARGET_DEBUG"))
+            fprintf(stderr, "[UNIRIG-LABEL] left/right: emission-order votes=%d toe-vote=%.0f -> left is %sSIDE%s\n",
+                    votes, toeAlongF, leftIsPositive ? "+" : "-",
+                    votes == 0 ? " (fallback: facing from the toes, else +forward)" : "");
+    }
+
+    // #1013 plausibility bookkeeping: how many chains landed on each role/side.
+    int armL = 0, armR = 0, legL = 0, legR = 0;
+    for (const auto& l : limbs) {
+        const bool left = (l.positive == leftIsPositive);
+        (l.isArm ? (left ? armL : armR) : (left ? legL : legR)) += 1;
+        const QString pre = left ? QStringLiteral("Left") : QStringLiteral("Right");
+        const QStringList armN = { pre + "Arm", pre + "ForeArm", pre + "Hand" };
+        const QStringList legN = { pre + "UpLeg", pre + "Leg", pre + "Foot" };
+        // UniRig emits the mixamo template, whose arm starts at the CLAVICLE (Shoulder). Naming that joint "Arm"
+        // shifted every arm name one joint inwards (clavicle = Arm, upper arm = ForeArm, forearm = Hand), so a
+        // name-keyed retarget (Kimodo, #523) swung the clavicle as the upper arm and closed the arms.
+        const QStringList clavN = { pre + "Shoulder", pre + "Arm", pre + "ForeArm", pre + "Hand" };
+        const QStringList* seqp = &legN;
+        if (l.isArm) seqp = armStartsAtClavicle(l.chain, kids, side) ? &clavN : &armN;
+        const QStringList& seq = *seqp;
+        for (int idx = 0; idx < static_cast<int>(l.chain.size()); ++idx) {
+            if (idx < seq.size()) setName(l.chain[idx], seq[idx]);
+            // extra distal joints (fingers/toes) keep their positional name
         }
     }
 
@@ -566,8 +671,8 @@ bool UniRigPredictor::labelJointsAnatomically(std::vector<Joint>& joints, int up
     // assigned name, so a mislabel (wrong side / wrong role) can be diagnosed
     // from the actual positions instead of guessed at.
     if (qEnvironmentVariableIsSet("QTMESH_RETARGET_DEBUG")) {
-        fprintf(stderr, "[UNIRIG-LABEL] upAxis=%d SIDE=%d (left=+SIDE) joints=%d\n",
-                U, SIDE, n);
+        fprintf(stderr, "[UNIRIG-LABEL] upAxis=%d SIDE=%d (left=%sSIDE) joints=%d\n",
+                U, SIDE, leftIsPositive ? "+" : "-", n);
         for (int i = 0; i < n; ++i)
             fprintf(stderr, "[UNIRIG-LABEL] j%-2d parent=%-2d pos=(%.3f,%.3f,%.3f) "
                     "up=%.3f side=%.3f -> %s\n",
@@ -1203,8 +1308,15 @@ UniRigPredictor::Result UniRigPredictor::predict(
             latentData, latentData + static_cast<size_t>(numLatents) * hidden);
         } // encoder session released
 
+        // The KV-cache decoder runs on the CPU EP: its first step feeds an
+        // EMPTY past (sequence length 0), which the CoreML EP rejects ("has a
+        // dynamic shape ... but the runtime shape has zero elements") — on a
+        // Mac with the GPU preference on, every UniRig call fell back to the
+        // template rig.
         Ort::SessionOptions decSo;
-        OnnxRuntimeSettings::configureSessionOptions(decSo);
+        OnnxRuntimeSettings::SessionConfig decCfg;
+        decCfg.appendGpu = false;
+        OnnxRuntimeSettings::configureSessionOptions(decSo, decCfg);
         Ort::Session decoder = openSession(decSo, decoderModelPath);
         Ort::Session embed   = openSession(decSo, embedModelPath);
 
@@ -1318,15 +1430,21 @@ UniRigPredictor::Result UniRigPredictor::predict(
             case Phase::AfterBos:
                 // cls token, cls_none, part tokens, branch, or a coord bin
                 // (the root joint) — all legal openers. (EOS illegal — no joints.)
-                valid[kTokClsVroid] = valid[kTokClsMixamo] = valid[kTokClsArtXL] = 1;
+                valid[kTokClsVroid] = 1;
+                valid[kTokClsMixamo] = 1;
+                valid[kTokClsArtXL] = 1;
                 valid[kTokClsNone]  = 1;
-                valid[kTokSpring]   = valid[kTokPartBody] = valid[kTokPartHand] = 1;
+                valid[kTokSpring]   = 1;
+                valid[kTokPartBody] = 1;
+                valid[kTokPartHand] = 1;
                 valid[kTokBranch]   = 1;
                 for (int t = 0; t < kNumDiscrete; ++t) valid[t] = 1;
                 break;
             case Phase::AfterCls:
                 // After a cls token: a part token, branch, or a coord bin (root).
-                valid[kTokSpring]   = valid[kTokPartBody] = valid[kTokPartHand] = 1;
+                valid[kTokSpring]   = 1;
+                valid[kTokPartBody] = 1;
+                valid[kTokPartHand] = 1;
                 valid[kTokBranch]   = 1;
                 for (int t = 0; t < kNumDiscrete; ++t) valid[t] = 1;
                 break;

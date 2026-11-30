@@ -1,4 +1,5 @@
 #include "Trellis2Bake.h"
+#include "MeshGenBaker.h"   // computeTangents (shared tangent basis)
 #include "MeshRefine.h"
 #include "MarchingCubes.h"
 #include <array>
@@ -6,7 +7,7 @@
 #include "MeshSegmenter.h"   // connectedComponents (pure-data union-find)
 
 #include <meshoptimizer.h>
-#include <xatlas.h>
+#include "PartUnwrap.h"
 
 #include <algorithm>
 #include <atomic>
@@ -64,7 +65,20 @@ inline uint64_t packKey(int64_t x, int64_t y, int64_t z)
 // and planar facets wherever the source tilts away from the coarse target (jaw,
 // cheeks, shoulders, folds). Verified in the real viewport on a generated
 // character: this sign gives coherent folds, the textbook one gives blotches.
+// The tangents the viewport receives must therefore carry Ogre's parity too:
+// MeshGenBaker::computeViewportTangents (w negated), never computeTangents'
+// textbook w, or every chart's green channel renders inverted and chart
+// borders show as hard lighting seams.
 constexpr float kViewportBitangentSign = -1.0f;
+
+// Minimum cosine between a target vertex normal and the low-pass SOURCE normal
+// sampled at its closest source point for the source normal to replace it.
+constexpr float kSourceNormalAgreement = 0.9f;
+// Half-width of the blend around kSourceNormalAgreement (cosine): a hard cut
+// let two neighbours whose agreement straddles the threshold land ~26 degrees
+// apart. Below 0.86 (~31 degrees) the target normal is kept, above 0.94
+// (~20 degrees) the source normal is used, smoothstep in between.
+constexpr float kSourceNormalBlend = 0.04f;
 
 // Area-weighted smooth vertex normals.
 std::vector<float> smoothNormals(const std::vector<float>& positions,
@@ -355,7 +369,19 @@ public:
                                       std::abs(cy - m_lo[1]), std::abs(m_hi[1] - cy),
                                       std::abs(cz - m_lo[2]), std::abs(m_hi[2] - cz)})
                             + 1;
-        for (int r = 0; r <= maxRing; ++r) {
+        // A query far outside the occupied box (a guide sample during an ICP
+        // yaw trial) would otherwise sweep every empty ring on the way in:
+        // start at the first ring that can reach the box (Chebyshev distance
+        // in cells), and clamp each shell face to the box.
+        const int rStart = std::max({0, m_lo[0] - cx, cx - m_hi[0], m_lo[1] - cy,
+                                     cy - m_hi[1], m_lo[2] - cz, cz - m_hi[2]});
+        const int c[3] = {cx, cy, cz};
+        auto clampRange = [this, &c](int axis, int from, int to, int& a, int& b) {
+            a = std::max(from, m_lo[axis] - c[axis]);
+            b = std::min(to, m_hi[axis] - c[axis]);
+            return a <= b;
+        };
+        for (int r = rStart; r <= maxRing; ++r) {
             // Once we have a hit, stop when the ring's nearest possible
             // distance already exceeds the best.
             if (bestTri >= 0) {
@@ -363,27 +389,41 @@ public:
                 if (ringMin > 0.0f && ringMin * ringMin > bestD2)
                     break;
             }
-            // True O(r^2) shell iteration — the 6 faces of the ring cube.
-            // (An earlier full-cube scan with a shell test was O(r^3) per
-            // ring and cratered on texels far from the source surface.)
+            // True O(r^2) shell iteration — the 6 faces of the ring cube,
+            // each clamped to the occupied box.
             if (r == 0) {
                 visitCell(cx, cy, cz);
                 continue;
             }
-            for (int dx = -r; dx <= r; ++dx) {
-                for (int dy = -r; dy <= r; ++dy) {
-                    visitCell(cx + dx, cy + dy, cz - r);
-                    visitCell(cx + dx, cy + dy, cz + r);
-                }
-                for (int dz = -r + 1; dz <= r - 1; ++dz) {
-                    visitCell(cx + dx, cy - r, cz + dz);
-                    visitCell(cx + dx, cy + r, cz + dz);
+            int x0, x1, y0, y1, z0, z1;
+            // z faces: full x/y extent
+            if (clampRange(0, -r, r, x0, x1) && clampRange(1, -r, r, y0, y1)) {
+                for (const int dz : {-r, r}) {
+                    if (cz + dz < m_lo[2] || cz + dz > m_hi[2])
+                        continue;
+                    for (int dx = x0; dx <= x1; ++dx)
+                        for (int dy = y0; dy <= y1; ++dy)
+                            visitCell(cx + dx, cy + dy, cz + dz);
                 }
             }
-            for (int dy = -r + 1; dy <= r - 1; ++dy) {
-                for (int dz = -r + 1; dz <= r - 1; ++dz) {
-                    visitCell(cx - r, cy + dy, cz + dz);
-                    visitCell(cx + r, cy + dy, cz + dz);
+            // y faces: full x extent, z without the z-face rows
+            if (clampRange(0, -r, r, x0, x1) && clampRange(2, -r + 1, r - 1, z0, z1)) {
+                for (const int dy : {-r, r}) {
+                    if (cy + dy < m_lo[1] || cy + dy > m_hi[1])
+                        continue;
+                    for (int dx = x0; dx <= x1; ++dx)
+                        for (int dz = z0; dz <= z1; ++dz)
+                            visitCell(cx + dx, cy + dy, cz + dz);
+                }
+            }
+            // x faces: y and z without the rows already covered
+            if (clampRange(1, -r + 1, r - 1, y0, y1) && clampRange(2, -r + 1, r - 1, z0, z1)) {
+                for (const int dx : {-r, r}) {
+                    if (cx + dx < m_lo[0] || cx + dx > m_hi[0])
+                        continue;
+                    for (int dy = y0; dy <= y1; ++dy)
+                        for (int dz = z0; dz <= z1; ++dz)
+                            visitCell(cx + dx, cy + dy, cz + dz);
                 }
             }
         }
@@ -406,6 +446,93 @@ public:
                     std::memcpy(outBary, bc, sizeof(bc));
                 }
             }
+        }
+        return bestTri;
+    }
+
+    // Cage-style projection: intersect the line p + t*dir, |t| <= maxT, with
+    // the surface and return the hit with the smallest |t| whose face normal
+    // agrees with dir (dot > 0). Grid cells are walked with a 3D DDA from
+    // p - maxT*dir to p + maxT*dir. Returns the triangle or -1.
+    int rayNearest(const float p[3], const float dir[3], float maxT,
+                   float outPoint[3], float outBary[3]) const
+    {
+        if (m_triCount == 0)
+            return -1;
+        float o[3], d[3];
+        for (int k = 0; k < 3; ++k) {
+            o[k] = p[k] - dir[k] * maxT;
+            d[k] = dir[k] * 2.0f * maxT;   // segment param u in [0,1]
+        }
+        int c[3], step[3];
+        float tMax[3], tDelta[3];
+        for (int k = 0; k < 3; ++k) {
+            c[k] = cellIndex(o[k], k);
+            if (d[k] > 0) {
+                step[k] = 1;
+                tMax[k] = ((m_min[k] + (c[k] + 1) * m_cell) - o[k]) / d[k];
+                tDelta[k] = m_cell / d[k];
+            } else if (d[k] < 0) {
+                step[k] = -1;
+                tMax[k] = ((m_min[k] + c[k] * m_cell) - o[k]) / d[k];
+                tDelta[k] = -m_cell / d[k];
+            } else {
+                step[k] = 0;
+                tMax[k] = std::numeric_limits<float>::max();
+                tDelta[k] = std::numeric_limits<float>::max();
+            }
+        }
+        float bestAbs = std::numeric_limits<float>::max();
+        int bestTri = -1;
+        float u = 0.0f;
+        for (int guard = 0; guard < 4096 && u <= 1.0f; ++guard) {
+            const auto it = m_cells.find(packKey(c[0], c[1], c[2]));
+            if (it != m_cells.end()) {
+                for (int t : it->second) {
+                    const uint32_t* idx = &(*m_indices)[t * 3];
+                    const float* a = &(*m_positions)[idx[0] * 3];
+                    const float* b = &(*m_positions)[idx[1] * 3];
+                    const float* cc = &(*m_positions)[idx[2] * 3];
+                    float e1[3], e2[3], fn[3];
+                    sub3(b, a, e1);
+                    sub3(cc, a, e2);
+                    cross3(e1, e2, fn);
+                    if (dot3(fn, dir) <= 0.0f)
+                        continue;   // back side
+                    float pv[3];
+                    cross3(dir, e2, pv);
+                    const float det = dot3(e1, pv);
+                    if (std::fabs(det) < 1e-20f)
+                        continue;
+                    const float invDet = 1.0f / det;
+                    float tv[3];
+                    sub3(p, a, tv);
+                    const float bu = dot3(tv, pv) * invDet;
+                    if (bu < 0.0f || bu > 1.0f)
+                        continue;
+                    float qv[3];
+                    cross3(tv, e1, qv);
+                    const float bv = dot3(dir, qv) * invDet;
+                    if (bv < 0.0f || bu + bv > 1.0f)
+                        continue;
+                    const float tt = dot3(e2, qv) * invDet;
+                    if (std::fabs(tt) > maxT || std::fabs(tt) >= bestAbs)
+                        continue;
+                    bestAbs = std::fabs(tt);
+                    bestTri = t;
+                    for (int k = 0; k < 3; ++k)
+                        outPoint[k] = p[k] + dir[k] * tt;
+                    outBary[0] = 1.0f - bu - bv;
+                    outBary[1] = bu;
+                    outBary[2] = bv;
+                }
+            }
+            int ax = 0;
+            if (tMax[1] < tMax[ax]) ax = 1;
+            if (tMax[2] < tMax[ax]) ax = 2;
+            u = tMax[ax];
+            c[ax] += step[ax];
+            tMax[ax] += tDelta[ax];
         }
         return bestTri;
     }
@@ -505,7 +632,9 @@ void SparseVolumeSampler::build(const uint32_t* coords, const uint8_t* attrs,
 bool SparseVolumeSampler::sample(const float p[3], float out[6]) const
 {
     // Neutral defaults (mid gray, dielectric, matte, opaque).
-    out[0] = out[1] = out[2] = 0.5f;
+    out[0] = 0.5f;
+    out[1] = 0.5f;
+    out[2] = 0.5f;
     out[3] = 0.0f;
     out[4] = 0.8f;
     out[5] = 1.0f;
@@ -1389,7 +1518,8 @@ int splitNonManifold(std::vector<float>& positions,
             if (!used[i] && !used[j] && tangentSide(ents[i]) < 0.0f
                 && tangentSide(ents[j]) > 0.0f) {
                 link(L[ents[i].i], L[ents[j].i], a, b);
-                used[i] = used[j] = 1;
+                used[i] = 1;
+                used[j] = 1;
             }
         }
         // Nearly coplanar touching sheets leave the wedge test ambiguous. Pair
@@ -1406,7 +1536,8 @@ int splitNonManifold(std::vector<float>& positions,
                 const size_t j = (i + step) % k;
                 if (!used[j] && fwd(ents[i]) != fwd(ents[j])) {
                     link(L[ents[i].i], L[ents[j].i], a, b);
-                    used[i] = used[j] = 1;
+                    used[i] = 1;
+                    used[j] = 1;
                     break;
                 }
             }
@@ -2245,6 +2376,41 @@ std::vector<float> creaseAwareVertexNormals(
     return tNormals;
 }
 
+// Base colour + metallic at each target face for the part islands, through the
+// same closest-point volume lookup the texels use (metallic separates metal
+// from cloth of a similar colour). The lookup is filtered by the target face's
+// normal, like the texel lookup, so a thin part does not read the colour of
+// the opposite sheet. Returns false when cancelled (polled every 4096 faces).
+static bool sampleFaceAttributes(const std::vector<float>& targetPositions,
+                                 const std::vector<uint32_t>& targetIndices,
+                                 const TriangleGrid& grid, const SparseVolumeSampler& volume,
+                                 const std::function<bool()>& cancelled,
+                                 std::vector<float>& faceRgb, std::vector<float>& faceMetal)
+{
+    const size_t nf = targetIndices.size() / 3;
+    const std::vector<float> cent = PartUnwrap::faceCentroids(targetPositions, targetIndices);
+    faceRgb.assign(nf * 3, 0.5f);
+    faceMetal.assign(nf, 0.0f);
+    for (size_t f = 0; f < nf; ++f) {
+        if ((f & 4095) == 0 && cancelled && cancelled()) return false;
+        const float* a = &targetPositions[targetIndices[f * 3] * 3];
+        const float* b = &targetPositions[targetIndices[f * 3 + 1] * 3];
+        const float* c = &targetPositions[targetIndices[f * 3 + 2] * 3];
+        const float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+        const float e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+        float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
+                      e1[0] * e2[1] - e1[1] * e2[0]};
+        normalize3(n);
+        float S[3], sb[3], attr[6];
+        int sTri = grid.closest(&cent[f * 3], S, sb, n);
+        if (sTri < 0) sTri = grid.closest(&cent[f * 3], S, sb);
+        volume.sample(sTri >= 0 ? S : &cent[f * 3], attr);   // neutral when empty
+        for (int k = 0; k < 3; ++k) faceRgb[f * 3 + k] = attr[k];
+        faceMetal[f] = attr[3];
+    }
+    return true;
+}
+
 // ---- bake ---------------------------------------------------------------------
 BakeResult bake(const std::vector<float>& targetPositions,
                 const std::vector<uint32_t>& targetIndices,
@@ -2279,83 +2445,70 @@ BakeResult bake(const std::vector<float>& targetPositions,
     const int texSize = std::clamp(opts.textureSize, 64, 8192);
     const int ss = std::clamp(opts.supersample, 1, 2);
 
-    // ---- 1. xatlas unwrap of the target -------------------------------------
-    xatlas::Atlas* atlas = xatlas::Create();
-    xatlas::MeshDecl decl;
-    decl.vertexCount          = static_cast<uint32_t>(nv);
-    decl.vertexPositionData   = targetPositions.data();
-    decl.vertexPositionStride = sizeof(float) * 3;
-    decl.indexCount           = static_cast<uint32_t>(targetIndices.size());
-    decl.indexData            = targetIndices.data();
-    decl.indexFormat          = xatlas::IndexFormat::UInt32;
-    const auto err = xatlas::AddMesh(atlas, decl);
-    if (err != xatlas::AddMeshError::Success) {
-        r.error = QStringLiteral("bake: xatlas::AddMesh failed: %1")
-                      .arg(QString::fromLatin1(xatlas::StringForEnum(err)));
-        xatlas::Destroy(atlas);
-        return r;
+    // ---- 1. unwrap + pack the target (PartUnwrap::buildAtlas) --------------
+    // The closest-point accelerator serves the per-face colours of the part
+    // islands here as well as the texel loop below.
+    TriangleGrid grid;
+    grid.build(sourcePositions, sourceIndices);
+    float rayMaxT = 0.0f;
+    if (opts.rayProjectFraction > 0.0f && targetPositions.size() >= 3) {
+        float mn[3] = {targetPositions[0], targetPositions[1], targetPositions[2]};
+        float mx[3] = {mn[0], mn[1], mn[2]};
+        for (size_t v = 0; v < targetPositions.size() / 3; ++v)
+            for (int k = 0; k < 3; ++k) {
+                mn[k] = std::min(mn[k], targetPositions[v * 3 + k]);
+                mx[k] = std::max(mx[k], targetPositions[v * 3 + k]);
+            }
+        const float dg[3] = {mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]};
+        rayMaxT = opts.rayProjectFraction * len3(dg);
     }
+    PartUnwrap::AtlasOptions ao;
+    ao.textureSize = texSize;
+    ao.padding = std::max(1, opts.dilatePx);
+    ao.partIslands = opts.partIslands;
     // Cancellation during the unwrap: ComputeCharts can run for minutes on
     // dense targets and used to be un-cancellable (the Cancel button only
-    // reached the sampling phase). xatlas's progress callback returns false
-    // to abort; throttled so the callback overhead stays negligible.
-    struct UnwrapCancelCtx {
-        const std::function<bool(int, int)>* progress = nullptr;
-        int counter = 0;
-        bool cancelled = false;
-    } ucc;
-    if (opts.progress) {
-        ucc.progress = &opts.progress;
-        xatlas::SetProgressCallback(
-            atlas,
-            [](xatlas::ProgressCategory, int, void* user) -> bool {
-                auto* c = static_cast<UnwrapCancelCtx*>(user);
-                if ((++c->counter & 63) != 0)
-                    return true;
-                if (!(*c->progress)(0, 1)) {
-                    c->cancelled = true;
-                    return false;
-                }
-                return true;
-            },
-            &ucc);
-    }
-    xatlas::PackOptions pack;
-    pack.resolution = static_cast<uint32_t>(texSize);
-    pack.padding    = std::max(1, opts.dilatePx);
-    pack.bilinear   = true;
-    xatlas::Generate(atlas, /*chartOptions=*/{}, pack);
-    if (ucc.cancelled) {
-        xatlas::Destroy(atlas);
+    // reached the sampling phase).
+    if (opts.progress)
+        ao.cancelled = [&opts]() { return !opts.progress(0, 1); };
+    std::vector<float> faceRgb, faceMetal;
+    bool faceSampleCancelled = false;
+    if (opts.partIslands && targetIndices.size() / 3 <= ao.parts.maxFaces)
+        faceSampleCancelled = !sampleFaceAttributes(targetPositions, targetIndices, grid, volume,
+                                                    ao.cancelled, faceRgb, faceMetal);
+    const PartUnwrap::Atlas xa = faceSampleCancelled
+        ? PartUnwrap::Atlas{}
+        : PartUnwrap::buildAtlas(targetPositions, targetIndices, faceRgb, faceMetal, ao);
+    if (faceSampleCancelled || xa.cancelled) {
         r = BakeResult{};
         r.cancelled = true;
         r.error = QStringLiteral("cancelled");
         return r;
     }
-    if (atlas->meshCount != 1 || atlas->width == 0 || atlas->height == 0) {
-        r.error = QStringLiteral("bake: xatlas produced no atlas.");
-        xatlas::Destroy(atlas);
+    if (!xa.ok) {
+        r.error = QStringLiteral("bake: %1").arg(xa.error);
         return r;
     }
-    const xatlas::Mesh& xm = atlas->meshes[0];
-    const int W = static_cast<int>(atlas->width);
-    const int H = static_cast<int>(atlas->height);
+    r.charts = xa.chartCount;
+    r.partIslands = xa.usedPartIslands;
+    r.partIslandWarning = xa.partFallbackReason;
+    const int W = xa.width;
+    const int H = xa.height;
 
-    r.positions.resize(static_cast<size_t>(xm.vertexCount) * 3);
-    r.uvs.resize(static_cast<size_t>(xm.vertexCount) * 2);
-    std::vector<uint32_t> xref(xm.vertexCount);
-    for (uint32_t v = 0; v < xm.vertexCount; ++v) {
-        const xatlas::Vertex& xv = xm.vertexArray[v];
-        xref[v] = xv.xref;
+    const size_t outV = xa.xref.size();
+    r.positions.resize(outV * 3);
+    r.uvs.resize(outV * 2);
+    const std::vector<uint32_t>& xref = xa.xref;
+    for (size_t v = 0; v < outV; ++v) {
         std::memcpy(&r.positions[v * 3],
-                    &targetPositions[static_cast<size_t>(xv.xref) * 3],
+                    &targetPositions[static_cast<size_t>(xref[v]) * 3],
                     sizeof(float) * 3);
-        r.uvs[v * 2 + 0] = xv.uv[0] / float(W);
-        r.uvs[v * 2 + 1] = xv.uv[1] / float(H);
+        r.uvs[v * 2 + 0] = xa.uv[v * 2] / float(W);
+        r.uvs[v * 2 + 1] = xa.uv[v * 2 + 1] / float(H);
     }
-    r.indices.assign(xm.indexArray, xm.indexArray + xm.indexCount);
-    r.vertexCount   = static_cast<int>(xm.vertexCount);
-    r.triangleCount = static_cast<int>(xm.indexCount / 3);
+    r.indices = xa.indices;
+    r.vertexCount   = static_cast<int>(outV);
+    r.triangleCount = static_cast<int>(xa.indices.size() / 3);
 
     // ---- 2. target normals + tangents (Lengyel), source normals -------------
     // Target normals come from the ORIGINAL (pre-split) mesh and are carried
@@ -2367,10 +2520,6 @@ BakeResult bake(const std::vector<float>& targetPositions,
     const std::vector<float> sNormals = smoothNormalField(
         smoothNormals(sourcePositions, sourceIndices),
         sourcePositions, sourceIndices, opts.sourceNormalSmoothIterations);
-    // The closest-point accelerator is needed here (shading-normal transfer) as
-    // well as by the texel loop below.
-    TriangleGrid grid;
-    grid.build(sourcePositions, sourceIndices);
     if (opts.sourceNormalLowIterations > opts.sourceNormalSmoothIterations) {
         // continue from the mid-frequency field: only the extra passes are new
         const std::vector<float> sLow = smoothNormalField(
@@ -2405,70 +2554,37 @@ BakeResult bake(const std::vector<float>& targetPositions,
             if (!(len3(Ns) > 1e-12f))
                 continue;
             normalize3(Ns);
-            if (dot3(Ns, Nt) > 0.35f)   // roughly the same way as the target
+            // Only when the source agrees closely (~26 degrees, blended over
+            // ~20..31 degrees). The old
+            // ~70 degree acceptance (0.35) let the low-pass source field tilt
+            // shading across sharp features (hair strands, lapels, ears,
+            // glasses): measured on a TRELLIS.2 character, faces with a vertex
+            // normal > 60 degrees off their own face fell from 4.4% to 1.1%
+            // of the surface area (never replacing at all: 1.16%).
+            const float lo = kSourceNormalAgreement - kSourceNormalBlend;
+            const float hi = kSourceNormalAgreement + kSourceNormalBlend;
+            const float x = std::clamp((dot3(Ns, Nt) - lo) / (hi - lo), 0.0f, 1.0f);
+            const float w = x * x * (3.0f - 2.0f * x);
+            if (w >= 1.0f) {
                 std::memcpy(Nt, Ns, sizeof(Ns));
+            } else if (w > 0.0f) {
+                float Nb[3];
+                for (int k = 0; k < 3; ++k)
+                    Nb[k] = Nt[k] + w * (Ns[k] - Nt[k]);
+                if (len3(Nb) > 1e-12f) {   // the two are within ~31 degrees, never opposite
+                    normalize3(Nb);
+                    std::memcpy(Nt, Nb, sizeof(Nb));
+                }
+            }
         }
     }
     std::vector<float> tTangent;    // xyzw per vertex (w = handedness)
     if (opts.bakeNormalMap) {
-        std::vector<float> tan1(r.positions.size(), 0.0f);
-        std::vector<float> tan2(r.positions.size(), 0.0f);
-        for (size_t t = 0; t + 2 < r.indices.size(); t += 3) {
-            const uint32_t i0 = r.indices[t], i1 = r.indices[t + 1],
-                           i2 = r.indices[t + 2];
-            const float* p0 = &r.positions[i0 * 3];
-            const float* p1 = &r.positions[i1 * 3];
-            const float* p2 = &r.positions[i2 * 3];
-            const float* u0 = &r.uvs[i0 * 2];
-            const float* u1 = &r.uvs[i1 * 2];
-            const float* u2 = &r.uvs[i2 * 2];
-            float e1[3], e2[3];
-            sub3(p1, p0, e1);
-            sub3(p2, p0, e2);
-            const float du1 = u1[0] - u0[0], dv1 = u1[1] - u0[1];
-            const float du2 = u2[0] - u0[0], dv2 = u2[1] - u0[1];
-            const float det = du1 * dv2 - du2 * dv1;
-            if (std::fabs(det) < 1e-20f)
-                continue;
-            const float rd = 1.0f / det;
-            const float sdir[3] = {(e1[0] * dv2 - e2[0] * dv1) * rd,
-                                   (e1[1] * dv2 - e2[1] * dv1) * rd,
-                                   (e1[2] * dv2 - e2[2] * dv1) * rd};
-            const float tdir[3] = {(e2[0] * du1 - e1[0] * du2) * rd,
-                                   (e2[1] * du1 - e1[1] * du2) * rd,
-                                   (e2[2] * du1 - e1[2] * du2) * rd};
-            for (uint32_t i : {i0, i1, i2}) {
-                for (int k = 0; k < 3; ++k) {
-                    tan1[i * 3 + k] += sdir[k];
-                    tan2[i * 3 + k] += tdir[k];
-                }
-            }
-        }
-        tTangent.resize(static_cast<size_t>(r.vertexCount) * 4);
-        for (int v = 0; v < r.vertexCount; ++v) {
-            const float* n = &tNormals[static_cast<size_t>(v) * 3];
-            const float* t1 = &tan1[static_cast<size_t>(v) * 3];
-            float t[3] = {t1[0] - n[0] * dot3(n, t1),
-                          t1[1] - n[1] * dot3(n, t1),
-                          t1[2] - n[2] * dot3(n, t1)};
-            if (len3(t) < 1e-12f) {
-                // Degenerate UV — pick any tangent orthogonal to n.
-                const float up[3] = {0.0f,
-                                     std::fabs(n[1]) < 0.9f ? 1.0f : 0.0f,
-                                     std::fabs(n[1]) < 0.9f ? 0.0f : 1.0f};
-                cross3(up, n, t);
-            }
-            normalize3(t);
-            float bc[3];
-            cross3(n, t, bc);
-            const float wsign =
-                dot3(bc, &tan2[static_cast<size_t>(v) * 3]) < 0.0f ? -1.0f
-                                                                   : 1.0f;
-            tTangent[static_cast<size_t>(v) * 4 + 0] = t[0];
-            tTangent[static_cast<size_t>(v) * 4 + 1] = t[1];
-            tTangent[static_cast<size_t>(v) * 4 + 2] = t[2];
-            tTangent[static_cast<size_t>(v) * 4 + 3] = wsign;
-        }
+        // Same tangent basis the builder ships (MeshGenBaker::computeTangents,
+        // UV-area weighted): an unweighted sum let sub-texel slivers dominate
+        // the frame at their vertices, so the bake and the renderer disagreed
+        // there and the detail normal rendered as dark speckle.
+        tTangent = MeshGenBaker::computeTangents(r.positions, r.indices, r.uvs, tNormals);
     }
 
     // ---- 3. source closest-point accelerator (built above) -------------------
@@ -2487,9 +2603,6 @@ BakeResult bake(const std::vector<float>& targetPositions,
     }
     std::vector<uint8_t> covered(static_cast<size_t>(W) * H, 0);
 
-    // All atlas (xm) references end here — the r.* copies carry everything
-    // the sampling needs, so the atlas is freed before the heavy phase.
-    xatlas::Destroy(atlas);
 
     // ---- Phase 1: serial UV rasterization → texel job list -------------------
     // Cheap (pure 2D coverage). Each covered texel becomes one independent
@@ -2618,7 +2731,10 @@ BakeResult bake(const std::vector<float>& targetPositions,
                         normalize3(Nt);
 
                         float S[3], sb[3];
-                        int sTri = grid.closest(P, S, sb, Nt);
+                        int sTri = rayMaxT > 0.0f
+                            ? grid.rayNearest(P, Nt, rayMaxT, S, sb) : -1;
+                        if (sTri < 0)
+                            sTri = grid.closest(P, S, sb, Nt);
                         if (sTri < 0)
                             sTri = grid.closest(P, S, sb);
                         float attr[6];
@@ -2939,58 +3055,9 @@ NormalBakeResult bakeDetailNormal(const std::vector<float>& targetPositions,
     const std::vector<float> sNormals = smoothNormalField(
         smoothNormalsWelded(sourcePositions, sourceIndices),
         sourcePositions, sourceIndices, opts.sourceNormalSmoothIterations);
-    std::vector<float> tan1(targetPositions.size(), 0.0f);
-    std::vector<float> tan2(targetPositions.size(), 0.0f);
-    for (size_t t = 0; t + 2 < targetIndices.size(); t += 3) {
-        const uint32_t i0 = targetIndices[t], i1 = targetIndices[t + 1],
-                       i2 = targetIndices[t + 2];
-        const float* p0 = &targetPositions[i0 * 3];
-        const float* p1 = &targetPositions[i1 * 3];
-        const float* p2 = &targetPositions[i2 * 3];
-        const float* u0 = &targetUvs[i0 * 2];
-        const float* u1 = &targetUvs[i1 * 2];
-        const float* u2 = &targetUvs[i2 * 2];
-        float e1[3], e2[3];
-        sub3(p1, p0, e1);
-        sub3(p2, p0, e2);
-        const float du1 = u1[0] - u0[0], dv1 = u1[1] - u0[1];
-        const float du2 = u2[0] - u0[0], dv2 = u2[1] - u0[1];
-        const float det = du1 * dv2 - du2 * dv1;
-        if (std::fabs(det) < 1e-20f)
-            continue;
-        const float rd = 1.0f / det;
-        const float sdir[3] = {(e1[0] * dv2 - e2[0] * dv1) * rd,
-                               (e1[1] * dv2 - e2[1] * dv1) * rd,
-                               (e1[2] * dv2 - e2[2] * dv1) * rd};
-        const float tdir[3] = {(e2[0] * du1 - e1[0] * du2) * rd,
-                               (e2[1] * du1 - e1[1] * du2) * rd,
-                               (e2[2] * du1 - e1[2] * du2) * rd};
-        for (uint32_t i : {i0, i1, i2}) {
-            for (int k = 0; k < 3; ++k) {
-                tan1[i * 3 + k] += sdir[k];
-                tan2[i * 3 + k] += tdir[k];
-            }
-        }
-    }
-    std::vector<float> tTangent(nv * 4);
-    for (size_t v = 0; v < nv; ++v) {
-        const float* n = &tNormals[v * 3];
-        const float* t1 = &tan1[v * 3];
-        float t[3] = {t1[0] - n[0] * dot3(n, t1), t1[1] - n[1] * dot3(n, t1),
-                      t1[2] - n[2] * dot3(n, t1)};
-        if (len3(t) < 1e-12f) {
-            const float up[3] = {0.0f, std::fabs(n[1]) < 0.9f ? 1.0f : 0.0f,
-                                 std::fabs(n[1]) < 0.9f ? 0.0f : 1.0f};
-            cross3(up, n, t);
-        }
-        normalize3(t);
-        float bc[3];
-        cross3(n, t, bc);
-        tTangent[v * 4 + 0] = t[0];
-        tTangent[v * 4 + 1] = t[1];
-        tTangent[v * 4 + 2] = t[2];
-        tTangent[v * 4 + 3] = dot3(bc, &tan2[v * 3]) < 0.0f ? -1.0f : 1.0f;
-    }
+    // The basis the builder ships (see the TRELLIS bake above for why).
+    const std::vector<float> tTangent =
+        MeshGenBaker::computeTangents(targetPositions, targetIndices, targetUvs, tNormals);
 
     TriangleGrid grid;
     grid.build(sourcePositions, sourceIndices);
@@ -3100,7 +3167,8 @@ NormalBakeResult bakeDetailNormal(const std::vector<float>& targetPositions,
                 np[2] = toByte(nts[2] * 0.5f + 0.5f);
 
                 ++processed;
-                if (opts.progress && ++sinceProgress >= 8192) {
+                sinceProgress += opts.progress ? 1 : 0;
+                if (opts.progress && sinceProgress >= 8192) {
                     sinceProgress = 0;
                     if (!opts.progress(std::min(processed, progressTotal - 1),
                                        progressTotal)) {
@@ -3154,6 +3222,166 @@ NormalBakeResult bakeDetailNormal(const std::vector<float>& targetPositions,
     r.normalMap = std::move(normal);
     r.ok = true;
     return r;
+}
+
+TargetFit fitTargetToSource(const std::vector<float>& targetPositions,
+                            const std::vector<uint32_t>& targetIndices,
+                            const std::vector<float>& sourcePositions,
+                            const std::vector<uint32_t>& sourceIndices,
+                            int iterations, float trimFraction,
+                            float minScale, float maxScale, bool searchYaw)
+{
+    TargetFit fit;
+    const size_t tTris = targetIndices.size() / 3;
+    if (tTris == 0 || sourceIndices.size() < 3)
+        return fit;
+
+    // Area-weighted surface samples of the target (deterministic).
+    std::vector<double> cdf(tTris);
+    double total = 0.0;
+    for (size_t t = 0; t < tTris; ++t) {
+        const float* a = &targetPositions[targetIndices[t * 3 + 0] * 3];
+        const float* b = &targetPositions[targetIndices[t * 3 + 1] * 3];
+        const float* c = &targetPositions[targetIndices[t * 3 + 2] * 3];
+        const float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+        const float e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+        const float cr[3] = {e1[1] * e2[2] - e1[2] * e2[1],
+                             e1[2] * e2[0] - e1[0] * e2[2],
+                             e1[0] * e2[1] - e1[1] * e2[0]};
+        total += 0.5 * len3(cr);
+        cdf[t] = total;
+    }
+    if (total <= 0.0)
+        return fit;
+    constexpr int kSamples = 8000;
+    std::vector<float> pts;
+    pts.reserve(kSamples * 3);
+    uint32_t rng = 0x9E3779B9u;
+    auto rnd = [&rng]() {
+        rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+        return static_cast<float>(rng & 0xFFFFFF) / static_cast<float>(0x1000000);
+    };
+    for (int i = 0; i < kSamples; ++i) {
+        const double u = (i + rnd()) / kSamples * total;
+        const size_t t = std::min<size_t>(
+            tTris - 1, static_cast<size_t>(
+                std::lower_bound(cdf.begin(), cdf.end(), u) - cdf.begin()));
+        float r1 = rnd(), r2 = rnd();
+        if (r1 + r2 > 1.0f) { r1 = 1.0f - r1; r2 = 1.0f - r2; }
+        const float* a = &targetPositions[targetIndices[t * 3 + 0] * 3];
+        const float* b = &targetPositions[targetIndices[t * 3 + 1] * 3];
+        const float* c = &targetPositions[targetIndices[t * 3 + 2] * 3];
+        for (int k = 0; k < 3; ++k)
+            pts.push_back(a[k] + r1 * (b[k] - a[k]) + r2 * (c[k] - a[k]));
+    }
+
+    TriangleGrid grid;
+    grid.build(sourcePositions, sourceIndices);
+
+    // One trimmed ICP run (uniform scale + translation) over `P`, starting
+    // from s/off; returns the final mean distance of the kept pairs.
+    auto icp = [&](const std::vector<float>& P, int iters, double& s, double off[3],
+                   float* before) -> double {
+        const int n = static_cast<int>(P.size() / 3);
+        std::vector<float> q(P.size());
+        std::vector<float> d(n);
+        std::vector<int> order(n);
+        double mean = 0.0;
+        for (int it = 0; it <= iters; ++it) {
+            for (int i = 0; i < n; ++i) {
+                float p[3], bary[3];
+                for (int k = 0; k < 3; ++k)
+                    p[k] = static_cast<float>(s * P[i * 3 + k] + off[k]);
+                if (grid.closest(p, &q[static_cast<size_t>(i) * 3], bary) < 0) {
+                    d[i] = std::numeric_limits<float>::max();
+                    continue;
+                }
+                const float dd[3] = {q[i * 3] - p[0], q[i * 3 + 1] - p[1], q[i * 3 + 2] - p[2]};
+                d[i] = len3(dd);
+            }
+            for (int i = 0; i < n; ++i) order[i] = i;
+            const int keep = std::max(std::min(n, 16), static_cast<int>(n * (1.0f - trimFraction)));
+            std::nth_element(order.begin(), order.begin() + (keep - 1), order.end(),
+                             [&d](int x, int y) { return d[x] < d[y]; });
+            mean = 0.0;
+            for (int j = 0; j < keep; ++j) mean += d[order[j]];
+            mean /= keep;
+            if (it == 0 && before) *before = static_cast<float>(mean);
+            if (it == iters)
+                break;
+            // Closed-form uniform scale + translation on the kept pairs:
+            // q ≈ s·p + t.
+            double pm[3] = {0, 0, 0}, qm[3] = {0, 0, 0};
+            for (int j = 0; j < keep; ++j)
+                for (int k = 0; k < 3; ++k) {
+                    pm[k] += P[order[j] * 3 + k];
+                    qm[k] += q[order[j] * 3 + k];
+                }
+            for (int k = 0; k < 3; ++k) { pm[k] /= keep; qm[k] /= keep; }
+            double num = 0.0, den = 0.0;
+            for (int j = 0; j < keep; ++j)
+                for (int k = 0; k < 3; ++k) {
+                    const double pp = P[order[j] * 3 + k] - pm[k];
+                    num += pp * (q[order[j] * 3 + k] - qm[k]);
+                    den += pp * pp;
+                }
+            if (den <= 0.0)
+                break;
+            s = std::clamp(num / den, static_cast<double>(minScale),
+                           static_cast<double>(maxScale));
+            for (int k = 0; k < 3; ++k) off[k] = qm[k] - s * pm[k];
+        }
+        return mean;
+    };
+    // Rotate the samples about the up axis (grid +Z) through the origin.
+    auto rotated = [](const std::vector<float>& P, double yaw, int stride) {
+        const double c = std::cos(yaw), sn = std::sin(yaw);
+        std::vector<float> R;
+        R.reserve(P.size() / stride + 3);
+        for (size_t i = 0; i + 2 < P.size(); i += 3 * static_cast<size_t>(stride)) {
+            R.push_back(static_cast<float>(c * P[i] - sn * P[i + 1]));
+            R.push_back(static_cast<float>(sn * P[i] + c * P[i + 1]));
+            R.push_back(P[i + 2]);
+        }
+        return R;
+    };
+
+    double bestYaw = 0.0;
+    if (searchYaw) {
+        // The image decides which way the generation faces (a three-quarter
+        // view of a van comes back turned ~35°), so try every 15° and refine
+        // around the best. Coarse runs use a quarter of the samples.
+        constexpr double kPiD = 3.14159265358979323846;
+        auto trial = [&](double yaw) {
+            double ts = 1.0, toff[3] = {0, 0, 0};
+            return icp(rotated(pts, yaw, 4), 10, ts, toff, nullptr);
+        };
+        const double base = trial(0.0);
+        double best = base;
+        for (int k = 1; k < 24; ++k) {
+            const double yaw = k * kPiD / 12.0;
+            const double m = trial(yaw);
+            if (m < best) { best = m; bestYaw = yaw; }
+        }
+        for (double dy : {-5.0, -2.5, 2.5, 5.0}) {
+            const double yaw = bestYaw + dy * kPiD / 180.0;
+            const double m = trial(yaw);
+            if (m < best) { best = m; bestYaw = yaw; }
+        }
+        // A near-symmetric guide (a box) fits several angles about equally:
+        // keep the authored orientation unless a turn is clearly better.
+        if (best > 0.9 * base)
+            bestYaw = 0.0;
+    }
+    double s = 1.0;
+    double off[3] = {0.0, 0.0, 0.0};
+    fit.meanDistanceAfter = static_cast<float>(
+        icp(rotated(pts, bestYaw, 1), iterations, s, off, &fit.meanDistanceBefore));
+    fit.ok = true;
+    fit.yaw = static_cast<float>(bestYaw);
+    fit.scale = static_cast<float>(s);
+    for (int k = 0; k < 3; ++k) fit.offset[k] = static_cast<float>(off[k]);
+    return fit;
 }
 
 } // namespace Trellis2Bake

@@ -9,7 +9,7 @@ const float TranslationGizmo::mSolidThickness = 30.0f;
 
 
 TranslationGizmo::TranslationGizmo(Ogre::SceneNode* linkNode, const Ogre::String &name, Ogre::Real scale, bool leftHandCs)
-    : m_pXaxis(nullptr), m_pYaxis(nullptr), m_pZaxis(nullptr), mFade(0.4f), mHighlighted(false)
+    : mFade(0.4f), mHighlighted(false), m_pXaxis(nullptr), m_pYaxis(nullptr), m_pZaxis(nullptr)
 {
     mScale        = scale;
     mLeftHandCs   = leftHandCs;
@@ -196,7 +196,6 @@ void TranslationGizmo::createSolidZaxis(const Ogre::ColourValue& colour)
        z = -1.0f;
 
     float shaftLength = mScale * 0.85f; // Arrow shaft ends at 85% to make room for arrow head
-    float headLength = mScale * 0.15f;  // Arrow head is 15% of total length
     float headBaseRadius = thickness * 2.5f; // Arrow head base is 2.5x thicker than shaft
 
     m_pZaxis->clear();

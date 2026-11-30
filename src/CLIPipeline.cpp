@@ -1,4 +1,5 @@
 #include "CLIPipeline.h"
+#include "RigOps.h"
 #include "AIMotion/AIMotionCLI.h"
 #include "EmbeddedTextureCache.h"
 #include "PaintBakeTargets.h"
@@ -14,6 +15,8 @@
 #include "MeshImporterExporter.h"
 #include "MeshDracoEncoder.h"
 #include "AlembicImporter.h"
+#include "AlembicExporter.h"
+#include <cmath>
 #include "SceneLightsIO.h"
 #include "SceneLightsCLI.h"
 #include "Mocap/MocapCLI.h"
@@ -80,10 +83,14 @@
 #include "FaceRig/FaceRigLandmarks.h"
 #include "ImageTo3D/GameReadyPresets.h"
 #include "ImageTo3D/MeshGenPredictor.h"
+#include "ImageTo3D/ShapeGuide.h"
+#include "ImageTo3D/ShapeGuideScene.h"
 #include "ImageTo3D/TripoSGPredictor.h"
+#include "ImageTo3D/TripoSplatPredictor.h"
 #include "ImageTo3D/Trellis2Predictor.h"
 #include "ImageTo3D/MeshGenBuilder.h"
 #include "MeshSegmenter.h"
+#include "GenericSeg/GenericSegmenter.h"
 #include "LatticeDeformer.h"
 #include "LatticeController.h"
 #include "SubMeshOps.h"
@@ -93,6 +100,7 @@
 #include "EditableMesh.h"
 #include "TexturePaintBuffer.h"
 #include "VertexColorBaker.h"
+#include "BoneTextureBaker.h"
 #include "VATBaker.h"
 #include "VATShaderEmitter.h"
 #include "MorphAnimationManager.h"
@@ -252,7 +260,7 @@ static aiScene* buildAnimOnlyAiSceneFromSkeleton(const Ogre::Skeleton* skel)
             return it->second;
 
         auto* n = new aiNode();
-        n->mName = aiString(b->getName().c_str());
+        n->mName = aiString(b->getName());
         n->mTransformation = ogreTransformToAi(b->getPosition(), b->getOrientation(), b->getScale());
         boneToNode[b] = n;
         return n;
@@ -303,7 +311,7 @@ static aiScene* buildAnimOnlyAiSceneFromSkeleton(const Ogre::Skeleton* skel)
     for (unsigned short ai = 0; ai < skel->getNumAnimations(); ++ai) {
         const Ogre::Animation* anim = skel->getAnimation(ai);
         auto* a = new aiAnimation();
-        a->mName = aiString(anim->getName().c_str());
+        a->mName = aiString(anim->getName());
         a->mDuration = anim->getLength();
         a->mTicksPerSecond = 1.0; // key times are in seconds
 
@@ -762,6 +770,9 @@ void CLIPipeline::printUsage()
         "  --sarif <file>            Write SARIF report to file\n"
         "  --fix                     Enable auto-fixes\n"
         "  --dry-run                 Show what fixes would be applied\n"
+        "  --fix-mesh <list|all>     Also rewrite glTF/GLB mesh buffers (implies --fix): degenerates,\n"
+        "                            weld, vertex-cache, overdraw, vertex-fetch (all = these five,\n"
+        "                            lossless) and simplify (destructive, to max_triangles_per_submesh)\n"
         "  --include <patterns>      File patterns, comma-separated (e.g. *.fbx,*.glb)\n"
         "  --exclude <patterns>      Exclude patterns, comma-separated\n"
         "  --allowed-formats <list>  Allowed formats CSV (e.g. fbx,glb,obj)\n"
@@ -814,6 +825,17 @@ void CLIPipeline::printUsage()
         "    detect_overlapping_uvs_pct: <n>   Warn at >= n% overlapping UV0 AABBs\n"
         "    detect_non_manifold_edges_pct: <n>  Warn at >= n% non-manifold edges\n"
         "    redundant_keyframes_pct: <n>      Warn at >= n% redundant anim keys (fixable)\n"
+        "\n"
+        "  Mesh-buffer rules (#678, ON by default, 0 disables; glTF/GLB read from the file itself):\n"
+        "    detect_degenerate_tris_pct: 0.1   Warn at >= n% zero-area / repeated-corner triangles\n"
+        "    detect_redundant_verts_pct: 5     Warn at >= n% exact duplicate vertices (glTF)\n"
+        "    detect_acmr_gain_pct: 25          Warn when reordering would cut vertex shading by >= n% (glTF)\n"
+        "    detect_overdraw_gain_pct: 25      Warn when reordering would cut overdraw by >= n% (glTF)\n"
+        "    detect_vertex_fetch_gain_pct: 25  Warn when reordering would cut vertex fetch by >= n% (glTF)\n"
+        "    mesh_quality_min_triangles: 500   Ordering rules skip primitives smaller than this\n"
+        "    max_triangles_per_submesh: <n>    Per-submesh triangle budget (off by default)\n"
+        "  Fix them with --fix-mesh, or in qtmesh.yml: fix: { optimize_meshes: true } /\n"
+        "  fix: { mesh_fixes: [weld, vertex-cache], simplify_target_tris: 20000 }.\n"
         "\n"
         "  --fail-on <level>         Exit 1 threshold: info, warning, error, never\n"
         "  --token <token>           Ingest token (overrides QTMESH_TOKEN / QTMESH_CLOUD_TOKEN)\n"
@@ -895,6 +917,14 @@ void CLIPipeline::printUsage()
         "                                    reference shaders for Godot / Unity / Unreal / Blender\n"
         "                                    consume the output unmodified. Drop-in shader templates\n"
         "                                    for Godot/Unity/Unreal live at `tools/vat-shaders/`.\n"
+        "  vat <file> --mode bone-texture [--anim A[,B...]] [--fps N] [--encoding rgba32f|rgba16f]\n"
+        "      [--target agnostic|godot] [--include-shaders godot] [--basename NAME] [--no-mesh] [-o <dir>] [--json]\n"
+        "                                    Bone texture animation (#1166): bake every bone's skinning\n"
+        "                                    matrix per frame (all skeletal clips by default) into\n"
+        "                                    `<name>_bones.exr` (3 RGBA float texels per bone, clips\n"
+        "                                    stacked by row) + `<name>_bones.json`, plus the rigged\n"
+        "                                    mesh `<name>.glb`. The shader skins on the GPU, so one\n"
+        "                                    mesh + texture drive a whole instanced crowd.\n"
         "  uv <file> --unwrap [--resolution N] [--padding P] [--channel C] [--no-backup] -o <out>\n"
         "                                    Auto UV-unwrap via xatlas (used by Blender / Godot). Writes\n"
         "                                    non-overlapping UVs into the chosen channel (default 0) and\n"
@@ -941,11 +971,19 @@ void CLIPipeline::printUsage()
         "                                    to pinocchio when its models/ONNX are unavailable. --skin also\n"
         "                                    computes skin weights in the same pass (chains `qtmesh skin`).\n"
         "                                    Works best on upright, single-component, T/A-pose meshes.\n"
-        "  skin <file> [--algo skintokens|geodesic-voxel|inverse-distance] [--max-influences N] [--falloff F] [--rigid]\n"
+        "  rig <file> --list-bones [--json]    List bones (parent, children, local TRS, weighted-vertex count). Read-only.\n"
+        "  rig <file> [--add-bone N [--parent P] [--pos x,y,z]] [--remove-bone N [--no-transfer-weights] [--remove-children]]\n"
+        "             [--rename-bone OLD NEW] [--duplicate-bone N] [--reparent BONE PARENT [--keep-local]]\n"
+        "             [--attach-bone BONE --to <target file>] [--capture-rest-pose [--animation A --time T] [--bones a,b]]\n"
+        "             [--paint-weights strokes.json] [--reset-rest-pose] [--normalize-weights] [--smooth-weights N] [--limit-weights N] -o <out> [--json]\n"
+        "                                    Rig editing (#564). Ops run in command-line order; `-o` is the edited file\n"
+        "                                    (the target file for --attach-bone). An empty PARENT detaches to a root.\n"
+        "  skin <file> [--algo skintokens|geodesic-voxel|inverse-distance|envelope] [--max-influences N] [--falloff F] [--rigid]\n"
         "              [--max-distance D] [--voxel-res N] [--smooth-iterations N] [--skip-unweighted] [--merge] -o <out> [--json]\n"
         "                                    Compute skin weights. Default algo: skintokens (ML skinner, #819 —\n"
         "                                    downloads ~2.3 GB models on first use; falls back to geodesic-voxel\n"
-        "                                    when models/ONNX are unavailable). Weights are Laplacian-smoothed + pruned\n"
+        "                                    when models/ONNX are unavailable). envelope = Maya-style tubular\n"
+        "                                    radii (#563). Weights are Laplacian-smoothed + pruned\n"
         "                                    (--smooth-iterations, 0 = off). Mesh must have a skeleton attached.\n"
         "                                    --merge keeps existing weights instead of replacing them.\n"
         "  skin <file> --evaluate [--voxel-res N] [--json]\n"
@@ -1033,7 +1071,12 @@ QString CLIPipeline::formatForExtension(const QString& path)
         {".mesh", "Ogre Mesh (*.mesh)"},
         {".assbin", "Assimp Binary (*.assbin)"},
         {".tmd", "PlayStation TMD (*.tmd)"},
-        {".rsd", "PlayStation RSD (*.rsd)"}
+        {".rsd", "PlayStation RSD (*.rsd)"},
+        {".abc", "Alembic (*.abc)"},
+        {".usdz", "USD Package (*.usdz)"},
+        {".usda", "USD ASCII (*.usda)"},
+        {".usdc", "USD Crate (*.usdc)"},
+        {".usd", "USD Crate (*.usdc)"}
     };
 
     for (const ExtensionFormat& entry : extensionFormats) {
@@ -1054,6 +1097,17 @@ bool parseCliInt(const QString& text, int* out)
     if (ok && out)
         *out = v;
     return ok;
+}
+
+bool parseCliDouble(const QString& text, double* out)
+{
+    bool ok = false;
+    const double v = text.toDouble(&ok);
+    if (ok && std::isfinite(v) && out) {
+        *out = v;
+        return true;
+    }
+    return false;
 }
 
 bool parseCliFloat(const QString& text, float* out)
@@ -1098,7 +1152,7 @@ bool validateTurntableSequencePattern(const QString& pattern, QString* errorOut)
         }
         ++i;
         while (i < pattern.size()
-               && (pattern[i].isDigit() || pattern[i] == QLatin1Char('.') || pattern[i] == QLatin1Char('*')
+               && (pattern[i].isDigit() || pattern[i] == QLatin1Char('.')
                    || pattern[i] == QLatin1Char('-')))
             ++i;
         if (i >= pattern.size()) {
@@ -1126,7 +1180,10 @@ bool validateTurntableSequencePattern(const QString& pattern, QString* errorOut)
 QString formatTurntableFramePath(const QString& pattern, int frameIndex)
 {
     char buf[2048];
-    snprintf(buf, sizeof(buf), pattern.toUtf8().constData(), frameIndex);
+    // The pattern is user input, but validateTurntableSequencePattern() has accepted
+    // it first: exactly one %d/%i/%u (no '*' width, which would read a second
+    // argument) and only %% otherwise.
+    snprintf(buf, sizeof(buf), pattern.toUtf8().constData(), frameIndex); // NOSONAR(cpp:S5281): validated pattern, see above
     return QString::fromUtf8(buf);
 }
 
@@ -1950,6 +2007,8 @@ int CLIPipeline::cmdConvert(int argc, char* argv[])
 {
     // Parse: convert <file> -o <output> [--format fmt] [--compress draco]
     QString inputPath, outputPath, format, compress;
+    AlembicExporter::Options abcOpts;
+    bool abcFlagSeen = false;
 
     for (int i = 1; i < argc; ++i) {
         QString arg(argv[i]);
@@ -1966,6 +2025,31 @@ int CLIPipeline::cmdConvert(int argc, char* argv[])
             compress = QString(argv[++i]).toLower();
             continue;
         }
+        // Alembic (.abc) bake options (#527).
+        if (arg == "--fps" && i + 1 < argc) {
+            if (!parseCliDouble(QString(argv[++i]), &abcOpts.fps) || !(abcOpts.fps > 0.0)) {
+                err() << "Error: --fps needs a number > 0." << Qt::endl;
+                return 2;
+            }
+            abcFlagSeen = true;
+            continue;
+        }
+        if ((arg == "--start-time" || arg == "--end-time") && i + 1 < argc) {
+            double v = 0.0;
+            if (!parseCliDouble(QString(argv[++i]), &v) || v < 0.0) {
+                err() << "Error: " << arg << " needs a number >= 0." << Qt::endl;
+                return 2;
+            }
+            (arg == "--start-time" ? abcOpts.startTime : abcOpts.endTime) = v;
+            abcFlagSeen = true;
+            continue;
+        }
+        if (arg == "--animation" && i + 1 < argc) {
+            abcOpts.animationName = QString(argv[++i]);
+            abcFlagSeen = true;
+            continue;
+        }
+        if (arg == "--no-node-anim") { abcOpts.nodeAnimations = false; abcFlagSeen = true; continue; }
         if (!arg.startsWith("-") && inputPath.isEmpty()) {
             inputPath = arg;
             continue;
@@ -1974,8 +2058,26 @@ int CLIPipeline::cmdConvert(int argc, char* argv[])
 
     if (inputPath.isEmpty() || outputPath.isEmpty()) {
         err() << "Error: Missing required arguments." << Qt::endl;
-        err() << "Usage: qtmesh convert <file> -o <output> [--format fmt] [--compress draco]" << Qt::endl;
+        err() << "Usage: qtmesh convert <file> -o <output> [--format fmt] [--compress draco]\n"
+                 "       qtmesh convert <file> -o out.abc [--fps N] [--animation NAME] "
+                 "[--start-time S] [--end-time S] [--no-node-anim]" << Qt::endl;
         return 2;
+    }
+
+    const bool abcOutput = QFileInfo(outputPath).suffix().compare("abc", Qt::CaseInsensitive) == 0;
+    if (abcFlagSeen && !abcOutput) {
+        err() << "Error: --fps/--animation/--start-time/--end-time/--no-node-anim "
+                 "only apply to .abc output." << Qt::endl;
+        return 2;
+    }
+    if (abcOutput && !compress.isEmpty()) {
+        err() << "Error: --compress does not apply to .abc output." << Qt::endl;
+        return 2;
+    }
+    if (abcOutput && !AlembicExporter::available()) {
+        err() << "Error: Alembic export is not compiled in (rebuild with "
+                 "-DENABLE_ALEMBIC=ON)." << Qt::endl;
+        return 1;
     }
 
     // Validate --compress up front (before the expensive import/export) so the
@@ -2028,6 +2130,27 @@ int CLIPipeline::cmdConvert(int argc, char* argv[])
 
     QFileInfo outFi(outputPath);
     QString absOutput = outFi.absoluteFilePath();
+
+    if (abcOutput) {
+        // A cache holds every mesh of the file (one xform + mesh per entity),
+        // so unlike the single-entity formats this exports them all.
+        const AlembicExporter::Result ar =
+            AlembicExporter::exportEntities(entities, absOutput, abcOpts);
+        if (!ar.ok) {
+            SentryReporter::captureMessage(
+                QString("CLI convert: Alembic export failed: %1").arg(ar.error), "error");
+            err() << "Error: Alembic export failed: " << ar.error << Qt::endl;
+            return 1;
+        }
+        cliWrite(QString("Converted: %1 -> %2 (%3 mesh%4, %5 frame%6 @ %7 fps%8)\n")
+                 .arg(fi.fileName(), outFi.fileName())
+                 .arg(ar.shapeCount).arg(ar.shapeCount == 1 ? "" : "es")
+                 .arg(ar.frameCount).arg(ar.frameCount == 1 ? "" : "s")
+                 .arg(abcOpts.fps)
+                 .arg(ar.animationsUsed.isEmpty() ? QString()
+                      : QString(", clip: %1").arg(ar.animationsUsed.join(", "))));
+        return 0;
+    }
 
     int result = MeshImporterExporter::exporter(node, absOutput, fmt);
     if (result != 0) {
@@ -2318,7 +2441,6 @@ int CLIPipeline::cmdAnimGenerate(const QString& filePath, const QString& prompt,
     std::vector<std::vector<std::array<float, 4>>> clipFingers;  // #838 fingers
     std::vector<std::array<float, 3>> clipFingerRest;            // #838
     QString clipSource;
-    int composedSteps = 0;   // #1010: >1 when several takes were stitched
     // #1010: a composed action name ("walk_sit_wave") matches no canonical
     // label, so the descent gate must come from the SELECTION, not the name.
     bool selDescent = false;
@@ -2428,7 +2550,6 @@ int CLIPipeline::cmdAnimGenerate(const QString& filePath, const QString& prompt,
                 clipFingerRest = sel.fingerRestDir;
             }
             clipSource = QStringLiteral("template");
-            composedSteps = static_cast<int>(sel.steps.size());
             selDescent = sel.verticalDescent;
             idx = -2;   // handled; skip the single-clip block below
         }
@@ -3311,6 +3432,8 @@ int CLIPipeline::cmdAnim(int argc, char* argv[])
     bool generateMode = false;        // #411: text-to-motion (template-clip MVP)
     QString generatePrompt;           // --generate "<prompt>"
     float generateDuration = 0.0f;    // --duration N (seconds; 0 = clip's native length)
+    bool generateDurationSet = false; // --duration given (QtMesh T2M validates it instead of defaulting)
+    bool generateDurationValid = true;
     bool generateUseModel = false;    // --model → experimental trained t2m model (template fallback)
     // NVIDIA Kimodo backend (--backend kimodo) and --apply-motion <interchange.npz>: see src/AIMotion/AIMotionCLI.h.
     QString generateBackend;          // --backend template|model|kimodo
@@ -3441,7 +3564,7 @@ int CLIPipeline::cmdAnim(int argc, char* argv[])
         // flag as the value" (`--seed --no-root-motion` used to seed 0 and leave root motion on).
         if (arg == "--backend" || arg == "--apply-motion" || arg == "--segment" || arg == "--variations"
             || arg == "--seed" || arg == "--diffusion-steps" || arg == "--constraints" || arg == "--text-encoder-url"
-            || arg == "--text-encoder-quant" || arg == "--name" || arg == "--runtime") {
+            || arg == "--text-encoder-quant" || arg == "--name" || arg == "--runtime" || arg == "--loop-mode" || arg == "--hands") {
             const QString v = i + 1 < argc ? QString::fromLocal8Bit(argv[i + 1]) : QString();
             if (v.isEmpty() || (v.startsWith(QLatin1Char('-')) && arg != "--segment")) {
                 err() << "Error: " << arg << " needs a value." << Qt::endl;
@@ -3459,6 +3582,8 @@ int CLIPipeline::cmdAnim(int argc, char* argv[])
             else if (arg == "--text-encoder-url") kimodoReq.textEncoderUrl = v;
             else if (arg == "--text-encoder-quant") kimodoReq.textEncoderQuant = v.toLower();
             else if (arg == "--runtime") kimodoReq.runtime = v.toLower();
+            else if (arg == "--loop-mode") kimodoReq.loopMode = v.toLower();
+            else if (arg == "--hands") kimodoReq.hands = v.toLower();
             else kimodoReq.name = v;
             if (!ok) {
                 err() << "Error: " << arg << " needs an integer, got '" << v << "'." << Qt::endl;
@@ -3467,6 +3592,8 @@ int CLIPipeline::cmdAnim(int argc, char* argv[])
             continue;
         }
         if (arg == "--no-root-motion") { kimodoReq.rootMotion = false; continue; }
+        // Kimodo: make each variation a seamless loop (KimodoLoop.h); --loop-mode auto|cut|regenerate.
+        if (arg == "--loop") { kimodoReq.loop = true; continue; }
         if (arg == "--no-postprocess") { kimodoReq.postprocess = false; continue; }
         // Native Kimodo: fetch its ~9 GB of models (an explicit request; generation never downloads on its own).
         if (arg == "--download") { kimodoReq.download = true; continue; }
@@ -3495,7 +3622,8 @@ int CLIPipeline::cmdAnim(int argc, char* argv[])
             continue;
         }
         if (arg == "--duration" && i + 1 < argc) {
-            generateDuration = QString(argv[++i]).toFloat();
+            generateDuration = QString(argv[++i]).toFloat(&generateDurationValid);
+            generateDurationSet = true;
             continue;
         }
         if (arg == "--arm-spread" && i + 1 < argc) {
@@ -3625,6 +3753,23 @@ int CLIPipeline::cmdAnim(int argc, char* argv[])
         err() << "Error: --model selects the model backend; it conflicts with --backend " << generateBackend << "." << Qt::endl;
         return 2;
     }
+    // Before the Kimodo branch: that one also takes --apply-motion, which QtMesh T2M refuses.
+    if (generateBackend == QLatin1String("qtmesh_t2m") || generateBackend == QLatin1String("qtmesh-t2m")) {
+        if (!generateMode) {
+            err() << "Error: --backend qtmesh_t2m needs --generate \"<prompt>\"." << Qt::endl;
+            return 2;
+        }
+        kimodoReq.armSpaceDeg = armSpaceDeg;
+        kimodoReq.rigPath = filePath;
+        kimodoReq.outputPath = outputPath;
+        kimodoReq.prompt = generatePrompt;
+        // An explicit --duration goes through as given (so -1 or "abc" is rejected), only an absent one defaults.
+        kimodoReq.duration = !generateDurationSet ? 2.0 : (generateDurationValid ? double(generateDuration) : -1.0);
+        kimodoReq.smoothFps = generateSmoothFps;
+        kimodoReq.footPin = generateFootPin;
+        kimodoReq.json = jsonOutput;
+        return AIMotion::runT2MCli(kimodoReq);
+    }
     if (generateBackend == QLatin1String("kimodo") || !kimodoReq.applyMotion.isEmpty()) {
         kimodoReq.armSpaceDeg = armSpaceDeg;
         if (!kimodoReq.applyMotion.isEmpty() && generateMode) {
@@ -3634,13 +3779,15 @@ int CLIPipeline::cmdAnim(int argc, char* argv[])
         kimodoReq.rigPath = filePath;
         kimodoReq.outputPath = outputPath;
         kimodoReq.prompt = generatePrompt;
-        kimodoReq.duration = generateDuration > 0.0f ? generateDuration : 5.0;
+        // An explicit --duration goes through as given (0, -1 or "abc" is rejected), only an absent one defaults.
+        kimodoReq.duration = 5.0;
+        if (generateDurationSet) kimodoReq.duration = generateDurationValid ? double(generateDuration) : -1.0;
         kimodoReq.footPin = generateFootPin;
         kimodoReq.json = jsonOutput;
         return AIMotion::runCli(kimodoReq);
     }
     if (!generateBackend.isEmpty() && generateBackend != QLatin1String("template") && generateBackend != QLatin1String("model")) {
-        err() << "Error: --backend must be template, model or kimodo." << Qt::endl;
+        err() << "Error: --backend must be template, model, kimodo or qtmesh_t2m." << Qt::endl;
         return 2;
     }
     if (const QString flag = generateMode ? AIMotion::kimodoOnlyOption(kimodoReq) : QString(); !flag.isEmpty()) {
@@ -4040,6 +4187,8 @@ int CLIPipeline::cmdAnim(int argc, char* argv[])
         err() << "       qtmesh anim <rig> --generate \"<prompt>\" [--duration S] [-o <output>]   (template library; --model = experimental model)" << Qt::endl;
         err() << "       qtmesh anim <rig> --generate \"<prompt>\" --backend kimodo [--segment \"TEXT@SEC\"]... [--variations N] [--seed N]" << Qt::endl;
         err() << "                          [--diffusion-steps N] [--no-root-motion] [--no-postprocess] [--runtime auto|native|python]" << Qt::endl;
+        err() << "                          [--loop [--loop-mode auto|cut|regenerate]]  (seamless loop; --duration = preferred length)" << Qt::endl;
+        err() << "                          [--hands auto|relaxed|open|fist|grip|point]  (finger shape; auto = from the prompt)" << Qt::endl;
         err() << "                          [--download] [--name CLIP] [--json] -o <output>   (NVIDIA Kimodo; --download fetches ~9 GB once)" << Qt::endl;
         err() << "       qtmesh anim <rig> --apply-motion motion_00.npz [...] -o <output>   (re-apply a saved Kimodo motion)" << Qt::endl;
         return 2;
@@ -4165,7 +4314,7 @@ int CLIPipeline::cmdAnim(int argc, char* argv[])
             }
             quats.push_back(std::move(pose));
         }
-        const QString newName =
+        const QString creatureClipName =
             QStringLiteral("creature_") + chosen.value("animation").toString()
                                               .section(QLatin1Char('|'), -1);
         // Write to the MESH's master skeleton, not the entity's
@@ -4201,7 +4350,7 @@ int CLIPipeline::cmdAnim(int argc, char* argv[])
 
         const CreatureMotionRetarget::Result rr =
             CreatureMotionRetarget::apply(masterSkel.get(),
-                                          newName.toStdString(), srcPlan,
+                                          creatureClipName.toStdString(), srcPlan,
                                           quats, jroot.value("fps").toInt(30),
                                           srcRestWorld, rootOffset, targetHip);
         if (!rr.ok) {
@@ -4209,7 +4358,7 @@ int CLIPipeline::cmdAnim(int argc, char* argv[])
             return 1;
         }
         cliWrite(QString("Retargeted '%1' -> %2 (%3 tracks, %4 roles, %5 frames)\n")
-                     .arg(chosen.value("animation").toString(), newName)
+                     .arg(chosen.value("animation").toString(), creatureClipName)
                      .arg(rr.tracksWritten).arg(rr.rolesResolved).arg(rr.frames));
         if (!outputPath.isEmpty()) {
             // The format MUST be passed: an empty format string makes the
@@ -5748,6 +5897,15 @@ int CLIPipeline::cmdPose(int argc, char* argv[])
     auto* animState = animStates->getAnimationState(animName.toStdString());
     float animLength = animState->getLength();
 
+    if (count > 0 && outputPath.contains('%')) {
+        // The pattern is passed to snprintf: reject anything but one integer
+        // conversion (a "%s" would read a pointer that was never passed).
+        QString patternError;
+        if (!validateTurntableSequencePattern(outputPath, &patternError)) {
+            err() << "Error: " << patternError << Qt::endl;
+            return 1;
+        }
+    }
     if (count > 0) {
         // Export multiple evenly-spaced frames
         int exported = 0;
@@ -5762,10 +5920,8 @@ int CLIPipeline::cmdPose(int argc, char* argv[])
             // Support printf-style patterns like pose_%02d.stl
             QString framePath;
             if (outputPath.contains('%')) {
-                // Use sprintf-style formatting
-                char buf[1024];
-                snprintf(buf, sizeof(buf), outputPath.toUtf8().constData(), f);
-                framePath = QString::fromUtf8(buf);
+                // printf-style pattern: user input, validated before the loop.
+                framePath = formatTurntableFramePath(outputPath, f);
             } else {
                 // Insert frame number before extension
                 QFileInfo outFi(outputPath);
@@ -5946,8 +6102,12 @@ int CLIPipeline::cmdTurntable(int argc, char* argv[])
             continue;
         }
         if (arg == "--at") {
-            if (i + 1 >= argc ||
-                !parseCliFloat(QString(argv[++i]), &atSeconds) || atSeconds < 0.0f) {
+            bool atOk = i + 1 < argc;
+            if (atOk) {
+                ++i;
+                atOk = parseCliFloat(QString(argv[i]), &atSeconds) && !(atSeconds < 0.0f);
+            }
+            if (!atOk) {
                 err() << "Error: --at requires a time in seconds (>= 0)." << Qt::endl;
                 return 2;
             }
@@ -6237,7 +6397,7 @@ void applyEnvParamsToEntityMaterials(const QList<Ogre::Entity*>& entities,
         for (unsigned short i = 0; i < ent->getNumSubEntities(); ++i) {
             Ogre::SubEntity* sub = ent->getSubEntity(i);
             Ogre::MaterialPtr mat = sub->getMaterial();
-            if (mat.isNull())
+            if (!mat)
                 continue;
             const QString matName = QString::fromStdString(mat->getName());
             if (touched.contains(matName))
@@ -6266,7 +6426,7 @@ void applyEnvParamsToEntityMaterials(const QList<Ogre::Entity*>& entities,
 
 QString serializeMaterialWithEnv(Ogre::MaterialPtr mat, float intensity, const QColor& tint)
 {
-    if (mat.isNull())
+    if (!mat)
         return {};
     const std::string matName = mat->getName();
     Ogre::MaterialSerializer ms;
@@ -6716,7 +6876,7 @@ int CLIPipeline::cmdMaterial(int argc, char* argv[])
         const std::string presetMatName = ("Preset/" + presetName).toStdString();
         if (matMgr->resourceExists(presetMatName)) {
             Ogre::MaterialPtr presetMat = matMgr->getByName(presetMatName);
-            if (!presetMat.isNull() && presetMat->getNumTechniques() > 0
+            if (presetMat && presetMat->getNumTechniques() > 0
                 && presetMat->getTechnique(0)->getNumPasses() > 0) {
                 RTShaderHelper::wirePbrSlotsForFFP(presetMat.get());
                 presetMat->compile(false);
@@ -8094,6 +8254,7 @@ int CLIPipeline::cmdScan(int argc, char* argv[])
     int maxSubmeshesOverride = -1;
     int maxDrawCallsOverride = -1;
     double maxAcmrOverride = -1.0;
+    QString fixMeshArg;
     int maxMeshesOverride = -1;
     int minMeshesOverride = -1;
     int maxMaterialsOverride = -1;
@@ -8186,6 +8347,9 @@ int CLIPipeline::cmdScan(int argc, char* argv[])
         parseResult = parseValueArg(arg, "--sarif", i, value);
         if (parseResult == ParseValueResult::Error) return 2;
         if (parseResult == ParseValueResult::Matched) { sarifPath = value; continue; }
+        parseResult = parseValueArg(arg, "--fix-mesh", i, value);
+        if (parseResult == ParseValueResult::Error) return 2;
+        if (parseResult == ParseValueResult::Matched) { fixMeshArg = value; fix = true; continue; }
         parseResult = parseValueArg(arg, "--include", i, value);
         if (parseResult == ParseValueResult::Error) return 2;
         if (parseResult == ParseValueResult::Matched) { includeArg = value; continue; }
@@ -8472,6 +8636,17 @@ int CLIPipeline::cmdScan(int argc, char* argv[])
     // CLI overrides
     if (fix)     config.fixEnabled = true;
     if (dryRun)  config.dryRun = true;
+    if (!fixMeshArg.isEmpty()) {
+        QStringList unknown;
+        config.meshFixes = ScanConfig::normalizeMeshFixes({fixMeshArg}, &unknown);
+        if (!unknown.isEmpty()) {
+            err() << "Error: unknown --fix-mesh value(s): " << unknown.join(", ")
+                  << " (known: " << ScanConfig::meshFixIds().join(", ") << ", all)" << Qt::endl;
+            return 2;
+        }
+        SentryReporter::addBreadcrumb(QStringLiteral("cli.scan"),
+            QStringLiteral("fix-mesh=%1").arg(config.meshFixes.join(QLatin1Char(','))));
+    }
 
     if (hasAllowedFormatsOverride) {
         config.allowedFormats.clear();
@@ -10643,7 +10818,7 @@ bool readGltfVertices(const QString& gltfPath,
                       QString* why = nullptr)
 {
     out.clear();
-    auto fail = [&](const QString& reason) { if (why) *why = reason; return false; };
+    auto fail = [&](const QString& reason) { if (why) { *why = reason; } return false; };
     QFile f(gltfPath);
     if (!f.open(QIODevice::ReadOnly)) return fail(QStringLiteral("cannot open %1").arg(gltfPath));
     const QByteArray jsonBytes = f.readAll();
@@ -11151,6 +11326,173 @@ bool emitGltfUv2(const QString& gltfPath,
 
 } // namespace
 
+int CLIPipeline::cmdVatBoneTexture(int argc, char* argv[])
+{
+    QString filePath, outDir, basename;
+    QString encoding = QStringLiteral("rgba32f");
+    QString target = QStringLiteral("agnostic");
+    QStringList clips, shaderEngines;
+    double fps = 30.0;
+    bool jsonOutput = false;
+    bool exportMesh = true;
+
+    for (int i = 1; i < argc; ++i) {
+        const QString arg(argv[i]);
+        if (arg == QLatin1String("vat") || arg == QLatin1String("--cli")) continue;
+        // Global flags `run` already handled.
+        if (arg == QLatin1String("--verbose") || arg == QLatin1String("--no-telemetry")) continue;
+        if (arg == QLatin1String("--json")) { jsonOutput = true; continue; }
+        if (arg == QLatin1String("--no-mesh")) { exportMesh = false; continue; }
+        // A value-taking option must not swallow the next option
+        // (`--include-shaders --no-mesh` would silently drop --no-mesh).
+        auto needValue = [&](const char* what) {
+            if (i + 1 < argc && !QString(argv[i + 1]).startsWith(QLatin1String("--"))) return true;
+            err() << "Error: " << arg << " requires " << what << "." << Qt::endl;
+            return false;
+        };
+        if (arg == QLatin1String("--mode")) { if (!needValue("a value")) { return 2; } ++i; continue; }
+        if (arg == QLatin1String("--anim") || arg == QLatin1String("--animation")) {
+            if (!needValue("a clip name")) return 2;
+            for (const QString& c : QString(argv[++i]).split(QLatin1Char(','), Qt::SkipEmptyParts))
+                if (!c.trimmed().isEmpty()) clips << c.trimmed();
+            continue;
+        }
+        if (arg == QLatin1String("--fps")) {
+            if (!needValue("a number")) return 2;
+            bool ok = false;
+            fps = QString(argv[++i]).toDouble(&ok);
+            if (!ok || fps <= 0.0) { err() << "Error: --fps must be a positive number" << Qt::endl; return 2; }
+            continue;
+        }
+        if (arg == QLatin1String("--encoding")) {
+            if (!needValue("a value (rgba32f, rgba16f)")) return 2;
+            if (!BoneTexture::normaliseEncoding(QString(argv[++i]), &encoding)) {
+                err() << "Error: --encoding \"" << argv[i]
+                      << "\" is not valid for bone-texture (rgba32f, rgba16f)." << Qt::endl;
+                return 2;
+            }
+            continue;
+        }
+        if (arg == QLatin1String("--target")) {
+            if (!needValue("a value (agnostic, godot)")) return 2;
+            target = QString(argv[++i]).trimmed().toLower();
+            if (!VATBaker::isValidTargetId(target)) {
+                err() << "Error: --target \"" << argv[i]
+                      << "\" is not one of: agnostic, unity, unreal, godot." << Qt::endl;
+                return 2;
+            }
+            continue;
+        }
+        if (arg == QLatin1String("--include-shaders")) {
+            if (!needValue("a value (godot, all)")) return 2;
+            QStringList rejected;
+            shaderEngines << VATShaderEmitter::parseEngineList(QString(argv[++i]), &rejected);
+            if (!rejected.isEmpty()) {
+                err() << "Error: --include-shaders: unknown engine(s) " << rejected.join(QLatin1Char(','))
+                      << " (accepted: godot, unity, unreal, all)." << Qt::endl;
+                return 2;
+            }
+            continue;
+        }
+        if (arg == QLatin1String("--basename")) {
+            if (!needValue("a name")) return 2;
+            basename = QString(argv[++i]);
+            continue;
+        }
+        if ((arg == QLatin1String("-o") || arg == QLatin1String("--output")) && i + 1 < argc) {
+            outDir = QString(argv[++i]);
+            continue;
+        }
+        if (arg == QLatin1String("--emit-uv2") || arg == QLatin1String("--bake-precision")) {
+            err() << "Error: " << arg << " applies to the vertex VAT modes, not bone-texture." << Qt::endl;
+            return 2;
+        }
+        if (!arg.startsWith(QLatin1Char('-')) && filePath.isEmpty()) { filePath = arg; continue; }
+        if (arg.startsWith(QLatin1Char('-'))) {
+            err() << "Error: unknown option " << arg << " for --mode bone-texture." << Qt::endl;
+            return 2;
+        }
+    }
+    if (filePath.isEmpty()) {
+        err() << "Error: No input file specified." << Qt::endl;
+        err() << "Usage: qtmesh vat <file> --mode bone-texture [--anim A[,B...]] [--fps N] "
+                 "[--encoding rgba32f|rgba16f] [--target agnostic|godot] [--include-shaders godot] "
+                 "[--basename NAME] [--no-mesh] [-o <dir>] [--json]" << Qt::endl;
+        return 2;
+    }
+    const QFileInfo fi(filePath);
+    if (!fi.exists()) {
+        err() << "Error: File not found: " << filePath << Qt::endl;
+        return 1;
+    }
+    if (outDir.isEmpty())
+        outDir = fi.absoluteDir().filePath(fi.completeBaseName() + QStringLiteral("_bones"));
+    if (target != QLatin1String("agnostic") && !shaderEngines.contains(target))
+        shaderEngines << target;
+
+    if (!initOgreHeadless()) return 1;
+    SentryReporter::addBreadcrumb(QStringLiteral("cli.vat"),
+        QStringLiteral("Bone texture bake .%1 vat_mode=bone-texture fps=%2 encoding=%3 target=%4")
+            .arg(fi.suffix()).arg(fps).arg(encoding, target));
+    SentryReporter::addBreadcrumb(QStringLiteral("file.import"),
+        QStringLiteral("Importing %1").arg(fi.absoluteFilePath()));
+    MeshImporterExporter::importer({fi.absoluteFilePath()});
+
+    Ogre::Entity* entity = nullptr;
+    for (auto* obj : Manager::getSingleton()->getEntities()) {
+        if (!obj || obj->getMovableType() != "Entity") continue;
+        auto* e = static_cast<Ogre::Entity*>(obj);
+        if (e->hasSkeleton()) { entity = e; break; }
+    }
+    if (!entity) {
+        err() << "Error: " << filePath << " has no skinned mesh - bone texture baking needs a "
+                 "rigged mesh (use the vertex VAT modes for unrigged animation)." << Qt::endl;
+        return 1;
+    }
+
+    BoneTexture::BakeRequest req;
+    req.clips = clips;
+    req.fps = fps;
+    req.encoding = encoding;
+    req.outputDir = outDir;
+    req.basename = basename.isEmpty() ? fi.completeBaseName() : basename;
+    req.shaderEngines = shaderEngines;
+    req.exportMesh = exportMesh;
+    const BoneTexture::BakeReport rep = BoneTexture::bakeToDirectory(entity, req);
+    if (!rep.ok) {
+        SentryReporter::captureMessage(
+            QStringLiteral("CLI vat: bone texture bake failed: %1").arg(rep.error), "error");
+        err() << "Error: bone texture bake failed: " << rep.error << Qt::endl;
+        return 1;
+    }
+    if (rep.files.ok)
+        GamificationManager::noteOperation(QStringLiteral("vat_bake"),
+            {{QStringLiteral("frames_baked"), rep.totalFrames},
+             {QStringLiteral("bones_baked"), rep.boneCount}}, GamificationManager::Surface::Cli);
+    for (const QString& w : rep.warnings) err() << "Warning: " << w << Qt::endl;
+
+    if (jsonOutput) {
+        writeOutput(QString::fromUtf8(
+            QJsonDocument(BoneTexture::reportToJson(rep)).toJson(QJsonDocument::Indented)));
+        return 0;
+    }
+    QString text;
+    QTextStream s(&text);
+    s << "Bone texture bake complete\n";
+    s << "  texture:  " << rep.files.texturePath << " (" << rep.files.width << "x"
+      << rep.files.height << " " << rep.encoding << ")\n";
+    s << "  sidecar:  " << rep.files.jsonPath << "\n";
+    if (!rep.meshPath.isEmpty()) s << "  mesh:     " << rep.meshPath << "\n";
+    s << "  bones:    " << rep.boneCount << "\n";
+    for (const auto& c : rep.clips)
+        s << "  clip:     " << c.name << "  " << c.frameCount << " frames, "
+          << QString::number(c.duration, 'f', 3) << " s, rows " << c.firstRow << ".."
+          << (c.firstRow + c.frameCount - 1) << "\n";
+    for (const QString& sh : rep.shaders) s << "  shader:   " << sh << "\n";
+    writeOutput(text);
+    return 0;
+}
+
 int CLIPipeline::cmdVat(int argc, char* argv[])
 {
     // Parse: vat <file> [--mode skeletal|rigid|mesh-anim|morph] --anim <name> [--fps N] [-o <dir>]
@@ -11164,6 +11506,15 @@ int CLIPipeline::cmdVat(int argc, char* argv[])
     // `os-remap` schema and the #522 `_mode`/`_target` extension keys.
     // Consumed unmodified by the openvat reference shaders for Godot /
     // Unity / Unreal / Blender.
+    // --mode bone-texture (#1166) writes a different artefact (skinning
+    // matrices, not vertex positions) with its own options: route it
+    // before the OpenVAT parser rejects the mode id.
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (QString(argv[i]) == QLatin1String("--mode")
+            && BoneTexture::isModeId(QString(argv[i + 1])))
+            return cmdVatBoneTexture(argc, argv);
+    }
+
     QString filePath, animName, outDir;
     double fps = 30.0;
     bool jsonOutput = false;
@@ -11204,7 +11555,7 @@ int CLIPipeline::cmdVat(int argc, char* argv[])
             modeArg = QString(argv[++i]);
             if (!VATBaker::modeFromId(modeArg, &vatMode)) {
                 err() << "Error: --mode \"" << modeArg
-                      << "\" is not one of: skeletal, rigid, mesh-anim, morph." << Qt::endl;
+                      << "\" is not one of: skeletal, rigid, mesh-anim, morph, bone-texture." << Qt::endl;
                 return 2;
             }
             continue;
@@ -12342,9 +12693,11 @@ int CLIPipeline::cmdSkin(int argc, char* argv[])
             algoName = QString::fromLocal8Bit(argv[++i]).toLower();
             if (algoName != "skintokens" && algoName != "geodesic-voxel"
                 && algoName != "inverse-distance"
+                && algoName != "envelope"
                 && algoName != "unirig") {   // deprecated alias of skintokens
                 err() << "Error: --algo must be 'skintokens', "
-                         "'geodesic-voxel', or 'inverse-distance'." << Qt::endl;
+                         "'geodesic-voxel', 'inverse-distance', or 'envelope'."
+                      << Qt::endl;
                 return 2;
             }
             continue;
@@ -12406,7 +12759,7 @@ int CLIPipeline::cmdSkin(int argc, char* argv[])
     if (inputPath.isEmpty()) {
         err() << "Error: No input file specified." << Qt::endl;
         err() << "Usage: qtmesh skin <file> "
-                 "[--algo skintokens|geodesic-voxel|inverse-distance] "
+                 "[--algo skintokens|geodesic-voxel|inverse-distance|envelope] "
                  "[--max-influences N] [--falloff F] [--max-distance D] "
                  "[--voxel-res N] [--smooth-iterations N] "
                  "[--skip-unweighted] [--merge] -o <out> [--json]\n"
@@ -12566,9 +12919,112 @@ int CLIPipeline::cmdRig(int argc, char* argv[])
     bool mirrorWeights = false;
     int upAxis = 1;   // +Y default
 
+    // #564 rig-edit ops, applied in command-line order through RigOps (the
+    // same core the MCP tools use). `--parent`/`--pos`/... modify the op
+    // that precedes them.
+    struct RigEdit {
+        QString op;           // add-bone, remove-bone, rename-bone, ...
+        QString a, b;         // bone / names
+        QString parent;       // add-bone
+        QString pos;          // add-bone "x,y,z"
+        QString target;       // attach-bone --to
+        QString anim;         // capture-rest-pose
+        QString bones;        // capture-rest-pose "a,b"
+        double time = 0.0;
+        int n = 0;            // smooth iterations / limit
+        bool transfer = true;  // matches the MCP default (weights go to the parent)
+        bool removeChildren = false, keepLocal = false, timeSet = false;
+    };
+    QList<RigEdit> rigEdits;
+    bool listBones = false;
+    auto needVal = [&](int i, int count) {
+        for (int k = 1; k <= count; ++k)
+            if (i + k >= argc || QString::fromLocal8Bit(argv[i + k]).startsWith("-")) return false;
+        return true;
+    };
+
     for (int i = 1; i < argc; ++i) {
         const QString arg = QString::fromLocal8Bit(argv[i]);
         if (arg == "rig" || arg == "--cli") continue;
+        if (arg == "--list-bones") { listBones = true; continue; }
+        if (arg == "--add-bone" || arg == "--remove-bone" || arg == "--duplicate-bone"
+            || arg == "--attach-bone") {
+            if (!needVal(i, 1)) { err() << "Error: " << arg << " requires a bone name." << Qt::endl; return 2; }
+            RigEdit e; e.op = arg.mid(2); e.a = QString::fromLocal8Bit(argv[++i]);
+            rigEdits.push_back(e); continue;
+        }
+        if (arg == "--rename-bone" || arg == "--reparent") {
+            if (!needVal(i, 2)) { err() << "Error: " << arg << " requires two names." << Qt::endl; return 2; }
+            RigEdit e; e.op = arg.mid(2);
+            e.a = QString::fromLocal8Bit(argv[++i]); e.b = QString::fromLocal8Bit(argv[++i]);
+            rigEdits.push_back(e); continue;
+        }
+        if (arg == "--capture-rest-pose" || arg == "--reset-rest-pose"
+            || arg == "--normalize-weights") {
+            RigEdit e; e.op = arg.mid(2); rigEdits.push_back(e); continue;
+        }
+        if (arg == "--paint-weights") {
+            if (!needVal(i, 1)) { err() << "Error: --paint-weights requires a strokes .json file." << Qt::endl; return 2; }
+            RigEdit e; e.op = arg.mid(2); e.a = QString::fromLocal8Bit(argv[++i]);
+            rigEdits.push_back(e); continue;
+        }
+        if (arg == "--smooth-weights" || arg == "--limit-weights") {
+            if (!needVal(i, 1)) { err() << "Error: " << arg << " requires a number." << Qt::endl; return 2; }
+            bool ok = false;
+            RigEdit e; e.op = arg.mid(2); e.n = QString::fromLocal8Bit(argv[++i]).toInt(&ok);
+            if (!ok) { err() << "Error: " << arg << " requires an integer." << Qt::endl; return 2; }
+            rigEdits.push_back(e); continue;
+        }
+        if (!rigEdits.isEmpty()
+            && (arg == "--parent" || arg == "--pos" || arg == "--to" || arg == "--animation"
+                || arg == "--bones" || arg == "--time" || arg == "--transfer-weights"
+                || arg == "--no-transfer-weights" || arg == "--remove-children"
+                || arg == "--keep-local" || arg == "--keep-world")) {
+            // Modifiers of the preceding op. A modifier that does not belong to
+            // that op is an ERROR (silently dropping it ran a different edit).
+            RigEdit& last = rigEdits.last();
+            auto belongs = [&](const char* op) { return last.op == QLatin1String(op); };
+            auto value = [&](bool allowDash) -> QString {
+                if (i + 1 >= argc) return QString();
+                const QString v = QString::fromLocal8Bit(argv[i + 1]);
+                if (!allowDash && v.startsWith("-")) return QString();
+                ++i; return v;
+            };
+            auto bad = [&](const QString& why) { err() << "Error: " << arg << " " << why << Qt::endl; return 2; };
+            if (arg == "--parent") {
+                if (!belongs("add-bone")) return bad("only applies to --add-bone.");
+                last.parent = value(false);
+                if (last.parent.isEmpty()) return bad("requires a bone name.");
+            } else if (arg == "--pos") {
+                if (!belongs("add-bone")) return bad("only applies to --add-bone.");
+                last.pos = value(true);     // may start with '-' (negative x)
+                if (last.pos.isEmpty()) return bad("requires x,y,z.");
+            } else if (arg == "--to") {
+                if (!belongs("attach-bone")) return bad("only applies to --attach-bone.");
+                last.target = value(false);
+                if (last.target.isEmpty()) return bad("requires a target file.");
+            } else if (arg == "--animation" || arg == "--bones" || arg == "--time") {
+                if (!belongs("capture-rest-pose")) return bad("only applies to --capture-rest-pose.");
+                const QString v = value(false);
+                if (v.isEmpty()) return bad("requires a value.");
+                if (arg == "--animation") last.anim = v;
+                else if (arg == "--bones") last.bones = v;
+                else {
+                    bool ok = false;
+                    last.time = v.toDouble(&ok);
+                    if (!ok || !std::isfinite(last.time) || last.time < 0.0) return bad("requires a non-negative number of seconds.");
+                    last.timeSet = true;
+                }
+            } else if (arg == "--transfer-weights" || arg == "--no-transfer-weights" || arg == "--remove-children") {
+                if (!belongs("remove-bone")) return bad("only applies to --remove-bone.");
+                if (arg == "--remove-children") last.removeChildren = true;
+                else last.transfer = (arg == "--transfer-weights");
+            } else {   // --keep-local / --keep-world
+                if (!belongs("reparent")) return bad("only applies to --reparent.");
+                last.keepLocal = (arg == "--keep-local");
+            }
+            continue;
+        }
         if (arg == "--json") { jsonOutput = true; continue; }
         if (arg == "--skin") { alsoSkin = true; continue; }
         if (arg == "--rigid") { alsoSkin = true; rigid = true; continue; }
@@ -12645,7 +13101,7 @@ int CLIPipeline::cmdRig(int argc, char* argv[])
     }
     // --mirror-info writes nothing, so -o is not required (and requiring it
     // would make a pure diagnostic look like a mutating command).
-    if (outputPath.isEmpty() && !mirrorInfo) {
+    if (outputPath.isEmpty() && !mirrorInfo && !(listBones && rigEdits.isEmpty())) {
         err() << "Error: -o <output> required." << Qt::endl;
         return 2;
     }
@@ -12673,13 +13129,178 @@ int CLIPipeline::cmdRig(int argc, char* argv[])
     if (meshEntities.isEmpty()) {
         err() << "Error: failed to load " << inputPath << Qt::endl; return 1;
     }
-    if (meshEntities.size() > 1) {
+    bool hasAttach = false;
+    QString attachTargetPath;
+    for (const RigEdit& e : rigEdits) {
+        if (e.op != "attach-bone") continue;
+        hasAttach = true;
+        if (e.target.isEmpty()) {
+            err() << "Error: --attach-bone requires --to <target file>." << Qt::endl;
+            return 2;
+        }
+        if (!attachTargetPath.isEmpty()
+            && QFileInfo(e.target).absoluteFilePath() != QFileInfo(attachTargetPath).absoluteFilePath()) {
+            err() << "Error: --attach-bone with different --to files in one command is not supported "
+                     "(one export per run)." << Qt::endl;
+            return 2;
+        }
+        attachTargetPath = e.target;
+    }
+    if (hasAttach) {
+        for (const RigEdit& e : rigEdits)
+            if (e.op != "attach-bone") {
+                // The export is the TARGET file, so edits to the source would be lost.
+                err() << "Error: --attach-bone cannot be combined with other rig edits in one run "
+                         "(the output is the target file; edit the source first)." << Qt::endl;
+                return 2;
+            }
+    }
+    if ((listBones || !rigEdits.isEmpty()) && (mirrorInfo || mirrorWeights || alsoSkin)) {
+        err() << "Error: rig edits / --list-bones cannot be combined with --mirror-info, "
+                 "--mirror-weights, --skin or --rigid in one run." << Qt::endl;
+        return 2;
+    }
+    if (listBones && !rigEdits.isEmpty()) {
+        err() << "Error: --list-bones is read-only; run it without edit operations." << Qt::endl;
+        return 2;
+    }
+    Ogre::Entity* attachTarget = nullptr;
+    if (hasAttach) {
+        const QString tgt = attachTargetPath;
+        if (!QFileInfo::exists(tgt)) { err() << "Error: file not found: " << tgt << Qt::endl; return 1; }
+        const int before = meshEntities.size();
+        MeshImporterExporter::importer({QFileInfo(tgt).absoluteFilePath()});
+        QList<Ogre::Entity*> all;
+        for (Ogre::Entity* e : Manager::getSingleton()->getEntities())
+            if (e && e->getMovableType() == "Entity") all.push_back(e);
+        if (all.size() != before + 1) {
+            err() << "Error: " << tgt << " must contain exactly one mesh entity." << Qt::endl;
+            return 1;
+        }
+        attachTarget = all.last();
+    }
+    if (hasAttach ? meshEntities.size() != 1 : meshEntities.size() > 1) {
         err() << "Error: " << inputPath
               << " contains multiple mesh entities. `qtmesh rig` supports one "
                  "entity per file." << Qt::endl;
         return 1;
     }
     Ogre::Entity* entity = meshEntities.first();
+
+    // ── slice J (#564): bone/rest-pose/weight edits + listing ─────────────
+    if (listBones || !rigEdits.isEmpty()) {
+        QJsonArray log;
+        for (const RigEdit& e : rigEdits) {
+            RigOps::Result r;
+            const bool undo = false;
+            if (e.op == "add-bone") {
+                std::optional<Ogre::Vector3> pos;
+                if (!e.pos.isEmpty()) {
+                    const QStringList p = e.pos.split(',');
+                    bool a = false, b = false, c = false;
+                    if (p.size() != 3) { err() << "Error: --pos expects x,y,z." << Qt::endl; return 2; }
+                    const float x = p[0].toFloat(&a), y = p[1].toFloat(&b), z = p[2].toFloat(&c);
+                    if (!a || !b || !c) { err() << "Error: --pos expects numbers." << Qt::endl; return 2; }
+                    pos = Ogre::Vector3(x, y, z);
+                }
+                r = RigOps::addBone(entity, e.a, e.parent, pos, undo);
+            } else if (e.op == "remove-bone") {
+                r = RigOps::removeBone(entity, e.a, e.removeChildren, e.transfer, undo);
+            } else if (e.op == "rename-bone") {
+                r = RigOps::renameBone(entity, e.a, e.b, undo);
+            } else if (e.op == "duplicate-bone") {
+                r = RigOps::duplicateBone(entity, e.a, undo);
+            } else if (e.op == "reparent") {
+                r = RigOps::reparentBone(entity, e.a, e.b, !e.keepLocal, undo);
+            } else if (e.op == "attach-bone") {
+                r = RigOps::attachBones(entity, {e.a}, attachTarget, undo);
+            } else if (e.op == "capture-rest-pose") {
+                QString perr;
+                if (e.timeSet && e.anim.isEmpty()) {
+                    err() << "Error: --time requires --animation." << Qt::endl; return 2;
+                }
+                if (!e.anim.isEmpty() && !RigOps::poseAt(entity, e.anim, static_cast<float>(e.time), &perr)) {
+                    err() << "Error: " << perr << Qt::endl; return 1;
+                }
+                r = RigOps::captureRestPose(entity,
+                        e.bones.isEmpty() ? QStringList() : e.bones.split(','), undo);
+            } else if (e.op == "reset-rest-pose") {
+                r = RigOps::resetRestPose(entity, undo);
+            } else if (e.op == "normalize-weights") {
+                r = RigOps::weightOp(entity, RigOps::WeightOp::Normalize, 0);
+            } else if (e.op == "paint-weights") {
+                QFile sf(e.a);
+                QJsonParseError pe;
+                const QJsonDocument sd = sf.open(QIODevice::ReadOnly)
+                    ? QJsonDocument::fromJson(sf.readAll(), &pe) : QJsonDocument();
+                const QJsonArray strokes = sd.isArray() ? sd.array()
+                    : sd.object().value("strokes").toArray();
+                if (strokes.isEmpty()) {
+                    err() << "Error: " << e.a << " is not a strokes JSON (an array, or {\"strokes\":[...]})." << Qt::endl;
+                    return 2;
+                }
+                r = RigOps::paintStrokes(entity, strokes);
+            } else if (e.op == "smooth-weights") {
+                r = RigOps::weightOp(entity, RigOps::WeightOp::Smooth, e.n);
+            } else if (e.op == "limit-weights") {
+                r = RigOps::weightOp(entity, RigOps::WeightOp::Limit, e.n);
+            }
+            if (!r.ok) {
+                err() << "Error: " << e.op << ": " << r.error << Qt::endl;
+                return 1;
+            }
+            QJsonObject entry = r.data;
+            entry["op"] = e.op;
+            log.append(entry);
+        }
+
+        if (listBones && rigEdits.isEmpty()) {
+            const RigOps::Result r = RigOps::listBones(entity);
+            if (!r.ok) { err() << "Error: " << r.error << Qt::endl; return 1; }
+            if (jsonOutput) {
+                writeOutput(QString::fromUtf8(QJsonDocument(r.data).toJson(QJsonDocument::Indented)));
+            } else {
+                QString text = QStringLiteral("Bones: %1\n").arg(r.data["boneCount"].toInt());
+                for (const QJsonValue& v : r.data["bones"].toArray()) {
+                    const QJsonObject o = v.toObject();
+                    text += QStringLiteral("  %1  (parent: %2, children: %3, weighted verts: %4)\n")
+                                .arg(o["name"].toString(),
+                                     o["parent"].toString().isEmpty() ? QStringLiteral("-") : o["parent"].toString())
+                                .arg(o["children"].toInt()).arg(o["weightedVertices"].toInt());
+                    const auto fmt = [](const QJsonValue& v) {
+                        QStringList p;
+                        for (const QJsonValue& c : v.toArray()) p << QString::number(c.toDouble(), 'g', 5);
+                        return p.join(',');
+                    };
+                    text += QStringLiteral("      local: pos [%1] rot(wxyz) [%2] scale [%3]\n")
+                                .arg(fmt(o["position"]), fmt(o["rotation"]), fmt(o["scale"]));
+                }
+                writeOutput(text);
+            }
+            return 0;
+        }
+
+        Ogre::Entity* outEntity = attachTarget ? attachTarget : entity;
+        auto* enode = outEntity->getParentSceneNode();
+        const QString efmt = formatForExtension(outputPath);
+        SentryReporter::addBreadcrumb(QStringLiteral("file.export"),
+            QString("Exporting %1").arg(QFileInfo(outputPath).suffix()));
+        if (MeshImporterExporter::exporter(
+                enode, QFileInfo(outputPath).absoluteFilePath(), efmt) != 0) {
+            err() << "Error: export failed." << Qt::endl;
+            return 1;
+        }
+        if (jsonOutput) {
+            QJsonObject root;
+            root["operations"] = log;
+            root["output"] = outputPath;
+            writeOutput(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented)));
+        } else {
+            writeOutput(QStringLiteral("Applied %1 rig edit(s) -> %2\n")
+                            .arg(rigEdits.size()).arg(outputPath));
+        }
+        return 0;
+    }
 
     // ── slice E (#559): mirror modes ──────────────────────────────────────
     if (mirrorInfo || mirrorWeights) {
@@ -13255,17 +13876,25 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     bool vertexColor = true;
     bool noModel = false;
     bool removeBg = false;
-    bool mattingBest = false;   // #1016 BiRefNet tier
+    bool mattingBest = true;    // #1016 BiRefNet tier (default; --matting fast opts out)
     bool smooth = true;         // quality pass defaults ON
     bool refine = true;
     bool bake = true;
     bool inpaintSeams = false;   // #1017: opt-in UV-seam fill
+    bool partUvIslands = true;   // --uv-layout parts|xatlas
     bool removeDegenerates = true; // drop zero-area/duplicate triangles
     bool upscaleTex = false;    // optional Real-ESRGAN 2x on the baked texture
     bool generatePbr = true;    // #404 normal+roughness synthesis on the baked diffuse
     int textureSize = 1024;
     int flowSteps = 25;         // TripoSG rectified-flow steps
     float guidance = 7.0f;      // TripoSG CFG scale (0 disables CFG)
+    bool resolutionSet = false; // TripoSplat has its own grid/target defaults
+    bool flowStepsSet = false;  // TripoSplat keeps its own 20 / 3.0 defaults
+    bool guidanceSet = false;   //   unless these are passed explicitly
+    int numGaussians = 262144;  // TripoSplat splat count
+    QString splatOut;           // TripoSplat .ply side output ("" = default)
+    bool writeSplats = true;
+    bool splatOptionGiven = false;  // --gaussians / --splat-out / --no-splats
     unsigned seed = 42;         // TRELLIS.2 generation seed
     QString preset = QStringLiteral("balanced");  // TRELLIS.2 fast|balanced|high
     int targetTris = 0;         // game-ready simplification target (all backends)
@@ -13288,6 +13917,14 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     bool backendSet = false;    // explicit --backend beats the auto default
     QString genPrompt;          // --prompt: generate the source image from text
     QString imageModel;         // --image-model: SD model override for --prompt
+    // Shape guide (TRELLIS.2 / Pixal3D, src/ImageTo3D/ShapeGuide.h).
+    QString guideSpec;          // --guide preset|mesh file|scene mesh
+    float guideStrength = 0.33f;
+    bool guideStrengthSet = false;
+    bool bakeOntoGuide = false;
+    float guideReach = 0.08f;
+    bool listGuides = false;
+    QString exportGuide;        // --export-guide <preset> -o file.obj
 
     for (int i = 1; i < argc; ++i) {
         const QString arg = QString::fromLocal8Bit(argv[i]);
@@ -13295,9 +13932,9 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         if (arg == "--no-color") { vertexColor = false; continue; }
         if (arg == "--no-model") { noModel = true; continue; }
         if (arg == "--remove-bg" || arg == "--rembg") { removeBg = true; continue; }
-        // #1016: matting tier. --matting best uses BiRefNet 1024² (MIT, ~930 MB,
-        // ~3x crisper edges); default fast keeps U²-Net 320². Implies --remove-bg
-        // so `--matting best` alone does what it says.
+        // #1016: matting tier. Default is BiRefNet Best; --matting fast opts
+        // out to U²-Net 320². Explicit --matting best also implies --remove-bg
+        // so the flag alone does what it says.
         if (arg == "--matting" && i + 1 < argc) {
             const QString v = QString(argv[++i]).toLower();
             if (v == "best") { mattingBest = true; removeBg = true; }
@@ -13312,12 +13949,44 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         if (arg == "--no-refine") { refine = false; continue; }
         if (arg == "--no-bake-texture") { bake = false; continue; }
         if (arg == "--inpaint-seams") { inpaintSeams = true; continue; }   // #1017
+        if (arg == "--uv-layout") {
+            const QString v = i + 1 < argc ? QString::fromLocal8Bit(argv[++i]) : QString();
+            if (!MeshGenPredictor::parseUvLayout(v, &partUvIslands)) {
+                err() << "Error: --uv-layout must be 'parts' or 'xatlas'." << Qt::endl;
+                return 2;
+            }
+            continue;
+        }
         if (arg == "--keep-degenerates") { removeDegenerates = false; continue; }
         if (arg == "--upscale-texture") { upscaleTex = true; continue; }
         if (arg == "--no-pbr") { generatePbr = false; continue; }
+        if (arg == "--no-splats") { writeSplats = false; splatOptionGiven = true; continue; }
+        if (arg == "--splat-out") {
+            // An option token is not a file name: `--splat-out --no-splats`
+            // must not write splats to a file called "--no-splats".
+            if (i + 1 >= argc || QString::fromLocal8Bit(argv[i + 1]).startsWith('-')
+                || QString::fromLocal8Bit(argv[i + 1]).trimmed().isEmpty()) {
+                err() << "Error: --splat-out requires a .ply path." << Qt::endl;
+                return 2;
+            }
+            splatOut = QString::fromLocal8Bit(argv[++i]);
+            splatOptionGiven = true;
+            continue;
+        }
+        if (arg == "--gaussians") {
+            if (i + 1 >= argc) { err() << "Error: --gaussians requires a number." << Qt::endl; return 2; }
+            bool okNum = false;
+            numGaussians = QString::fromLocal8Bit(argv[++i]).toInt(&okNum);
+            splatOptionGiven = true;
+            if (!okNum || numGaussians < 32768 || numGaussians > 262144) {
+                err() << "Error: --gaussians must be in [32768..262144]." << Qt::endl;
+                return 2;
+            }
+            continue;
+        }
         if (arg == "--backend") {
             if (i + 1 >= argc) {
-                err() << "Error: --backend requires trellis2, pixal3d, triposr or triposg." << Qt::endl;
+                err() << "Error: --backend requires trellis2, pixal3d, triposr, triposg or triposplat." << Qt::endl;
                 return 2;
             }
             const QString b = QString::fromLocal8Bit(argv[++i]).toLower();
@@ -13327,7 +13996,9 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                 backend = MeshGenPredictor::Backend::Trellis2;
             else if (b == "pixal3d" || b == "pixal")
                 backend = MeshGenPredictor::Backend::Pixal3D;
-            else { err() << "Error: --backend must be trellis2, pixal3d, triposr or triposg." << Qt::endl; return 2; }
+            else if (b == "triposplat" || b == "splat")
+                backend = MeshGenPredictor::Backend::TripoSplat;
+            else { err() << "Error: --backend must be trellis2, pixal3d, triposr, triposg or triposplat." << Qt::endl; return 2; }
             backendSet = true;
             continue;
         }
@@ -13370,6 +14041,27 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
             continue;
         }
         if (arg == "--no-source") { keepSource = false; continue; }
+        if (arg == "--list-guides") { listGuides = true; continue; }
+        if (arg == "--bake-onto-guide") { bakeOntoGuide = true; continue; }
+        if (arg == "--guide" || arg == "--export-guide") {
+            if (i + 1 >= argc) {
+                err() << "Error: " << arg << " requires a value (see --list-guides)." << Qt::endl;
+                return 2;
+            }
+            (arg == "--guide" ? guideSpec : exportGuide) = QString::fromLocal8Bit(argv[++i]);
+            continue;
+        }
+        if (arg == "--guide-strength" || arg == "--guide-reach") {
+            bool ok = false;
+            const float v = i + 1 < argc ? QString::fromLocal8Bit(argv[++i]).toFloat(&ok) : 0.0f;
+            if (!ok || v < 0.0f || v > 1.0f) {
+                err() << "Error: " << arg << " must be a number in [0, 1]." << Qt::endl;
+                return 2;
+            }
+            if (arg == "--guide-strength") { guideStrength = v; guideStrengthSet = true; }
+            else guideReach = v;
+            continue;
+        }
         if (arg == "--pixal-fov") {
             if (i + 1 >= argc) {
                 err() << "Error: --pixal-fov requires degrees." << Qt::endl; return 2; }
@@ -13423,6 +14115,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
             }
             bool okNum = false;
             flowSteps = QString::fromLocal8Bit(argv[++i]).toInt(&okNum);
+            flowStepsSet = true;
             if (!okNum || flowSteps < 1 || flowSteps > 200) {
                 err() << "Error: --flow-steps must be an integer in [1..200]." << Qt::endl;
                 return 2;
@@ -13436,6 +14129,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
             }
             bool okNum = false;
             guidance = QString::fromLocal8Bit(argv[++i]).toFloat(&okNum);
+            guidanceSet = true;
             if (!okNum || guidance < 0.0f || guidance > 30.0f) {
                 err() << "Error: --guidance must be in [0..30]." << Qt::endl;
                 return 2;
@@ -13481,6 +14175,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
             }
             bool okNum = false;
             resolution = QString::fromLocal8Bit(argv[++i]).toInt(&okNum);
+            resolutionSet = true;
             if (!okNum || resolution < 16 || resolution > 1024) {
                 err() << "Error: --resolution must be an integer in [16..1024]." << Qt::endl;
                 return 2;
@@ -13511,6 +14206,83 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
             continue;
         }
         if (!arg.startsWith("-") && inputPath.isEmpty()) { inputPath = arg; continue; }
+    }
+
+    // Shape-guide standalone ops: list the presets / write one as an OBJ the
+    // user can edit (in QtMeshEditor or any DCC) and pass back via --guide.
+    if (listGuides) {
+        QString listing;
+        for (const ShapeGuide::PresetInfo& p : ShapeGuide::presets())
+            listing += p.id.leftJustified(12) + p.category.leftJustified(12)
+                       + p.hint + QLatin1Char('\n');
+        listing += ShapeGuide::kTripoSGGuideId.leftJustified(12)
+                   + QStringLiteral("Generated").leftJustified(12)
+                   + QStringLiteral("TripoSG geometry of the same image (grid %1, default "
+                                    "strength %2); add --bake-onto-guide to keep it as the mesh\n")
+                         .arg(ShapeGuide::kTripoSGGuideResolution)
+                         .arg(ShapeGuide::kTripoSGGuideDefaultStrength);
+        listing += QStringLiteral(
+            "\nuse: --guide <id | triposg | mesh file | .obj> [--guide-strength 0.33] "
+            "[--bake-onto-guide] [--guide-reach 0.08]\n"
+            "     --export-guide <id> -o guide.obj   writes a preset to edit\n");
+        cliWrite(listing);
+        return 0;
+    }
+    if (!exportGuide.isEmpty()) {
+        if (!ShapeGuide::isPreset(exportGuide) || outputPath.isEmpty()) {
+            err() << "Error: --export-guide needs a preset id (see --list-guides) and -o <file.obj>."
+                  << Qt::endl;
+            return 2;
+        }
+        QString werr;
+        if (!ShapeGuide::writeObj(outputPath, ShapeGuide::preset(exportGuide),
+                                  exportGuide, &werr)) {
+            err() << "Error: " << werr << Qt::endl;
+            return 1;
+        }
+        cliWrite(QStringLiteral("Wrote shape guide '%1': %2\n").arg(exportGuide, outputPath));
+        return 0;
+    }
+    if (guideSpec.isEmpty() && (bakeOntoGuide || guideStrengthSet)) {
+        err() << "Error: --bake-onto-guide / --guide-strength need --guide." << Qt::endl;
+        return 2;
+    }
+    // Baking onto the guide outputs the guide mesh, so without an explicit
+    // strength use the one from which the generation hugs it.
+    const bool tripoSGGuide = ShapeGuide::isTripoSGGuide(guideSpec);
+    if (tripoSGGuide && !guideStrengthSet)
+        guideStrength = ShapeGuide::kTripoSGGuideDefaultStrength;
+    else if (bakeOntoGuide && !guideStrengthSet)
+        guideStrength = ShapeGuide::kBakeOnGuideMinStrength;
+    // Reject a guide that cannot be used BEFORE a prompt image is generated or
+    // a backend is prepared (minutes of work). Presets, .obj files and missing
+    // paths resolve without a scene; other mesh files are imported later.
+    ShapeGuide::Mesh earlyGuide;
+    bool guideResolvedEarly = false;
+    if (!guideSpec.isEmpty()) {
+        const MeshGenPredictor::Backend effective =
+            backendSet ? backend : MeshGenPredictor::defaultBackend();
+        if (!MeshGenPredictor::isTrellisRuntime(effective)) {
+            err() << "Error: --guide needs the trellis2 or pixal3d backend." << Qt::endl;
+            return 2;
+        }
+        const QFileInfo gfi(guideSpec);
+        if (tripoSGGuide) {
+            // Generated from the input image later (MeshGenPredictor).
+            if (!TripoSGPredictor::isAvailable()) {
+                err() << "Error: --guide triposg needs an ONNX-enabled build "
+                         "(rebuild with -DENABLE_ONNX)." << Qt::endl;
+                return 2;
+            }
+            guideResolvedEarly = true;
+        } else if (!gfi.exists() || gfi.suffix().compare(QLatin1String("obj"), Qt::CaseInsensitive) == 0) {
+            QString gerr;
+            if (!ShapeGuideScene::resolve(guideSpec, earlyGuide, &gerr)) {
+                err() << "Error: " << gerr << Qt::endl;
+                return 2;
+            }
+            guideResolvedEarly = true;
+        }
     }
 
     // --list-game-presets is a standalone op (no image needed): one line per
@@ -13576,17 +14348,20 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     if (inputPath.isEmpty() && genPrompt.trimmed().isEmpty()) {
         err() << "Error: No input image (or --prompt) specified." << Qt::endl;
         err() << "Usage: qtmesh generate3d <image> [-o out.glb] [--resolution 256] "
-                 "[--no-color] [--remove-bg] [--quality fp32|int8] "
-                 "[--no-smooth] [--no-refine] [--no-bake-texture] [--texture-size 1024] "
+                 "[--no-color] [--remove-bg] [--matting best|fast] [--quality fp32|int8] "
+                 "[--no-smooth] [--no-refine] [--no-bake-texture] [--texture-size 1024] [--uv-layout parts|xatlas] "
                  "[--upscale-texture] [--no-pbr] [--keep-degenerates] "
-                 "[--backend trellis2|pixal3d|triposr|triposg] [--flow-steps 25] [--guidance 7.0] "
+                 "[--backend trellis2|pixal3d|triposr|triposg|triposplat] [--flow-steps 25] [--guidance 7.0] "
+                 "[--gaussians 262144] [--splat-out file.ply] [--no-splats] "
                  "[--seed 42] [--preset fast|balanced|high] [--game-preset ID] [--target-tris 0|1..10000000]"
                  " [--texture-supersample 1|2] [--tex-res 512|1024] [--no-source]"
                  " [--pixal-fov DEG] [--no-naf]"
+                 " [--guide ID|triposg|mesh] [--guide-strength 0.33] [--bake-onto-guide] [--guide-reach 0.08]"
               << Qt::endl;
         err() << "       qtmesh generate3d --prompt \"a goblin warrior\" -o out.glb "
                  "[--image-model FLUX.2-klein-4B] [...same options]" << Qt::endl;
         err() << "       qtmesh generate3d --list-game-presets" << Qt::endl;
+        err() << "       qtmesh generate3d --list-guides | --export-guide house -o house.obj" << Qt::endl;
         err() << "  Default backend: trellis2 when its runtime is installed "
                  "(ai/trellis2/install.py), else triposr. --seed/--preset "
                  "apply to trellis2; --target-tris (game-ready simplify + "
@@ -13682,8 +14457,32 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     }
 
     const bool useSG = (backend == MeshGenPredictor::Backend::TripoSG);
+    const bool useSplat = (backend == MeshGenPredictor::Backend::TripoSplat);
+    if (!useSplat && splatOptionGiven) {
+        err() << "Error: --gaussians / --splat-out / --no-splats apply to "
+                 "--backend triposplat only." << Qt::endl;
+        return 2;
+    }
+    if (useSplat && flowStepsSet && flowSteps > 100) {
+        err() << "Error: --flow-steps must be in [1..100] for triposplat." << Qt::endl;
+        return 2;
+    }
+    if (useSplat && writeSplats) {
+        // The .ply must not overwrite the mesh export or the input image.
+        const QString splatPath = !splatOut.isEmpty()
+            ? QFileInfo(splatOut).absoluteFilePath()
+            : QFileInfo(outputPath).absolutePath() + "/"
+                  + QFileInfo(outputPath).completeBaseName() + "_splats.ply";
+        if (splatPath == QFileInfo(outputPath).absoluteFilePath()
+            || splatPath == fi.absoluteFilePath()) {
+            err() << "Error: the splat .ply path " << splatPath
+                  << " collides with the mesh output or the input image." << Qt::endl;
+            return 2;
+        }
+    }
     const QString backendName =
-        backend == MeshGenPredictor::Backend::Pixal3D ? QStringLiteral("pixal3d")
+        useSplat ? QStringLiteral("triposplat")
+        : backend == MeshGenPredictor::Backend::Pixal3D ? QStringLiteral("pixal3d")
         : useTrellis2 ? QStringLiteral("trellis2")
         : (useSG ? QStringLiteral("triposg") : QStringLiteral("triposr"));
     SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.image_to_3d"),
@@ -13696,6 +14495,14 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     if (useTrellis2) {
         if (!Trellis2Predictor::runtimeAvailable()) {
             err() << "Error: " << Trellis2Predictor::runtimeDescription() << Qt::endl;
+            return 1;
+        }
+    } else if (useSplat) {
+        QString dlErr;
+        if (!TripoSplatPredictor::ensureModelsBlocking(&dlErr)) {
+            err() << "Error: TripoSplat models unavailable: " << dlErr << Qt::endl;
+            err() << "  (looked for models in: " << TripoSplatPredictor::modelDir()
+                  << ")" << Qt::endl;
             return 1;
         }
     } else if (useSG) {
@@ -13750,6 +14557,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     opts.refineSurface   = refine;
     opts.bakeTexture     = bake;
     opts.inpaintSeams    = inpaintSeams;
+    opts.partUvIslands   = partUvIslands;
     opts.removeDegenerates = removeDegenerates;
     opts.textureSize     = textureSize;
     opts.backend         = backend;
@@ -13765,6 +14573,61 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     opts.texVolumeRes       = texVolumeRes;
     opts.pixal3dFovDeg      = pixalFovDeg;
     opts.pixal3dNoNaf       = pixalNoNaf;
+    if (useSplat) {
+        // TripoSplat defaults (see TripoSplatPredictor::kDefault*): a 1024^3
+        // splat->mesh grid simplified to a game-ready budget with a detail
+        // normal map. Any explicit --resolution / --target-tris /
+        // --texture-size / --game-preset wins.
+        if (!resolutionSet)
+            opts.sdfResolution = TripoSplatPredictor::kDefaultMeshResolution;
+        if (!targetTrisSet && gamePreset.isEmpty())
+            opts.targetTriangles = TripoSplatPredictor::kDefaultTargetTriangles;
+        if (!textureSizeSet && gamePreset.isEmpty())
+            opts.textureSize = TripoSplatPredictor::kDefaultTextureSize;
+        if (flowStepsSet) opts.splatFlowSteps = flowSteps;
+        if (guidanceSet)  opts.splatGuidance  = guidance;
+        opts.numGaussians = numGaussians;
+        if (writeSplats)
+            opts.splatPlyPath = !splatOut.isEmpty()
+                ? QFileInfo(splatOut).absoluteFilePath()
+                : QFileInfo(outputPath).absolutePath() + "/"
+                      + QFileInfo(outputPath).completeBaseName() + "_splats.ply";
+    }
+    if (!guideSpec.isEmpty()) {
+        if (!useTrellis2) {
+            err() << "Error: --guide needs the trellis2 or pixal3d backend." << Qt::endl;
+            return 2;
+        }
+        ShapeGuide::Mesh guide = std::move(earlyGuide);
+        QString gerr;
+        if (tripoSGGuide) {
+            opts.guideFromTripoSG = true;
+            if (TripoSGPredictor::ensureModelBlocking(false).isEmpty()) {
+                err() << "Error: --guide triposg: TripoSG models unavailable (looked in "
+                      << QFileInfo(TripoSGPredictor::imageEncoderPath()).absolutePath()
+                      << ")." << Qt::endl;
+                return 1;
+            }
+        } else if (!guideResolvedEarly && !ShapeGuideScene::resolve(guideSpec, guide, &gerr)) {
+            err() << "Error: " << gerr << Qt::endl;
+            return 2;
+        }
+        opts.guidePositions = std::move(guide.positions);
+        opts.guideIndices = std::move(guide.indices);
+        opts.guideStrength = guideStrength;
+        opts.bakeOntoGuide = bakeOntoGuide;
+        opts.guideRayReach = guideReach;
+        if (guideStrength > 0.0f) {
+            opts.guideEncoderPath = ShapeGuide::ensureEncoderBlocking(&gerr);
+            if (opts.guideEncoderPath.isEmpty())
+                err() << "Warning: shape-guide encoder unavailable (" << gerr
+                      << ") — the guide will not steer the generation." << Qt::endl;
+        }
+        SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.shape_guide"),
+            QStringLiteral("cli strength=%1 bake=%2 tris=%3 triposg=%4")
+                .arg(guideStrength).arg(bakeOntoGuide).arg(opts.guideIndices.size() / 3)
+                .arg(tripoSGGuide));
+    }
     if (useTrellis2) {
         opts.removeBackground = true;   // trellis2 needs an alpha matte; the
                                         // predictor skips it when the input
@@ -13789,6 +14652,8 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     }
     if (!res.warning.isEmpty())
         err() << "Warning: " << res.warning << Qt::endl;
+    if (!res.guideNote.isEmpty())
+        err() << "Shape guide: " << res.guideNote << Qt::endl;
 
     // Optional Real-ESRGAN 2x on the baked diffuse (reuses the #405 upscaler +
     // its on-demand model download) — sharpens the decoder's soft colours.
@@ -13858,21 +14723,28 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     cliWrite(topo + QString("Generated 3D mesh: %1 verts, %2 tris%3\nWrote: %4\n%5")
                  .arg(res.vertexCount).arg(res.triangleCount)
                  .arg(!res.uvs.empty()
-                          ? QStringLiteral(" (+baked %1px diffuse texture)").arg(res.texture.width())
+                          ? QStringLiteral(" (+baked %1px diffuse texture, %2 UV islands%3)")
+                                .arg(res.texture.width()).arg(res.uvCharts)
+                                .arg(res.partUvIslands ? QStringLiteral(", part layout") : QString())
                           : (res.colors.empty() ? QString()
                                                 : QStringLiteral(" (+vertex color)")))
                  .arg(QFileInfo(outputPath).fileName())
                  .arg(res.sourceInterchangePath.isEmpty()
                           ? QString()
                           : QStringLiteral("Kept full-res source: %1\n")
-                                .arg(QFileInfo(res.sourceInterchangePath).fileName())));
+                                .arg(QFileInfo(res.sourceInterchangePath).fileName()))
+             + (res.splatPlyPath.isEmpty()
+                    ? QString()
+                    : QStringLiteral("Wrote Gaussian splats: %1\n")
+                          .arg(QFileInfo(res.splatPlyPath).fileName())));
     return 0;
 }
 
 int CLIPipeline::cmdSegment(int argc, char* argv[])
 {
     // Parse: segment <file> [--json] [--no-model] [--up-axis x|y|z]
-    //                        [--category auto|body|vegetation|vehicle|building]
+    //                        [--category auto|body|vegetation|vehicle|building|generic]
+    //                        [--granularity coarse|medium|fine] [--views N]   (generic only)
     //                        [--dump-training-data <out.json>]
     QString inputPath;
     QString dumpPath;
@@ -13887,6 +14759,8 @@ int CLIPipeline::cmdSegment(int argc, char* argv[])
     bool noIslandCleanup = false;  // #863: raw labels, skip the split-cleanup pass
     int upAxis = 1;   // +Y default
     MeshSegmenter::Category category = MeshSegmenter::Category::Auto;
+    QString granularity;       // generic only (#1179)
+    int genericViews = 0;      // generic only; 0 = default
 
     for (int i = 1; i < argc; ++i) {
         const QString arg = QString::fromLocal8Bit(argv[i]);
@@ -13929,7 +14803,7 @@ int CLIPipeline::cmdSegment(int argc, char* argv[])
         if (arg == "--category") {
             if (i + 1 >= argc) {
                 err() << "Error: --category requires a value (auto, body, "
-                         "vegetation, vehicle, or building)." << Qt::endl;
+                         "vegetation, vehicle, building, or generic)." << Qt::endl;
                 return 2;
             }
             bool ok = false;
@@ -13937,7 +14811,30 @@ int CLIPipeline::cmdSegment(int argc, char* argv[])
                 QString::fromLocal8Bit(argv[++i]), &ok);
             if (!ok) {
                 err() << "Error: --category must be auto, body, vegetation, "
-                         "vehicle, or building." << Qt::endl;
+                         "vehicle, building, or generic." << Qt::endl;
+                return 2;
+            }
+            continue;
+        }
+        if (arg == "--granularity") {
+            if (i + 1 >= argc) {
+                err() << "Error: --granularity requires a value (coarse, medium, or fine)." << Qt::endl;
+                return 2;
+            }
+            granularity = QString::fromLocal8Bit(argv[++i]).trimmed().toLower();
+            bool okg = false;
+            GenericSeg::granularityFromName(granularity, &okg);
+            if (!okg) {
+                err() << "Error: --granularity must be coarse, medium, or fine." << Qt::endl;
+                return 2;
+            }
+            continue;
+        }
+        if (arg == "--views") {
+            bool okv = false;
+            genericViews = (i + 1 < argc) ? QString::fromLocal8Bit(argv[++i]).toInt(&okv) : 0;
+            if (!okv || genericViews < 4 || genericViews > 64) {
+                err() << "Error: --views must be a number from 4 to 64." << Qt::endl;
                 return 2;
             }
             continue;
@@ -13968,7 +14865,8 @@ int CLIPipeline::cmdSegment(int argc, char* argv[])
     if (inputPath.isEmpty()) {
         err() << "Error: No input file specified." << Qt::endl;
         err() << "Usage: qtmesh segment <file> [--json] [--no-model] [--up-axis x|y|z] "
-                 "[--category auto|body|vegetation|vehicle|building] "
+                 "[--category auto|body|vegetation|vehicle|building|generic] "
+                 "[--granularity coarse|medium|fine] [--views N] "
                  "[--no-island-cleanup] "
                  "[--dump-training-data <out.json>] [--write-labels <out.json>] "
                  "[--split-parts [--solidify] -o <out.glb>] "
@@ -13985,6 +14883,21 @@ int CLIPipeline::cmdSegment(int argc, char* argv[])
     // --split-parts above (CodeRabbit).
     if (explodeParts && outputPath.isEmpty()) {
         err() << "Error: --explode-parts requires -o <output scene>." << Qt::endl;
+        return 2;
+    }
+    const bool generic = category == MeshSegmenter::Category::Generic;
+    if (!generic && (!granularity.isEmpty() || genericViews > 0)) {
+        err() << "Error: --granularity and --views apply to --category generic only." << Qt::endl;
+        return 2;
+    }
+    if (generic && noModel) {
+        err() << "Error: --category generic needs the SAM 2.1 model; it has no --no-model fallback."
+              << Qt::endl;
+        return 2;
+    }
+    if (generic && !dumpPath.isEmpty()) {
+        err() << "Error: --dump-training-data mines body labels from a rig; it does not apply to "
+                 "--category generic." << Qt::endl;
         return 2;
     }
     if (!initOgreHeadless()) return 1;
@@ -14090,6 +15003,8 @@ int CLIPipeline::cmdSegment(int argc, char* argv[])
     opts.forceFallback = noModel;
     opts.category = category;
     opts.cleanupIslands = !noIslandCleanup;   // #863 opt-out
+    if (!granularity.isEmpty()) opts.granularity = granularity;
+    if (genericViews > 0) opts.genericViews = genericViews;
     // Auto → run the category classifier (first-use download); an explicit
     // --category skips it. --no-model keeps everything offline (Auto → body).
     if (!noModel)
@@ -14101,9 +15016,21 @@ int CLIPipeline::cmdSegment(int argc, char* argv[])
     QString modelPath;
     if (!noModel) modelPath = MeshSegmenter::ensureModelBlocking(opts.category);
 
+    // Generic runs SAM on ~40 renders (about a minute): report progress on
+    // stderr, at most once per 10 %.
+    int lastPct = -1;
+    const MeshSegmenter::ProgressFn progress = [&](int done, int total) {
+        if (!generic || total <= 0) return true;
+        const int pct = std::clamp(100 * done / total, 0, 100);
+        if (pct / 10 != lastPct / 10) {
+            lastPct = pct;
+            err() << "Segmenting: " << pct << "%" << Qt::endl;
+        }
+        return true;
+    };
     const MeshSegmenter::Result r = MeshSegmenter::predict(
         verts.data(), vertexCount, indices.data(), static_cast<int>(indices.size()),
-        modelPath, opts, rigLabels.empty() ? nullptr : rigLabels.data());
+        modelPath, opts, rigLabels.empty() ? nullptr : rigLabels.data(), progress);
     if (!r.ok) {
         SentryReporter::captureTelemetryEvent(QStringLiteral("segmentation.failed"),
             QJsonObject{{QStringLiteral("source_surface"), QStringLiteral("cli")},
@@ -14123,8 +15050,9 @@ int CLIPipeline::cmdSegment(int argc, char* argv[])
         return 1;
     }
 
-    // Per-part counts.
-    const int P = MeshSegmenter::partCount();
+    // Per-part counts. Generic labels are instances named by the result.
+    const int P = r.labelNames.empty() ? MeshSegmenter::partCount()
+                                       : static_cast<int>(r.labelNames.size());
     std::vector<int> vCount(P, 0), fCount(P, 0);
     for (int l : r.vertexLabels) if (l >= 0 && l < P) ++vCount[l];
     for (int l : r.faceLabels)   if (l >= 0 && l < P) ++fCount[l];
@@ -14133,6 +15061,12 @@ int CLIPipeline::cmdSegment(int argc, char* argv[])
     for (int p = 0; p < P; ++p)
         if (vCount[p] > 0 || fCount[p] > 0)
             ++resultPartCount;
+    if (generic)
+        SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.segment"),
+            QStringLiteral("generic parts=%1 granularity=%2 views=%3 ms=%4")
+                .arg(resultPartCount).arg(opts.granularity)
+                .arg(opts.genericViews > 0 ? QString::number(opts.genericViews) : QStringLiteral("auto"))
+                .arg(segmentTimer.elapsed()));
     SentryReporter::captureTelemetryEvent(QStringLiteral("segmentation.completed"),
         QJsonObject{{QStringLiteral("source_surface"), QStringLiteral("cli")},
                     {QStringLiteral("requested_category"), requestedCategory},
@@ -14162,8 +15096,13 @@ int CLIPipeline::cmdSegment(int argc, char* argv[])
         QJsonObject names;
         for (int p = 0; p < P; ++p)
             if (vCount[p] > 0 || fCount[p] > 0)
-                names[QString::number(p)] = MeshSegmenter::partName(p);
+                names[QString::number(p)] = r.labelName(p);
         root["partNames"] = names;
+        if (!r.labelNames.empty()) {   // generic: index = label value
+            QJsonArray ln;
+            for (const QString& n : r.labelNames) ln.append(n);
+            root["labelNames"] = ln;
+        }
         QFile lf(writeLabelsPath);
         if (!lf.open(QIODevice::WriteOnly)) {
             err() << "Error: cannot write labels to " << writeLabelsPath << Qt::endl;
@@ -14182,7 +15121,7 @@ int CLIPipeline::cmdSegment(int argc, char* argv[])
 
     // --- PartOps: split into per-part submeshes (#861/#864) ----------------
     if (splitParts) {
-        auto groups = SubMeshOps::groupFacesByLabel(r.faceLabels);
+        auto groups = SubMeshOps::groupFacesByLabel(r.faceLabels, r.labelNames);
         SubMeshOps::SplitOptions sopts; // default "Body" prefix, preserve material
         sopts.solidifyParts = solidify; // --solidify: wall volume for thin shells
         PartOpsMesh::SplitOutcome so = PartOpsMesh::splitEntity(
@@ -14234,7 +15173,7 @@ int CLIPipeline::cmdSegment(int argc, char* argv[])
     if (explodeParts) {
         // (-o was validated up-front, before segmentation.)
         // 1) Split the source mesh into per-part submeshes (one fused entity).
-        auto groups = SubMeshOps::groupFacesByLabel(r.faceLabels);
+        auto groups = SubMeshOps::groupFacesByLabel(r.faceLabels, r.labelNames);
         SubMeshOps::SplitOptions sopts;
         sopts.solidifyParts = solidify;
         PartOpsMesh::SplitOutcome so = PartOpsMesh::splitEntity(
@@ -14350,9 +15289,15 @@ int CLIPipeline::cmdSegment(int argc, char* argv[])
             QJsonObject pc;
             pc["vertices"] = vCount[p];
             pc["faces"] = fCount[p];
-            parts[MeshSegmenter::partName(p)] = pc;
+            parts[r.labelName(p)] = pc;
         }
         root["parts"] = parts;
+        if (!r.labelNames.empty()) {
+            QJsonArray ln;
+            for (const QString& n : r.labelNames) ln.append(n);
+            root["labelNames"] = ln;
+            root["granularity"] = opts.granularity;
+        }
         QJsonArray vl, fl;
         for (int l : r.vertexLabels) vl.append(l);
         for (int l : r.faceLabels)   fl.append(l);
@@ -14367,7 +15312,7 @@ int CLIPipeline::cmdSegment(int argc, char* argv[])
         for (int p = 0; p < P; ++p) {
             if (vCount[p] == 0 && fCount[p] == 0) continue;
             cliWrite(QString("  %1: %2 verts, %3 faces\n")
-                         .arg(MeshSegmenter::partName(p), -10).arg(vCount[p]).arg(fCount[p]));
+                         .arg(r.labelName(p), -10).arg(vCount[p]).arg(fCount[p]));
         }
         if (!r.usedModel && !r.fallbackReason.isEmpty())
             cliWrite(QString("Note: %1\n").arg(r.fallbackReason));
@@ -15163,7 +16108,7 @@ int CLIPipeline::cmdPs1(int argc, char* argv[])
         mgr, &PS1RipManager::meshBuilt, mgr,
         [&](const QString& id, int parts, int uniq, int inst, int verts, int tris, int matrices,
             uint32_t, bool, int inversePct, int trackedPct, int depthPct, bool slabLike,
-            int primsMat, int primsTotal, PsxVramMirrorMode, Gp0CaptureStats) {
+            int primsMat, int primsTotal, PsxVramMirrorMode, const Gp0CaptureStats&) {
             built = QJsonObject{
                 {"captureId", id}, {"capturedParts", parts}, {"uniqueMeshes", uniq},
                 {"instances", inst}, {"vertices", verts}, {"triangles", tris},

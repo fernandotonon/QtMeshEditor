@@ -965,7 +965,7 @@ std::vector<UVTransform::VertRef> UVEditorController::collectAllUvRefs() const
 bool UVEditorController::applyUvRefChanges(
     const std::vector<UVTransform::VertRef>& refs,
     const std::vector<UVTransform::VertRef>& before,
-    UVTransform::TransformOp op,
+    UVTransform::TransformOp /*op*/,
     const QString& description)
 {
     if (!m_activeEntity || refs.empty() || refs.size() != before.size())
@@ -1041,7 +1041,7 @@ Ogre::Vector2 UVEditorController::transformDeltaFromDrag(double u, double v) con
     }
 }
 
-bool UVEditorController::beginTransformDrag(double u, double v, int modifiers)
+bool UVEditorController::beginTransformDrag(double u, double v, int /*modifiers*/)
 {
     if (!m_hasMesh || m_transformMode == NoTransform)
         return false;

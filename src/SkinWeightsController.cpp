@@ -1,4 +1,5 @@
 #include "SkinWeightsController.h"
+#include "EnvelopeController.h"
 #include "GamificationManager.h"
 #include "SkinTokensPredictor.h"
 #include "SkinWeights.h"
@@ -123,10 +124,11 @@ QVariantMap SkinWeightsController::computeWeightsForSelected(int maxInfluencesPe
     if (algoName != QLatin1String("skintokens")
         && algoName != QLatin1String("geodesic-voxel")
         && algoName != QLatin1String("inverse-distance")
+        && algoName != QLatin1String("envelope")
         && algoName != QLatin1String("unirig")) {   // deprecated alias
         const auto msg = QStringLiteral(
             "Unknown algorithm '%1' — expected 'skintokens', "
-            "'geodesic-voxel', or 'inverse-distance'.").arg(algorithm);
+            "'geodesic-voxel', 'inverse-distance', or 'envelope'.").arg(algorithm);
         emit error(msg);
         result["applied"] = false;
         result["error"]   = msg;
@@ -143,6 +145,9 @@ QVariantMap SkinWeightsController::computeWeightsForSelected(int maxInfluencesPe
     opts.smoothIterations       = std::clamp(smoothIterations, 0, 50);
     const SkinWeights::Algorithm algo
         = SkinWeights::algorithmFromString(algoName);
+    // Envelope from the dialog uses the Inspector's per-bone radii + painted verts.
+    if (algo == SkinWeights::Algorithm::Envelope)
+        if (auto* envc = EnvelopeController::instance()) envc->fillSkinOptions(entity, opts);
 
     SentryReporter::addBreadcrumb(
         QStringLiteral("ai.assist.skin.%1")
@@ -287,10 +292,11 @@ bool SkinWeightsController::computeWeightsForSelectedAsync(
     if (algoName != QLatin1String("skintokens")
         && algoName != QLatin1String("geodesic-voxel")
         && algoName != QLatin1String("inverse-distance")
+        && algoName != QLatin1String("envelope")
         && algoName != QLatin1String("unirig")) {
         emit error(QStringLiteral(
             "Unknown algorithm '%1' — expected 'skintokens', "
-            "'geodesic-voxel', or 'inverse-distance'.").arg(algorithm));
+            "'geodesic-voxel', 'inverse-distance', or 'envelope'.").arg(algorithm));
         return false;
     }
 
@@ -304,6 +310,9 @@ bool SkinWeightsController::computeWeightsForSelectedAsync(
     opts.smoothIterations       = std::clamp(smoothIterations, 0, 50);
     const SkinWeights::Algorithm algo
         = SkinWeights::algorithmFromString(algoName);
+    // Envelope from the dialog uses the Inspector's per-bone radii + painted verts.
+    if (algo == SkinWeights::Algorithm::Envelope)
+        if (auto* envc = EnvelopeController::instance()) envc->fillSkinOptions(entity, opts);
 
     SentryReporter::addBreadcrumb(
         QStringLiteral("ai.assist.skin.%1")
@@ -336,7 +345,7 @@ bool SkinWeightsController::computeWeightsForSelectedAsync(
     const std::string entName = entity->getName();
     QPointer<SkinWeightsController> self(this);
 
-    std::thread([self, job, opts, algo, cancel, entName]() {
+    std::thread([self, job, opts, algo, cancel, entName]() {  // NOSONAR(cpp:S5962): captures only values + a QPointer checked on the main thread
         auto progress = [self, cancel](int done, int total) -> bool {
             if (cancel->load()) return false;
             QMetaObject::invokeMethod(qApp, [self, done, total]() {

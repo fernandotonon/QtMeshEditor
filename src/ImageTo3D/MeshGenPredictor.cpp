@@ -9,8 +9,11 @@
 #include "BackgroundRemover.h"
 #include "OnnxRuntimeSettings.h"
 #include "TripoSGPredictor.h" // Backend::TripoSG dispatch
+#include "TripoSplatPredictor.h" // Backend::TripoSplat dispatch
+#include "SplatToMesh.h"
 #include "Trellis2Predictor.h" // Backend::Trellis2 dispatch (no ONNX needed)
 #include "Trellis2Bake.h"      // game-ready simplify + detail-normal bake (all backends)
+#include "ShapeGuide.h"        // TripoSG shape guide (frame + defaults)
 
 #include <QDir>
 #include <QFileInfo>
@@ -77,6 +80,16 @@ QString MeshGenPredictor::decoderModelPath()
 
 QString MeshGenPredictor::modelPath() { return encoderModelPath(Quality::Fp32); }
 
+bool MeshGenPredictor::parseUvLayout(const QString& name, bool* partIslands)
+{
+    const QString v = name.trimmed().toLower();
+    if (v != QLatin1String("parts") && v != QLatin1String("xatlas"))
+        return false;
+    if (partIslands)
+        *partIslands = v == QLatin1String("parts");
+    return true;
+}
+
 bool MeshGenPredictor::modelsPresent(Quality q)
 {
     return QFileInfo::exists(encoderModelPath(q))
@@ -135,6 +148,7 @@ MeshGenPredictor::Result predictTrellis2(
     t2.strictTriangleBudget = opts.targetTrianglesStrict;
     t2.bakeTexture      = opts.bakeTexture;
     t2.textureSize      = opts.textureSize;
+    t2.partUvIslands    = opts.partUvIslands;
     t2.bakeNormalMap    = opts.bakeNormalMap;
     t2.supersample      = opts.textureSupersample;
     t2.texVolumeRes     = opts.texVolumeRes;
@@ -146,6 +160,13 @@ MeshGenPredictor::Result predictTrellis2(
     t2.mock             = opts.trellis2Mock;
     t2.sourceKeepDir    = opts.trellis2SourceKeepDir;
     t2.sourceKeepBaseName = opts.trellis2SourceKeepBaseName;
+    t2.guidePositions     = opts.guidePositions;
+    t2.guideIndices       = opts.guideIndices;
+    t2.guideStrength      = opts.guideStrength;
+    t2.bakeOntoGuide      = opts.bakeOntoGuide;
+    t2.guideRayReach      = opts.guideRayReach;
+    t2.guideKeepPlacement = opts.guideKeepPlacement;
+    t2.guideEncoderPath   = opts.guideEncoderPath;
     MeshGenPredictor::Result r = Trellis2Predictor::predict(image, t2, progress);
     // TRELLIS.2 decodes in a Z-up frame — in the viewer's Y-up world the
     // model arrives face-down. Bake a -90° X rotation into the geometry:
@@ -231,9 +252,14 @@ MeshGenPredictor::Result MeshGenPredictor::predictImpl(const QImage& image,
 {
     // Trellis2 and Pixal3D are the SAME runtime — predictTrellis2 passes
     // `--model pixal3d` for the latter and everything downstream is shared.
-    if (isTrellisRuntime(opts.backend))
-        return predictTrellis2(image, opts, progress);
     Result r;
+    if (isTrellisRuntime(opts.backend) && !opts.guideFromTripoSG)
+        return predictTrellis2(image, opts, progress);
+    if (opts.guideFromTripoSG) {
+        r.error = QStringLiteral("The TripoSG shape guide needs an ONNX-enabled build "
+                                 "— rebuild with -DENABLE_ONNX.");
+        return r;
+    }
     r.error = QStringLiteral(
         "Image-to-3D needs an ONNX-enabled build — rebuild with -DENABLE_ONNX.");
     return r;
@@ -316,7 +342,234 @@ MeshGenPredictor::Result fail(const QString& msg)
     return r;
 }
 
+// TripoSG geometry (matte over white -> flow -> grid decode -> polish ->
+// game-ready simplify). Shared by Backend::TripoSG and the TripoSG shape guide
+// of the TRELLIS backends.
+MeshGenPredictor::Result predictTripoSGGeometry(const QImage& image,
+                                                const MeshGenPredictor::Options& opts,
+                                                int sdfResolution,
+                                                int targetTriangles,
+                                                bool strictBudget,
+                                                const MeshGenPredictor::ProgressFn& progress)
+{
+    QImage subject = image;
+    if (opts.removeBackground) {
+        // TripoSG's reference pipeline composites the cut-out over WHITE
+        // (unlike TripoSR's gray-128) — see docs/TRIPOSG_EXPORT_NOTES.md.
+        // Resolve for the requested tier; Best silently degrades to Fast
+        // when BiRefNet is not downloaded (normal at ~930 MB), and the
+        // resolved tier is fed back so the matte matches the model.
+        BackgroundRemover::Quality usedQ = opts.mattingQuality;
+        const QString bgModel =
+            BackgroundRemover::resolveModelBlocking(opts.mattingQuality, &usedQ);
+        BackgroundRemover::Options bg;
+        bg.quality = usedQ;   // #1016: the tier that actually resolved
+        bg.bgR = 255; bg.bgG = 255; bg.bgB = 255;
+        const BackgroundRemover::Result br =
+            BackgroundRemover::removeBackgroundWithFallback(image, bgModel, bg);
+        subject = br.image;
+    }
+    TripoSGPredictor::Options sg;
+    sg.sdfResolution    = sdfResolution;
+    sg.flowSteps        = opts.flowSteps;
+    sg.guidanceScale    = opts.guidanceScale;
+    // Same default (42) as TripoSG's own; lets a caller re-roll a shape the
+    // model invented for the unseen side (e.g. an open car door).
+    sg.seed             = opts.seed;
+    // int8 tier DROPPED for TripoSG: the quantized 1.5B DiT degrades to
+    // blobs over the flow loop (verified live even with per-channel
+    // quant), and dynamic-int8 MatMuls are no faster than fp32 on ARM.
+    // The tier picker stays meaningful for TripoSR only.
+    sg.useInt8Dit       = false;
+    sg.smoothMesh       = opts.smoothMesh;
+    sg.smoothIterations = opts.smoothIterations;
+    sg.refineSurface    = opts.refineSurface;
+    sg.chunkPoints      = opts.chunkPoints;
+    MeshGenPredictor::Result r = TripoSGPredictor::predict(subject, sg, progress);
+    // TripoSG's field is already +Y-up — skip the TripoSR frame bake.
+    r.bakeTripoSROrientation = false;
+    // Game-ready simplification (geometry-only backend — nothing to bake;
+    // the later GUI AI-texture pass unwraps/bakes the SIMPLIFIED mesh,
+    // which is exactly what you want for skinning-friendly assets).
+    if (r.ok)
+        applyGameReady(r, targetTriangles, strictBudget, nullptr, nullptr);
+    return r;
+}
+
+
 } // namespace
+
+// Steps (5) + (5b), shared by every backend that colours its mesh from a
+// 3D colour field (TripoSR's decoder, TripoSplat's splats): bake the diffuse
+// through `sampler` (xatlas unwrap + per-texel queries), optionally AI-fill
+// the atlas gutter, then bake the dense pre-simplify source's relief into a
+// detail normal map on the same atlas. A failed bake degrades to a warning;
+// returns false only when the caller cancelled.
+bool MeshGenPredictor::bakeTextureAndDetail(Result& out,
+                                            const MeshGenBaker::ColorSampler& sampler,
+                                            const Options& opts,
+                                            const ProgressFn& progress,
+                                            int chunkPoints,
+                                            bool gameReady,
+                                            const std::vector<float>& srcPos,
+                                            const std::vector<uint32_t>& srcIdx)
+{
+    MeshGenBaker::Options bakeOpts;
+    bakeOpts.textureSize = opts.textureSize;
+    bakeOpts.chunkPoints = chunkPoints;
+    bakeOpts.partIslands = opts.partUvIslands;
+    // The baker owns the Bake stage's progress (it knows the true texel
+    // total); the sampler only cancellation-checks.
+    if (progress)
+        bakeOpts.progress = [&](int done, int total) {
+            return progress(Stage::Bake, done, total);
+        };
+    const MeshGenBaker::Result baked =
+        MeshGenBaker::bake(out.positions, out.indices, sampler, bakeOpts);
+    if (baked.cancelled)
+        return false;
+    // Warnings APPEND: the result may already carry the matte / .ply ones.
+    auto warn = [&out](const QString& w) {
+        if (!out.warning.isEmpty())
+            out.warning += QStringLiteral(" ");
+        out.warning += w;
+    };
+    if (!baked.ok) {
+        warn(QStringLiteral("texture bake failed (%1) — using vertex colours")
+                 .arg(baked.error));
+        return true;
+    }
+    out.positions     = baked.positions;   // re-indexed along UV seams
+    out.indices       = baked.indices;
+    out.uvs           = baked.uvs;
+    out.texture       = baked.texture;
+    out.vertexCount   = baked.vertexCount;
+    out.triangleCount = baked.triangleCount;
+    out.uvCharts      = baked.charts;
+    out.partUvIslands = baked.partIslands;
+    if (opts.partUvIslands && !baked.partIslands)
+        warn(QStringLiteral("part UV islands unavailable (%1) — used xatlas charts")
+                 .arg(baked.partIslandWarning));
+
+    // #1017: AI-fill the atlas gutter. The baker's dilation pass smears
+    // chart-border colour outward so filtering does not drag the clear
+    // colour into a seam, but it does not CONTINUE the texture — inpainting
+    // the uncovered texels does. Coverage is sized to the baked texture, NOT
+    // to Options::textureSize (xatlas picks its own atlas dims).
+    if (opts.inpaintSeams && !baked.coverage.empty() && TextureInpaint::isAvailable()) {
+        const QImage mask = TextureInpaint::maskFromCoverage(
+            baked.coverage, out.texture.width(), out.texture.height());
+        const QString model = TextureInpaint::ensureModelBlocking();
+        if (!mask.isNull() && !model.isEmpty()) {
+            const TextureInpaint::Result ip =
+                TextureInpaint::inpaint(out.texture, mask, model);
+            if (ip.ok && !ip.image.isNull())
+                out.texture = ip.image;
+            else
+                // A seam fill is a refinement; never fail a whole generation
+                // over it.
+                warn(QStringLiteral("seam inpaint skipped (%1)").arg(ip.error));
+        } else if (model.isEmpty()) {
+            warn(QStringLiteral("seam inpaint skipped (LaMa model unavailable)"));
+        }
+    }
+
+    // (5b) Detail normal map (game-ready path only): the dense source's
+    // smooth normals in the simplified target's tangent frame — what keeps a
+    // hard simplification from reading as a blob.
+    if (gameReady && opts.bakeNormalMap && !out.uvs.empty() && !out.texture.isNull()) {
+        Trellis2Bake::BakeOptions nbo;
+        if (progress)
+            nbo.progress = [&](int done, int total) {
+                return progress(Stage::Bake, done, total);
+            };
+        const Trellis2Bake::NormalBakeResult nb = Trellis2Bake::bakeDetailNormal(
+            out.positions, out.indices, out.uvs, out.texture.width(),
+            out.texture.height(), srcPos, srcIdx, nbo);
+        if (nb.cancelled)
+            return false;
+        if (nb.ok)
+            out.normalMap = nb.normalMap;
+        else
+            warn(QStringLiteral("detail-normal bake failed (%1).").arg(nb.error));
+    }
+    return true;
+}
+
+MeshGenPredictor::Result MeshGenPredictor::predictTripoSplat(const QImage& image,
+                                                         const Options& opts,
+                                                         const ProgressFn& progress)
+{
+    TripoSplatPredictor::Options so;
+    so.flowSteps         = opts.splatFlowSteps;
+    so.guidanceScale     = opts.splatGuidance;
+    so.seed              = opts.seed;
+    so.numGaussians      = opts.numGaussians;
+    so.removeBackground  = opts.removeBackground;
+    so.mattingQuality    = opts.mattingQuality;
+    so.meshResolution    = opts.sdfResolution;
+    so.smoothMesh        = opts.smoothMesh;
+    so.smoothIterations  = opts.smoothIterations;
+    TripoSplatPredictor::Output gen = TripoSplatPredictor::predict(image, so, progress);
+    Result r = std::move(gen.mesh);
+    if (!r.ok)
+        return r;
+
+    if (!opts.splatPlyPath.isEmpty()) {
+        QString err;
+        if (SplatToMesh::writePly(opts.splatPlyPath, gen.splatsModelFrame, &err)) {
+            r.splatPlyPath = opts.splatPlyPath;
+        } else {
+            if (!r.warning.isEmpty())
+                r.warning += QStringLiteral(" ");
+            r.warning += QStringLiteral("could not write the splat .ply (%1).").arg(err);
+        }
+    }
+
+    // Game-ready simplification, keeping the dense mesh as the detail-normal
+    // bake source (the TripoSR recipe).
+    std::vector<float>    srcPos;
+    std::vector<uint32_t> srcIdx;
+    const bool gameReady = applyGameReady(r, opts.targetTriangles,
+                                          opts.targetTrianglesStrict, &srcPos, &srcIdx);
+    if (!r.error.isEmpty())
+        return r;   // strict budget unreachable — see applyGameReady
+
+    // Colour comes from the splats themselves: the nearest Gaussians' SH-DC
+    // colour, baked into the diffuse texture (or per vertex when the bake is
+    // off). The splat positions were rotated into the mesh's frame.
+    const SplatToMesh::ColorField field(gen.splatPositionsEditor, gen.splatColors,
+                                        gen.splatsModelFrame.opacity,
+                                        2.0f * gen.voxelSize);
+    const MeshGenBaker::ColorSampler sampler =
+        [&](const float* pts, size_t count, float* rgb) {
+            field.sample(pts, count, rgb);
+            return !progress || progress(Stage::Bake, 0, 0);   // cancel check only
+        };
+    // Colour output is the --no-color / vertex_color switch, as for TripoSR:
+    // off means a geometry-only asset, so no bake and no vertex colours.
+    if (opts.vertexColor && opts.bakeTexture
+        && !bakeTextureAndDetail(r, sampler, opts, progress, 262144, gameReady,
+                                 srcPos, srcIdx))
+        return fail(QStringLiteral("cancelled"));
+    if (r.uvs.empty() && opts.vertexColor) {
+        r.colors.assign(r.positions.size(), 0.8f);
+        field.sample(r.positions.data(), r.positions.size() / 3, r.colors.data());
+    }
+
+    // MeshGenBuilder turns every non-TripoSR result 180 degrees about Y.
+    // TripoSplat's mesh already faces +Z, so pre-turn it to cancel that.
+    for (size_t v = 0; v + 2 < r.positions.size(); v += 3) {
+        r.positions[v] = -r.positions[v];
+        r.positions[v + 2] = -r.positions[v + 2];
+    }
+    r.bakeTripoSROrientation = false;
+    // The geometry carries the relief (and the detail normal, when
+    // simplified); a normal/roughness guess from the atlas only adds seam
+    // speckle — see Result::synthesizePbrMaps.
+    r.synthesizePbrMaps = false;
+    return r;
+}
 
 MeshGenPredictor::Result MeshGenPredictor::predictImpl(const QImage& image,
                                                    const QString& encoderModelPath,
@@ -330,56 +583,45 @@ MeshGenPredictor::Result MeshGenPredictor::predictImpl(const QImage& image,
     // ---- Backend dispatch: TRELLIS.2 (out-of-process sidecar) ----------------
     // Trellis2 and Pixal3D are the SAME runtime — predictTrellis2 passes
     // `--model pixal3d` for the latter and everything downstream is shared.
-    if (isTrellisRuntime(opts.backend))
-        return predictTrellis2(image, opts, progress);
-
-    // ---- Backend dispatch: TripoSG (rectified-flow, geometry-only) ----------
-    if (opts.backend == Backend::TripoSG) {
-        QImage subject = image;
-        if (opts.removeBackground) {
-            // TripoSG's reference pipeline composites the cut-out over WHITE
-            // (unlike TripoSR's gray-128) — see docs/TRIPOSG_EXPORT_NOTES.md.
-            // Resolve for the requested tier; Best silently degrades to Fast
-            // when BiRefNet is not downloaded (normal at ~930 MB), and the
-            // resolved tier is fed back so the matte matches the model.
-            BackgroundRemover::Quality usedQ = opts.mattingQuality;
-            const QString bgModel =
-                BackgroundRemover::resolveModelBlocking(opts.mattingQuality, &usedQ);
-            BackgroundRemover::Options bg;
-            bg.quality = usedQ;   // #1016: the tier that actually resolved
-            bg.bgR = 255; bg.bgG = 255; bg.bgB = 255;
-            const BackgroundRemover::Result br =
-                BackgroundRemover::removeBackground(image, bgModel, bg);
-            subject = br.image;
-        }
-        TripoSGPredictor::Options sg;
-        sg.sdfResolution    = opts.sdfResolution;
-        sg.flowSteps        = opts.flowSteps;
-        sg.guidanceScale    = opts.guidanceScale;
-        // int8 tier DROPPED for TripoSG: the quantized 1.5B DiT degrades to
-        // blobs over the flow loop (verified live even with per-channel
-        // quant), and dynamic-int8 MatMuls are no faster than fp32 on ARM.
-        // The tier picker stays meaningful for TripoSR only.
-        sg.useInt8Dit       = false;
-        sg.smoothMesh       = opts.smoothMesh;
-        sg.smoothIterations = opts.smoothIterations;
-        sg.refineSurface    = opts.refineSurface;
-        sg.chunkPoints      = opts.chunkPoints;
-        Result r = TripoSGPredictor::predict(subject, sg, progress);
-        // TripoSG's field is already +Y-up — skip the TripoSR frame bake.
-        r.bakeTripoSROrientation = false;
-        // Game-ready simplification (geometry-only backend — nothing to bake;
-        // the later GUI AI-texture pass unwraps/bakes the SIMPLIFIED mesh,
-        // which is exactly what you want for skinning-friendly assets).
-        if (r.ok)
-            applyGameReady(r, opts.targetTriangles, opts.targetTrianglesStrict,
-                           nullptr, nullptr);
-        // TripoSG is geometry-only. Colour comes SOLELY from the AI image
-        // generation pass (multi-view depth-ControlNet, run later in the GUI
-        // layer) — no TripoSR field colouring. With no AI texture the mesh
-        // ships uncoloured (neutral clay material in MeshGenBuilder).
+    if (isTrellisRuntime(opts.backend)) {
+        if (!opts.guideFromTripoSG)
+            return predictTrellis2(image, opts, progress);
+        // TripoSG builds the guide from the same image; TRELLIS.2 then follows
+        // it (and with bakeOntoGuide paints it). See ShapeGuide.h.
+        const int guideTris = opts.targetTriangles > 0
+            ? opts.targetTriangles : ShapeGuide::kTripoSGGuideDefaultTriangles;
+        Result sg = predictTripoSGGeometry(image, opts,
+                                           std::max(64, opts.guideTripoSGResolution),
+                                           guideTris, /*strict*/ false, progress);
+        if (!sg.ok)
+            return fail(QStringLiteral("TripoSG guide: %1").arg(sg.error));
+        Options t2 = opts;
+        t2.guideFromTripoSG = false;
+        t2.guidePositions = std::move(sg.positions);
+        t2.guideIndices = std::move(sg.indices);
+        ShapeGuide::tripoSGToEditorFrame(t2.guidePositions, Result{}.nodeScale);
+        Result r = predictTrellis2(image, t2, progress);
+        const QString note = QStringLiteral("TripoSG guide (grid %1, %2 triangles)")
+                                 .arg(std::max(64, opts.guideTripoSGResolution))
+                                 .arg(t2.guideIndices.size() / 3);
+        r.guideNote = r.guideNote.isEmpty() ? note : note + QStringLiteral("; ") + r.guideNote;
+        if (!sg.warning.isEmpty())
+            r.warning = r.warning.isEmpty() ? sg.warning : sg.warning + QStringLiteral(" ") + r.warning;
         return r;
     }
+
+    // ---- Backend dispatch: TripoSplat (Gaussians -> mesh) ---------------------
+    if (opts.backend == Backend::TripoSplat)
+        return predictTripoSplat(image, opts, progress);
+
+    // ---- Backend dispatch: TripoSG (rectified-flow, geometry-only) ----------
+    // Geometry-only: colour comes SOLELY from the AI image generation pass
+    // (multi-view depth-ControlNet, run later in the GUI layer). With no AI
+    // texture the mesh ships uncoloured (neutral clay material in MeshGenBuilder).
+    if (opts.backend == Backend::TripoSG)
+        return predictTripoSGGeometry(image, opts, opts.sdfResolution,
+                                      opts.targetTriangles,
+                                      opts.targetTrianglesStrict, progress);
     if (!QFileInfo::exists(encoderModelPath) || !QFileInfo::exists(decoderModelPath))
         return fail(QStringLiteral("MeshGen: TripoSR model not found (not hosted yet? "
                                    "see docs/IMAGE_TO_3D_SPIKE_764.md)."));
@@ -395,7 +637,7 @@ MeshGenPredictor::Result MeshGenPredictor::predictImpl(const QImage& image,
         const QString bgModel =
             BackgroundRemover::resolveModelBlocking(opts.mattingQuality, &mq2);
         const BackgroundRemover::Result br =
-            BackgroundRemover::removeBackground(image, bgModel, [&]{
+            BackgroundRemover::removeBackgroundWithFallback(image, bgModel, [&]{
                 BackgroundRemover::Options o; o.quality = mq2; return o; }());
         subject = br.image;   // cleaned on success, original on fallback
     }
@@ -620,96 +862,17 @@ MeshGenPredictor::Result MeshGenPredictor::predictImpl(const QImage& image,
         if (!out.error.isEmpty())
             return out;   // strict budget unreachable — see applyGameReady
 
-        // ---- (5) Colour: baked texture (preferred) or per-vertex ---------------
-        if (wantColor && out.vertexCount > 0 && opts.bakeTexture) {
-            MeshGenBaker::Options bakeOpts;
-            bakeOpts.textureSize = opts.textureSize;
-            bakeOpts.chunkPoints = chunk;
-            // The baker owns the Bake stage's progress (it knows the true
-            // texel total); the sampler only cancellation-checks.
-            if (progress)
-                bakeOpts.progress = [&](int done, int total) {
-                    return progress(Stage::Bake, done, total);
-                };
-            const MeshGenBaker::Result baked = MeshGenBaker::bake(
-                out.positions, out.indices,
-                [&](const float* pts, size_t count, float* rgb) {
-                    return sampleBuffer(pts, count, nullptr, rgb,
-                                        Stage::Bake, /*report=*/false);
-                },
-                bakeOpts);
-            if (baked.ok) {
-                out.positions     = baked.positions;   // re-indexed along UV seams
-                out.indices       = baked.indices;
-                out.uvs           = baked.uvs;
-                out.texture       = baked.texture;
-                out.vertexCount   = baked.vertexCount;
-                out.triangleCount = baked.triangleCount;
-
-                // #1017: AI-fill the atlas gutter. The baker's dilation pass
-                // smears chart-border colour outward so filtering does not
-                // drag the clear colour into a seam, but it does not CONTINUE
-                // the texture — inpainting the uncovered texels does.
-                // Coverage is sized to the baked texture, NOT to
-                // Options::textureSize (xatlas picks its own atlas dims).
-                if (opts.inpaintSeams && !baked.coverage.empty()
-                    && TextureInpaint::isAvailable()) {
-                    const QImage mask = TextureInpaint::maskFromCoverage(
-                        baked.coverage, out.texture.width(),
-                        out.texture.height());
-                    const QString model = TextureInpaint::ensureModelBlocking();
-                    if (!mask.isNull() && !model.isEmpty()) {
-                        const TextureInpaint::Result ip =
-                            TextureInpaint::inpaint(out.texture, mask, model);
-                        if (ip.ok && !ip.image.isNull())
-                            out.texture = ip.image;
-                        else
-                            // A seam fill is a refinement; never fail a whole
-                            // generation over it.
-                            out.warning = QStringLiteral(
-                                "seam inpaint skipped (%1)").arg(ip.error);
-                    } else if (model.isEmpty()) {
-                        out.warning = QStringLiteral(
-                            "seam inpaint skipped (LaMa model unavailable)");
-                    }
-                }
-            } else if (baked.cancelled) {
-                return fail(QStringLiteral("cancelled"));
-            } else {
-                out.warning = QStringLiteral("texture bake failed (%1) — using "
-                                             "vertex colours").arg(baked.error);
-            }
-        }
-
-        // ---- (5b) Detail normal map (game-ready path only) ---------------------
-        // Bake the dense source's smooth normals into the SAME atlas the
-        // diffuse bake produced, expressed in the simplified target's tangent
-        // frame. This is what preserves the perceived detail after a hard
-        // simplification. Skipped when there's no baked diffuse to share an
-        // unwrap with (vertex-colour mode carries no UVs).
-        if (gameReady && opts.bakeNormalMap && !out.uvs.empty()
-            && !out.texture.isNull()) {
-            Trellis2Bake::BakeOptions nbo;
-            if (progress)
-                nbo.progress = [&](int done, int total) {
-                    return progress(Stage::Bake, done, total);
-                };
-            const Trellis2Bake::NormalBakeResult nb =
-                Trellis2Bake::bakeDetailNormal(
-                    out.positions, out.indices, out.uvs,
-                    out.texture.width(), out.texture.height(),
-                    gameReadySrcPos, gameReadySrcIdx, nbo);
-            if (nb.cancelled)
-                return fail(QStringLiteral("cancelled"));
-            if (nb.ok) {
-                out.normalMap = nb.normalMap;
-            } else {
-                if (!out.warning.isEmpty())
-                    out.warning += QStringLiteral(" ");
-                out.warning += QStringLiteral(
-                    "detail-normal bake failed (%1).").arg(nb.error);
-            }
-        }
+        // ---- (5)+(5b) Colour bake + detail normal (shared with TripoSplat) ----
+        if (wantColor && out.vertexCount > 0 && opts.bakeTexture
+            && !bakeTextureAndDetail(
+                   out,
+                   [&](const float* pts, size_t count, float* rgb) {
+                       return sampleBuffer(pts, count, nullptr, rgb,
+                                           Stage::Bake, /*report=*/false);
+                   },
+                   opts, progress, chunk, gameReady, gameReadySrcPos,
+                   gameReadySrcIdx))
+            return fail(QStringLiteral("cancelled"));
 
         // ---- (6) Per-vertex colour (bake disabled or fell back) ---------------
         if (wantColor && out.vertexCount > 0 && out.uvs.empty()) {

@@ -20,6 +20,8 @@ public:
 
     explicit HdrViewportPipeline(OgreWidget* widget);
     ~HdrViewportPipeline();
+    HdrViewportPipeline(const HdrViewportPipeline&) = delete;
+    HdrViewportPipeline& operator=(const HdrViewportPipeline&) = delete;
 
     void refresh();
     /// Pushes global tonemap settings to the compositor material (no-op while compositor off).

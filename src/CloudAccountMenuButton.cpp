@@ -477,7 +477,6 @@ void CloudAccountMenuButton::updateGamificationSection(bool signedIn)
 
 void CloudAccountMenuButton::refresh()
 {
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const bool signedIn = CloudCredentialStore::hasSession();
     const QString display = cloudDisplayName();
 

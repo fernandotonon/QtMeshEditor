@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cstring>
 #include <gmock/gmock.h>
 #include <OgreSceneNode.h>
 #include <OgreSkeleton.h>
@@ -191,7 +192,15 @@ TEST(MeshImporterExporterStandaloneTest, FormatFileURI_UnknownFormat_ReturnsURIW
 }
 
 TEST(MeshImporterExporterStandaloneTest, ExportFileDialogFilter_ReturnsFilterString) {
-    QString expected = "3DS (*.3ds);;Assimp Binary (*.assbin);;Collada (*.dae);;FBX Binary (*.fbx);;OBJ (*.obj);;OBJ without MTL (*.objnomtl);;Ogre Mesh (*.mesh);;Ogre Mesh v1.0+(*.mesh);;Ogre Mesh v1.10+(*.mesh);;Ogre Mesh v1.4+(*.mesh);;Ogre Mesh v1.7+(*.mesh);;Ogre Mesh v1.8+(*.mesh);;Ogre XML (*.mesh.xml);;PLY (*.ply);;PlayStation RSD (*.rsd);;PlayStation TMD (*.tmd);;STL (*.stl);;X (*.x);;glTF 2.0 (*.gltf);;glTF 2.0 Binary (*.glb)";
+    QString expected = "3DS (*.3ds);;"
+#ifdef ENABLE_ALEMBIC
+        "Alembic (*.abc);;"
+#endif
+        "Assimp Binary (*.assbin);;Collada (*.dae);;FBX Binary (*.fbx);;OBJ (*.obj);;OBJ without MTL (*.objnomtl);;Ogre Mesh (*.mesh);;Ogre Mesh v1.0+(*.mesh);;Ogre Mesh v1.10+(*.mesh);;Ogre Mesh v1.4+(*.mesh);;Ogre Mesh v1.7+(*.mesh);;Ogre Mesh v1.8+(*.mesh);;Ogre XML (*.mesh.xml);;PLY (*.ply);;PlayStation RSD (*.rsd);;PlayStation TMD (*.tmd);;STL (*.stl);;"
+#ifdef ENABLE_USD
+        "USD ASCII (*.usda);;USD Crate (*.usdc);;USD Package (*.usdz);;"
+#endif
+        "X (*.x);;glTF 2.0 (*.gltf);;glTF 2.0 Binary (*.glb)";
 
     QString result = MeshImporterExporter::exportFileDialogFilter();
 
@@ -627,7 +636,23 @@ TEST_F(MeshImporterExporterTest, SceneExporter_MixedEmptyAndEntityNodesOnlyCount
 TEST(MeshImporterExporterStandaloneTest, ExportFileDialogFilter_ContainsAllFormats) {
     QString filter = MeshImporterExporter::exportFileDialogFilter();
     // One ";;" between each format entry (N formats => N-1 separators)
-    EXPECT_EQ(filter.count(";;"), 19);
+    // 19 separators for the base set; +1 for the Alembic row, +3 for the USD rows.
+    int expectedSeparators = 19;
+#ifdef ENABLE_ALEMBIC
+    expectedSeparators += 1;
+    EXPECT_TRUE(filter.contains("Alembic (*.abc)"));
+#else
+    EXPECT_FALSE(filter.contains("Alembic (*.abc)"));
+#endif
+#ifdef ENABLE_USD
+    expectedSeparators += 3;
+    EXPECT_TRUE(filter.contains("USD ASCII (*.usda)"));
+    EXPECT_TRUE(filter.contains("USD Crate (*.usdc)"));
+    EXPECT_TRUE(filter.contains("USD Package (*.usdz)"));
+#else
+    EXPECT_FALSE(filter.contains("USD ASCII (*.usda)"));
+#endif
+    EXPECT_EQ(filter.count(";;"), expectedSeparators);
     // Spot-check format keys
     EXPECT_TRUE(filter.contains("3DS (*.3ds)"));
     EXPECT_TRUE(filter.contains("Assimp Binary (*.assbin)"));
@@ -1008,6 +1033,125 @@ TEST_F(SceneSaveLoadTest, RoundTrip_QuadMeshWithUnusedSharedVertex_RemapPreserve
     node = entityNodesCompact.first();
     entity = manager->getSceneMgr()->getEntity(node->getName());
     expectEntityHasSingleQuadBinding(entity, {0, 1, 2, 3});
+}
+
+// Packed metallic-roughness export: the `metallic` slot is the packed map
+// and becomes glTF's metallicRoughnessTexture with factor 1 — but only when
+// it HAS a texture. A PBR preset creates it empty as a placeholder, and that
+// must leave the roughness map in charge and the material non-metallic.
+namespace {
+QJsonObject exportSingleMaterialGltf(const std::string& matName,
+                                     const std::vector<std::pair<std::string, std::string>>& slotList,
+                                     const QString& dir)
+{
+    auto& tm = Ogre::TextureManager::getSingleton();
+    auto mat = Ogre::MaterialManager::getSingleton().create(
+        matName, Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
+    auto* pass = mat->getTechnique(0)->getPass(0);
+    for (const auto& [slot, tex] : slotList) {
+        if (!tex.empty() && !tm.getByName(tex))
+            tm.createManual(tex, Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME,
+                            Ogre::TEX_TYPE_2D, 1, 1, 0, Ogre::PF_BYTE_RGBA);
+        auto* tus = tex.empty() ? pass->createTextureUnitState()
+                                : pass->createTextureUnitState(tex);
+        tus->setName(slot);
+    }
+    mat->compile();
+    auto* manager = Manager::getSingleton();
+    auto mesh = createInMemoryTriangleMesh(matName + "_mesh");
+    auto* sn = manager->addSceneNode(QString::fromStdString(matName + "_node"));
+    auto* en = manager->createEntity(sn, mesh);
+    en->getSubEntity(0)->setMaterial(mat);
+    en->getMesh()->getSubMesh(0)->setMaterialName(matName);
+    const QString file = dir + "/mr.scene.gltf";
+    EXPECT_EQ(MeshImporterExporter::sceneExporter(file), 0);
+    manager->destroySceneNode(sn);
+    QFile f(file);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(f.readAll()).object();
+}
+
+// A 2x2 texture of one colour, registered under `name` (replacing any old one).
+void makeSolidTexture(const std::string& name, uint8_t r, uint8_t g, uint8_t b)
+{
+    auto& tm = Ogre::TextureManager::getSingleton();
+    if (tm.resourceExists(name, Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME))
+        tm.remove(name, Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
+    std::vector<uint8_t> px;
+    for (int i = 0; i < 4; ++i) { px.push_back(r); px.push_back(g); px.push_back(b); px.push_back(255); }
+    Ogre::Image img;
+    img.loadDynamicImage(px.data(), 2, 2, 1, Ogre::PF_BYTE_RGBA, false);
+    tm.loadImage(name, Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME, img);
+}
+
+QString mrTextureUri(const QJsonObject& gltf)
+{
+    const QJsonObject pbr = gltf["materials"].toArray().at(0).toObject()["pbrMetallicRoughness"].toObject();
+    if (!pbr.contains("metallicRoughnessTexture"))
+        return {};
+    const int t = pbr["metallicRoughnessTexture"].toObject()["index"].toInt();
+    const int img = gltf["textures"].toArray().at(t).toObject()["source"].toInt();
+    return gltf["images"].toArray().at(img).toObject()["uri"].toString();
+}
+} // namespace
+
+TEST_F(SceneSaveLoadTest, PackedMetallicRoughnessWinsTheGltfMrTexture) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    makeSolidTexture("mrp_packed.png", 255, 180, 40);   // AO / rough / metal
+    const QJsonObject gltf = exportSingleMaterialGltf("MrPackedMat",
+        {{"albedo", "mrp_albedo.png"}, {"roughness", "mrp_rough.png"},
+         {"metallic", "mrp_packed.png"}}, tmp.path());
+    ASSERT_FALSE(gltf.isEmpty());
+    EXPECT_TRUE(mrTextureUri(gltf).contains("mrp_packed")) << mrTextureUri(gltf).toStdString();
+    const QJsonObject pbr = gltf["materials"].toArray().at(0).toObject()["pbrMetallicRoughness"].toObject();
+    // glTF's default metallicFactor is 1.0, and Assimp omits a factor equal to
+    // its default: absent means 1.
+    EXPECT_DOUBLE_EQ(pbr["metallicFactor"].toDouble(1.0), 1.0);
+}
+
+TEST_F(SceneSaveLoadTest, EmptyMetallicPlaceholderDoesNotClaimTheMrTexture) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const QJsonObject gltf = exportSingleMaterialGltf("MrPlaceholderMat",
+        {{"albedo", "mre_albedo.png"}, {"roughness", "mre_rough.png"},
+         {"metallic", ""}}, tmp.path());
+    ASSERT_FALSE(gltf.isEmpty());
+    EXPECT_TRUE(mrTextureUri(gltf).contains("mre_rough")) << mrTextureUri(gltf).toStdString();
+    const QJsonObject pbr = gltf["materials"].toArray().at(0).toObject()["pbrMetallicRoughness"].toObject();
+    // Assimp writes 0 when no factor is given; packed mode would leave 1
+    // (absent = the glTF default 1).
+    ASSERT_TRUE(pbr.contains("metallicFactor"));
+    EXPECT_NE(pbr["metallicFactor"].toDouble(1.0), 1.0);
+}
+
+TEST_F(SceneSaveLoadTest, GreyscaleMetallicMapDoesNotClaimTheMrTexture) {
+    // An FBX import binds a standalone greyscale metallic map to `metallic`.
+    // As glTF's MR texture its green lane would read as roughness, so the
+    // roughness map keeps the slot.
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    makeSolidTexture("mrg_metal.png", 90, 90, 90);
+    const QJsonObject gltf = exportSingleMaterialGltf("MrGreyMetalMat",
+        {{"albedo", "mrg_albedo.png"}, {"roughness", "mrg_rough.png"},
+         {"metallic", "mrg_metal.png"}}, tmp.path());
+    ASSERT_FALSE(gltf.isEmpty());
+    EXPECT_TRUE(mrTextureUri(gltf).contains("mrg_rough")) << mrTextureUri(gltf).toStdString();
+}
+
+TEST(MetallicMapLooksScalar, TellsGreyscaleFromPacked) {
+    EXPECT_FALSE(MeshImporterExporter::metallicMapLooksScalar(QImage()));
+    QImage grey(128, 128, QImage::Format_RGB32);
+    grey.fill(QColor(70, 70, 70));
+    EXPECT_TRUE(MeshImporterExporter::metallicMapLooksScalar(grey));
+    QImage packed = grey;
+    packed.fill(QColor(255, 200, 0));
+    EXPECT_FALSE(MeshImporterExporter::metallicMapLooksScalar(packed));
+    // One packed texel among grey ones is enough (the sample grid covers it).
+    QImage mostlyGrey = grey;
+    mostlyGrey.setPixel(0, 0, qRgb(255, 120, 10));
+    EXPECT_FALSE(MeshImporterExporter::metallicMapLooksScalar(mostlyGrey));
 }
 
 // Slice F3 export-side PBR slot dispatch:
@@ -1874,6 +2018,142 @@ TEST_F(SceneSaveLoadTest, Exporter_GltfWritesMorphTargetsIntoFile)
 
     Ogre::MeshManager::getSingleton().remove(mesh);
     mesh.reset();
+}
+
+TEST_F(SceneSaveLoadTest, Exporter_GltfEveryPrimitiveCarriesEveryMorphTargetInOneOrder)
+{
+    // A glTF mesh requires every primitive to carry the same targets in the
+    // same order, named once per mesh. A generated character keeps its gaze
+    // shapes (eyeLook*) only on the eye submesh: writing each submesh's own
+    // poses gave the primitives different target lists, the eye targets were
+    // renamed by index after the body's and eyeLook* vanished on re-import.
+    auto mesh = createInMemoryMeshSharedVertsPlusLocalSubmesh("morph_order_mesh");
+    ASSERT_NE(mesh, nullptr);
+    ASSERT_EQ(mesh->getNumSubMeshes(), 2u);
+    // submesh 0 uses the shared vertices (pose handle 0), submesh 1 its own (handle 2)
+    mesh->createPose(0, "JawOpen")->addVertex(0, Ogre::Vector3(0, -0.1f, 0));
+    mesh->createPose(2, "JawOpen")->addVertex(1, Ogre::Vector3(0, -0.1f, 0));
+    mesh->createPose(2, "EyeLookIn")->addVertex(2, Ogre::Vector3(0.05f, 0, 0));
+    // weight clip keyed on the submesh-1 EyeLookIn pose (Ogre pose index 2,
+    // glTF target column 1)
+    {
+        Ogre::Animation* anim = mesh->createAnimation("MorphAnim", 1.0f);
+        auto* track = anim->createVertexTrack(2, Ogre::VAT_POSE);
+        track->createVertexPoseKeyFrame(0.0f)->addPoseReference(2, 0.0f);
+        track->createVertexPoseKeyFrame(1.0f)->addPoseReference(2, 0.7f);
+    }
+
+    auto* node = Manager::getSingleton()->addSceneNode("morph_order_ent");
+    auto* entity = Manager::getSingleton()->getSceneMgr()->createEntity(node->getName(), mesh->getName());
+    node->attachObject(entity);
+
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE(tmpDir.isValid());
+    const QString outFile = tmpDir.path() + "/morph_order.gltf";
+    ASSERT_EQ(MeshImporterExporter::exporter(node, outFile, "glTF 2.0 (*.gltf)"), 0);
+
+    QFile gltf(outFile);
+    ASSERT_TRUE(gltf.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(gltf.readAll()).object();
+    gltf.close();
+
+    int primitives = 0;
+    for (const QJsonValue& meshVal : root.value("meshes").toArray()) {
+        const QJsonObject m = meshVal.toObject();
+        const QJsonArray names = m.value("extras").toObject().value("targetNames").toArray();
+        ASSERT_EQ(names.size(), 2);
+        EXPECT_EQ(names.at(0).toString(), QStringLiteral("JawOpen"));
+        EXPECT_EQ(names.at(1).toString(), QStringLiteral("EyeLookIn"));
+        for (const QJsonValue& primVal : m.value("primitives").toArray()) {
+            EXPECT_EQ(primVal.toObject().value("targets").toArray().size(), 2)
+                << "every primitive must carry every target";
+            ++primitives;
+        }
+    }
+    EXPECT_EQ(primitives, 2);
+
+    // The weight animation keys column 1 (EyeLookIn), not Ogre's pose index 2.
+    const QJsonArray accessors = root.value("accessors").toArray();
+    const QJsonArray views = root.value("bufferViews").toArray();
+    const QJsonArray buffers = root.value("buffers").toArray();
+    bool foundWeights = false;
+    for (const QJsonValue& animVal : root.value("animations").toArray()) {
+        const QJsonObject anim = animVal.toObject();
+        for (const QJsonValue& chVal : anim.value("channels").toArray()) {
+            const QJsonObject ch = chVal.toObject();
+            if (ch.value("target").toObject().value("path").toString() != QLatin1String("weights"))
+                continue;
+            const int out = anim.value("samplers").toArray().at(ch.value("sampler").toInt())
+                                .toObject().value("output").toInt();
+            const QJsonObject acc = accessors.at(out).toObject();
+            const QJsonObject view = views.at(acc.value("bufferView").toInt()).toObject();
+            const QString uri = buffers.at(view.value("buffer").toInt()).toObject().value("uri").toString();
+            ASSERT_TRUE(uri.startsWith(QLatin1String("data:"))) << "weights live in the injected data-URI buffer";
+            const QByteArray bytes = QByteArray::fromBase64(uri.section(QLatin1Char(','), 1).toLatin1());
+            const int offset = view.value("byteOffset").toInt() + acc.value("byteOffset").toInt();
+            const int count = acc.value("count").toInt();
+            ASSERT_EQ(count, 4);   // 2 keys x 2 targets
+            std::vector<float> w(static_cast<size_t>(count));
+            ASSERT_GE(bytes.size(), offset + count * 4);
+            std::memcpy(w.data(), bytes.constData() + offset, size_t(count) * sizeof(float));
+            EXPECT_FLOAT_EQ(w[3], 0.7f) << "last key, EyeLookIn column";
+            EXPECT_FLOAT_EQ(w[2], 0.0f) << "last key, JawOpen column stays untouched";
+            foundWeights = true;
+        }
+    }
+    EXPECT_TRUE(foundWeights);
+}
+
+TEST_F(SceneSaveLoadTest, Exporter_GltfSameNamedSkeletalAndMorphClipsBecomeOneAnimation)
+{
+    // A capture writes body (skeleton) and face (morph weights) under ONE clip name; Ogre plays a same-named skeletal and
+    // vertex clip as one state. The weights injection used to DROP every glTF animation carrying the morph clip's name
+    // (meant for an empty leftover) and so deleted the whole body clip; it must merge the weights channel into it.
+    auto mesh = createInMemorySkeletonMesh("combined_clip_mesh");
+    ASSERT_NE(mesh, nullptr);
+    mesh->createPose(0, "jawOpen")->addVertex(0, Ogre::Vector3(0, -0.1f, 0));
+    {
+        Ogre::Animation* anim = mesh->createAnimation("Capture", 1.0f);
+        auto* track = anim->createVertexTrack(0, Ogre::VAT_POSE);
+        track->createVertexPoseKeyFrame(0.0f)->addPoseReference(0, 0.0f);
+        track->createVertexPoseKeyFrame(1.0f)->addPoseReference(0, 0.8f);
+    }
+    {
+        Ogre::SkeletonPtr skel = mesh->getSkeleton();
+        Ogre::Animation* anim = skel->createAnimation("Capture", 1.0f);
+        auto* track = anim->createNodeTrack(1, skel->getBone(1));
+        track->createNodeKeyFrame(0.0f)->setRotation(Ogre::Quaternion::IDENTITY);
+        track->createNodeKeyFrame(1.0f)->setRotation(Ogre::Quaternion(Ogre::Degree(40), Ogre::Vector3::UNIT_X));
+    }
+    auto* node = Manager::getSingleton()->addSceneNode("combined_clip_ent");
+    auto* entity = Manager::getSingleton()->getSceneMgr()->createEntity(node->getName(), mesh->getName());
+    node->attachObject(entity);
+    ASSERT_TRUE(entity->hasAnimationState("Capture"));   // one shared state, as Ogre documents
+
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE(tmpDir.isValid());
+    const QString outFile = tmpDir.path() + "/combined.gltf";
+    ASSERT_EQ(MeshImporterExporter::exporter(node, outFile, "glTF 2.0 (*.gltf)"), 0);
+    QFile gltf(outFile);
+    ASSERT_TRUE(gltf.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(gltf.readAll()).object();
+
+    int named = 0, weightChannels = 0, boneChannels = 0;
+    for (const QJsonValue& animVal : root.value("animations").toArray()) {
+        const QJsonObject anim = animVal.toObject();
+        if (anim.value("name").toString() != QLatin1String("Capture")) continue;
+        ++named;
+        const int samplerCount = anim.value("samplers").toArray().size();
+        for (const QJsonValue& chVal : anim.value("channels").toArray()) {
+            const QJsonObject ch = chVal.toObject();
+            EXPECT_LT(ch.value("sampler").toInt(), samplerCount) << "every channel points at a sampler of its own animation";
+            if (ch.value("target").toObject().value("path").toString() == QLatin1String("weights")) ++weightChannels;
+            else ++boneChannels;
+        }
+    }
+    EXPECT_EQ(named, 1) << "one animation, not two same-named ones (Ogre refuses to re-import those)";
+    EXPECT_EQ(weightChannels, 1);
+    EXPECT_GT(boneChannels, 0) << "the skeletal clip must survive the weights injection";
 }
 
 // ─── gltf short-alias format tests ─────────────────────────────────

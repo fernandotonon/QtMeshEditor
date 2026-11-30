@@ -1453,7 +1453,7 @@ void MaterialEditorQML::removeTexture()
     try {
         // Get the texture unit index
         int textureUnitIndex = -1;
-        const auto textureUnits = pass->getTextureUnitStates();
+        const auto& textureUnits = pass->getTextureUnitStates();
         for (size_t i = 0; i < textureUnits.size(); ++i) {
             if (textureUnits[i] == textureUnit) {
                 textureUnitIndex = static_cast<int>(i);
@@ -1525,7 +1525,7 @@ void MaterialEditorQML::updateTechniqueList()
         // Build pass map for this technique
         QMap<int, Ogre::Pass*> passMap;
         QStringList passNames;
-        const auto passes = tech->getPasses();
+        const auto& passes = tech->getPasses();
         int passIndex = 0;
         
         for (Ogre::Pass* pass : passes) {
@@ -1575,7 +1575,7 @@ void MaterialEditorQML::updateTextureUnitList()
         return;
     }
 
-    const auto textureUnits = pass->getTextureUnitStates();
+    const auto& textureUnits = pass->getTextureUnitStates();
     int unitIndex = 0;
     
     for (Ogre::TextureUnitState *textureUnit : textureUnits) {
@@ -1919,7 +1919,7 @@ void MaterialEditorQML::updateTextureUnitProperties()
         m_textureName = texName.isEmpty() ? "*Select a texture*" : texName;
         
         // Get scroll animation speeds
-        const auto effects = textureUnit->getEffects();
+        const auto& effects = textureUnit->getEffects();
         m_scrollAnimUSpeed = 0.0;
         m_scrollAnimVSpeed = 0.0;
         
@@ -3003,6 +3003,7 @@ void MaterialEditorQML::setTextureAddressMode(int mode)
                 case 1: tus->setTextureAddressingMode(Ogre::TAM_CLAMP); break;
                 case 2: tus->setTextureAddressingMode(Ogre::TAM_MIRROR); break;
                 case 3: tus->setTextureAddressingMode(Ogre::TAM_BORDER); break;
+                default: break;
             }
             updateMaterialText();
         }
@@ -3034,6 +3035,7 @@ void MaterialEditorQML::setTextureFiltering(int filtering)
                 case 1: tus->setTextureFiltering(Ogre::TFO_BILINEAR); break;
                 case 2: tus->setTextureFiltering(Ogre::TFO_TRILINEAR); break;
                 case 3: tus->setTextureFiltering(Ogre::TFO_ANISOTROPIC); break;
+                default: break;
             }
             updateMaterialText();
         }
@@ -3137,6 +3139,7 @@ void MaterialEditorQML::setEnvironmentMapping(int mapping)
                 case 2: tus->setEnvironmentMap(true, Ogre::TextureUnitState::ENV_CURVED); break;
                 case 3: tus->setEnvironmentMap(true, Ogre::TextureUnitState::ENV_REFLECTION); break;
                 case 4: tus->setEnvironmentMap(true, Ogre::TextureUnitState::ENV_NORMAL); break;
+                default: break;
             }
             updateMaterialText();
         }
@@ -3983,6 +3986,9 @@ QString MaterialEditorQML::applyAtlas(const QString& meshPath,
     struct ImportCleanup {
         Manager* mgr;
         QList<Ogre::Entity*> imported;
+        ImportCleanup(Manager* m, QList<Ogre::Entity*> list) : mgr(m), imported(std::move(list)) {}
+        ImportCleanup(const ImportCleanup&) = delete;
+        ImportCleanup& operator=(const ImportCleanup&) = delete;
         ~ImportCleanup() {
             if (!mgr) return;
             try {
@@ -4013,6 +4019,9 @@ QString MaterialEditorQML::applyAtlas(const QString& meshPath,
     struct LocationCleanup {
         Ogre::String dir;
         bool added;
+        LocationCleanup(Ogre::String d, bool a) : dir(std::move(d)), added(a) {}
+        LocationCleanup(const LocationCleanup&) = delete;
+        LocationCleanup& operator=(const LocationCleanup&) = delete;
         ~LocationCleanup() {
             if (!added) return;
             try {
@@ -4504,7 +4513,7 @@ void MaterialEditorQML::generatePhotoDepth(const QString &photoPath)
     QPointer<MaterialEditorQML> self(this);
     // Inference is pure CPU and takes a second or two on a large photo — run it
     // off the GUI thread and marshal the result back, as the upscale path does.
-    std::thread([self, photo, model, outPath]() {
+    std::thread([self, photo, model, outPath]() {  // NOSONAR(cpp:S5962): captures only values + a QPointer checked on the main thread
         const PhotoDepth::Result res = PhotoDepth::estimate(photo, model);
         const bool ok = res.ok && !res.depth.isNull()
                         && res.depth.save(outPath, "PNG");
@@ -4564,7 +4573,7 @@ void MaterialEditorQML::upscaleCurrentTexture(int scale)
     // Then run the pure-CPU tiled inference + save on a worker so the UI doesn't
     // freeze, reporting per-tile progress + honoring cancel, and marshal results
     // back via queued invocations. (CLI/MCP keep the synchronous path.)
-    std::thread([self, src, model, outPath, cancel]() {
+    std::thread([self, src, model, outPath, cancel]() {  // NOSONAR(cpp:S5962): captures only values + a QPointer checked on the main thread
         TextureUpscaler::ProgressFn onProgress = [self, cancel](int done, int total) -> bool {
             if (cancel->load()) return false;  // cancel requested
             QMetaObject::invokeMethod(qApp, [self, done, total]() {
@@ -4777,7 +4786,7 @@ void MaterialEditorQML::generateMeshTextureMultiView(const QString &prompt,
                                                      double controlStrength,
                                                      const QStringList &views,
                                                      const QString &frontPhotoPath,
-                                                     bool generatePbr)
+                                                     [[maybe_unused]] bool generatePbr)
 {
     // No hard requirement for a prompt: the describe-then-generate flow may
     // arrive with an empty caption (model not yet downloaded / captioner
@@ -5768,7 +5777,7 @@ void MaterialEditorQML::openMaterialEditorWindow(const QString &materialName)
         qDebug() << "Opening Material Editor for:" << materialName;
         
         // Connect to check for loading errors
-        connect(engine, &QQmlApplicationEngine::objectCreated, this, [this, engine, materialName](QObject *obj, const QUrl &objUrl) {
+        connect(engine, &QQmlApplicationEngine::objectCreated, this, [engine, materialName](QObject *obj, const QUrl & /*objUrl*/) {
             if (!obj) {
                 qDebug() << "QML Material Editor failed to load";
                 engine->deleteLater();

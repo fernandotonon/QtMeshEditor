@@ -112,13 +112,14 @@ void consoleMessageHandler(QtMsgType type, const QMessageLogContext& ctx, const 
     if (s_stdioCaptureActive.load())
         return;
 
-    const char* tag = "I";
+    const char* tag;
     switch (type) {
     case QtDebugMsg: tag = "D"; break;
-    case QtInfoMsg: tag = "I"; break;
     case QtWarningMsg: tag = "W"; break;
     case QtCriticalMsg: tag = "C"; break;
     case QtFatalMsg: tag = "F"; break;
+    case QtInfoMsg:
+    default: tag = "I"; break;
     }
     Q_UNUSED(ctx);
     emitConsoleLine(QStringLiteral("[%1] %2").arg(QString::fromLatin1(tag), msg));
@@ -173,7 +174,8 @@ bool installStdioCapture()
     if (s_savedStdout < 0 || s_savedStderr < 0) {
         ::close(p[0]);
         ::close(p[1]);
-        s_savedStdout = s_savedStderr = -1;
+        s_savedStdout = -1;
+        s_savedStderr = -1;
         return false;
     }
 
@@ -184,7 +186,8 @@ bool installStdioCapture()
         ::dup2(s_savedStderr, STDERR_FILENO);
         ::close(s_savedStdout);
         ::close(s_savedStderr);
-        s_savedStdout = s_savedStderr = -1;
+        s_savedStdout = -1;
+        s_savedStderr = -1;
         return false;
     }
     ::close(p[1]);
@@ -202,7 +205,8 @@ bool installStdioCapture()
     if (s_savedStdout < 0 || s_savedStderr < 0) {
         ::_close(p[0]);
         ::_close(p[1]);
-        s_savedStdout = s_savedStderr = -1;
+        s_savedStdout = -1;
+        s_savedStderr = -1;
         return false;
     }
 
@@ -213,7 +217,8 @@ bool installStdioCapture()
         ::_dup2(s_savedStderr, STDERR_FILENO);
         ::_close(s_savedStdout);
         ::_close(s_savedStderr);
-        s_savedStdout = s_savedStderr = -1;
+        s_savedStdout = -1;
+        s_savedStderr = -1;
         return false;
     }
     ::_close(p[1]);

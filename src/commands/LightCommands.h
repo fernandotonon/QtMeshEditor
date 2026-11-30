@@ -104,7 +104,7 @@ private:
 class ApplyLightRigCommand : public QUndoCommand
 {
 public:
-    ApplyLightRigCommand(const LightRigApplyResult& result, QUndoCommand* parent = nullptr);
+    explicit ApplyLightRigCommand(const LightRigApplyResult& result, QUndoCommand* parent = nullptr);
 
     void undo() override;
     void redo() override;

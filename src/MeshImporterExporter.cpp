@@ -29,8 +29,12 @@ THE SOFTWARE.
 #include "MaterialPreviewState.h"
 #include "MeshImporterExporter.h"
 #include "AlembicImporter.h"
+#include "AlembicExporter.h"
+#include "UsdBridge.h"
 #include "DNA/DnaScene.h"
 #include "FeedbackReportHelper.h"
+#include "GlbImageEmbed.h"
+#include "ImageTo3D/MeshGenBaker.h"
 #include <assimp/Importer.hpp>
 #include <assimp/Exporter.hpp>
 #include <assimp/postprocess.h>
@@ -79,6 +83,7 @@ THE SOFTWARE.
 #include "FaceRig/FaceRigAttach.h"
 #include "ExportOptimizer.h"
 #include "RTShaderHelper.h"
+#include "EmbeddedTextureCache.h"
 
 // Debug trace helper for #681 export-crash repro. Writes to a
 // dedicated file because stderr is consumed by MCP mode and the
@@ -88,6 +93,7 @@ THE SOFTWARE.
 #include "Assimp/MaterialProcessor.h"
 #include "NodeAnimationManager.h"
 #include "PoseLibrary.h"
+#include "BoneDisplayController.h"
 #include "AnimGeneratorManager.h"
 #include "ConstraintManager.h"
 #include "MotionGraphManager.h"
@@ -137,6 +143,14 @@ const QMap<QString, QString> MeshImporterExporter::exportFormats = {
     {"FBX Binary (*.fbx)", ".fbx"},
     {"PlayStation TMD (*.tmd)", ".tmd"},
     {"PlayStation RSD (*.rsd)", ".rsd"}
+#ifdef ENABLE_ALEMBIC
+    ,{"Alembic (*.abc)", ".abc"}
+#endif
+#ifdef ENABLE_USD
+    ,{"USD ASCII (*.usda)", ".usda"}
+    ,{"USD Crate (*.usdc)", ".usdc"}
+    ,{"USD Package (*.usdz)", ".usdz"}
+#endif
 };
 
 void MeshImporterExporter::configureCamera(const Ogre::Entity *en)
@@ -358,6 +372,75 @@ static aiNode* buildBoneNode(Ogre::Bone* bone, aiNode* parent, const std::string
     return node;
 }
 
+bool MeshImporterExporter::metallicMapLooksScalar(const QImage& image)
+{
+    if (image.isNull())
+        return false;
+    const QImage img = image.convertToFormat(QImage::Format_RGB32);
+    // A 64x64 sample grid: enough to see any packed texel (its AO lane is
+    // 255 or matches neither of the others) without reading 4K maps whole.
+    const int stepX = std::max(1, img.width() / 64);
+    const int stepY = std::max(1, img.height() / 64);
+    for (int y = 0; y < img.height(); y += stepY)
+        for (int x = 0; x < img.width(); x += stepX) {
+            const QRgb p = img.pixel(x, y);
+            if (std::abs(qRed(p) - qGreen(p)) > 3 || std::abs(qGreen(p) - qBlue(p)) > 3)
+                return false;
+        }
+    return true;
+}
+
+// Pixels of a bound texture for the export decision below: the import-time
+// embedded bytes first (FBX embeds are not on disk), else the loaded texture.
+// Null when neither is available.
+static QImage textureImageForExport(const std::string& name)
+{
+    const std::vector<uint8_t> bytes = EmbeddedTextureCache::retrieve(name);
+    if (!bytes.empty()) {
+        QImage img;
+        if (img.loadFromData(bytes.data(), static_cast<int>(bytes.size())))
+            return img;
+    }
+    try {
+        Ogre::TexturePtr tex = Ogre::TextureManager::getSingleton().getByName(
+            name, Ogre::ResourceGroupManager::AUTODETECT_RESOURCE_GROUP_NAME);
+        if (!tex)
+            return {};
+        if (!tex->isLoaded())
+            tex->load();
+        Ogre::Image oi;
+        tex->convertToImage(oi);
+        const int w = static_cast<int>(oi.getWidth());
+        const int h = static_cast<int>(oi.getHeight());
+        if (w <= 0 || h <= 0)
+            return {};
+        QImage out(w, h, QImage::Format_RGBA8888);
+        Ogre::PixelBox dst(w, h, 1, Ogre::PF_BYTE_RGBA, out.bits());
+        Ogre::PixelUtil::bulkPixelConversion(oi.getPixelBox(), dst);
+        return out;
+    } catch (...) {
+        return {};
+    }
+}
+
+// The canonical PACKED metallic-roughness map: the `metallic` slot WITH a
+// texture that is not a plain greyscale metallic map.
+//  * A PBR preset creates that slot empty as an inspector placeholder; an
+//    empty one must not switch the export to packed-map mode (metallic factor
+//    1, no specular, roughness map displaced from index 0).
+//  * An FBX import binds a standalone greyscale METALNESS map there. As glTF's
+//    MR texture its green lane would read as roughness, so it keeps the
+//    pre-packed export (the roughness map leads). Packing such pairs into one
+//    ORM texture on export is not done here.
+static bool isPackedMetallicRoughness(const Ogre::TextureUnitState* t)
+{
+    if (t->getContentType() != Ogre::TextureUnitState::CONTENT_NAMED
+        || t->getName() != "metallic" || t->getTextureName().empty())
+        return false;
+    return !MeshImporterExporter::metallicMapLooksScalar(
+        textureImageForExport(t->getTextureName()));
+}
+
 // Convert an Ogre material to an aiMaterial (colors + textures)
 static aiMaterial* buildAiMaterialFromOgre(const Ogre::MaterialPtr& mat)
 {
@@ -373,9 +456,32 @@ static aiMaterial* buildAiMaterialFromOgre(const Ogre::MaterialPtr& mat)
         aiColor4D diffuse(d.r, d.g, d.b, d.a);
         aiMat->AddProperty(&diffuse, 1, AI_MATKEY_COLOR_DIFFUSE);
 
-        auto s = pass->getSpecular();
-        aiColor4D specular(s.r, s.g, s.b, s.a);
-        aiMat->AddProperty(&specular, 1, AI_MATKEY_COLOR_SPECULAR);
+        // Whether this pass carries the canonical PACKED metallic-roughness
+        // texture (the `metallic` slot). Determined in a PRE-PASS because the
+        // slot order the material writer emits is roughness-then-metallic:
+        // the `roughness` branch has to know to leave DIFFUSE_ROUGHNESS index
+        // 0 free before the `metallic` branch is ever reached.
+        bool packedMrClaimed = false;
+        for (unsigned short ti = 0; ti < pass->getNumTextureUnitStates(); ++ti) {
+            if (isPackedMetallicRoughness(pass->getTextureUnitState(ti))) {
+                packedMrClaimed = true;
+                break;
+            }
+        }
+
+        // PBR materials (packed metallic-roughness map) do NOT export the
+        // Ogre pass specular. It is a fixed-function highlight colour, black
+        // on generated assets, and Assimp's glTF2 exporter turns ANY
+        // AI_MATKEY_COLOR_SPECULAR into KHR_materials_specular with that
+        // colour as specularColorFactor (its "is zero" test compares against
+        // the default {1,1,1}), so black became specularColorFactor [0,0,0]:
+        // no specular reflection at all, the flat "plastic" look in every
+        // glTF viewer. Leaving it out keeps the glTF default (F0 from IOR).
+        if (!packedMrClaimed) {
+            auto s = pass->getSpecular();
+            aiColor4D specular(s.r, s.g, s.b, s.a);
+            aiMat->AddProperty(&specular, 1, AI_MATKEY_COLOR_SPECULAR);
+        }
 
         auto a = pass->getAmbient();
         aiColor4D ambient(a.r, a.g, a.b, a.a);
@@ -428,7 +534,54 @@ static aiMaterial* buildAiMaterialFromOgre(const Ogre::MaterialPtr& mat)
             } else if (tusName == "metallic") {
                 aiMat->AddProperty(&texPath, AI_MATKEY_TEXTURE(aiTextureType_METALNESS, metalIdx));
                 ++metalIdx;
+                // An empty placeholder slot carries no packed map: nothing
+                // below applies to it.
+                if (!packedMrClaimed)
+                    continue;
+                // glTF has ONE combined metallic-roughness texture, and
+                // Assimp's glTF2 exporter fills it from DIFFUSE_ROUGHNESS
+                // FIRST, falling back to METALNESS only if that is absent
+                // (glTF2Exporter.cpp: GetMatTex(... DIFFUSE_ROUGHNESS) then
+                // ... METALNESS). Our `metallic` slot is the canonical
+                // PACKED map (.r=AO, .g=roughness, .b=metallic), while the
+                // `roughness` slot is a single-channel convenience map. That
+                // is the project-wide contract, not a generated-asset
+                // special case: RTShaderHelper hands this slot's texture
+                // straight to Ogre's Cook-Torrance SRS as the packed map,
+                // and TexturePaintController's scalar bake composites into
+                // exactly these lanes (`orm.fill(AO=255, rough=255, metal=0)`).
+                // Without this line the exporter picked the grayscale
+                // roughness PNG as the MR texture, so every glTF consumer
+                // read metallic out of the ROUGHNESS lane (a generated box
+                // exported as 0.62 metal). Registering the packed map here
+                // too makes the correct texture win the DIFFUSE_ROUGHNESS
+                // slot; the `roughness` branch below is now a no-op for
+                // materials that carry both, which is the intended order.
+                // Index 0 specifically: Assimp's GetMatTex reads the FIRST
+                // texture of the type, and the canonical slot order emitted
+                // by the material writer puts `roughness` BEFORE `metallic`,
+                // so appending at roughIdx would leave the single-channel
+                // map at index 0 and change nothing. `packedMrClaimed` then
+                // stops the later `roughness` branch from overwriting it.
+                aiMat->AddProperty(&texPath,
+                    AI_MATKEY_TEXTURE(aiTextureType_DIFFUSE_ROUGHNESS, 0));
+                if (roughIdx == 0)
+                    roughIdx = 1;
+                // Assimp defaults metallicFactor to 0 when the source sets
+                // no AI_MATKEY_METALLIC_FACTOR, which multiplies the packed
+                // texture away entirely. The texture IS the authority here,
+                // so both factors are 1.0 (what trellis.cpp's own GLB writer
+                // emits for the same data).
+                const float one = 1.0f;
+                aiMat->AddProperty(&one, 1, AI_MATKEY_METALLIC_FACTOR);
+                aiMat->AddProperty(&one, 1, AI_MATKEY_ROUGHNESS_FACTOR);
             } else if (tusName == "roughness") {
+                // Never take index 0 from the packed metallic-roughness map
+                // (see the `metallic` branch): glTF consumers read lane .g
+                // of THAT texture as roughness, so the single-channel map is
+                // exported only as a secondary reference.
+                if (packedMrClaimed && roughIdx == 0)
+                    roughIdx = 1;
                 aiMat->AddProperty(&texPath, AI_MATKEY_TEXTURE(aiTextureType_DIFFUSE_ROUGHNESS, roughIdx));
                 ++roughIdx;
             } else if (tusName == "ao") {
@@ -1009,6 +1162,37 @@ static Assimp::ExportProperties assimpExportProperties()
 // (aiScene's dtor frees mAnimMeshes), so smart pointers don't fit
 // here — same convention every other aiScene field uses in this
 // file.
+// The morph-target order of the WHOLE mesh: every distinct pose name, in
+// first-seen pose-list order. A glTF mesh requires every primitive to carry the
+// same targets in the same order, and it names them once per mesh
+// (extras.targetNames), so each submesh must emit this full list — not just the
+// poses it happens to own. Writing only a submesh's own poses gave the body 43
+// targets and the eyes 10; the eyes' targets were then named by index after the
+// body's (eyeLook* became browDown*), and every eyeLook*/pupil* channel was lost
+// on re-import. The morph WEIGHT animation indexes its columns by this order too.
+// The export name of pose `index`: its own name, or "pose_<index>" for an unnamed pose (Ogre allows them; a .mesh.xml
+// pose without a name attribute reads back unnamed). The index is mesh-global, so two unnamed poses never share a target.
+static std::string morphTargetName(const Ogre::Mesh* mesh, size_t index)
+{
+    const auto& poses = mesh->getPoseList();
+    if (index >= poses.size() || !poses[index]) return {};
+    const std::string& n = poses[index]->getName();
+    return n.empty() ? "pose_" + std::to_string(index) : n;
+}
+
+static std::vector<std::string> morphTargetOrder(const Ogre::Mesh* mesh)
+{
+    std::vector<std::string> order;
+    if (!mesh) return order;
+    std::set<std::string> seen;
+    for (size_t i = 0; i < mesh->getPoseList().size(); ++i) {
+        const std::string n = morphTargetName(mesh, i);
+        if (!n.empty() && seen.insert(n).second)
+            order.push_back(n);
+    }
+    return order;
+}
+
 static void attachMorphTargetsToAiMesh(aiMesh* aiM,
                                        const Ogre::MeshPtr& mesh,
                                        const Ogre::SubMesh* subMesh,
@@ -1017,31 +1201,42 @@ static void attachMorphTargetsToAiMesh(aiMesh* aiM,
     if (!aiM || aiM->mNumVertices == 0) return;
     const Ogre::PoseList& poseList = mesh->getPoseList();
     if (poseList.empty()) return;
+    const std::vector<std::string> order = morphTargetOrder(mesh.get());
+    if (order.empty()) return;
 
     const unsigned short targetHandle = subMesh->useSharedVertices
         ? 0
         : static_cast<unsigned short>(si + 1);
-    std::vector<Ogre::Pose*> submeshPoses;
-    for (Ogre::Pose* p : poseList) {
-        if (p && p->getTarget() == targetHandle)
-            submeshPoses.push_back(p);
+    // This submesh's pose for each target name (null = the submesh has no such
+    // pose: it is written as a zero-delta target so the order stays aligned).
+    std::map<std::string, const Ogre::Pose*> ownPoses;
+    for (size_t i = 0; i < poseList.size(); ++i) {
+        const Ogre::Pose* p = poseList[i];
+        const std::string n = morphTargetName(mesh.get(), i);
+        if (p && p->getTarget() == targetHandle && !ownPoses.count(n))
+            ownPoses[n] = p;
     }
-    if (submeshPoses.empty()) return;
 
     const unsigned int preCompactCount = aiM->mNumVertices;
-    aiM->mNumAnimMeshes = static_cast<unsigned int>(submeshPoses.size());
+    aiM->mNumAnimMeshes = static_cast<unsigned int>(order.size());
     aiM->mAnimMeshes = new aiAnimMesh*[aiM->mNumAnimMeshes];  // NOSONAR — Assimp owns
-    for (size_t pi = 0; pi < submeshPoses.size(); ++pi) {
-        const Ogre::Pose* p = submeshPoses[pi];
+    for (size_t pi = 0; pi < order.size(); ++pi) {
+        const auto found = ownPoses.find(order[pi]);
+        const Ogre::Pose* p = found != ownPoses.end() ? found->second : nullptr;
         auto* am = new aiAnimMesh();  // NOSONAR — Assimp owns
         aiM->mAnimMeshes[pi] = am;
-        am->mName = aiString(p->getName());
+        am->mName = aiString(order[pi]);
         am->mNumVertices = preCompactCount;
         am->mVertices = new aiVector3D[preCompactCount];  // NOSONAR — Assimp owns
         // Seed with base positions (vertices the pose doesn't touch
         // keep their base location).
         for (unsigned int v = 0; v < preCompactCount; ++v)
             am->mVertices[v] = aiM->mVertices[v];
+        // Non-zero default weight so post-process steps that filter
+        // "inactive" anim meshes don't drop the entry. Runtime weight
+        // is driven by the consuming app.
+        am->mWeight = 1.0f;
+        if (!p) continue;
         // Apply per-vertex deltas. Pose offsets are keyed by vertex
         // index in submesh-local pre-compact space.
         for (const auto& [vi, delta] : p->getVertexOffsets()) {
@@ -1050,10 +1245,6 @@ static void attachMorphTargetsToAiMesh(aiMesh* aiM,
             am->mVertices[vi].y += delta.y;
             am->mVertices[vi].z += delta.z;
         }
-        // Non-zero default weight so post-process steps that filter
-        // "inactive" anim meshes don't drop the entry. Runtime weight
-        // is driven by the consuming app.
-        am->mWeight = 1.0f;
     }
 }
 
@@ -1350,7 +1541,7 @@ static Ogre::MeshPtr importOgreXmlMesh(const QString& filePath, const std::strin
             // Create as non-manual so SkeletonInstance can reference it normally
             skelPtr = Ogre::SkeletonManager::getSingleton().create(skelName, "General");
             Ogre::XMLSkeletonSerializer xmlSS;
-            xmlSS.importSkeleton(skelPath.toStdString().c_str(), skelPtr.get());
+            xmlSS.importSkeleton(skelPath.toStdString(), skelPtr.get());
             // setBindingPose() saves initial bone transforms and computes the
             // derived-inverse matrices needed by _getOffsetTransform() for
             // animation.  The binary SkeletonSerializer calls this automatically
@@ -1446,7 +1637,7 @@ static Ogre::MeshPtr importOgreXmlMesh(const QString& filePath, const std::strin
                 *pVertex++ = geom.texCoords[i].y;
             }
             const auto& pos = geom.positions[i];
-            if (firstVertex) { minCoords = maxCoords = pos; firstVertex = false; }
+            if (firstVertex) { minCoords = pos; maxCoords = pos; firstVertex = false; }
             else { minCoords.makeFloor(pos); maxCoords.makeCeil(pos); }
         }
         vbuf->unlock();
@@ -1580,6 +1771,101 @@ bool meshHasTextureCoordinates(const Ogre::Mesh* mesh)
 
 } // namespace
 
+namespace {
+
+// Reads `count` float components of `elem` for every vertex of `vd`.
+std::vector<float> readVertexFloats(const Ogre::VertexData* vd,
+                                    const Ogre::VertexElement* elem, int count)
+{
+    std::vector<float> out;
+    if (!elem)
+        return out;
+    const size_t n = vd->vertexCount;
+    out.resize(n * static_cast<size_t>(count));
+    auto buf = vd->vertexBufferBinding->getBuffer(elem->getSource());
+    Ogre::HardwareBufferLockGuard lock(buf, Ogre::HardwareBuffer::HBL_READ_ONLY);
+    const auto* base = static_cast<const unsigned char*>(lock.pData)
+        + vd->vertexStart * buf->getVertexSize();
+    for (size_t v = 0; v < n; ++v) {
+        const auto* p = reinterpret_cast<const float*>(
+            base + v * buf->getVertexSize() + elem->getOffset());
+        for (int c = 0; c < count; ++c)
+            out[v * count + c] = p[c];
+    }
+    return out;
+}
+
+} // namespace
+
+// Recomputes the VES_TANGENT values of `mesh` with MeshGenBaker::computeViewportTangents
+// (double-precision UV-area weighting, Gram-Schmidt against the normal, and a
+// perpendicular fallback when a vertex has no usable UV gradient). The element
+// must already exist as float4 (buildTangentVectors creates it). Returns how
+// many vertices Ogre's builder had left with a zero tangent.
+int MeshImporterExporter::recomputeTangentsRobust(Ogre::Mesh* mesh)
+{
+    if (!mesh)
+        return 0;
+    int zeroBefore = 0;
+    auto process = [&](Ogre::VertexData* vd, const std::vector<const Ogre::SubMesh*>& users) {
+        if (!vd || vd->vertexCount == 0)
+            return;
+        auto* decl = vd->vertexDeclaration;
+        const auto* pe = decl->findElementBySemantic(Ogre::VES_POSITION);
+        const auto* ne = decl->findElementBySemantic(Ogre::VES_NORMAL);
+        const auto* ue = decl->findElementBySemantic(Ogre::VES_TEXTURE_COORDINATES, 0);
+        const auto* te = decl->findElementBySemantic(Ogre::VES_TANGENT);
+        if (!pe || !ue || !te || pe->getType() != Ogre::VET_FLOAT3
+            || ue->getType() != Ogre::VET_FLOAT2 || te->getType() != Ogre::VET_FLOAT4
+            || (ne && ne->getType() != Ogre::VET_FLOAT3))
+            return;
+        const std::vector<float> pos = readVertexFloats(vd, pe, 3);
+        const std::vector<float> nrm = readVertexFloats(vd, ne, 3);
+        const std::vector<float> uv = readVertexFloats(vd, ue, 2);
+        std::vector<uint32_t> idx;
+        for (const Ogre::SubMesh* sm : users) {
+            const Ogre::IndexData* id = sm->indexData;
+            if (!id || id->indexCount == 0 || sm->operationType != Ogre::RenderOperation::OT_TRIANGLE_LIST)
+                continue;
+            Ogre::HardwareBufferLockGuard il(id->indexBuffer, Ogre::HardwareBuffer::HBL_READ_ONLY);
+            const bool is32 = id->indexBuffer->getType() == Ogre::HardwareIndexBuffer::IT_32BIT;
+            for (size_t i = 0; i < id->indexCount; ++i) {
+                const size_t k = id->indexStart + i;
+                idx.push_back(is32 ? static_cast<const uint32_t*>(il.pData)[k]
+                                   : static_cast<const uint16_t*>(il.pData)[k]);
+            }
+        }
+        if (idx.empty())
+            return;
+        // Ogre's parity (w negated): the element was created by buildTangentVectors
+        // with storeParityInW, and the RTSS and every baked normal map in the
+        // project follow that convention.
+        const std::vector<float> tan = MeshGenBaker::computeViewportTangents(pos, idx, uv, nrm);
+
+        auto buf = vd->vertexBufferBinding->getBuffer(te->getSource());
+        Ogre::HardwareBufferLockGuard tl(buf, Ogre::HardwareBuffer::HBL_NORMAL);
+        auto* base = static_cast<unsigned char*>(tl.pData) + vd->vertexStart * buf->getVertexSize();
+        for (size_t v = 0; v < vd->vertexCount; ++v) {
+            auto* t = reinterpret_cast<float*>(base + v * buf->getVertexSize() + te->getOffset());
+            if (t[0] == 0.0f && t[1] == 0.0f && t[2] == 0.0f)
+                ++zeroBefore;
+            for (int c = 0; c < 4; ++c)
+                t[c] = tan[v * 4 + c];
+        }
+    };
+    std::vector<const Ogre::SubMesh*> sharedUsers;
+    for (unsigned short i = 0; i < mesh->getNumSubMeshes(); ++i) {
+        Ogre::SubMesh* sm = mesh->getSubMesh(i);
+        if (sm->useSharedVertices)
+            sharedUsers.push_back(sm);
+        else
+            process(sm->vertexData, {sm});
+    }
+    if (mesh->sharedVertexData && !sharedUsers.empty())
+        process(mesh->sharedVertexData, sharedUsers);
+    return zeroBefore;
+}
+
 // Apply RTSS normal map shaders to any materials that have a normal-map texture
 // unit. Called after loading .mesh/.xml files where MaterialProcessor doesn't run.
 // Also reachable as MeshImporterExporter::applyNormalMapsToEntity for callers
@@ -1602,9 +1888,18 @@ void MeshImporterExporter::applyNormalMapsToEntity(const Ogre::Entity* en)
             try {
                 // storeParityInW=true → VET_FLOAT4 tangents with handedness in w,
                 // matching what MeshProcessor exports and what RTSS expects.
-                mesh->buildTangentVectors(Ogre::VES_TANGENT, 0, 0, false, false, true);
+                mesh->buildTangentVectors(0, false, false, true);
+                // Ogre's builder leaves (0,0,0) on every vertex whose faces
+                // are all tiny in UV space — common on generated assets
+                // with thousands of UV islands — and the normal-mapping
+                // shader turns a zero tangent into a black pixel. That was
+                // the "black spots only in QtMesh Editor" artifact: Blender
+                // and macOS Preview compute their own tangents. Keep the
+                // element Ogre just created, overwrite its values.
+                const int repaired = recomputeTangentsRobust(mesh.get());
                 log.logMessage("applyNormalMapsToEntity: built tangents for '" +
-                               mesh->getName() + "'");
+                               mesh->getName() + "' (" + std::to_string(repaired) +
+                               " zero tangents from Ogre's builder replaced)");
             } catch (const Ogre::Exception& e) {
                 log.logMessage("applyNormalMapsToEntity: could not build tangents for '" +
                                mesh->getName() + "': " + e.getDescription());
@@ -1742,7 +2037,7 @@ void MeshImporterExporter::rebindEntityMaterials(Ogre::Entity* entity,
     for (unsigned int si = 0; si < entity->getNumSubEntities(); ++si) {
         Ogre::SubEntity* sub = entity->getSubEntity(si);
         Ogre::MaterialPtr mat = sub->getMaterial();
-        if (mat.isNull())
+        if (!mat)
             continue;
         if (!mat->isLoaded()) {
             try {
@@ -1847,7 +2142,7 @@ void MeshImporterExporter::hydrateEntityTexturesFromSearchPaths(Ogre::Entity* en
     for (unsigned int si = 0; si < entity->getNumSubEntities(); ++si) {
         Ogre::SubEntity* sub = entity->getSubEntity(si);
         Ogre::MaterialPtr mat = sub->getMaterial();
-        if (mat.isNull() || mat->getNumTechniques() == 0)
+        if (!mat || mat->getNumTechniques() == 0)
             continue;
         for (unsigned short ti = 0; ti < mat->getNumTechniques(); ++ti) {
             Ogre::Technique* tech = mat->getTechnique(ti);
@@ -1922,7 +2217,7 @@ void MeshImporterExporter::hydrateEntityTexturesFromSearchPaths(Ogre::Entity* en
     for (unsigned int si = 0; si < entity->getNumSubEntities(); ++si) {
         Ogre::SubEntity* sub = entity->getSubEntity(si);
         Ogre::MaterialPtr mat = sub->getMaterial();
-        if (mat.isNull() || mat->getNumTechniques() == 0)
+        if (!mat || mat->getNumTechniques() == 0)
             continue;
 
         const Ogre::String matGroup = mat->getGroup();
@@ -2501,6 +2796,7 @@ static void reconstructNodeClipsFromFile(const QString& filePath,
 {
     if (filePath.isEmpty() || !sn || !en) return;
     Assimp::Importer aimp;
+    UsdBridge::registerImporter(aimp);
     const aiScene* aiscene = aimp.ReadFile(filePath.toStdString(), 0);
     reconstructNodeClipsFromAiScene(aiscene, sn, en);
 }
@@ -2754,6 +3050,48 @@ static void loadPoseLibrarySidecar(const QString& meshPath, Ogre::Entity* en)
     // the in-memory store, so a malformed sidecar is a silent no-op
     // rather than a wiped library.
     lib->loadPoseLibrary(en, sidecarPath);
+}
+
+static void writeBoneDisplaySidecar(const QString& meshPath, Ogre::Entity* en)
+{
+    if (meshPath.isEmpty() || !en) return;
+    auto* display = BoneDisplayController::instance();
+    if (!display) return;
+    if (!display->saveEntity(en, meshPath)) {
+        Ogre::LogManager::getSingleton().logWarning(
+            "Bone display sidecar write failed: " + meshPath.toStdString());
+    }
+}
+
+static void loadBoneDisplaySidecar(const QString& meshPath, Ogre::Entity* en)
+{
+    if (meshPath.isEmpty() || !en) return;
+    auto* display = BoneDisplayController::instance();
+    if (!display) return;
+    display->loadEntity(en, meshPath);
+}
+
+static void writeSceneBoneDisplaySidecar(
+    const QString& scenePath,
+    const QHash<QString, Ogre::Entity*>& nodesToEntities)
+{
+    if (scenePath.isEmpty()) return;
+    auto* display = BoneDisplayController::instance();
+    if (!display) return;
+    if (!display->saveScene(nodesToEntities, scenePath)) {
+        Ogre::LogManager::getSingleton().logWarning(
+            "Scene bone display sidecar write failed: " + scenePath.toStdString());
+    }
+}
+
+static void loadSceneBoneDisplaySidecar(
+    const QString& scenePath,
+    const QHash<QString, Ogre::Entity*>& nodesToEntities)
+{
+    if (scenePath.isEmpty() || nodesToEntities.isEmpty()) return;
+    auto* display = BoneDisplayController::instance();
+    if (!display) return;
+    display->loadScene(nodesToEntities, scenePath);
 }
 
 // Scene variants (#521 follow-up). A scene export has many entities and
@@ -3303,7 +3641,7 @@ void MeshImporterExporter::importer(const QStringList &_uriList, unsigned int ad
                     for (unsigned int si = 0; si < en->getNumSubEntities(); ++si) {
                         Ogre::SubEntity* se = const_cast<Ogre::SubEntity*>(en->getSubEntity(si));
                         Ogre::MaterialPtr mat = se->getMaterial();
-                        if (mat.isNull() || mat->getNumTechniques() == 0
+                        if (!mat || mat->getNumTechniques() == 0
                             || mat->getTechnique(0)->getNumPasses() == 0)
                             continue;
                         Ogre::Pass* pass = mat->getTechnique(0)->getPass(0);
@@ -3344,7 +3682,7 @@ void MeshImporterExporter::importer(const QStringList &_uriList, unsigned int ad
                     for (unsigned int si = 0; si < en->getNumSubEntities(); ++si) {
                         Ogre::SubEntity* se = const_cast<Ogre::SubEntity*>(en->getSubEntity(si));
                         Ogre::MaterialPtr mat = se->getMaterial();
-                        if (mat.isNull() || mat->getNumTechniques() == 0)
+                        if (!mat || mat->getNumTechniques() == 0)
                             continue;
                         Ogre::Technique* tech = mat->getTechnique(0);
                         if (!tech || tech->getNumPasses() == 0)
@@ -3530,6 +3868,7 @@ void MeshImporterExporter::importer(const QStringList &_uriList, unsigned int ad
             // applying a pose writes to the skeleton. Loading only stores
             // data against the pointer, but the API is shared.
             loadPoseLibrarySidecar(file.filePath(), const_cast<Ogre::Entity*>(en));
+            loadBoneDisplaySidecar(file.filePath(), const_cast<Ogre::Entity*>(en));
             // Procedural generators (#524) — after the poses and node clips
             // they may target exist.
             loadGeneratorSidecar(file.filePath(), en);
@@ -3614,6 +3953,7 @@ QString MeshImporterExporter::importFileDialogFilterFromExtensionList(
         {"Biovision BVH (*.bvh)",          {".bvh"}},
         {"LightWave (*.lwo *.lws *.lxo)",  {".lwo", ".lws", ".lxo"}},
         {"Alembic vertex cache (*.abc)",   {".abc"}},
+        {"USD (*.usd *.usda *.usdc *.usdz)", {".usd", ".usda", ".usdc", ".usdz"}},
         {"MetaHuman DNA (*.dna)",          {".dna"}},
         {"PlayStation RSD / TMD / Psy-Q PLY (*.rsd *.tmd *.ply)", {".rsd", ".tmd", ".ply"}},
     };
@@ -3704,6 +4044,21 @@ std::vector<MorphWeightClip> collectMorphWeightClips(const Ogre::Entity* entity,
 
         std::vector<float> times(timeSet.begin(), timeSet.end());
 
+        // Ogre pose index -> glTF target column. On a multi-submesh mesh every
+        // part has its own pose for a name (body jawOpen, teeth jawOpen, ...),
+        // so the pose index is NOT the target index: the column is the name's
+        // position in morphTargetOrder, the order every primitive was written in.
+        const std::vector<std::string> order = morphTargetOrder(mesh.get());
+        std::map<std::string, int> columnOfName;
+        for (size_t c = 0; c < order.size(); ++c)
+            columnOfName[order[c]] = static_cast<int>(c);
+        const auto& poses = mesh->getPoseList();
+        auto columnOf = [&](unsigned short poseIndex) {
+            if (poseIndex >= poses.size() || !poses[poseIndex]) return -1;
+            const auto it = columnOfName.find(morphTargetName(mesh.get(), poseIndex));
+            return it == columnOfName.end() ? -1 : it->second;
+        };
+
         MorphWeightClip clip;
         clip.name = nm;
         clip.times = times;
@@ -3721,9 +4076,10 @@ std::vector<MorphWeightClip> collectMorphWeightClips(const Ogre::Entity* entity,
                 if (it == times.end()) continue;
                 const size_t row = static_cast<size_t>(it - times.begin());
                 for (const auto& ref : kf->getPoseReferences()) {
-                    if (ref.poseIndex >= static_cast<unsigned short>(numTargets))
+                    const int col = columnOf(ref.poseIndex);
+                    if (col < 0 || col >= numTargets)
                         continue;  // out of range for this glTF mesh — skip
-                    clip.weights[row * static_cast<size_t>(numTargets) + ref.poseIndex]
+                    clip.weights[row * static_cast<size_t>(numTargets) + col]
                         = ref.influence;
                 }
             }
@@ -3780,6 +4136,24 @@ int findMorphNode(const QJsonObject& root, int poseCount, int* outNumTargets)
     }
     if (fallbackNode >= 0) { *outNumTargets = fallbackTargets; return fallbackNode; }
     return -1;
+}
+
+// Embed the textures a .glb export references by file name (see
+// GlbImageEmbed). Never throws; a failure leaves the (valid) file as written.
+static void embedGlbImages(const QString& glbPath)
+{
+    const GlbImageEmbed::Result r = GlbImageEmbed::embedExternalImages(glbPath);
+    if (!r.ok) {
+        qWarning() << "glb: could not embed textures:" << r.error;
+        return;
+    }
+    if (!r.missing.isEmpty())
+        qWarning() << "glb: textures not found next to the file, left external:" << r.missing;
+    if (!r.unsupported.isEmpty())
+        qWarning() << "glb: textures in a format glTF cannot embed, left external:" << r.unsupported;
+    if (r.embedded > 0)
+        SentryReporter::addBreadcrumb(QStringLiteral("file.export"),
+            QStringLiteral("glb embedded %1 texture(s)").arg(r.embedded));
 }
 
 // Inject morph-weight animations into an already-written .gltf/.glb file.
@@ -3856,7 +4230,7 @@ void injectMorphWeightAnimations(const QString& filePath,
 
         // ── Locate the morph node + authoritative target count ──
         int numTargets = 0;
-        const int nodeIdx = findMorphNode(root, static_cast<int>(mesh->getPoseCount()),
+        const int nodeIdx = findMorphNode(root, static_cast<int>(morphTargetOrder(mesh.get()).size()),
                                           &numTargets);
         if (nodeIdx < 0 || numTargets <= 0) return;
 
@@ -3881,17 +4255,21 @@ void injectMorphWeightAnimations(const QString& filePath,
         // real weights animation under the same name, the file has two same-named
         // glTF animations — which Ogre refuses to re-import (it throws
         // "animation already exists" and aborts the whole load → 0 entities).
-        // Drop any existing animation whose name matches a weight clip we're
-        // about to inject, so ours is the only one. (issue #517)
+        // Drop such EMPTY animations (issue #517). A same-named animation WITH
+        // channels is a real skeletal clip (a body capture whose face weights were
+        // recorded under the same name, which Ogre plays as one combined state):
+        // keep it, the weights channel is merged into it below — one glTF
+        // animation driving bones and morph weights together.
         {
             QSet<QString> injectNames;
             for (const MorphWeightClip& clip : clips)
                 injectNames.insert(QString::fromStdString(clip.name));
             QJsonArray kept;
             for (const QJsonValue& av : animations) {
-                const QString nm = av.toObject().value("name").toString();
-                if (injectNames.contains(nm))
-                    continue;  // will be re-added below (deduped)
+                const QJsonObject ao = av.toObject();
+                if (injectNames.contains(ao.value("name").toString())
+                    && ao.value("channels").toArray().isEmpty())
+                    continue;  // empty leftover: re-added below with the weights
                 kept.append(av);
             }
             animations = kept;
@@ -3961,15 +4339,27 @@ void injectMorphWeightAnimations(const QString& filePath,
             targetObj["node"] = nodeIdx;
             targetObj["path"] = "weights";
 
-            QJsonObject channel;
-            channel["sampler"] = 0;   // first (only) sampler within this animation
-            channel["target"] = targetObj;
+            // Merge into a same-named skeletal animation when there is one (samplers
+            // are animation-local, so the weights sampler goes after its own).
+            const QString clipName = QString::fromStdString(clip.name);
+            int existing = -1;
+            for (int ai = 0; ai < animations.size(); ++ai)
+                if (animations[ai].toObject().value("name").toString() == clipName) { existing = ai; break; }
+            QJsonObject animObj = existing >= 0 ? animations[existing].toObject() : QJsonObject{};
+            QJsonArray samplers = animObj.value("samplers").toArray();
+            QJsonArray channels = animObj.value("channels").toArray();
 
-            QJsonObject animObj;
-            animObj["name"] = QString::fromStdString(clip.name);
-            animObj["samplers"] = QJsonArray{ sampler };
-            animObj["channels"] = QJsonArray{ channel };
-            animations.append(animObj);
+            QJsonObject channel;
+            channel["sampler"] = samplers.size();
+            channel["target"] = targetObj;
+            samplers.append(sampler);
+            channels.append(channel);
+
+            animObj["name"] = clipName;
+            animObj["samplers"] = samplers;
+            animObj["channels"] = channels;
+            if (existing >= 0) animations[existing] = animObj;
+            else animations.append(animObj);
         }
 
         if (extraBuf.isEmpty()) return;  // nothing to inject after all
@@ -4068,6 +4458,11 @@ QString MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, QWidget* pare
         QMessageBox::warning(parent,"No object","Which object are you trying to export?",QMessageBox::Ok);
         return QString();
     }
+    if (ConstraintManager::isHandleNode(_sn)) {
+        QMessageBox::information(parent, QObject::tr("IK handle"),
+                                 QObject::tr("IK handles are editor-only and are not exported. Select the character instead."));
+        return QString();
+    }
 
     if (Manager::getSingleton()->getSceneMgr()->hasEntity(_sn->getName())) {
         if (auto* tpc = TexturePaintController::instance()) {
@@ -4090,6 +4485,36 @@ QString MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, QWidget* pare
     return uri;
 }
 
+// Morph-weight clips handed to the USD writer (#527): an aiScene has no slot
+// for morph-weight animation, so — like the glTF post-process — the clips are
+// decoded from the Ogre mesh and passed through UsdBridge::setWriteExtras.
+// Columns follow morphTargetOrder, which is also the blend-shape order
+// buildAiScene wrote into aiMesh::mAnimMeshes.
+static std::vector<UsdBridge::MorphWeightClip> usdMorphClips(const Ogre::Entity* entity)
+{
+    std::vector<UsdBridge::MorphWeightClip> out;
+    if (!entity || !entity->getMesh()) return out;
+    const Ogre::MeshPtr mesh = entity->getMesh();
+    // Columns follow morphTargetOrder: the one name order every submesh's
+    // blend shapes were written in (see attachMorphTargetsToAiMesh).
+    const std::vector<std::string> shapeNames = morphTargetOrder(mesh.get());
+    const int numTargets = static_cast<int>(shapeNames.size());
+    if (numTargets <= 0) return out;
+
+    for (const MorphWeightClip& clip : collectMorphWeightClips(entity, numTargets)) {
+        UsdBridge::MorphWeightClip c;
+        c.name = clip.name;
+        c.shapes = shapeNames;
+        for (size_t k = 0; k < clip.times.size(); ++k) {
+            c.times.push_back(static_cast<double>(clip.times[k]));
+            c.weights.emplace_back(clip.weights.begin() + k * numTargets,
+                                   clip.weights.begin() + (k + 1) * numTargets);
+        }
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
 int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_uri, const QString &_format,
                                     bool stripAnimations)
 {
@@ -4105,6 +4530,7 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
     }
     const Ogre::Entity *e = Manager::getSingleton()->getSceneMgr()->getEntity(_sn->getName());
     if (!e) return -1;
+    if (ConstraintManager::isHandleNode(_sn)) return -1;   // editor-only IK handle (#560): never exported as geometry
 
     // Vertex paint defers GPU upload; export reads Ogre buffers — sync first.
     EditModeController::instance()->flushPendingVertexPaintForEntity(
@@ -4123,7 +4549,7 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
             // holds the original bind pose and animation deltas, unaffected
             // by animation playback.
             Ogre::XMLSkeletonSerializer xmlSS;
-            xmlSS.exportSkeleton(e->getMesh()->getSkeleton().get(),(_uri.left(_uri.length()-8)+"skeleton.xml").toStdString().data());
+            xmlSS.exportSkeleton(e->getMesh()->getSkeleton().get(),(_uri.left(_uri.length()-8)+"skeleton.xml").toStdString());
         }
 
         // Export mesh XML with the current skeleton name intact.
@@ -4132,7 +4558,7 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
         // clearing hasSkeleton() and losing all bone assignments.
         // Instead, export with the original skeleton, then fix up the
         // skeleton link name in the XML to point to the .skeleton.xml file.
-        xmlMS.exportMesh(e->getMesh().get(),_uri.toStdString().data());
+        xmlMS.exportMesh(e->getMesh().get(),_uri.toStdString());
 
         // Fix up the skeleton link name in the exported XML
         if(e->hasSkeleton())
@@ -4149,6 +4575,8 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
         }
 
         exportMaterial(e, file);
+        writeConstraintSidecar(_uri, e);   // IK chains + handles ride along like the binary .mesh export
+        writeBoneDisplaySidecar(_uri, const_cast<Ogre::Entity*>(e));
     }
     else if(_format.contains("mesh"))
     {
@@ -4170,10 +4598,10 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
         {
             // Use the master skeleton — always has original bind pose
             Ogre::SkeletonSerializer ss;
-            ss.exportSkeleton(e->getMesh()->getSkeleton().get(),QString(file.path()+"/"+e->getMesh().get()->getSkeletonName().c_str()).toStdString().data());
+            ss.exportSkeleton(e->getMesh()->getSkeleton().get(),QString(file.path()+"/"+e->getMesh().get()->getSkeletonName().c_str()).toStdString());
         }
 
-        m.exportMesh(e->getMesh().get(),_uri.toStdString().data(),(Ogre::MeshVersion)version);
+        m.exportMesh(e->getMesh().get(),_uri.toStdString(),(Ogre::MeshVersion)version);
 
         exportMaterial(e, file);
         // .mesh (Ogre serializer) cannot store SceneManager node-transform
@@ -4182,6 +4610,7 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
         // Pose libraries have no representation in any mesh format —
         // persist them beside the asset so they survive save/reopen (#521).
         writePoseLibrarySidecar(_uri, const_cast<Ogre::Entity*>(e));
+        writeBoneDisplaySidecar(_uri, const_cast<Ogre::Entity*>(e));
         writeGeneratorSidecar(_uri, e);
         writeConstraintSidecar(_uri, e);
         writeMotionGraphSidecar(_uri, e);
@@ -4204,9 +4633,20 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
         // Pose libraries have no representation in any mesh format —
         // persist them beside the asset so they survive save/reopen (#521).
         writePoseLibrarySidecar(_uri, const_cast<Ogre::Entity*>(e));
+        writeBoneDisplaySidecar(_uri, const_cast<Ogre::Entity*>(e));
         writeGeneratorSidecar(_uri, e);
         writeConstraintSidecar(_uri, e);
         writeMotionGraphSidecar(_uri, e);
+    } else if (_format == QStringLiteral("Alembic (*.abc)")) {
+        // Bakes skeletal / vertex / morph / node animation into a vertex cache
+        // (#527). Default options: 30 fps over every enabled clip.
+        AlembicExporter::Result ar = AlembicExporter::exportEntities(
+            { const_cast<Ogre::Entity*>(e) }, _uri);
+        if (!ar.ok) {
+            Ogre::LogManager::getSingleton().logError(
+                "Alembic export failed: " + ar.error.toStdString());
+            return -1;
+        }
     } else if (_format == QStringLiteral("PlayStation TMD (*.tmd)")) {
         if (!PS1TMD::exportEntity(e, _uri))
             return -1;
@@ -4245,7 +4685,7 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
             if (!se)
                 continue;
             Ogre::MaterialPtr mat = se->getMaterial();
-            if (mat.isNull() || mat->getNumTechniques() == 0
+            if (!mat || mat->getNumTechniques() == 0
                 || mat->getTechnique(0)->getNumPasses() == 0)
                 continue;
             Ogre::Pass* pass = mat->getTechnique(0)->getPass(0);
@@ -4312,7 +4752,7 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
             }
             if (!unlit) {
                 Ogre::MaterialPtr mat = se->getMaterial();
-                if (!mat.isNull() && mat->getNumTechniques() > 0
+                if (mat && mat->getNumTechniques() > 0
                     && mat->getTechnique(0)->getNumPasses() > 0) {
                     const Ogre::Pass* pass = mat->getTechnique(0)->getPass(0);
                     if (pass && !pass->getLightingEnabled())
@@ -4599,6 +5039,9 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
                 {"gltf", "gltf2"},  // short alias used by LOD exporter
                 {"glb", "glb2"},    // short alias used by LOD exporter
                 {"Assimp Binary (*.assbin)", "assbin"},
+                {"USD ASCII (*.usda)", "usda"},
+                {"USD Crate (*.usdc)", "usdc"},
+                {"USD Package (*.usdz)", "usdz"},
             };
 
             QString formatId = assimpFormatIds.value(_format, file.suffix());
@@ -4626,6 +5069,18 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
             }
 
             Assimp::Exporter exporter;
+            // USD (#527) is a registered Assimp exporter backed by LightUSD
+            // (a no-op registration in a build without -DENABLE_USD).
+            UsdBridge::registerExporter(exporter);
+            const bool isUsdFormat = formatId == "usda" || formatId == "usdc" ||
+                                     formatId == "usd" || formatId == "usdz";
+            if (isUsdFormat) {
+                // A .usdz embeds its textures, so they must sit next to the
+                // output BEFORE the writer runs.
+                if (formatId == "usdz")
+                    exportMaterial(e, file);
+                UsdBridge::setWriteExtras(usdMorphClips(e));
+            }
             // Handedness (#977): the import no longer mirrors — the scene IS
             // the source space, so no export applies ConvertToLeftHanded
             // either. The only convention difference is UVs: the import
@@ -4641,6 +5096,8 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
             aiReturn result = exporter.Export(scene, formatId.toStdString().c_str(),
                                              file.filePath().toStdString().c_str(),
                                              exportFlags, &exportProps);
+            if (isUsdFormat)
+                UsdBridge::clearWriteExtras();
             if (result != AI_SUCCESS)
             {
                 auto msg = QString("Assimp export to %1 failed (code %2): %3")
@@ -4669,12 +5126,19 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
                     injectMorphWeightAnimations(file.filePath(), e,
                                                 /*isBinary=*/formatId == "glb2");
 
+                // A .glb must be self-contained: move the texture files the
+                // export just wrote next to it into the BIN chunk.
+                if (formatId == "glb2")
+                    embedGlbImages(file.filePath());
+
                 // Morph-target NAME sidecar for formats whose exporter cannot
                 // carry the names. glTF/glb now carry them natively
                 // (`mesh.extras.targetNames`, #921) and FBX writes them per
                 // blend-shape channel, so this is for the remaining formats;
                 // the importer still reads sidecars written by older builds.
-                const bool namesTravelNatively = formatId == "gltf2" || formatId == "glb2";
+                // USD keeps the original blend-shape names as displayName.
+                const bool namesTravelNatively = formatId == "gltf2" || formatId == "glb2" ||
+                                                 isUsdFormat;
                 if (!namesTravelNatively && e->getMesh() && e->getMesh()->getPoseCount() > 0)
                 {
                     std::vector<QString> poseNames;
@@ -4689,6 +5153,7 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
                     if (!poseNames.empty())
                         FaceRig::writeArkitSidecar(file.filePath(), poseNames);
                 }
+                writeBoneDisplaySidecar(_uri, const_cast<Ogre::Entity*>(e));
             }
 
             delete scene;
@@ -4704,6 +5169,9 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
         // persist them beside the asset so they survive save/reopen
         // (#521). The .mesh / FBX branches above return before here and
         // write their own; this covers the Assimp-backed formats.
+        // Bone display is written only after a successful Assimp export,
+        // inside the success branch above, so a failed overwrite cannot
+        // replace the sidecar of the file that is still on disk.
         writePoseLibrarySidecar(_uri, const_cast<Ogre::Entity*>(e));
         writeGeneratorSidecar(_uri, e);
         writeConstraintSidecar(_uri, e);
@@ -4738,6 +5206,9 @@ int MeshImporterExporter::exportCurrentPose(Ogre::Entity* entity, const QString&
     entity->addSoftwareAnimationRequest(false);
     struct SoftAnimGuard {
         Ogre::Entity* ent;
+        explicit SoftAnimGuard(Ogre::Entity* e) : ent(e) {}
+        SoftAnimGuard(const SoftAnimGuard&) = delete;
+        SoftAnimGuard& operator=(const SoftAnimGuard&) = delete;
         ~SoftAnimGuard() { if (ent) ent->removeSoftwareAnimationRequest(false); }
     } softAnimGuard{entity};
 
@@ -5081,6 +5552,15 @@ static std::vector<aiAnimation*> buildNodeClipAnimations(
 }
 
 // ─── Scene-level export: all scene nodes → single glTF ──────────────
+// The entity a scene export writes for node `sn`: the one named like the
+// node, or null — also for editor-only IK handles (#560).
+static Ogre::Entity* exportableSceneEntity(const Ogre::SceneNode* sn)
+{
+    Ogre::SceneManager* scene = Manager::getSingleton()->getSceneMgr();
+    if (!scene->hasEntity(sn->getName()) || ConstraintManager::isHandleNode(sn)) return nullptr;
+    return scene->getEntity(sn->getName());
+}
+
 static aiScene* buildSceneAiScene()
 {
     auto* manager = Manager::getSingleton();
@@ -5108,10 +5588,7 @@ static aiScene* buildSceneAiScene()
     std::vector<NodeEntityPair> nodeEntities;
     for (auto* sn : sceneNodes)
     {
-        if (!manager->getSceneMgr()->hasEntity(sn->getName()))
-            continue;
-        auto* entity = manager->getSceneMgr()->getEntity(sn->getName());
-        if (entity)
+        if (auto* entity = exportableSceneEntity(sn))
             nodeEntities.push_back({sn, entity});
     }
 
@@ -5333,10 +5810,7 @@ int MeshImporterExporter::sceneExporter(const QString &_uri, const ProgressCallb
         std::vector<std::pair<Ogre::SceneNode*, Ogre::Entity*>> entities;
         for (auto* sn : sceneNodes)
         {
-            if (!manager->getSceneMgr()->hasEntity(sn->getName()))
-                continue;
-            auto* entity = manager->getSceneMgr()->getEntity(sn->getName());
-            if (entity)
+            if (auto* entity = exportableSceneEntity(sn))
                 entities.emplace_back(sn, entity);
         }
 
@@ -5397,6 +5871,8 @@ int MeshImporterExporter::sceneExporter(const QString &_uri, const ProgressCallb
                 injectMorphWeightAnimations(file.filePath(), entityPair,
                                             /*isBinary=*/formatId == "glb2");
         }
+        if (formatId == "glb2")
+            embedGlbImages(file.filePath());
 
         // Pose libraries have no representation in any mesh format, and a
         // scene has many entities, so they go in a sidecar keyed by scene
@@ -5410,6 +5886,7 @@ int MeshImporterExporter::sceneExporter(const QString &_uri, const ProgressCallb
                                            entityPair);
             }
             writeScenePoseLibrarySidecar(_uri, nodesToEntities);
+            writeSceneBoneDisplaySidecar(_uri, nodesToEntities);
             writeGeneratorSidecar(_uri, nullptr);
             writeConstraintSidecar(_uri, nullptr);
             writeMotionGraphSidecar(_uri, nullptr);
@@ -5447,6 +5924,7 @@ bool MeshImporterExporter::sceneImporter(const QString &_uri)
     // Parse the file BEFORE clearing the scene so we don't destroy
     // the user's work if the file is invalid.
     Assimp::Importer assimpImporter;
+    UsdBridge::registerImporter(assimpImporter);
     assimpImporter.SetPropertyBool(AI_CONFIG_IMPORT_FBX_PRESERVE_PIVOTS, false);
 
     // Preserve the vertex/submesh indexing encoded in qtme.faces metadata.
@@ -5858,6 +6336,7 @@ bool MeshImporterExporter::sceneImporter(const QString &_uri)
         // library, so this is what makes Save Scene / Open Scene keep
         // them. Missing sidecar returns -1 and is a silent no-op.
         loadScenePoseLibrarySidecar(_uri, sceneNodeEntities);
+        loadSceneBoneDisplaySidecar(_uri, sceneNodeEntities);
         loadGeneratorSidecar(_uri, nullptr);
         loadConstraintSidecar(_uri, nullptr);
         loadMotionGraphSidecar(_uri, nullptr);

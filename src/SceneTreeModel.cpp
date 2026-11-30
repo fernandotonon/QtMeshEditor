@@ -114,7 +114,7 @@ void SceneTreeModel::rebuild()
 
 void SceneTreeModel::buildChildren(Ogre::SceneNode* sceneNode, SceneTreeItem* parentItem)
 {
-    auto children = sceneNode->getChildren();
+    const auto& children = sceneNode->getChildren();
     for (const auto& child : children)
     {
         auto* childNode = static_cast<Ogre::SceneNode*>(child);

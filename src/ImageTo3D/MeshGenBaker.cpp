@@ -1,6 +1,6 @@
 #include "MeshGenBaker.h"
 
-#include <xatlas.h>
+#include "PartUnwrap.h"
 
 #include <algorithm>
 #include <cmath>
@@ -43,54 +43,67 @@ Result bake(const std::vector<float>& positions,
     }
     const int texSize = std::clamp(opts.textureSize, 64, 8192);
 
-    // ---- 1. xatlas unwrap ---------------------------------------------------
-    xatlas::Atlas* atlas = xatlas::Create();
-    xatlas::MeshDecl decl;
-    decl.vertexCount          = static_cast<uint32_t>(nv);
-    decl.vertexPositionData   = positions.data();
-    decl.vertexPositionStride = sizeof(float) * 3;
-    decl.indexCount           = static_cast<uint32_t>(indices.size());
-    decl.indexData            = indices.data();
-    decl.indexFormat          = xatlas::IndexFormat::UInt32;
-    const auto err = xatlas::AddMesh(atlas, decl);
-    if (err != xatlas::AddMeshError::Success) {
-        r.error = QStringLiteral("bake: xatlas::AddMesh failed: %1")
-                      .arg(QString::fromLatin1(xatlas::StringForEnum(err)));
-        xatlas::Destroy(atlas);
+    // ---- 1. unwrap + pack (PartUnwrap::buildAtlas) -------------------------
+    // Part islands need a colour per face: one sampler pass over the face
+    // centroids. The sampler returning false is a cancel (the same contract as
+    // the texel pass below), so it ends the bake here rather than after the
+    // unwrap. Above the part limit the unwrap falls back to xatlas anyway, so
+    // the colours are not sampled at all (buildAtlas still reports why).
+    PartUnwrap::AtlasOptions ao;
+    ao.textureSize = texSize;
+    ao.padding = std::max(1, opts.dilatePx);
+    ao.partIslands = opts.partIslands;
+    if (opts.progress)
+        ao.cancelled = [&opts]() { return !opts.progress(0, 1); };
+    auto cancelledResult = []() {
+        Result c;
+        c.cancelled = true;
+        c.error = QStringLiteral("cancelled");
+        return c;
+    };
+    std::vector<float> faceRgb;
+    const size_t nf = indices.size() / 3;
+    if (opts.partIslands && nf <= ao.parts.maxFaces) {
+        const std::vector<float> cent = PartUnwrap::faceCentroids(positions, indices);
+        faceRgb.resize(nf * 3);
+        const size_t fchunk = opts.chunkPoints > 0 ? size_t(opts.chunkPoints) : nf;
+        for (size_t s0 = 0; s0 < nf; s0 += fchunk) {
+            const size_t n = std::min(fchunk, nf - s0);
+            if (!sampler(cent.data() + s0 * 3, n, faceRgb.data() + s0 * 3))
+                return cancelledResult();
+        }
+    }
+    const PartUnwrap::Atlas xa = PartUnwrap::buildAtlas(positions, indices, faceRgb, {}, ao);
+    if (xa.cancelled)
+        return cancelledResult();
+    if (!xa.ok) {
+        r.error = QStringLiteral("bake: %1").arg(xa.error);
         return r;
     }
-    xatlas::PackOptions pack;
-    pack.resolution = static_cast<uint32_t>(texSize);
-    pack.padding    = std::max(1, opts.dilatePx);
-    pack.bilinear   = true;
-    xatlas::Generate(atlas, /*chartOptions=*/{}, pack);
-    if (atlas->meshCount != 1 || atlas->width == 0 || atlas->height == 0) {
-        r.error = QStringLiteral("bake: xatlas produced no atlas.");
-        xatlas::Destroy(atlas);
-        return r;
-    }
+    r.charts = xa.chartCount;
+    r.partIslands = xa.usedPartIslands;
+    r.partIslandWarning = xa.partFallbackReason;
 
     // ---- 2. Re-indexed mesh with UVs ---------------------------------------
     // xatlas may output an atlas larger than `resolution` (it guarantees a
     // *minimum*); the UVs are normalized against the actual atlas size and the
     // bake target follows it so texel density matches the pack.
-    const xatlas::Mesh& xm = atlas->meshes[0];
-    const int W = static_cast<int>(atlas->width);
-    const int H = static_cast<int>(atlas->height);
-    r.positions.resize(static_cast<size_t>(xm.vertexCount) * 3);
-    r.uvs.resize(static_cast<size_t>(xm.vertexCount) * 2);
-    for (uint32_t v = 0; v < xm.vertexCount; ++v) {
-        const xatlas::Vertex& xv = xm.vertexArray[v];
-        const size_t src = static_cast<size_t>(xv.xref) * 3;
+    const int W = xa.width;
+    const int H = xa.height;
+    const size_t outV = xa.xref.size();
+    r.positions.resize(outV * 3);
+    r.uvs.resize(outV * 2);
+    for (size_t v = 0; v < outV; ++v) {
+        const size_t src = static_cast<size_t>(xa.xref[v]) * 3;
         r.positions[v * 3 + 0] = positions[src + 0];
         r.positions[v * 3 + 1] = positions[src + 1];
         r.positions[v * 3 + 2] = positions[src + 2];
-        r.uvs[v * 2 + 0] = xv.uv[0] / float(W);
-        r.uvs[v * 2 + 1] = xv.uv[1] / float(H);
+        r.uvs[v * 2 + 0] = xa.uv[v * 2] / float(W);
+        r.uvs[v * 2 + 1] = xa.uv[v * 2 + 1] / float(H);
     }
-    r.indices.assign(xm.indexArray, xm.indexArray + xm.indexCount);
-    r.vertexCount   = static_cast<int>(xm.vertexCount);
-    r.triangleCount = static_cast<int>(xm.indexCount / 3);
+    r.indices = xa.indices;
+    r.vertexCount   = static_cast<int>(outV);
+    r.triangleCount = static_cast<int>(xa.indices.size() / 3);
 
     // ---- 3. Rasterize charts, collect texel -> 3D-point queries -------------
     std::vector<int32_t>  texelOwner(static_cast<size_t>(W) * H, -1);
@@ -99,13 +112,13 @@ Result bake(const std::vector<float>& positions,
     queryPts.reserve(static_cast<size_t>(W) * H / 2 * 3);
     queryTexel.reserve(static_cast<size_t>(W) * H / 2);
 
-    for (uint32_t t = 0; t < xm.indexCount; t += 3) {
-        const uint32_t i0 = xm.indexArray[t + 0];
-        const uint32_t i1 = xm.indexArray[t + 1];
-        const uint32_t i2 = xm.indexArray[t + 2];
-        const float* uv0 = xm.vertexArray[i0].uv;
-        const float* uv1 = xm.vertexArray[i1].uv;
-        const float* uv2 = xm.vertexArray[i2].uv;
+    for (size_t t = 0; t + 2 < xa.indices.size(); t += 3) {
+        const uint32_t i0 = xa.indices[t + 0];
+        const uint32_t i1 = xa.indices[t + 1];
+        const uint32_t i2 = xa.indices[t + 2];
+        const float* uv0 = &xa.uv[i0 * 2];
+        const float* uv1 = &xa.uv[i1 * 2];
+        const float* uv2 = &xa.uv[i2 * 2];
         // Triangle bounding box in texels (uv is already in atlas pixels).
         const int minX = std::max(0, static_cast<int>(std::floor(
             std::min({uv0[0], uv1[0], uv2[0]}))));
@@ -120,9 +133,9 @@ Result bake(const std::vector<float>& positions,
         if (std::fabs(denom) < 1e-12f)
             continue;   // degenerate UV triangle
         const float inv = 1.0f / denom;
-        const size_t p0 = static_cast<size_t>(xm.vertexArray[i0].xref) * 3;
-        const size_t p1 = static_cast<size_t>(xm.vertexArray[i1].xref) * 3;
-        const size_t p2 = static_cast<size_t>(xm.vertexArray[i2].xref) * 3;
+        const size_t p0 = static_cast<size_t>(xa.xref[i0]) * 3;
+        const size_t p1 = static_cast<size_t>(xa.xref[i1]) * 3;
+        const size_t p2 = static_cast<size_t>(xa.xref[i2]) * 3;
         for (int y = minY; y <= maxY; ++y) {
             for (int x = minX; x <= maxX; ++x) {
                 const size_t lin = static_cast<size_t>(y) * W + x;
@@ -151,8 +164,6 @@ Result bake(const std::vector<float>& positions,
             }
         }
     }
-    xatlas::Destroy(atlas);
-
     if (queryTexel.empty()) {
         // Honour the "no partial data on failure" contract.
         r = Result{};
@@ -228,6 +239,98 @@ Result bake(const std::vector<float>& positions,
     r.texture = std::move(tex);
     r.ok = true;
     return r;
+}
+
+std::vector<float> computeTangents(const std::vector<float>& positions,
+                                   const std::vector<uint32_t>& indices,
+                                   const std::vector<float>& uvs,
+                                   const std::vector<float>& normals)
+{
+    const size_t nv = positions.size() / 3;
+    std::vector<double> t(nv * 3, 0.0), b(nv * 3, 0.0);
+    if (uvs.size() >= nv * 2) {
+        for (size_t f = 0; f + 2 < indices.size(); f += 3) {
+            const uint32_t i0 = indices[f], i1 = indices[f + 1], i2 = indices[f + 2];
+            if (i0 >= nv || i1 >= nv || i2 >= nv)
+                continue;
+            double e1[3], e2[3];
+            for (int a = 0; a < 3; ++a) {
+                e1[a] = double(positions[3 * i1 + a]) - positions[3 * i0 + a];
+                e2[a] = double(positions[3 * i2 + a]) - positions[3 * i0 + a];
+            }
+            const double du1 = double(uvs[2 * i1]) - uvs[2 * i0];
+            const double dv1 = double(uvs[2 * i1 + 1]) - uvs[2 * i0 + 1];
+            const double du2 = double(uvs[2 * i2]) - uvs[2 * i0];
+            const double dv2 = double(uvs[2 * i2 + 1]) - uvs[2 * i0 + 1];
+            const double r = du1 * dv2 - du2 * dv1;   // 2 x signed UV area
+            if (r == 0.0 || !std::isfinite(r))
+                continue;
+            double ft[3], fb[3], lt = 0.0, lb = 0.0;
+            for (int a = 0; a < 3; ++a) {
+                ft[a] = (e1[a] * dv2 - e2[a] * dv1) / r;
+                fb[a] = (e2[a] * du1 - e1[a] * du2) / r;
+                lt += ft[a] * ft[a];
+                lb += fb[a] * fb[a];
+            }
+            lt = std::sqrt(lt);
+            lb = std::sqrt(lb);
+            if (!(lt > 0.0) || !(lb > 0.0) || !std::isfinite(lt) || !std::isfinite(lb))
+                continue;
+            // Unit directions weighted by UV area, as Ogre does, so a sliver
+            // cannot dominate its neighbours.
+            const double w = std::abs(r) * 0.5;
+            for (uint32_t v : {i0, i1, i2})
+                for (int a = 0; a < 3; ++a) {
+                    t[3 * v + a] += ft[a] / lt * w;
+                    b[3 * v + a] += fb[a] / lb * w;
+                }
+        }
+    }
+    std::vector<float> out(nv * 4);
+    for (size_t v = 0; v < nv; ++v) {
+        double n[3] = {0.0, 0.0, 1.0};
+        if (normals.size() >= 3 * (v + 1)) {
+            const double len = std::sqrt(double(normals[3 * v]) * normals[3 * v]
+                                         + double(normals[3 * v + 1]) * normals[3 * v + 1]
+                                         + double(normals[3 * v + 2]) * normals[3 * v + 2]);
+            if (len > 0.0)
+                for (int a = 0; a < 3; ++a)
+                    n[a] = normals[3 * v + a] / len;
+        }
+        double tv[3] = {t[3 * v], t[3 * v + 1], t[3 * v + 2]};
+        double d = tv[0] * n[0] + tv[1] * n[1] + tv[2] * n[2];
+        for (int a = 0; a < 3; ++a)
+            tv[a] -= n[a] * d;
+        double len = std::sqrt(tv[0] * tv[0] + tv[1] * tv[1] + tv[2] * tv[2]);
+        if (!(len > 1e-12)) {
+            // No usable UV gradient: any direction perpendicular to n.
+            const double ax[3] = {std::abs(n[0]) < 0.9 ? 1.0 : 0.0,
+                                  std::abs(n[0]) < 0.9 ? 0.0 : 1.0, 0.0};
+            d = ax[0] * n[0] + ax[1] * n[1] + ax[2] * n[2];
+            for (int a = 0; a < 3; ++a)
+                tv[a] = ax[a] - n[a] * d;
+            len = std::sqrt(tv[0] * tv[0] + tv[1] * tv[1] + tv[2] * tv[2]);
+        }
+        for (int a = 0; a < 3; ++a)
+            out[4 * v + a] = float(tv[a] / len);
+        // Handedness: does (n x t) point along the accumulated bitangent?
+        const double c[3] = {n[1] * tv[2] - n[2] * tv[1], n[2] * tv[0] - n[0] * tv[2],
+                             n[0] * tv[1] - n[1] * tv[0]};
+        const double hb = c[0] * b[3 * v] + c[1] * b[3 * v + 1] + c[2] * b[3 * v + 2];
+        out[4 * v + 3] = hb < 0.0 ? -1.0f : 1.0f;
+    }
+    return out;
+}
+
+std::vector<float> computeViewportTangents(const std::vector<float>& positions,
+                                           const std::vector<uint32_t>& indices,
+                                           const std::vector<float>& uvs,
+                                           const std::vector<float>& normals)
+{
+    std::vector<float> t = computeTangents(positions, indices, uvs, normals);
+    for (size_t i = 3; i < t.size(); i += 4)
+        t[i] = -t[i];
+    return t;
 }
 
 } // namespace MeshGenBaker

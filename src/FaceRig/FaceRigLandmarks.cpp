@@ -156,12 +156,12 @@ MeshLandmarks detectMeshLandmarks(Ogre::Entity* entity,
                       focus.isNull() ? nullptr : &focus);
             if (vrr.depth.isNull()) continue;
             if (depthMode) {
-                const double det = depthDetail(vrr.depth);
+                const double detail = depthDetail(vrr.depth);
                 if (std::getenv("QTMESH_FACERIG_DEBUG"))
                     std::fprintf(stderr, "[facerig] detail view=%s score=%.2f\n",
-                                 view.name, det);
-                if (det > bestDetail) {
-                    bestDetail = det;
+                                 view.name, detail);
+                if (detail > bestDetail) {
+                    bestDetail = detail;
                     bestDetailCamDir = vrr.camDirection;
                 }
             }

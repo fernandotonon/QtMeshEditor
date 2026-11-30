@@ -107,14 +107,14 @@ void writeBindingsToMesh(Ogre::Mesh* mesh, const std::vector<EditableSubMesh>& s
             bindings.eraseUserAny(seamKey);
         } else {
             EdgeKeyList payload(sub.seamEdges.begin(), sub.seamEdges.end());
-            bindings.setUserAny(seamKey, Ogre::Any(std::move(payload)));
+            bindings.setUserAny(seamKey, Ogre::Any(payload));
         }
 
         if (sub.pinnedVertices.empty()) {
             bindings.eraseUserAny(pinKey);
         } else {
             PinList payload(sub.pinnedVertices.begin(), sub.pinnedVertices.end());
-            bindings.setUserAny(pinKey, Ogre::Any(std::move(payload)));
+            bindings.setUserAny(pinKey, Ogre::Any(payload));
         }
     }
 }

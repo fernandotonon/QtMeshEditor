@@ -58,6 +58,9 @@ struct Result {
     // continue the texture, so these are the texels a seam-fill inpaint should
     // replace. Feed straight to TextureInpaint::maskFromCoverage.
     std::vector<uint8_t> coverage;
+    int  charts = 0;            // UV islands in the atlas
+    bool partIslands = false;   // PartUnwrap made the islands (else plain xatlas)
+    QString partIslandWarning;  // why part islands fell back to xatlas
 };
 
 struct Options {
@@ -70,6 +73,11 @@ struct Options {
     // CANCEL (bake returns cancelled, no partial data). The baker knows the
     // true texel total, which the sampler owner doesn't.
     std::function<bool(int done, int total)> progress;
+    // Part-based UV islands (PartUnwrap): regions by colour (one extra sampler
+    // call over the face centroids), cut to discs and flattened, so the
+    // texture reads as face / hands / clothes instead of xatlas's hundreds of
+    // near-planar scraps. false = plain xatlas charting.
+    bool partIslands = true;
 };
 
 // Unwrap + bake. `positions`/`indices` describe the input triangle mesh
@@ -79,6 +87,37 @@ Result bake(const std::vector<float>& positions,
             const std::vector<uint32_t>& indices,
             const ColorSampler& sampler,
             const Options& opts = {});
+
+// Per-vertex tangents (Nx4: xyz + handedness in w, the layout
+// Ogre::Mesh::buildTangentVectors(..., storeParityInW=true) produces and RTSS
+// normal mapping reads). Unlike Ogre's builder this never leaves a vertex
+// with a zero tangent: Ogre skips any triangle whose UV area is below float
+// epsilon (~0.6 texel^2 in a 2k atlas), and a vertex whose triangles are all
+// that small gets tangent (0,0,0), which the normal-mapping shader turns into
+// a black pixel — the dark speckle measured on simplified generations (459
+// such vertices at 512^3, 2120 at 1024^3). Here face tangents accumulate in
+// double precision weighted by UV area, are Gram-Schmidt'd against the
+// vertex normal, and a vertex still without one gets any unit vector
+// perpendicular to its normal (its detail-normal texels are near flat, so
+// the choice is invisible).
+std::vector<float> computeTangents(const std::vector<float>& positions,
+                                   const std::vector<uint32_t>& indices,
+                                   const std::vector<float>& uvs,
+                                   const std::vector<float>& normals);
+
+// computeTangents with the handedness (w) NEGATED: the parity the viewport's
+// normal-mapping shader expects. Ogre's own TangentSpaceCalc stores the
+// reverse of the textbook parity ("the 'V' texture coordinate is actually
+// left handed") and the RTSS rebuilds the bitangent as cross(N, T) * w, so
+// the bakes (Trellis2Bake's kViewportBitangentSign) encode against that
+// convention. Use THIS for every tangent written into an Ogre vertex buffer;
+// writing the textbook w inverts the normal map's green channel per UV
+// chart, which shows as hard lighting seams along chart borders (half a face
+// lit as if from the other side).
+std::vector<float> computeViewportTangents(const std::vector<float>& positions,
+                                           const std::vector<uint32_t>& indices,
+                                           const std::vector<float>& uvs,
+                                           const std::vector<float>& normals);
 
 } // namespace MeshGenBaker
 

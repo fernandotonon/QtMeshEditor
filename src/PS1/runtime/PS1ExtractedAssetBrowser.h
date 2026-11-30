@@ -76,7 +76,7 @@ public:
     void setTiles(QVector<ExtractedAssetTile> tiles);
     const QVector<ExtractedAssetTile> &tiles() const { return m_tiles; }
 
-    int rowCount(const QModelIndex &parent = {}) const override;
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
     Qt::ItemFlags flags(const QModelIndex &index) const override;
     Qt::DropActions supportedDragActions() const override { return Qt::CopyAction; }

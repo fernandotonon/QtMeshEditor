@@ -13,6 +13,8 @@ For a one-page overview of every model and what it does in the app, see
 > [`QtMeshEditor-skintokens-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-skintokens-onnx),
 > [`QtMeshEditor-triposr-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-triposr-onnx),
 > [`QtMeshEditor-triposg-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-triposg-onnx),
+> [`QtMeshEditor-triposplat-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-triposplat-onnx),
+> [`QtMeshEditor-trellis-ss-encoder-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-trellis-ss-encoder-onnx),
 > [`QtMeshEditor-pbrify-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-pbrify-onnx),
 > [`QtMeshEditor-realesrgan-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-realesrgan-onnx),
 > [`QtMeshEditor-u2net-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-u2net-onnx),
@@ -23,7 +25,8 @@ For a one-page overview of every model and what it does in the app, see
 > [`QtMeshEditor-faceblendshapes-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-faceblendshapes-onnx),
 > [`QtMeshEditor-blazepose-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-blazepose-onnx),
 > [`QtMeshEditor-poselandmarks-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-poselandmarks-onnx),
-> [`QtMeshEditor-depthanything-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-depthanything-onnx)
+> [`QtMeshEditor-depthanything-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-depthanything-onnx),
+> [`QtMeshEditor-sam2-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-sam2-onnx)
 > (plus the in-house
 > [`QtMeshEditor-rmib-inbetween`](https://huggingface.co/fernandotonon/QtMeshEditor-rmib-inbetween),
 > [`QtMeshEditor-mesh-segmentation`](https://huggingface.co/fernandotonon/QtMeshEditor-mesh-segmentation),
@@ -130,6 +133,43 @@ For a one-page overview of every model and what it does in the app, see
   `scripts/upload-triposr-models.sh`). First use downloads them; if ever absent the
   feature reports a clean "not yet hosted" state (no crash) — the RigNet precedent.
 
+## TripoSplat — image-to-3D Gaussian splats (native ONNX backend)
+
+- **Model:** VAST-AI TripoSplat — *"Generative 3D Gaussians with Learned
+  Density Control"* (arXiv 2605.16355). One image → up to 262,144 3D Gaussians.
+  Code https://github.com/VAST-AI-Research/TripoSplat — **MIT**; weights
+  https://huggingface.co/VAST-AI/TripoSplat — **MIT** (pinned rev
+  `56a96e603204ec410c4da60c13ea4fa09a2169a9`, code `d8db9e01`).
+- **Bundled third-party weights** inside the checkpoint set:
+  - **DINOv3 ViT-H** image encoder (`dino_v3_vit_h.safetensors`) — Meta's
+    **DINOv3 License**: commercial use permitted; §1.b.i requires a copy of the
+    licence with any redistribution of the weights or derivatives. Our
+    `triposplat_dinov3.onnx` is such a derivative, so `LICENSE-DINOv3.txt` is
+    hosted next to it and downloaded with the models. Not MIT — the stack must
+    not be described as "entirely MIT".
+  - **FLUX.2 VAE** encoder (`flux2-vae.safetensors`) — **Apache-2.0** (Black
+    Forest Labs released the FLUX.2 autoencoder separately under Apache-2.0;
+    the FLUX.2 [dev] *model* is non-commercial and is NOT used).
+  - Upstream's **BiRefNet** matte (`birefnet.safetensors`, MIT) is not used or
+    hosted: QtMeshEditor mattes with its own `BackgroundRemover`.
+- **Runtime:** native C++ over ONNX Runtime, no Python
+  (`src/ImageTo3D/TripoSplatPredictor.{h,cpp}`): five graphs exported by
+  `scripts/export-triposplat-onnx.py` (offline developer tool, not shipped);
+  parity checked with `scripts/verify_triposplat_native.py` (C++ vs the
+  numpy+ORT replay: 262,144 splats within 3e-6 position / 3e-4 opacity; the
+  replay itself matches upstream's sampler, corr 0.996 under fp16 MPS).
+  Gaussians → mesh is QtMeshEditor-native (`SplatToMesh`).
+- **Hosted** on `fernandotonon/QtMeshEditor-models` under `triposplat/`
+  (~6.1 GB fp32: `triposplat_{dinov3,vae,flow,octree,gs}.onnx` + `.onnx.data`,
+  `LICENSE-TripoSplat.txt`, `LICENSE-DINOv3.txt`), mirrored to the dedicated
+  [`QtMeshEditor-triposplat-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-triposplat-onnx)
+  card. Uploaded with `scripts/upload-triposplat-models.sh`; mirrors refreshed
+  with `scripts/sync-hf-model-repos.sh triposplat`. Every file's SHA-256 is
+  pinned in `TripoSplatPredictor.cpp` and verified on download and on an
+  existing file (default hosting only). Overrides:
+  `QTMESH_TRIPOSPLAT_MODEL_BASE_URL` / QSettings `ai/triposplatModelBaseUrl`;
+  `QTMESH_TRIPOSPLAT_NO_DOWNLOAD`.
+
 ## TRELLIS.2 — image-to-3D generation, sidecar backend (default when installed)
 
 - **Model:** Microsoft TRELLIS.2 — sparse-voxel "O-Voxel" flexible-dual-grid
@@ -172,6 +212,29 @@ For a one-page overview of every model and what it does in the app, see
   is the **default backend** (`MeshGenPredictor::defaultBackend()`) whenever
   the runtime resolves; every surface reports a clean "runtime not installed"
   message otherwise (no crash).
+
+## TRELLIS sparse-structure encoder — shape guide (TRELLIS.2 / Pixal3D)
+
+- **Model:** the sparse-structure VAE ENCODER `ss_enc_conv3d_16l8_fp16` from
+  `microsoft/TRELLIS-image-large` (TRELLIS-1) — **MIT** (code and weights).
+  TRELLIS.2 reuses TRELLIS-1's sparse-structure VAE; trellis.cpp ships only
+  its decoder, so QtMeshEditor runs the encoder itself.
+- **Method:** SpaceControl (training-free blockout control, **MIT**): the guide
+  mesh's 64³ surface voxels are encoded and the sparse-structure flow starts
+  from that latent (trellis-cli `--ss-control`, added in our trellis.cpp fork,
+  pinned by `cmake/TrellisCpp.cmake`).
+- **Export:** `scripts/export-trellis-ss-encoder-onnx.py` (offline, not shipped;
+  fp32, opset 17; refuses a graph off torch by more than 1e-3,
+  measured max error 1.8e-5). Hosted as
+  `trellis2/ss_encoder.onnx` (~237 MB, SHA-256 pinned in
+  `src/ImageTo3D/ShapeGuide.cpp`), downloads on first use of a guide.
+  Overrides `QTMESH_SHAPE_GUIDE_MODEL_BASE_URL` / `ai/shapeGuideModelBaseUrl`,
+  guard `QTMESH_SHAPE_GUIDE_NO_DOWNLOAD`. Upload: `scripts/upload-shape-guide-encoder.sh`
+  (aggregate repo `trellis2/` + the MIT licence text, and the dedicated mirror
+  [`QtMeshEditor-trellis-ss-encoder-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-trellis-ss-encoder-onnx)
+  with its model card); mirror refresh: `scripts/sync-hf-model-repos.sh ssencoder`.
+- The preset blockouts (house, car, bus, ...) are generated in code by
+  `ShapeGuide::preset` — no third-party assets.
 
 ## NVIDIA Kimodo — text-to-motion diffusion (native runtime + Python sidecar)
 
@@ -228,6 +291,28 @@ For a one-page overview of every model and what it does in the app, see
   retarget (#523 incompatible-skeleton retargeter), foot pinning, undo,
   export — is QtMeshEditor C++ (`src/AIMotion/`). Saved motions re-apply with
   no Python (`--apply-motion`, MCP `motion_files`, panel "Apply saved motion…").
+
+## QtMesh T2M — our own text-to-motion model (experimental, small)
+
+- **Model:** `t2m-text.onnx` (~98 MB, 22.6 M parameters) — a flow-matching transformer trained from scratch by us
+  (`scripts/train-t2m-text.py`, cache built by `scripts/prep-t2m-text.py`). Output: 22-role canonical world-frame
+  clips, up to 5 s (root travel is estimated in the editor from the planted foot). Runs natively (ONNX Runtime,
+  CPU), no Python. Selectable next to Kimodo in the Animation panel (Kimodo stays the default), CLI
+  `--backend qtmesh_t2m`, MCP `backend:"qtmesh_t2m"`.
+- **Training data:** (1) 3,400 clips WE generated with NVIDIA Kimodo (`scripts/build-kimodo-t2m-corpus.py`) —
+  Kimodo outputs are not Derivative Models under the NVIDIA Open Model License (see the Kimodo entry), so they may
+  train our model; (2) the windows behind the v8 action-label model: the curated template library
+  (`motion-library-v2.json`) and the scraped motion corpus (`QtMeshEditor-motion-corpus`) — **CC0 and CC-BY-4.0**.
+  The CC-BY credits of both travel with the model as `ATTRIBUTION.md` (downloaded with it). Kimodo's Llama 3 text
+  embeddings were never stored or trained on: our model is conditioned on Qwen3 embeddings computed separately.
+- **Text encoder:** **Qwen3-Embedding-0.6B** (Qwen team, Alibaba Cloud) — **Apache-2.0** (declared on the model
+  card; the repository ships no LICENSE file, so we ship the Apache-2.0 text with an attribution header as
+  `LICENSE-Qwen3-Embedding.txt`). Used as a Q8_0 GGUF (~640 MB) through the bundled llama.cpp.
+- **Hosting:** `fernandotonon/QtMeshEditor-models` `qtmesh_t2m/` (the app's source, pinned to a hub commit with
+  SHA-256 digests) and `fernandotonon/QtMeshEditor-t2m` `qtmesh_t2m/` (model card with Kimodo comparison GIFs):
+  `t2m-text.onnx`, `t2m-text.json`, `Qwen3-Embedding-0.6B-Q8_0.gguf`, `LICENSE-Qwen3-Embedding.txt`,
+  `ATTRIBUTION.md`. Downloads only on request. Overrides `QTMESH_QTMESH_T2M_BASE_URL` / QSettings
+  `ai/qtmeshT2mBaseUrl`, guard `QTMESH_QTMESH_T2M_NO_DOWNLOAD`.
 
 ## U²-Net — background removal for image-to-3D (epic #764)
 
@@ -491,6 +576,33 @@ For a one-page overview of every model and what it does in the app, see
   bone-proximity when available) — always present, no model needed, and good
   enough for reasonable head/torso/limb labels on upright humanoids.
 
+## SAM 2.1 Hiera-Small — generic (any-object) part segmentation (issue #1179)
+
+- **Model:** Meta's [SAM 2](https://github.com/facebookresearch/sam2)
+  (*"SAM 2: Segment Anything in Images and Videos"*, Ravi et al. 2024),
+  checkpoint `sam2.1_hiera_small.pt`. **Code and weights: Apache-2.0.** All
+  credit for the model goes to Meta AI / FAIR.
+- **What is hosted** (`fernandotonon/QtMeshEditor-models` under `segment/`,
+  mirrored with a model card at
+  [`QtMeshEditor-sam2-onnx`](https://huggingface.co/fernandotonon/QtMeshEditor-sam2-onnx)):
+  `sam2.1_hiera_small_encoder.onnx` (138 MB, image encoder) and
+  `sam2.1_hiera_small_decoder.onnx` (21 MB, prompt encoder + mask decoder),
+  plus Meta's licence text as `LICENSE-SAM2.txt`, which the app downloads next
+  to the graphs. A format conversion only (no fine-tuning):
+  `scripts/export-sam2-onnx.py` (SAM 2 commit `2b90b9f5`), which refuses to
+  finish unless the graphs match Meta's `SAM2ImagePredictor` (mask IoU ≥ 0.99,
+  measured ≥ 0.9995). Uploaded with `scripts/upload-sam2-models.sh`.
+- **Download:** first use, ~160 MB, to `ai_models/segment/`. The default URL is
+  pinned to an HF commit and every file is checked against its SHA-256 (also an
+  existing file), in `src/GenericSeg/SamMaskProvider.cpp`; re-exporting means
+  updating the revision and the digests together. Overrides shared with the
+  segmentation models above: QSettings `ai/segmentModelBaseUrl`,
+  `QTMESH_SEGMENT_MODEL_BASE_URL` (a mirror is not digest-checked),
+  `QTMESH_SEGMENT_NO_DOWNLOAD`.
+- **Method:** the SAMesh pipeline (Tang et al., arXiv 2408.13679) is our own
+  implementation, not SAMesh's code (that repository has no licence). See
+  `docs/GENERIC_SEGMENTATION_DESIGN.md`.
+
 ## Text-to-motion template library (issue #411)
 
 - **Not a learned model — a curated motion CLIP LIBRARY.** The #411 spike (see
@@ -644,11 +756,13 @@ vertices) whose shape/proportions come from the person.
 - **What is hosted** (`fernandotonon/QtMeshEditor-models` under `sam3dbody/`, mirrored at
   `fernandotonon/QtMeshEditor-sam3dbody-onnx`): `sam3d_backbone.onnx` (+ `.data`, fp32, DINOv3-ViT-H+/16),
   `sam3d_decoder.onnx` (ray conditioning + promptable decoder + pose/camera heads), `mhr_body.onnx` (MHR forward, no
-  correctives, no face model), `mhr_faces.i32`, `mhr_uv.bin` (MHR UV layout), and **both licence texts**. Produced by
+  correctives, no face model), `mhr_faces.i32`, `mhr_uv.bin` (MHR UV layout), the three **hand-refinement** graphs
+  (`sam3d_decoder_v2.onnx`, `sam3d_hand_decoder.onnx`, `sam3d_hand_fuse.onnx`: Meta's "full" inference; optional downloads,
+  capture falls back to body-only fingers without them), and **both licence texts**. Produced by
   `scripts/export-sam3dbody-onnx.py` from the user's own copy of Meta's checkpoint (access to the gated HF repo
   `facebook/sam-3d-body-dinov3` is required to re-export); uploaded with `scripts/upload-sam3dbody-models.sh`. No Meta
   source file is redistributed — the script imports Meta's package from a local clone.
-- **Licences, per file.** The backbone and decoder graphs are derivative works of the SAM Materials and are under the
+- **Licences, per file.** The backbone, decoder and hand-refinement graphs are derivative works of the SAM Materials and are under the
   **SAM License** (2025-11-19). §1.b.i permits redistributing derivatives under that licence with a copy attached
   (`LICENSE-SAM.txt` is downloaded next to the graphs and sits in both repos). The MHR body graph, topology and UV layout derive from the
   **Apache-2.0** MHR release (`LICENSE-MHR.txt`). Accepted, recorded risks (same list as the #870 decision record above):

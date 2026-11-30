@@ -1,8 +1,11 @@
 #include "AIMotionCLI.h"
 
+#include "HandShapes.h"
+
 #include "KimodoNative.h"
 #include "MotionInterchange.h"
 #include "MotionSceneApply.h"
+#include "QtMeshT2M.h"
 #include "SomaRetarget.h"
 #include "SomaSkeleton.h"
 #include "../AnimationMerger.h"
@@ -68,7 +71,7 @@ int buildOptions(const CliRequest& req, KimodoPredictor::Options* o)
         }
     } else {
         if (req.prompt.trimmed().isEmpty()) return fail(QStringLiteral("--generate needs a prompt"), 2);
-        o->segments.push_back({req.prompt, req.duration > 0.0 ? req.duration : 5.0});
+        o->segments.push_back({req.prompt, req.duration});   // the caller defaults an ABSENT --duration
     }
     o->numSamples = req.variations;
     o->hasSeed = req.hasSeed;
@@ -80,6 +83,8 @@ int buildOptions(const CliRequest& req, KimodoPredictor::Options* o)
     o->textEncoderUrl = req.textEncoderUrl;
     o->textEncoderQuant = req.textEncoderQuant;
     o->runtime = req.runtime;
+    o->loop = req.loop || !req.loopMode.isEmpty();
+    o->loopMode = req.loopMode;
     if (!o->runtime.isEmpty() && !KimodoPredictor::runtimeModes().contains(o->runtime))
         return fail(QStringLiteral("--runtime must be one of: %1").arg(KimodoPredictor::runtimeModes().join(QStringLiteral(", "))), 2);
     if (QString e; !KimodoPredictor::validateOptions(*o, &e)) return fail(e, 2);
@@ -106,6 +111,7 @@ int generateFiles(const CliRequest& req, QStringList* files, QJsonObject* manife
         return true;
     });
     if (!r.ok) return fail(r.error);
+    for (const QString& l : r.loopSummaries) note(QStringLiteral("(kimodo: %1)").arg(l));
     *files = r.files;
     *manifest = r.manifest;
     return 0;
@@ -164,6 +170,9 @@ QString kimodoOnlyOption(const CliRequest& req)
         {!req.runtime.isEmpty(), "--runtime"},
         {req.download, "--download"},
         {!req.name.isEmpty(), "--name"},
+        {req.loop, "--loop"},
+        {!req.loopMode.isEmpty(), "--loop-mode"},
+        {!req.hands.isEmpty(), "--hands"},
     };
     for (const auto& [set, flag] : flags)
         if (set) return QString::fromLatin1(flag);
@@ -174,6 +183,8 @@ int runCli(const CliRequest& req)
 {
     if (!QFileInfo::exists(req.rigPath)) return fail(QStringLiteral("File not found: %1").arg(req.rigPath));
     if (req.variations < 1 || req.variations > 16) return fail(QStringLiteral("--variations must be 1..16"), 2);
+    if (!HandShapes::validMode(req.hands))
+        return fail(QStringLiteral("--hands must be one of: %1").arg(HandShapes::modeIds().join(QStringLiteral(", "))), 2);
     // A non-finite angle would write NaN rotations, and the default output overwrites the input rig.
     if (!std::isfinite(req.armSpaceDeg)) return fail(QStringLiteral("--arm-space must be a finite number of degrees"), 2);
 
@@ -193,16 +204,23 @@ int runCli(const CliRequest& req)
     so.baseName = req.name;
     so.rootMotion = req.rootMotion;
     so.footPin = req.footPin;
+    so.loop = req.loop || !req.loopMode.isEmpty();
+    if (!req.hands.isEmpty()) so.hands = req.hands;
     so.undoable = false;   // one-shot process
     const SceneApplyResult applied = applyMotionsToEntity(entity, motions, so);
     if (!applied.ok) return fail(applied.error);
     applyArmSpace(entity, applied.clips, req.armSpaceDeg);
 
     QJsonArray clips;
-    for (const ApplyOutcome& out : applied.outcomes) {
-        note(QStringLiteral("(%1: %2 bones mapped, %3 fingers; %4 rig bones undriven)")
-                 .arg(QString::fromStdString(out.clip)).arg(out.mappedBones).arg(out.fingerBones).arg(out.unmappedTarget.size()));
-        clips.append(outcomeJson(out));
+    for (size_t i = 0; i < applied.outcomes.size(); ++i) {
+        const ApplyOutcome& out = applied.outcomes[i];
+        const QString hands = i < size_t(applied.handShapes.size()) ? applied.handShapes.at(qsizetype(i)) : QString();
+        note(QStringLiteral("(%1: %2 bones mapped, %3 fingers; %4 rig bones undriven%5)")
+                 .arg(QString::fromStdString(out.clip)).arg(out.mappedBones).arg(out.fingerBones).arg(out.unmappedTarget.size())
+                 .arg(hands.isEmpty() ? QString() : QStringLiteral("; hands: ") + hands));
+        QJsonObject o = outcomeJson(out);
+        o.insert(QStringLiteral("hands"), hands);
+        clips.append(o);
     }
 
     const QString output = req.outputPath.isEmpty() ? req.rigPath : req.outputPath;
@@ -210,6 +228,86 @@ int runCli(const CliRequest& req)
                                        CLIPipeline::formatForExtension(output)) != 0)
         return fail(QStringLiteral("export failed"));
     writeReport(req, clips, output, files, manifest);
+    return 0;
+}
+
+int runT2MCli(const CliRequest& req)
+{
+    if (!QFileInfo::exists(req.rigPath)) return fail(QStringLiteral("File not found: %1").arg(req.rigPath));
+    if (!std::isfinite(req.armSpaceDeg)) return fail(QStringLiteral("--arm-space must be a finite number of degrees"), 2);
+    const std::pair<bool, const char*> kimodoOnly[] = {
+        {!req.segments.isEmpty(), "--segment"},
+        {req.diffusionSteps != 0, "--diffusion-steps"},
+        {!req.postprocess, "--no-postprocess"},
+        {!req.constraintsPath.isEmpty(), "--constraints"},
+        {!req.textEncoderUrl.isEmpty(), "--text-encoder-url"},
+        {!req.textEncoderQuant.isEmpty(), "--text-encoder-quant"},
+        {!req.runtime.isEmpty(), "--runtime"},
+        {!req.applyMotion.isEmpty(), "--apply-motion"},
+        {req.loop || !req.loopMode.isEmpty(), "--loop"},
+        {!req.hands.isEmpty(), "--hands"},
+    };
+    for (const auto& [set, flag] : kimodoOnly)
+        if (set) return fail(QStringLiteral("%1 is a Kimodo option (QtMesh T2M generates one motion per prompt)").arg(QLatin1String(flag)), 2);
+
+    QtMeshT2M::Options o;
+    o.prompt = req.prompt;
+    o.duration = req.duration;   // the caller defaults an ABSENT --duration; an invalid one must reach validateOptions
+    o.variations = req.variations;
+    o.hasSeed = req.hasSeed;
+    o.seed = req.seed;
+    if (QString e; !QtMeshT2M::validateOptions(o, &e)) return fail(e, 2);
+    if (!QtMeshT2M::buildSupported()) return fail(QtMeshT2M::description());
+    if (!QtMeshT2M::modelsInstalled()) {
+        if (!req.download)
+            return fail(QStringLiteral("%1: add --download to fetch it").arg(QtMeshT2M::description()));
+        note(QStringLiteral("(qtmesh_t2m: downloading the model, ~%1 MB)").arg(double(QtMeshT2M::missingBytes()) / 1e6, 0, 'f', 0));
+        if (QString e; !QtMeshT2M::downloadModels(&e)) return fail(QStringLiteral("download failed: %1").arg(e));
+    }
+    SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.qtmesh_t2m"), QStringLiteral("CLI generate variations=%1").arg(o.variations));
+    const QtMeshT2M::Result gen = QtMeshT2M::generate(o);
+    if (!gen.ok) return fail(gen.error);
+    if (!gen.note.isEmpty()) note(QStringLiteral("(qtmesh_t2m: %1)").arg(gen.note));
+
+    if (!CLIPipeline::initOgreHeadless()) return 1;
+    MeshImporterExporter::importer({QFileInfo(req.rigPath).absoluteFilePath()});
+    Ogre::Entity* entity = firstSkinnedEntity();
+    if (!entity) return fail(QStringLiteral("%1 has no skinned mesh: generated motion needs a rigged humanoid").arg(req.rigPath));
+    std::vector<CanonicalMotion> motions;
+    for (const auto& c : gen.clips) motions.push_back({c.quats, gen.fps, gen.restWorld, gen.restDir});
+    SceneApplyOptions so;
+    so.baseName = req.name.isEmpty() ? QStringLiteral("generated_qtmesh_t2m") : req.name;
+    so.rootMotion = req.rootMotion;
+    so.footPin = req.footPin;
+    so.smoothFps = req.smoothFps;
+    so.undoable = false;
+    const SceneApplyResult applied = applyCanonicalMotionsToEntity(entity, motions, so);
+    if (!applied.ok) return fail(applied.error);
+    applyArmSpace(entity, applied.clips, req.armSpaceDeg);
+
+    const QString output = req.outputPath.isEmpty() ? req.rigPath : req.outputPath;
+    if (MeshImporterExporter::exporter(entity->getParentSceneNode(), QFileInfo(output).absoluteFilePath(),
+                                       CLIPipeline::formatForExtension(output)) != 0)
+        return fail(QStringLiteral("export failed"));
+    if (req.json) {
+        QJsonArray clips;
+        for (size_t i = 0; i < gen.clips.size() && i < size_t(applied.clips.size()); ++i)
+            clips.append(QJsonObject{{QStringLiteral("name"), applied.clips[int(i)]},
+                                     {QStringLiteral("frames"), int(gen.clips[i].quats.size())},
+                                     {QStringLiteral("trimmedLeadInFrames"), gen.clips[i].trimmedFrames}});
+        const QJsonObject root{{QStringLiteral("backend"), QStringLiteral("qtmesh_t2m")},
+                               {QStringLiteral("experimental"), true},
+                               {QStringLiteral("clips"), clips},
+                               {QStringLiteral("encodeSeconds"), gen.encodeSeconds},
+                               {QStringLiteral("sampleSeconds"), gen.sampleSeconds},
+                               {QStringLiteral("note"), gen.note},
+                               {QStringLiteral("output"), QFileInfo(output).absoluteFilePath()}};
+        CLIPipeline::writeOutput(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Compact)) + QLatin1Char('\n'));
+    } else {
+        CLIPipeline::writeOutput(QStringLiteral("QtMesh T2M motion (experimental): %1 clip(s) on %2 -> %3 (text %4 s, motion %5 s)\n")
+                                     .arg(applied.clips.size()).arg(QFileInfo(req.rigPath).fileName(), QFileInfo(output).fileName())
+                                     .arg(gen.encodeSeconds, 0, 'f', 2).arg(gen.sampleSeconds, 0, 'f', 2));
+    }
     return 0;
 }
 

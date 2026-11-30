@@ -5,6 +5,8 @@
 #include "CharacterGen/CharacterModel.h"
 #include "CharacterGen/CharacterScene.h"
 #include "CharacterGen/HairTint.h"
+#include "CharacterGen/HairLibrary.h"
+#include "CharacterGen/ProceduralHair.h"
 #include "CharacterGen/Clothing.h"
 #include <QSettings>
 #include "ImageTo3D/BackgroundRemover.h"
@@ -24,13 +26,18 @@
 #include "TextureAtlasPacker.h"
 #include "ApplyAtlas.h"
 #include "NormalMapGenerator.h"
+#include "BoneTextureBaker.h"
 #include "VATBaker.h"
 #include "VATShaderEmitter.h"
 #include "MorphAnimationManager.h"
 #include "AlembicImporter.h"
+#include "UsdBridge.h"
+#include "AlembicExporter.h"
+#include "AIMotion/HandShapes.h"
 #include "AIMotion/KimodoNative.h"
 #include "AIMotion/KimodoPredictor.h"
 #include "AIMotion/MotionSceneApply.h"
+#include "AIMotion/QtMeshT2M.h"
 #ifdef ENABLE_MOCAP
 #include "Mocap/FaceCapMapper.h"
 #include "Mocap/FaceCapPredictor.h"
@@ -68,7 +75,10 @@
 #include "AppStorage.h"
 #include "ImageTo3D/GameReadyPresets.h"
 #include "ImageTo3D/MeshGenPredictor.h"
+#include "ImageTo3D/ShapeGuide.h"
+#include "ImageTo3D/ShapeGuideScene.h"
 #include "ImageTo3D/TripoSGPredictor.h"
+#include "ImageTo3D/TripoSplatPredictor.h"
 #include "ImageTo3D/Trellis2Predictor.h"
 #include "ImageTo3D/MeshGenBuilder.h"
 #include "OgreWidget.h"
@@ -187,6 +197,7 @@
 #include "MotionGenerator.h"
 #include "MotionInbetween.h"
 #include "MeshSegmenter.h"
+#include "GenericSeg/GenericSegmenter.h"
 #include "AnimationControlController.h"
 #include "SubMeshTransform.h"
 #include "UndoManager.h"
@@ -828,6 +839,7 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("get_dna_correctives"), &MCPServer::toolGetDnaCorrectives},
         {QStringLiteral("set_dna_correctives"), &MCPServer::toolSetDnaCorrectives},
         {QStringLiteral("add_constraint"), &MCPServer::toolAddConstraint},
+        {QStringLiteral("create_ik_chain"), &MCPServer::toolCreateIkChain},
         {QStringLiteral("set_constraint"), &MCPServer::toolSetConstraint},
         {QStringLiteral("move_constraint"), &MCPServer::toolMoveConstraint},
         {QStringLiteral("remove_constraint"), &MCPServer::toolRemoveConstraint},
@@ -876,6 +888,24 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("bone_pairing_report"), &MCPServer::toolBonePairingReport},
         {QStringLiteral("mirror_bone_selection"), &MCPServer::toolMirrorBoneSelection},
         {QStringLiteral("mirror_skin_weights"), &MCPServer::toolMirrorSkinWeights},
+        // Skel slice J (#564)
+        {QStringLiteral("list_bones"), &MCPServer::toolListBones},
+        {QStringLiteral("add_bone"), &MCPServer::toolAddBone},
+        {QStringLiteral("remove_bone"), &MCPServer::toolRemoveBone},
+        {QStringLiteral("rename_bone"), &MCPServer::toolRenameBone},
+        {QStringLiteral("duplicate_bone"), &MCPServer::toolDuplicateBone},
+        {QStringLiteral("reparent_bone"), &MCPServer::toolReparentBone},
+        {QStringLiteral("attach_bone_to_entity"), &MCPServer::toolAttachBoneToEntity},
+        {QStringLiteral("capture_rest_pose"), &MCPServer::toolCaptureRestPose},
+        {QStringLiteral("reset_rest_pose"), &MCPServer::toolResetRestPose},
+        {QStringLiteral("snap_bones_to_pose"), &MCPServer::toolSnapBonesToPose},
+        {QStringLiteral("normalize_weights"), &MCPServer::toolNormalizeWeights},
+        {QStringLiteral("smooth_weights"), &MCPServer::toolSmoothWeights},
+        {QStringLiteral("limit_weights"), &MCPServer::toolLimitWeights},
+        {QStringLiteral("paint_skin_weight"), &MCPServer::toolPaintSkinWeight},
+        {QStringLiteral("set_bone_display"), &MCPServer::toolSetBoneDisplay},
+        {QStringLiteral("add_bone_group"), &MCPServer::toolAddBoneGroup},
+        {QStringLiteral("set_bone_layer"), &MCPServer::toolSetBoneLayer},
         {QStringLiteral("save_pose_library"), &MCPServer::toolSavePoseLibrary},
         {QStringLiteral("load_pose_library"), &MCPServer::toolLoadPoseLibrary},
         {QStringLiteral("apply_pose_masked"), &MCPServer::toolApplyPoseMasked},
@@ -1028,6 +1058,7 @@ QJsonObject MCPServer::callTool(const QString &name, const QJsonObject &args)
             {QStringLiteral("set_generator"), QStringLiteral("animation_blend")},
             {QStringLiteral("bake_generator"), QStringLiteral("animation_blend")},
             {QStringLiteral("add_constraint"), QStringLiteral("animation_blend")},
+            {QStringLiteral("create_ik_chain"), QStringLiteral("animation_blend")},
             {QStringLiteral("bake_constraints"), QStringLiteral("animation_blend")},
             {QStringLiteral("list_morph_targets"), QStringLiteral("morph")},
             {QStringLiteral("describe_material"), QStringLiteral("material_editor")},
@@ -1059,7 +1090,7 @@ QJsonObject MCPServer::callTool(const QString &name, const QJsonObject &args)
         QStringLiteral("set_light_property"), QStringLiteral("apply_light_rig"), QStringLiteral("duplicate_entity"),
         QStringLiteral("group_nodes"), QStringLiteral("ungroup_node"), QStringLiteral("reparent_node"),
         QStringLiteral("apply_atlas"), QStringLiteral("optimize_mesh"), QStringLiteral("weld_vertices"), QStringLiteral("bake_vat"), QStringLiteral("retarget_animation"), QStringLiteral("add_generator"), QStringLiteral("set_generator"), QStringLiteral("bake_generator"), QStringLiteral("remove_generator"),
-        QStringLiteral("add_constraint"), QStringLiteral("set_constraint"), QStringLiteral("move_constraint"),
+        QStringLiteral("add_constraint"), QStringLiteral("create_ik_chain"), QStringLiteral("set_constraint"), QStringLiteral("move_constraint"),
         QStringLiteral("remove_constraint"), QStringLiteral("bake_constraints"),
         QStringLiteral("set_motion_graph"),
         QStringLiteral("set_morph_weight"), QStringLiteral("import_alembic"), QStringLiteral("set_node_keyframe"),
@@ -1966,6 +1997,10 @@ QJsonObject MCPServer::toolTransformMesh(const QJsonObject &args)
             targetNode->setScale(scale);
             transforms << QString("scale: %1, %2, %3").arg(scale.x).arg(scale.y).arg(scale.z);
         }
+        // The node may be an IK handle or another constraint's target: solve
+        // now, so a call right after this one (save_pose, a screenshot) sees
+        // the new pose instead of waiting for the next frame.
+        if (ConstraintManager* cm = ConstraintManager::instance(); cm->count() > 0) cm->evaluate();
         return makeSuccessResult(QString("Applied transforms to '%1':\n%2")
             .arg(QString::fromStdString(targetNode->getName()), transforms.join("\n")));
     } catch (const Ogre::Exception& e) {
@@ -2092,9 +2127,51 @@ QJsonObject MCPServer::toolExportMesh(const QJsonObject &args)
         if (!node) {
             return makeErrorResult("Error: Selected scene node is null");
         }
-        const int exportResult = MeshImporterExporter::exporter(node, path, format);
+        // Alembic (#527): a bake with options, over every selected entity.
+        if (path.endsWith(QStringLiteral(".abc"), Qt::CaseInsensitive)
+            || format.contains(QStringLiteral("Alembic"), Qt::CaseInsensitive)) {
+            if (!AlembicExporter::available())
+                return makeErrorResult("Alembic export is not compiled in "
+                                       "(rebuild with -DENABLE_ALEMBIC=ON)");
+            AlembicExporter::Options o;
+            if (args.contains("fps")) o.fps = args["fps"].toDouble(30.0);
+            if (args.contains("start_time")) o.startTime = args["start_time"].toDouble(-1.0);
+            if (args.contains("end_time")) o.endTime = args["end_time"].toDouble(-1.0);
+            if (args.contains("animation")) o.animationName = args["animation"].toString();
+            if (args.contains("node_animations")) o.nodeAnimations = args["node_animations"].toBool(true);
+            QList<Ogre::Entity*> ents;
+            Ogre::SceneManager* sm = Manager::getSingleton()->getSceneMgr();
+            for (int i = 0; i < sel->getNodesCount(); ++i) {
+                Ogre::SceneNode* n = sel->getSceneNode(i);
+                if (n && sm->hasEntity(n->getName()))
+                    ents.append(sm->getEntity(n->getName()));
+            }
+            const AlembicExporter::Result ar = AlembicExporter::exportEntities(ents, path, o);
+            if (!ar.ok)
+                return makeErrorResult(QStringLiteral("Alembic export failed: %1").arg(ar.error));
+            return makeSuccessResult(QStringLiteral(
+                "Exported Alembic cache to: %1 (%2 mesh(es), %3 frame(s) @ %4 fps%5)")
+                .arg(path).arg(ar.shapeCount).arg(ar.frameCount).arg(o.fps)
+                .arg(ar.animationsUsed.isEmpty() ? QString()
+                     : QStringLiteral(", clip: %1").arg(ar.animationsUsed.join(", "))));
+        }
+        // USD (#527): a .usd/.usda/.usdc/.usdz path selects the matching
+        // writer; the file extension decides ASCII vs Crate vs Package.
+        QString effectiveFormat = format;
+        if (UsdBridge::isUsdPath(path)
+            || format.startsWith(QStringLiteral("USD"), Qt::CaseInsensitive)) {
+            if (!UsdBridge::available())
+                return makeErrorResult(UsdBridge::unavailableMessage());
+            if (!args.contains("format") || !format.startsWith(QStringLiteral("USD"))) {
+                const QString ext = QFileInfo(path).suffix().toLower();
+                effectiveFormat = ext == QLatin1String("usda") ? QStringLiteral("USD ASCII (*.usda)")
+                                : ext == QLatin1String("usdz") ? QStringLiteral("USD Package (*.usdz)")
+                                                               : QStringLiteral("USD Crate (*.usdc)");
+            }
+        }
+        const int exportResult = MeshImporterExporter::exporter(node, path, effectiveFormat);
         if (exportResult == 0) {
-            return makeSuccessResult(QString("Exported mesh to: %1 (format: %2)").arg(path, format));
+            return makeSuccessResult(QString("Exported mesh to: %1 (format: %2)").arg(path, effectiveFormat));
         }
         return makeSuccessResult(QString("Export completed to: %1 (format: %2), result code: %3")
             .arg(path, format).arg(exportResult));
@@ -2897,11 +2974,7 @@ QJsonObject MCPServer::toolGenerateLipsync(const QJsonObject &args)
         Ogre::MeshPtr mesh = entity->getMesh();
         if (!mesh)
             return makeErrorResult("Error: the entity has no mesh.");
-        QHash<QString, unsigned short> poseIndexByName;
-        const auto& poseList = mesh->getPoseList();
-        for (unsigned short pi = 0; pi < poseList.size(); ++pi)
-            poseIndexByName.insert(
-                QString::fromStdString(poseList[pi]->getName()), pi);
+        const auto poseIndicesByName = LipsyncClipCommand::poseIndicesByName(*mesh);   // every part's pose
 
         for (size_t fi : AudioToFace::selectKeyFrames(pred, binding)) {
             const auto& f = pred.frames[fi];
@@ -2910,9 +2983,11 @@ QJsonObject MCPServer::toolGenerateLipsync(const QJsonObject &args)
             for (size_t i = 0; i < binding.poseTarget.size()
                                && i < f.weights.size(); ++i) {
                 if (binding.poseTarget[i].isEmpty()) continue;
-                const auto it = poseIndexByName.constFind(binding.poseTarget[i]);
-                if (it == poseIndexByName.constEnd()) continue;
-                k.poseRefs.emplace_back(*it, std::clamp(f.weights[i], 0.0f, 1.0f));
+                const auto it = poseIndicesByName.constFind(binding.poseTarget[i]);
+                if (it == poseIndicesByName.constEnd()) continue;
+                const float w = std::clamp(f.weights[i], 0.0f, 1.0f);
+                for (unsigned short pi : *it)
+                    k.poseRefs.emplace_back(pi, w);
             }
             if (k.poseRefs.empty()) continue;
             keysWritten += int(k.poseRefs.size());
@@ -3240,6 +3315,12 @@ QJsonObject MCPServer::toolGeneratePbrMaps(const QJsonObject &args)
 #endif
 }
 
+namespace {
+// Above this many UV islands the atlas is fragmented enough for the
+// target_tris note below (seam lines at sane texture sizes).
+constexpr int kFragmentedAtlasCharts = 1500;
+}  // namespace
+
 QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
 {
     // NOT blanket-gated on ENABLE_ONNX: the TRELLIS.2 backend runs through an
@@ -3258,6 +3339,43 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
             return makeErrorResult(QStringLiteral(
                 "'game_preset' must be one of: %1 (got '%2').")
                 .arg(GameReady::ids().join(", "), requested));
+    }
+    // uv_layout too, for the same reason: a bad value must not cost a prompt
+    // image generation first.
+    bool partUvIslands = true;
+    if (args.contains("uv_layout")
+        && !MeshGenPredictor::parseUvLayout(args["uv_layout"].toString(), &partUvIslands))
+        return makeErrorResult("'uv_layout' must be 'parts' or 'xatlas'.");
+    // Shape guide arguments, validated before any slow work.
+    const QString guideSpec = args.value("guide").toString().trimmed();
+    for (const char* key : {"guide_strength", "guide_reach"}) {
+        if (args.contains(QLatin1String(key))) {
+            const QJsonValue v = args.value(QLatin1String(key));
+            if (!v.isDouble() || v.toDouble() < 0.0 || v.toDouble() > 1.0)
+                return makeErrorResult(QStringLiteral("'%1' must be a number in [0, 1].")
+                                           .arg(QLatin1String(key)));
+        }
+    }
+    if (guideSpec.isEmpty() && args.value("bake_onto_guide").toBool())
+        return makeErrorResult("'bake_onto_guide' needs 'guide'.");
+    // Resolve the guide BEFORE a prompt image is generated (minutes of work),
+    // so a bad guide or an incompatible backend fails at once.
+    ShapeGuide::Mesh earlyGuide;
+    if (!guideSpec.isEmpty()) {
+        const QString b = args.value("backend").toString().toLower();
+        const bool trellisRuntime = b.isEmpty()
+            ? MeshGenPredictor::isTrellisRuntime(MeshGenPredictor::defaultBackend())
+            : (b == QLatin1String("trellis2") || b == QLatin1String("pixal3d"));
+        if (!trellisRuntime)
+            return makeErrorResult("'guide' needs backend 'trellis2' or 'pixal3d'.");
+        QString gerr;
+        if (ShapeGuide::isTripoSGGuide(guideSpec)) {
+            // Generated from the input image by MeshGenPredictor.
+            if (!TripoSGPredictor::isAvailable())
+                return makeErrorResult("guide 'triposg' needs an ONNX-enabled build.");
+        } else if (!ShapeGuideScene::resolve(guideSpec, earlyGuide, &gerr)) {
+            return makeErrorResult(QStringLiteral("guide: %1").arg(gerr));
+        }
     }
     if (imagePath.trimmed().isEmpty() && genPrompt.isEmpty())
         return makeErrorResult("'image_path' or 'prompt' is required.");
@@ -3323,9 +3441,17 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
     if (args.contains("resolution")) opts.sdfResolution = args["resolution"].toInt(256);
     if (args.contains("vertex_color")) opts.vertexColor = args["vertex_color"].toBool();
     if (args.contains("remove_bg")) opts.removeBackground = args["remove_bg"].toBool();
-    // #1016 matting tier: "best" = BiRefNet 1024², otherwise U²-Net 320².
-    if (args.value("matting").toString().toLower() == QLatin1String("best"))
-        opts.mattingQuality = BackgroundRemover::Quality::Best;
+    if (args.contains("uv_layout")) opts.partUvIslands = partUvIslands;
+    // #1016 matting tier: Best (BiRefNet) is the Options default; only an
+    // explicit "fast" opts out to U²-Net. Anything else is rejected like the
+    // CLI's --matting, so a typo cannot start the ~930 MB BiRefNet download.
+    if (args.contains("matting")) {
+        const QString m = args.value("matting").toString().toLower();
+        if (m == QLatin1String("fast"))
+            opts.mattingQuality = BackgroundRemover::Quality::Fast;
+        else if (m != QLatin1String("best"))
+            return makeErrorResult("'matting' must be 'best' or 'fast'.");
+    }
     if (opts.sdfResolution < 16 || opts.sdfResolution > 1024)
         return makeErrorResult("'resolution' must be between 16 and 1024.");
     if (args.contains("quality")) {
@@ -3362,9 +3488,11 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
             opts.backend = MeshGenPredictor::Backend::TripoSR;
         else if (b == "pixal3d" || b == "pixal")
             opts.backend = MeshGenPredictor::Backend::Pixal3D;
+        else if (b == "triposplat" || b == "splat")
+            opts.backend = MeshGenPredictor::Backend::TripoSplat;
         else if (!b.isEmpty())
             return makeErrorResult(
-                "'backend' must be 'trellis2', 'pixal3d', 'triposr' or 'triposg'.");
+                "'backend' must be 'trellis2', 'pixal3d', 'triposr', 'triposg' or 'triposplat'.");
     }
     if (args.contains("pixal_fov")) {
         const double f = args["pixal_fov"].toDouble(0.0);
@@ -3431,6 +3559,45 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
                 opts.textureSize = gp->maxTextureSize;
         }
     }
+    // TripoSplat defaults (TripoSplatPredictor::kDefault*): 1024^3 splat->mesh
+    // grid, simplified to a game-ready budget with a detail normal map. Any
+    // explicit resolution / target_tris / texture_size / game_preset wins.
+    const bool useSplat = opts.backend == MeshGenPredictor::Backend::TripoSplat;
+    if (useSplat) {
+        if (!args.contains("resolution"))
+            opts.sdfResolution = TripoSplatPredictor::kDefaultMeshResolution;
+        if (!args.contains("target_tris") && !gamePreset)
+            opts.targetTriangles = TripoSplatPredictor::kDefaultTargetTriangles;
+        if (!args.contains("texture_size") && !gamePreset)
+            opts.textureSize = TripoSplatPredictor::kDefaultTextureSize;
+        if (args.contains("gaussians")) {
+            // toInt() returns the default for 32768.5 or "abc" — validate the
+            // value itself, not what it coerces to.
+            const QJsonValue g = args["gaussians"];
+            const double gv = g.toDouble(-1.0);
+            if (!g.isDouble() || gv != std::floor(gv) || gv < 32768.0 || gv > 262144.0)
+                return makeErrorResult("'gaussians' must be an integer in [32768, 262144].");
+            opts.numGaussians = static_cast<int>(gv);
+        }
+        // The raw Gaussians as a 3DGS .ply: an explicit splat_output, else
+        // <output>_splats.ply beside the mesh (only when an output is given).
+        const QString splatOut = args.value("splat_output").toString();
+        const QString meshOut = args.value("output").toString();
+        if (!splatOut.isEmpty())
+            opts.splatPlyPath = QFileInfo(splatOut).absoluteFilePath();
+        else if (!meshOut.isEmpty())
+            opts.splatPlyPath = QFileInfo(meshOut).absolutePath() + "/"
+                + QFileInfo(meshOut).completeBaseName() + "_splats.ply";
+        // The .ply must not overwrite the mesh export or the input image.
+        if (!opts.splatPlyPath.isEmpty()
+            && ((!meshOut.isEmpty()
+                 && opts.splatPlyPath == QFileInfo(meshOut).absoluteFilePath())
+                || opts.splatPlyPath == QFileInfo(imagePath).absoluteFilePath()))
+            return makeErrorResult(QStringLiteral(
+                "'splat_output' %1 collides with 'output' or the input image.")
+                .arg(opts.splatPlyPath));
+    }
+
     // Baking a texture on a FULL-DENSITY generation produces an unusable
     // atlas. xatlas cuts a chart wherever it cannot flatten the surface, so an
     // organic mesh at native density fragments into thousands of tiny islands
@@ -3461,15 +3628,23 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
         opts.flowSteps = args["flow_steps"].toInt(25);
         if (opts.flowSteps < 1 || opts.flowSteps > 200)
             return makeErrorResult("'flow_steps' must be between 1 and 200.");
+        if (useSplat) {
+            if (opts.flowSteps > 100)
+                return makeErrorResult("'flow_steps' must be between 1 and 100 for triposplat.");
+            opts.splatFlowSteps = opts.flowSteps;
+        }
     }
     if (args.contains("guidance")) {
         opts.guidanceScale = static_cast<float>(args["guidance"].toDouble(7.0));
         if (opts.guidanceScale < 0.0f || opts.guidanceScale > 30.0f)
             return makeErrorResult("'guidance' must be between 0 and 30.");
+        if (useSplat)
+            opts.splatGuidance = opts.guidanceScale;
     }
 
     const QString backendName =
-        opts.backend == MeshGenPredictor::Backend::Trellis2 ? QStringLiteral("trellis2")
+        useSplat ? QStringLiteral("triposplat")
+        : opts.backend == MeshGenPredictor::Backend::Trellis2 ? QStringLiteral("trellis2")
         : opts.backend == MeshGenPredictor::Backend::Pixal3D ? QStringLiteral("pixal3d")
         : opts.backend == MeshGenPredictor::Backend::TripoSG ? QStringLiteral("triposg")
                                                              : QStringLiteral("triposr");
@@ -3498,6 +3673,74 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
             opts.trellis2SourceKeepDir = QFileInfo(outPath).absolutePath();
             opts.trellis2SourceKeepBaseName = QFileInfo(outPath).completeBaseName();
         }
+        if (!guideSpec.isEmpty()) {
+            QString gerr;
+            opts.guidePositions = std::move(earlyGuide.positions);
+            opts.guideIndices = std::move(earlyGuide.indices);
+            opts.bakeOntoGuide = args.value("bake_onto_guide").toBool();
+            const bool tripoSGGuide = ShapeGuide::isTripoSGGuide(guideSpec);
+            // Baking onto the guide outputs the guide mesh: without an explicit
+            // strength use the one from which the generation hugs it.
+            opts.guideStrength = static_cast<float>(args.value("guide_strength").toDouble(
+                tripoSGGuide ? ShapeGuide::kTripoSGGuideDefaultStrength
+                : opts.bakeOntoGuide ? ShapeGuide::kBakeOnGuideMinStrength : 0.33));
+            if (tripoSGGuide) {
+                opts.guideFromTripoSG = true;
+                // First use downloads the TripoSG graphs (~6 GB): Stop must
+                // reach the transfer.
+                m_toolCancelRequested = false;
+                const QString enc = TripoSGPredictor::ensureModelBlocking(
+                    false, [this]() { return m_toolCancelRequested; });
+                if (m_toolCancelRequested)
+                    return makeErrorResult(QStringLiteral("cancelled"));
+                if (enc.isEmpty())
+                    return makeErrorResult("guide 'triposg': TripoSG models unavailable.");
+            }
+            opts.guideRayReach = static_cast<float>(args.value("guide_reach").toDouble(0.08));
+            if (opts.guideStrength > 0.0f) {
+                // Stop must reach the (first-use, ~240 MB) encoder download.
+                m_toolCancelRequested = false;
+                opts.guideEncoderPath = ShapeGuide::ensureEncoderBlocking(
+                    &gerr, [this]() { return m_toolCancelRequested; });
+                if (m_toolCancelRequested)
+                    return makeErrorResult(QStringLiteral("cancelled"));
+            }
+            SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.shape_guide"),
+                QStringLiteral("mcp strength=%1 bake=%2 triposg=%3").arg(opts.guideStrength)
+                    .arg(opts.bakeOntoGuide).arg(opts.guideFromTripoSG));
+        }
+    } else if (!guideSpec.isEmpty()) {
+        return makeErrorResult("'guide' needs backend 'trellis2' or 'pixal3d'.");
+    } else if (useSplat) {
+        // First use downloads ~6 GB: Stop must reach the transfer, not wait
+        // for it (the downloader's nested loop delivers the click).
+        m_toolCancelRequested = false;
+        QString dlErr;
+        const bool ok = TripoSplatPredictor::ensureModelsBlocking(
+            &dlErr, [this]() { return m_toolCancelRequested; });
+        if (m_toolCancelRequested)
+            return makeErrorResult(QStringLiteral("cancelled"));
+        if (!ok)
+            return makeErrorResult(QStringLiteral("TripoSplat models unavailable: %1")
+                                       .arg(dlErr));
+        // Match the GUI default (Remove background checked): force the matte
+        // unless the caller explicitly passed remove_bg. A soft-alpha PNG must
+        // not skip rembg and leave the room in the reconstruction.
+        if (!args.contains("remove_bg"))
+            opts.removeBackground = true;
+        BackgroundRemover::Quality ensuredQ = BackgroundRemover::Quality::Fast;
+        const auto cancelPoll = [this]() { return m_toolCancelRequested; };
+        // Forward Stop into the matte fetch itself (~930 MB Best) — a post-fetch
+        // check alone still waited out the whole download.
+        BackgroundRemover::resolveModelBlocking(opts.mattingQuality, &ensuredQ,
+                                                cancelPoll);
+        // Cache Fast too so a Best inference failure can fall back on the worker.
+        if (opts.mattingQuality == BackgroundRemover::Quality::Best)
+            BackgroundRemover::resolveModelBlocking(BackgroundRemover::Quality::Fast,
+                                                    nullptr, cancelPoll);
+        opts.mattingQuality = ensuredQ;
+        if (m_toolCancelRequested)
+            return makeErrorResult(QStringLiteral("cancelled"));
     } else if (opts.backend == MeshGenPredictor::Backend::TripoSG) {
         // TripoSG always runs the fp32 DiT (int8 tier dropped — degraded
         // geometry, no ARM speed win); 'quality' still selects the TripoSR
@@ -3626,6 +3869,10 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
     result["vertexCount"]   = res.vertexCount;
     result["triangleCount"] = res.triangleCount;
     result["degeneratesRemoved"] = res.degeneratesRemoved;
+    if (res.uvCharts > 0) {
+        result["uvCharts"] = res.uvCharts;
+        result["uvLayout"] = res.partUvIslands ? QStringLiteral("parts") : QStringLiteral("xatlas");
+    }
     if (!meshPath.isEmpty()) result["meshPath"] = meshPath;
     result["backend"] = backendName;
     if (!gamePresetId.isEmpty()) {
@@ -3637,13 +3884,18 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
     // Phase 9 (trellis2): the preserved full-resolution generation.
     if (!res.sourceInterchangePath.isEmpty())
         result["sourcePath"] = res.sourceInterchangePath;
+    if (!res.splatPlyPath.isEmpty())
+        result["splatPath"] = res.splatPlyPath;
     // Surface non-fatal degradations (bake fell back to vertex colours, …) so
     // the MCP caller can tell a textured result from a fallback one.
     // Join the predictor's own warning with the atlas-density note so a
     // caller never loses either one.
     QString warn = res.warning;
-    // Drop the note when nothing was actually textured (see above).
-    if (res.texture.isNull())
+    // Drop the note when nothing was actually textured (see above), and when
+    // the atlas did not fragment: part islands keep a dense mesh to a few
+    // hundred islands, while at native density they still reach thousands
+    // (measured 2,541 on the 300k-tri goblin), so the count decides.
+    if (res.texture.isNull() || (res.uvCharts > 0 && res.uvCharts < kFragmentedAtlasCharts))
         densityWarning.clear();
     if (!gamePresetNote.isEmpty()) {
         if (!warn.isEmpty()) warn += QStringLiteral(" ");
@@ -3654,6 +3906,7 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
         warn += densityWarning;
     }
     if (!warn.isEmpty()) result["warning"] = warn;
+    if (!res.guideNote.isEmpty()) result["guide"] = res.guideNote;
     return result;
 }
 
@@ -3775,8 +4028,28 @@ QJsonObject MCPServer::toolGenerateCharacter(const QJsonObject &args)
     p.hairStyle = hairValue.toString();
     if (!p.hairStyle.isEmpty() && !p.nativeHead)
         return makeErrorResult(QStringLiteral("Hair needs the MHR head: use head \"mhr\" (and a bundle with its expression data)."));
-    if (!p.hairStyle.isEmpty() && !data.hairStyle(p.hairStyle))
-        return makeErrorResult(QStringLiteral("Unknown hairstyle '%1' (available: %2).").arg(p.hairStyle, data.hairStyleNames().join(QStringLiteral(", "))));
+    if (p.hairStyle.startsWith(QLatin1String("proc:")) || p.hairStyle.startsWith(QLatin1String("lib:"))) {
+        // Hair Studio styles: native procedural hair cards (a preset or a saved custom one) or an imported library hairstyle
+        namespace Hair = CharacterGen::Hair;
+        if (p.hairStyle.startsWith(QLatin1String("proc:"))) {
+            const QString id = p.hairStyle.mid(5);
+            Hair::Params saved;
+            if (Hair::isPreset(id)) p.hairProcedural = Hair::presetParams(id);
+            else if (Hair::Library::loadPreset(id, &saved)) p.hairProcedural = saved;
+            else return makeErrorResult(QStringLiteral("Unknown procedural hairstyle '%1' (presets: %2).").arg(id, Hair::presetIds().join(QStringLiteral(", "))));
+            const QJsonValue hairParamsValue = args.value("hair_params");
+            if (args.contains("hair_params") && !hairParamsValue.isObject()) return makeErrorResult(QStringLiteral("'hair_params' must be an object."));
+            const QJsonObject hp = hairParamsValue.toObject();
+            for (auto it = hp.begin(); it != hp.end(); ++it)
+                if (!it.value().isDouble() || !Hair::setParam(p.hairProcedural, it.key(), it.value().toDouble()))
+                    return makeErrorResult(QStringLiteral("Bad hair_params entry '%1' (numbers only; keys: length density volume curliness clumping frizz parting layers taper thickness fringe tipCurl gravity hairlineOffset ponytail tieHeight whorl quality seed).").arg(it.key()));
+        } else {
+            Hair::ImportedHair probe;
+            if (!Hair::Library::load(p.hairStyle.mid(4), &probe))
+                return makeErrorResult(QStringLiteral("'%1' is not in the hair library.").arg(p.hairStyle.mid(4)));
+        }
+    } else if (!p.hairStyle.isEmpty() && !data.hairStyle(p.hairStyle))
+        return makeErrorResult(QStringLiteral("Unknown hairstyle '%1' (available: %2; or proc:<preset>, lib:<id>).").arg(p.hairStyle, data.hairStyleNames().join(QStringLiteral(", "))));
     if (args.contains("hair_colour")) {
         const QJsonValue colourValue = args.value("hair_colour");
         if (!colourValue.isString() || !CharacterGen::parseHairColour(colourValue.toString(), &p.hairColour))
@@ -4371,7 +4644,7 @@ QJsonObject MCPServer::toolGetAnimationInfo(const QJsonObject &args)
         lines << QString("Animation: %1").arg(animName);
         lines << QString("Length: %1s").arg(anim->getLength());
 
-        auto trackList = anim->_getNodeTrackList();
+        const auto& trackList = anim->_getNodeTrackList();
         lines << QString("Tracks: %1").arg(trackList.size());
 
         for (const auto &trackPair : trackList) {
@@ -4649,7 +4922,7 @@ static QString captureLodControllerError(const std::function<void()> &operation)
 // Helper: find track by bone name in an animation
 static Ogre::NodeAnimationTrack* findTrackByBoneName(Ogre::Animation* anim, const QString &boneName)
 {
-    auto trackList = anim->_getNodeTrackList();
+    const auto& trackList = anim->_getNodeTrackList();
     for (const auto &pair : trackList) {
         if (QString::fromStdString(pair.second->getAssociatedNode()->getName()) == boneName)
             return pair.second;
@@ -5834,10 +6107,15 @@ QJsonObject MCPServer::toolGenerateMotion(const QJsonObject &args)
         // NVIDIA Kimodo diffusion backend (or re-applying saved interchange files) has its own path.
         const QString backend = args.value(QStringLiteral("backend")).toString().trimmed().toLower();
         if (!backend.isEmpty() && backend != QLatin1String("template") && backend != QLatin1String("model")
-            && backend != QLatin1String("kimodo"))
-            return makeErrorResult("Error: 'backend' must be template, model or kimodo.");
+            && backend != QLatin1String("kimodo") && backend != QLatin1String("qtmesh_t2m"))
+            return makeErrorResult("Error: 'backend' must be template, model, kimodo or qtmesh_t2m.");
+        if (backend == QLatin1String("qtmesh_t2m"))
+            return toolGenerateMotionT2M(args);
         if (backend == QLatin1String("kimodo") || args.contains(QStringLiteral("motion_files")))
             return toolGenerateMotionKimodo(args);
+        // A loop is a Kimodo feature: the template / model clips would come back looking successful but not seamless.
+        if (args.contains(QStringLiteral("loop")) || args.contains(QStringLiteral("loop_mode")))
+            return makeErrorResult("Error: 'loop' / 'loop_mode' need backend 'kimodo'.");
 
         SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.text_to_motion"),
             QStringLiteral("MCP generate_motion"));
@@ -6194,8 +6472,10 @@ QString kimodoOptionsFromArgs(const QJsonObject& args, AIMotion::KimodoPredictor
     } else {
         const QString prompt = args.value(QStringLiteral("prompt")).toString();
         if (prompt.trimmed().isEmpty()) return QStringLiteral("kimodo needs 'prompt' or 'segments'.");
-        const double d = args.value(QStringLiteral("duration")).toDouble(0.0);
-        o->segments.push_back({prompt, d > 0.0 ? d : 5.0});
+        // An absent duration defaults; an explicit one goes through as given so 0 / negative is refused, not
+        // silently turned into 5 s.
+        const double d = args.contains(QStringLiteral("duration")) ? args.value(QStringLiteral("duration")).toDouble(-1.0) : 5.0;
+        o->segments.push_back({prompt, d});
     }
     o->numSamples = args.value(QStringLiteral("variations")).toInt(1);
     if (args.contains(QStringLiteral("seed"))) {
@@ -6206,6 +6486,13 @@ QString kimodoOptionsFromArgs(const QJsonObject& args, AIMotion::KimodoPredictor
     o->rootMotion = args.value(QStringLiteral("root_motion")).toBool(true);
     o->postprocess = args.value(QStringLiteral("postprocess")).toBool(true);
     o->runtime = args.value(QStringLiteral("runtime")).toString().toLower();
+    o->loopMode = args.value(QStringLiteral("loop_mode")).toString().toLower();
+    o->loop = args.value(QStringLiteral("loop")).toBool(false) || !o->loopMode.isEmpty();
+    // Checked here too (it is applied after generation) so a typo never costs a generation.
+    if (args.contains(QStringLiteral("hands")) && !args.value(QStringLiteral("hands")).isString())
+        return QStringLiteral("'hands' must be a string: %1").arg(AIMotion::HandShapes::modeIds().join(QStringLiteral(", ")));
+    if (!AIMotion::HandShapes::validMode(args.value(QStringLiteral("hands")).toString()))
+        return QStringLiteral("'hands' must be one of: %1").arg(AIMotion::HandShapes::modeIds().join(QStringLiteral(", ")));
     QString err;
     return AIMotion::KimodoPredictor::validateOptions(*o, &err) ? QString() : err;
 }
@@ -6284,6 +6571,87 @@ QJsonObject MCPServer::toolGenerateMotionKimodo(const QJsonObject &args)
     return applyKimodoMotion(args, entity, files, manifest);
 }
 
+QJsonObject MCPServer::toolGenerateMotionT2M(const QJsonObject &args)
+{
+    using namespace AIMotion;
+    Manager* mgr = Manager::getSingletonPtr();
+    if (!mgr) return makeErrorResult("Error: Manager not available");
+    for (const char* k : {"segments", "diffusion_steps", "postprocess", "runtime", "motion_files", "loop", "loop_mode", "hands"})
+        if (args.contains(QLatin1String(k)))
+            return makeErrorResult(QStringLiteral("Error: '%1' is a Kimodo option; qtmesh_t2m generates one motion per prompt.").arg(QLatin1String(k)));
+    const QString entityName = args.value(QStringLiteral("entity_name")).toString();
+    const Ogre::Entity* initial = findSkinnedEntity(mgr, entityName);
+    if (!initial)
+        return makeErrorResult(entityName.isEmpty() ? QStringLiteral("Error: no skinned mesh found: generated motion needs a rigged humanoid")
+                                                    : QStringLiteral("Error: skinned entity '%1' not found").arg(entityName));
+    const QString targetName = QString::fromStdString(initial->getName());
+    const Ogre::Mesh* targetMesh = initial->getMesh().get();   // the event loop pumps below: the rig may be replaced
+
+    QtMeshT2M::Options o;
+    o.prompt = args.value(QStringLiteral("prompt")).toString();
+    o.duration = args.value(QStringLiteral("duration")).toDouble(2.0);
+    o.variations = args.value(QStringLiteral("variations")).toInt(1);
+    o.hasSeed = args.contains(QStringLiteral("seed"));
+    o.seed = args.value(QStringLiteral("seed")).toInt(0);
+    if (QString e; !QtMeshT2M::validateOptions(o, &e)) return makeErrorResult(QStringLiteral("Error: %1").arg(e));
+    if (!QtMeshT2M::buildSupported()) return makeErrorResult(QStringLiteral("Error: %1").arg(QtMeshT2M::description()));
+
+    m_toolCancelRequested = false;
+    QElapsedTimer pumpClock;
+    pumpClock.start();
+    const auto progress = [this, &pumpClock](const QString& stage, int done, int total) {
+        emit toolProgress(QStringLiteral("generate_motion"), QStringLiteral("qtmesh_t2m: %1").arg(stage), done, total);
+        if (pumpClock.elapsed() >= 50) {
+            pumpClock.restart();
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+        return !m_toolCancelRequested;
+    };
+    if (!QtMeshT2M::modelsInstalled()) {
+        if (!args.value(QStringLiteral("download")).toBool(false))
+            return makeErrorResult(QStringLiteral("Error: %1: pass download:true to fetch it").arg(QtMeshT2M::description()));
+        SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.qtmesh_t2m"), QStringLiteral("MCP generate_motion download"));
+        if (QString derr; !QtMeshT2M::downloadModels(&derr, progress))
+            return makeErrorResult(QStringLiteral("Error: QtMesh T2M download failed: %1").arg(derr));
+    }
+    SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.qtmesh_t2m"), QStringLiteral("MCP generate_motion variations=%1").arg(o.variations));
+    const QtMeshT2M::Result gen = QtMeshT2M::generate(o, progress);
+    if (!gen.ok) return makeErrorResult(QStringLiteral("Error: QtMesh T2M: %1").arg(gen.error));
+
+    Ogre::Entity* entity = findSkinnedEntity(mgr, targetName);
+    if (!entity || entity->getMesh().get() != targetMesh)
+        return makeErrorResult(QStringLiteral("Error: '%1' was removed or replaced while QtMesh T2M ran").arg(targetName));
+    std::vector<CanonicalMotion> motions;
+    for (const auto& c : gen.clips) motions.push_back({c.quats, gen.fps, gen.restWorld, gen.restDir});
+    SceneApplyOptions so;
+    so.baseName = args.value(QStringLiteral("clip_name")).toString(QStringLiteral("generated_qtmesh_t2m"));
+    so.rootMotion = args.value(QStringLiteral("root_motion")).toBool(true);
+    so.footPin = args.value(QStringLiteral("foot_pin")).toBool(true);
+    const SceneApplyResult applied = applyCanonicalMotionsToEntity(entity, motions, so);
+    if (!applied.ok) return makeErrorResult(QStringLiteral("Error: %1").arg(applied.error));
+    const QString outPath = args.value(QStringLiteral("output_path")).toString();
+    if (!outPath.isEmpty()) {
+        Ogre::SceneNode* node = entity->getParentSceneNode();
+        if (!node || MeshImporterExporter::exporter(node, outPath, CLIPipeline::formatForExtension(outPath)) != 0) {
+            rollbackAppliedMotions(entity, applied);
+            if (auto* acc = AnimationControlController::instance()) acc->updateAnimationTree();
+            return makeErrorResult(QStringLiteral("Error: export to %1 failed; the %2 new clip(s) were removed").arg(outPath).arg(applied.clips.size()));
+        }
+    }
+    if (auto* acc = AnimationControlController::instance()) acc->updateAnimationTree();
+    QJsonObject report{{QStringLiteral("backend"), QStringLiteral("qtmesh_t2m")},
+                       {QStringLiteral("experimental"), true},
+                       {QStringLiteral("entity"), targetName},
+                       {QStringLiteral("clips"), QJsonArray::fromStringList(applied.clips)},
+                       {QStringLiteral("encode_seconds"), gen.encodeSeconds},
+                       {QStringLiteral("sample_seconds"), gen.sampleSeconds}};
+    if (!gen.note.isEmpty()) report.insert(QStringLiteral("note"), gen.note);
+    if (!outPath.isEmpty()) report.insert(QStringLiteral("output_path"), outPath);
+    return makeSuccessResult(QStringLiteral("Applied %1 QtMesh T2M clip(s) (experimental) to %2: %3\n%4")
+                                 .arg(applied.clips.size()).arg(targetName, applied.clips.join(QStringLiteral(", ")),
+                                      QString::fromUtf8(QJsonDocument(report).toJson(QJsonDocument::Compact))));
+}
+
 // Apply the motion files as one undo step, then export when output_path asks; a failed export takes the clips back.
 QJsonObject MCPServer::applyKimodoMotion(const QJsonObject& args, Ogre::Entity* entity, const QStringList& files,
                                          const QJsonObject& manifest)
@@ -6296,6 +6664,14 @@ QJsonObject MCPServer::applyKimodoMotion(const QJsonObject& args, Ogre::Entity* 
     so.baseName = args.value(QStringLiteral("clip_name")).toString();
     so.rootMotion = args.value(QStringLiteral("root_motion")).toBool(true);
     so.footPin = args.value(QStringLiteral("foot_pin")).toBool(true);
+    so.loop = args.value(QStringLiteral("loop")).toBool(false) || args.contains(QStringLiteral("loop_mode"));
+    if (args.contains(QStringLiteral("hands"))) {
+        if (!args.value(QStringLiteral("hands")).isString())
+            return makeErrorResult(QStringLiteral("Error: 'hands' must be a string: %1").arg(HandShapes::modeIds().join(QStringLiteral(", "))));
+        so.hands = args.value(QStringLiteral("hands")).toString().toLower();
+    }
+    if (!HandShapes::validMode(so.hands))
+        return makeErrorResult(QStringLiteral("Error: 'hands' must be one of: %1").arg(HandShapes::modeIds().join(QStringLiteral(", "))));
     const SceneApplyResult applied = applyMotionsToEntity(entity, motions, so);
     if (!applied.ok) return makeErrorResult(QStringLiteral("Error: %1").arg(applied.error));
 
@@ -6319,6 +6695,7 @@ QJsonObject MCPServer::applyKimodoMotion(const QJsonObject& args, Ogre::Entity* 
     QJsonObject report{{QStringLiteral("backend"), QStringLiteral("kimodo")},
                        {QStringLiteral("entity"), entityName},
                        {QStringLiteral("clips"), clips},
+                       {QStringLiteral("hand_shapes"), QJsonArray::fromStringList(applied.handShapes)},
                        {QStringLiteral("motion_files"), QJsonArray::fromStringList(files)}};
     if (!manifest.isEmpty()) report.insert(QStringLiteral("kimodo"), manifest);
     if (!outPath.isEmpty()) report.insert(QStringLiteral("output_path"), outPath);
@@ -6481,6 +6858,54 @@ QJsonObject MCPServer::toolPinFeet(const QJsonObject &args)
     }
 }
 
+// Generic segmentation (#1179) args shared by segment_mesh and
+// split_mesh_by_segments: granularity + views, accepted for 'generic' only.
+bool MCPServer::applyGenericSegmentArgs(const QJsonObject& args, bool generic,
+                                        MeshSegmenter::Options& opts, QString& error)
+{
+    const QString gran = args.value("granularity").toString().trimmed().toLower();
+    const bool hasViews = args.contains("views");
+    if (!generic && (!gran.isEmpty() || hasViews)) {
+        error = QStringLiteral("Error: granularity and views apply to category 'generic' only");
+        return false;
+    }
+    if (!gran.isEmpty()) {
+        bool ok = false;
+        GenericSeg::granularityFromName(gran, &ok);
+        if (!ok) {
+            error = QStringLiteral("Error: granularity must be 'coarse', 'medium', or 'fine'");
+            return false;
+        }
+        opts.granularity = gran;
+    }
+    if (hasViews) {
+        const int v = args.value("views").toInt(-1);
+        if (v < 4 || v > 64) {
+            error = QStringLiteral("Error: views must be an integer from 4 to 64");
+            return false;
+        }
+        opts.genericViews = v;
+    }
+    return true;
+}
+
+// Main-thread pump for a long segmentation (generic: about a minute): reports
+// toolProgress, keeps the window painting (~20 Hz) and lets Stop cancel.
+MeshSegmenter::ProgressFn MCPServer::segmentProgressPump(const QString& tool)
+{
+    m_toolCancelRequested = false;
+    auto clock = std::make_shared<QElapsedTimer>();
+    clock->start();
+    return [this, tool, clock](int done, int total) {
+        emit toolProgress(tool, QStringLiteral("segmenting"), done, total);
+        if (clock->elapsed() >= 50) {
+            clock->restart();
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+        return !m_toolCancelRequested;
+    };
+}
+
 QJsonObject MCPServer::toolSegmentMesh(const QJsonObject &args)
 {
     try {
@@ -6507,6 +6932,9 @@ QJsonObject MCPServer::toolSegmentMesh(const QJsonObject &args)
 
         std::vector<float> verts;
         std::vector<uint32_t> indices;
+        // Prediction pumps events (model download, progress): a queued
+        // delete_entity can free `entity`, so later code uses only this name.
+        const QString segmentedName = QString::fromStdString(entity->getName());
         if (!AutoRig::gatherGeometry(entity, verts, indices) || verts.empty())
             return makeErrorResult("Error: no readable geometry");
         const int vertexCount = static_cast<int>(verts.size() / 3);
@@ -6532,8 +6960,14 @@ QJsonObject MCPServer::toolSegmentMesh(const QJsonObject &args)
             opts.category = MeshSegmenter::categoryFromName(categoryStr, &okCat);
             if (!okCat)
                 return makeErrorResult("Error: category must be 'auto', 'body', "
-                                       "'vegetation', 'vehicle', or 'building'");
+                                       "'vegetation', 'vehicle', 'building', or 'generic'");
         }
+        const bool generic = opts.category == MeshSegmenter::Category::Generic;
+        QString genericError;
+        if (!applyGenericSegmentArgs(args, generic, opts, genericError))
+            return makeErrorResult(genericError);
+        if (generic && noModel)
+            return makeErrorResult("Error: category 'generic' needs the SAM 2.1 model; it has no no_model fallback");
         SentryReporter::captureTelemetryEvent(QStringLiteral("segmentation.started"),
             QJsonObject{{QStringLiteral("source_surface"), QStringLiteral("mcp")},
                         {QStringLiteral("requested_category"), requestedCategory},
@@ -6541,20 +6975,43 @@ QJsonObject MCPServer::toolSegmentMesh(const QJsonObject &args)
                         {QStringLiteral("manual"), !(categoryStr.isEmpty() || requestedCategory == QStringLiteral("auto"))},
                         {QStringLiteral("capability"), QStringLiteral("segmentation")}});
 
+        // The pump resets the Stop flag when it is created, so create it
+        // BEFORE the first-use downloads: a Stop during them is then kept.
+        const MeshSegmenter::ProgressFn pump = segmentProgressPump(QStringLiteral("segment_mesh"));
+        const auto stopRequested = [this]() { return m_toolCancelRequested; };
+
         // Auto → classifier (first-use download); offline/no_model → body.
         if (!noModel)
             opts.category = MeshSegmenter::resolveCategoryBlocking(
                 verts.data(), vertexCount, opts);
         else if (opts.category == MeshSegmenter::Category::Auto)
             opts.category = MeshSegmenter::Category::Body;
+        if (stopRequested()) return makeErrorResult(QStringLiteral("cancelled"));
 
         QString modelPath;
-        if (!noModel) modelPath = MeshSegmenter::ensureModelBlocking(opts.category);
+        if (!noModel) modelPath = MeshSegmenter::ensureModelBlocking(opts.category, stopRequested);
+        if (stopRequested()) return makeErrorResult(QStringLiteral("cancelled"));
 
         const MeshSegmenter::Result r = MeshSegmenter::predict(
             verts.data(), vertexCount, indices.data(),
             static_cast<int>(indices.size()), modelPath, opts,
-            rigLabels.empty() ? nullptr : rigLabels.data());
+            rigLabels.empty() ? nullptr : rigLabels.data(), pump);
+        {
+            // The downloads and the pump run event loops: re-resolve by name
+            // and require the same positions and triangle order, else the
+            // labels would index faces that moved.
+            Ogre::Entity* now = nullptr;
+            for (auto* ent : mgr->getEntities())
+                if (ent && ent->getMovableType() == "Entity"
+                    && QString::fromStdString(ent->getName()) == segmentedName) {
+                    now = ent;
+                    break;
+                }
+            if (!now)
+                return makeErrorResult(QStringLiteral("Error: entity '%1' was removed during segmentation").arg(segmentedName));
+            if (!AutoRig::geometryMatches(now, verts, indices))
+                return makeErrorResult(QStringLiteral("Error: the mesh of '%1' changed during segmentation").arg(segmentedName));
+        }
         if (!r.ok) {
             SentryReporter::captureTelemetryEvent(QStringLiteral("segmentation.failed"),
                 QJsonObject{{QStringLiteral("source_surface"), QStringLiteral("mcp")},
@@ -6573,7 +7030,9 @@ QJsonObject MCPServer::toolSegmentMesh(const QJsonObject &args)
                 .arg(r.error.isEmpty() ? QStringLiteral("segmentation failed") : r.error));
         }
 
-        const int P = MeshSegmenter::partCount();
+        // Generic labels are instances named by the result (#1179).
+        const int P = r.labelNames.empty() ? MeshSegmenter::partCount()
+                                           : static_cast<int>(r.labelNames.size());
         std::vector<int> vCount(P, 0);
         for (int l : r.vertexLabels) if (l >= 0 && l < P) ++vCount[l];
         std::vector<int> fCount(P, 0);
@@ -6597,12 +7056,12 @@ QJsonObject MCPServer::toolSegmentMesh(const QJsonObject &args)
                         {QStringLiteral("capability"), QStringLiteral("segmentation")}});
 
         QString summary = QString("Segmented '%1' (%2 verts, category %3) via %4:")
-            .arg(QString::fromStdString(entity->getName())).arg(vertexCount)
+            .arg(segmentedName).arg(vertexCount)
             .arg(MeshSegmenter::categoryName(r.category))
             .arg(r.usedModel ? "model" : "geometric fallback");
         for (int p = 0; p < P; ++p)
             if (vCount[p] > 0)
-                summary += QString(" %1=%2").arg(MeshSegmenter::partName(p)).arg(vCount[p]);
+                summary += QString(" %1=%2").arg(r.labelName(p)).arg(vCount[p]);
         if (!r.usedModel && !r.fallbackReason.isEmpty())
             summary += QString(" (%1)").arg(r.fallbackReason);
 
@@ -6610,7 +7069,7 @@ QJsonObject MCPServer::toolSegmentMesh(const QJsonObject &args)
         // material to a part, drive a selection, etc.) rather than parse prose.
         QJsonObject content;
         content["ok"]              = true;
-        content["entity"]          = QString::fromStdString(entity->getName());
+        content["entity"]          = segmentedName;
         content["vertex_count"]    = vertexCount;
         content["face_count"]      = static_cast<int>(r.faceLabels.size());
         content["used_model"]      = r.usedModel;
@@ -6624,12 +7083,23 @@ QJsonObject MCPServer::toolSegmentMesh(const QJsonObject &args)
         for (int p = 0; p < P; ++p) {
             QJsonObject part;
             part["index"]        = p;
-            part["name"]         = MeshSegmenter::partName(p);
+            part["name"]         = r.labelName(p);
             part["vertex_count"] = vCount[p];
             part["face_count"]   = fCount[p];
             parts.append(part);
         }
         content["parts"] = parts;
+        if (!r.labelNames.empty()) {
+            QJsonArray ln;
+            for (const QString& n : r.labelNames) ln.append(n);
+            content["label_names"] = ln;
+            content["granularity"] = opts.granularity;
+            SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.segment"),
+                QStringLiteral("generic parts=%1 granularity=%2 views=%3 ms=%4")
+                    .arg(resultPartCount).arg(opts.granularity)
+                .arg(opts.genericViews > 0 ? QString::number(opts.genericViews) : QStringLiteral("auto"))
+                    .arg(segmentTimer.elapsed()));
+        }
 
         // Per-face labels (index into `parts`) — the primary actionable output
         // for face-level part selection / per-part material assignment.
@@ -6687,8 +7157,22 @@ QJsonObject MCPServer::toolSplitMeshBySegments(const QJsonObject &args)
         // which destroys this Ogre::Entity (mesh swap). Reading entity->getName()
         // after would dereference the freed pointer (CodeRabbit Critical).
         const QString entityNameOut = QString::fromStdString(entity->getName());
+        bool okCat = false;
+        const bool generic =
+            MeshSegmenter::categoryFromName(category, &okCat) == MeshSegmenter::Category::Generic;
+        if (!okCat)
+            return makeErrorResult("Error: category must be 'auto', 'body', 'vegetation', "
+                                   "'vehicle', 'building', or 'generic'");
+        MeshSegmenter::Options genericOpts;
+        QString genericError;
+        if (!applyGenericSegmentArgs(args, generic, genericOpts, genericError))
+            return makeErrorResult(genericError);
         auto* cmd = new SplitMeshCommand(entity->getName(), axis, category, noModel,
                                          QStringLiteral("Body"), solidify);
+        if (generic) {
+            cmd->setGenericOptions(genericOpts.granularity, genericOpts.genericViews);
+            cmd->setProgress(segmentProgressPump(QStringLiteral("split_mesh_by_segments")));
+        }
         UndoManager::getSingleton()->push(cmd); // runs redo() synchronously
         if (!cmd->ok())
             return makeErrorResult(cmd->error().isEmpty()
@@ -7082,7 +7566,7 @@ QJsonObject MCPServer::toolOpenScene(const QJsonObject &args)
         if (!mgr)
             return makeSuccessResult("Scene loaded from " + filePath);
 
-        auto sceneNodes = mgr->getSceneNodes();
+        const auto& sceneNodes = mgr->getSceneNodes();
         QString result = QString("Scene loaded from %1. %2 scene node(s):\n")
             .arg(filePath).arg(sceneNodes.size());
 
@@ -9121,6 +9605,8 @@ QJsonObject MCPServer::toolApplyAtlas(const QJsonObject &args)
     struct LocationCleanup {
         Ogre::String dir;
         bool added;
+        LocationCleanup(const LocationCleanup&) = delete;
+        LocationCleanup& operator=(const LocationCleanup&) = delete;
         ~LocationCleanup() {
             if (!added) return;
             try {
@@ -9290,6 +9776,8 @@ QJsonObject MCPServer::toolOptimizeMesh(const QJsonObject &args)
     struct ImportCleanup {
         Manager* mgr;
         QList<Ogre::Entity*> imported;
+        ImportCleanup(const ImportCleanup&) = delete;
+        ImportCleanup& operator=(const ImportCleanup&) = delete;
         ~ImportCleanup() {
             if (!mgr) return;
             // Walk scene-node parents and destroy via Manager so the
@@ -9600,6 +10088,70 @@ QJsonObject MCPServer::toolGenerateIsometricSprites(const QJsonObject &args)
     return result;
 }
 
+QJsonObject MCPServer::toolBakeBoneTexture(const QJsonObject &args)
+{
+    // bake_vat {mode:"bone-texture"} (#1166). Validate everything before
+    // the import so a typo never costs a mesh load.
+    const QString filePath  = args.value("file").toString();
+    const QString outputDir = args.value("output_dir").toString();
+    if (filePath.isEmpty() || outputDir.isEmpty())
+        return makeErrorResult("Error: missing required 'file' or 'output_dir' arguments");
+    QString encoding;
+    if (!BoneTexture::normaliseEncoding(args.value("encoding").toString(), &encoding))
+        return makeErrorResult(QString("Error: encoding '%1' is not valid for bone-texture "
+                                       "(accepted: rgba32f, rgba16f)")
+                                   .arg(args.value("encoding").toString()));
+    QString target = args.value("target").toString(QStringLiteral("agnostic")).trimmed().toLower();
+    if (target.isEmpty()) target = QStringLiteral("agnostic");
+    if (!VATBaker::isValidTargetId(target))
+        return makeErrorResult(QString("Error: unknown target '%1' (accepted: %2)")
+                                   .arg(target, VATBaker::targetIds().join(", ")));
+    const double fps = args.contains("fps") ? args.value("fps").toDouble() : 30.0;
+    if (!(fps > 0.0))
+        return makeErrorResult("Error: fps must be > 0");
+    QStringList clips;
+    for (const QJsonValue& v : args.value("animations").toArray())
+        if (!v.toString().trimmed().isEmpty()) clips << v.toString().trimmed();
+    if (clips.isEmpty() && !args.value("anim").toString().trimmed().isEmpty())
+        clips << args.value("anim").toString().trimmed();
+    if (!QFileInfo::exists(filePath))
+        return makeErrorResult(QString("Error: file not found: %1").arg(filePath));
+
+    QStringList engines = VATShaderEmitter::parseEngineList(args.value("include_shaders").toString());
+    if (target != QLatin1String("agnostic") && !engines.contains(target)) engines << target;
+
+    auto* mgr = Manager::getSingleton();
+    SentryReporter::addBreadcrumb("file.import",
+        QString("Importing %1 for bone texture bake").arg(filePath));
+    TransientImportSession session(mgr);
+    if (QString err = session.runImporter(filePath); !err.isEmpty())
+        return makeErrorResult(err);
+    Ogre::Entity* entity = nullptr;
+    for (Ogre::Entity* e : session.importedEntities())
+        if (e && e->hasSkeleton()) { entity = e; break; }
+    if (!entity)
+        return makeErrorResult("Error: mesh has no skeleton - bone texture baking needs a rigged "
+                               "mesh (use mode skeletal / mesh-anim / morph for vertex VATs)");
+
+    BoneTexture::BakeRequest req;
+    req.clips = clips;
+    req.fps = fps;
+    req.encoding = encoding;
+    req.outputDir = outputDir;
+    req.basename = args.value("basename").toString().isEmpty()
+        ? QFileInfo(filePath).completeBaseName() : args.value("basename").toString();
+    req.shaderEngines = engines;
+    req.exportMesh = args.value("export_mesh").toBool(true);
+    const BoneTexture::BakeReport rep = BoneTexture::bakeToDirectory(entity, req);
+    if (!rep.ok)
+        return makeErrorResult(QString("Bone texture bake failed: %1").arg(rep.error));
+    QJsonObject content = BoneTexture::reportToJson(rep);
+    content["target"] = target;
+    content["fps"] = fps;
+    return makeSuccessResult(
+        QString::fromUtf8(QJsonDocument(content).toJson(QJsonDocument::Indented)));
+}
+
 QJsonObject MCPServer::toolBakeVat(const QJsonObject &args)
 {
     SentryReporter::addBreadcrumb("ai.tool_call", "bake_vat");
@@ -9611,10 +10163,12 @@ QJsonObject MCPServer::toolBakeVat(const QJsonObject &args)
     // #522: mode / encoding / target. Validate BEFORE the import so a
     // typo never costs a mesh load.
     const QString modeArg = args.value("mode").toString(QStringLiteral("skeletal"));
+    if (BoneTexture::isModeId(modeArg))
+        return toolBakeBoneTexture(args);
     VATBaker::Mode mode = VATBaker::Mode::Skeletal;
     if (!VATBaker::modeFromId(modeArg.isEmpty() ? QStringLiteral("skeletal") : modeArg, &mode))
-        return makeErrorResult(QString("Error: unknown mode '%1' (accepted: %2)")
-                                   .arg(modeArg, VATBaker::modeIds().join(", ")));
+        return makeErrorResult(QString("Error: unknown mode '%1' (accepted: %2, %3)")
+                                   .arg(modeArg, VATBaker::modeIds().join(", "), BoneTexture::modeId()));
     const QString encodingArg = args.value("encoding").toString(QStringLiteral("rgba16"));
     int bitDepth = 16;
     if (!VATBaker::bitDepthFromEncodingId(
@@ -10405,6 +10959,9 @@ QJsonObject MCPServer::toolCaptureBodyFromVideo(const QJsonObject &args)
             if (!SamBody::modelsPresent() && !SamBody::ensureModelsBlocking(&why)) {
                 samFallback = QStringLiteral("SAM 3D Body models unavailable: %1").arg(why);
             } else {
+                // optional hand graphs (an install from before they were hosted has none): one attempt, failure = body-only
+                if (args.value("refine_hands").toBool(true) && !SamBody::handModelsPresent())
+                    SamBody::ensureHandModelsBlocking();
                 double samFps = args.value("fps").toDouble(10.0);
                 if (samFps <= 0 || samFps > 30) samFps = 10.0;     // SAM needs seconds per frame: cap the decode rate
                 FileFrameSource samSource(videoPath, samFps);
@@ -10439,12 +10996,13 @@ QJsonObject MCPServer::toolCaptureBodyFromVideo(const QJsonObject &args)
                         emit toolProgress(QStringLiteral("capture_body_from_video"), QStringLiteral("solving with SAM 3D Body"), done, total);
                         QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
                         return !m_toolCancelRequested;
-                    });
+                    }, QRectF(), QString(), args.value("refine_hands").toBool(true));
                 if (!seq.ok()) return makeErrorResult(QString("Error: %1").arg(seq.error));
 
                 MocapRecorder::BodyRecordOptions samOptions;
                 samOptions.clipName = args.value("clip_name").toString(QStringLiteral("BodyCap"));
                 samOptions.algorithmUsed = QStringLiteral("sam3dbody");
+                samOptions.rootMotion = args.value("root_motion").toBool(true);
                 return runOgreOp([&]() -> QJsonObject {
                     // re-resolve: solving pumps events for minutes, so the pointer taken before it may be dangling
                     Ogre::Entity* target = nullptr;
@@ -10480,7 +11038,10 @@ QJsonObject MCPServer::toolCaptureBodyFromVideo(const QJsonObject &args)
                     content["dropouts"] = seq.dropouts;
                     content["bonesMapped"] = report.tracksWritten;
                     content["clipLength"] = report.clipLength;
-                    content["rootMotion"] = QStringLiteral("not estimated (rotation-only)");
+                    content["rootMotion"] = samOptions.rootMotion ? QStringLiteral("from the camera translation (static camera assumed)")
+                                                                  : QStringLiteral("off (rotation-only)");
+                    content["handsRefinedFrames"] = QJsonObject{{"left", seq.handsRefined[0]}, {"right", seq.handsRefined[1]}};
+                    if (!seq.handNote.isEmpty()) content["handNote"] = seq.handNote;
                     if (!outputPath.isEmpty()) content["output"] = outputPath;
                     return makeSuccessResult(QString::fromUtf8(QJsonDocument(content).toJson(QJsonDocument::Indented)));
                 });
@@ -11487,6 +12048,47 @@ QJsonObject MCPServer::toolAddConstraint(const QJsonObject& args)
     return makeSuccessResult(QString::fromUtf8(QJsonDocument(content).toJson(QJsonDocument::Indented)));
 }
 
+QJsonObject MCPServer::toolCreateIkChain(const QJsonObject& args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "create_ik_chain");
+    const QString owner = args.value("owner").toString();
+    if (owner.isEmpty()) return makeErrorResult("Error: 'owner' is required: bone:<entity>/<END bone> (a hand or a foot)");
+    if (args.contains("pole") && !args.value("pole").isBool()) return makeErrorResult("Error: 'pole' must be a boolean");
+    auto readVec = [&](const char* key, Ogre::Vector3* out, QString* error) {
+        if (!args.contains(key)) return true;
+        const QJsonArray a = args.value(key).toArray();
+        if (a.size() != 3 || !a.at(0).isDouble() || !a.at(1).isDouble() || !a.at(2).isDouble()) {
+            *error = QStringLiteral("'%1' must be [x, y, z]").arg(QLatin1String(key));
+            return false;
+        }
+        *out = Ogre::Vector3(float(a.at(0).toDouble()), float(a.at(1).toDouble()), float(a.at(2).toDouble()));
+        if (!std::isfinite(out->x) || !std::isfinite(out->y) || !std::isfinite(out->z)) {
+            *error = QStringLiteral("'%1' is out of range").arg(QLatin1String(key));   // e.g. 1e300 overflows a float
+            return false;
+        }
+        return true;
+    };
+    Ogre::Vector3 targetPos, polePos;
+    QString err;
+    if (!readVec("target_position", &targetPos, &err) || !readVec("pole_position", &polePos, &err))
+        return makeErrorResult("Error: " + err);
+    const bool withPole = args.value("pole").toBool(true);
+    if (args.contains("pole_position") && !withPole) return makeErrorResult("Error: 'pole_position' needs pole: true");
+
+    auto* cm = ConstraintManager::instance();
+    // Placement goes INTO the creation (before its undo step is recorded), so
+    // undo + redo reproduces the requested handle positions.
+    const auto r = cm->createIkChain(owner, withPole, /*undoable=*/true,
+                                     args.contains("target_position") ? std::optional(targetPos) : std::nullopt,
+                                     args.contains("pole_position") ? std::optional(polePos) : std::nullopt);
+    if (!r.ok) return makeErrorResult("Error: " + r.error);
+    cm->evaluate();
+    QJsonObject content{{"ok", true}, {"id", r.id}, {"target_handle", r.target}, {"pole_handle", r.pole},
+                        {"constraint", constraintJson(*cm->find(r.id))},
+                        {"note", "Move a handle with transform_mesh {name, position}; bake_constraints writes the IK into keyframes."}};
+    return makeSuccessResult(QString::fromUtf8(QJsonDocument(content).toJson(QJsonDocument::Indented)));
+}
+
 QJsonObject MCPServer::toolSetConstraint(const QJsonObject& args)
 {
     SentryReporter::addBreadcrumb("ai.tool_call", "set_constraint");
@@ -12010,7 +12612,6 @@ QJsonObject MCPServer::toolApplyPoseMasked(const QJsonObject &args)
 QJsonObject MCPServer::toolCloudStatus(const QJsonObject & /*args*/)
 {
     SentryReporter::addBreadcrumb(QStringLiteral("ai.tool_call"), QStringLiteral("cloud_status"));
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const bool connected = CloudCredentialStore::hasSession();
     CloudSession session = CloudCredentialStore::loadSession();
     QtMeshCloudClient::UploadLimitsResult limits;
@@ -12046,7 +12647,6 @@ QJsonObject MCPServer::toolCloudStatus(const QJsonObject & /*args*/)
 QJsonObject MCPServer::toolCloudLimits(const QJsonObject & /*args*/)
 {
     SentryReporter::addBreadcrumb(QStringLiteral("ai.tool_call"), QStringLiteral("cloud_limits"));
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const QString token = CloudCredentialStore::loadSession().token;
     if (token.isEmpty())
         return makeErrorResult("Error: not signed in. Use cloud_login first.");
@@ -12087,7 +12687,6 @@ QJsonObject MCPServer::toolCloudLogin(const QJsonObject &args)
 QJsonObject MCPServer::toolCloudLogout(const QJsonObject & /*args*/)
 {
     SentryReporter::addBreadcrumb(QStringLiteral("ai.tool_call"), QStringLiteral("cloud_logout"));
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const QString token = CloudCredentialStore::loadSession().token;
     if (!token.isEmpty())
         QtMeshCloudClient::logout(token);
@@ -12102,7 +12701,6 @@ QJsonObject MCPServer::toolCloudLogout(const QJsonObject & /*args*/)
 QJsonObject MCPServer::toolCloudListProjects(const QJsonObject & /*args*/)
 {
     SentryReporter::addBreadcrumb(QStringLiteral("ai.tool_call"), QStringLiteral("cloud_list_projects"));
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const QString token = CloudCredentialStore::loadSession().token;
     if (token.isEmpty())
         return makeErrorResult("Error: not signed in. Use cloud_login first.");
@@ -12134,7 +12732,6 @@ QJsonObject MCPServer::toolCloudDeleteProject(const QJsonObject &args)
     if (projectId.isEmpty())
         return makeErrorResult("Error: missing required 'project_id' argument");
 
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const QString token = CloudCredentialStore::loadSession().token;
     if (token.isEmpty())
         return makeErrorResult("Error: not signed in.");
@@ -12159,7 +12756,6 @@ QJsonObject MCPServer::toolCloudUpload(const QJsonObject &args)
     if (!QFileInfo::exists(filePath))
         return makeErrorResult(QString("Error: file not found: %1").arg(filePath));
 
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const QString token = CloudCredentialStore::loadSession().token;
     if (token.isEmpty())
         return makeErrorResult("Error: not signed in.");
@@ -12380,7 +12976,7 @@ QJsonObject MCPServer::toolPs1RipCapture(const QJsonObject &args)
         [&](const QString &captureId, int capturedParts, int uniqueMeshes, int instanceCount,
             int vertexCount, int triangleCount, int matrixCount, uint32_t, bool,
             int gteInversePercent, int gteTrackedPercent, int depthOnlyPercent, bool slabLike,
-            int primsWithMatrixId, int primsTotal, PsxVramMirrorMode, Gp0CaptureStats) {
+            int primsWithMatrixId, int primsTotal, PsxVramMirrorMode, const Gp0CaptureStats &) {
             built[QStringLiteral("captureId")] = captureId;
             built[QStringLiteral("capturedParts")] = capturedParts;
             built[QStringLiteral("uniqueMeshes")] = uniqueMeshes;
@@ -12885,8 +13481,15 @@ QJsonArray MCPServer::buildToolsList()
             "'Ogre XML (*.mesh.xml)', 'Collada (*.dae)', 'X (*.x)', 'OBJ (*.obj)', "
             "'OBJ without MTL (*.objnomtl)', 'STL (*.stl)', 'PLY (*.ply)', '3DS (*.3ds)', "
             "'glTF 2.0 (*.gltf2)', 'glTF 2.0 Binary (*.glb2)', 'Assimp Binary (*.assbin)', "
-            "'FBX Binary (*.fbx)', 'PlayStation TMD (*.tmd)'. "
-            "Default: 'Ogre Mesh (*.mesh)'"}};
+            "'FBX Binary (*.fbx)', 'PlayStation TMD (*.tmd)', 'Alembic (*.abc)', "
+            "'USD ASCII (*.usda)', 'USD Crate (*.usdc)', 'USD Package (*.usdz)'. "
+            "Default: 'Ogre Mesh (*.mesh)'. A path ending in .abc selects Alembic and "
+            ".usd/.usda/.usdc/.usdz selects USD automatically (needs -DENABLE_USD)."}};
+        properties["fps"] = QJsonObject{{"type", "number"}, {"description", "Alembic only: sample rate (default 30)."}};
+        properties["animation"] = QJsonObject{{"type", "string"}, {"description", "Alembic only: clip to bake (default: the playing clips, else the longest clip)."}};
+        properties["start_time"] = QJsonObject{{"type", "number"}, {"description", "Alembic only: range start in seconds (default 0)."}};
+        properties["end_time"] = QJsonObject{{"type", "number"}, {"description", "Alembic only: range end in seconds (default: clip length)."}};
+        properties["node_animations"] = QJsonObject{{"type", "boolean"}, {"description", "Alembic only: also bake node transform clips (default true)."}};
         inputSchema["properties"] = properties;
         inputSchema["required"] = QJsonArray{"path"};
 
@@ -13326,19 +13929,22 @@ QJsonArray MCPServer::buildToolsList()
         props["smooth_fps"] = QJsonObject{{"type", "number"}, {"description", "Sparse keyframe rate for the smooth-bake pass. Lower = smoother but softer motion. Default 12."}};
         props["vertical_descent"] = QJsonObject{{"type", "boolean"}, {"description", "Lower the body to the ground on non-locomotion crouch/pickup/sit/crawl/death clips (#838, descent-only). Default true; set false to keep the root at standing height when the descent over-sinks on a given clip. No effect on locomotion actions."}};
         props["variant_index"] = QJsonObject{{"type", "integer"}, {"description", "Select an EXACT clip from the library by index (parity with CLI --variant / the GUI picker) instead of keyword-matching a prompt. Forces the template path. When given, 'prompt' is optional. Out-of-range indices error."}};
-        props["backend"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"template", "model", "kimodo"}},
-            {"description", "Motion source. 'template' (default): the curated clip library. 'model': the experimental in-house ONNX model (same as model:true). 'kimodo': NVIDIA Kimodo text-to-motion diffusion (Kimodo-SOMA-RP-v1.2, commercially usable) natively (ONNX Runtime + llama.cpp, no Python; its ~9 GB of models download once on request: pass download:true) or through the optional Python sidecar (ai/kimodo/install.py). Built with Meta Llama 3: the text encoder is a Llama 3 derivative under the Meta Llama 3 Community License. Kimodo takes 'prompt' + 'duration' or 'segments', and 'variations', 'seed', 'diffusion_steps', 'root_motion', 'postprocess'; every variation becomes its own clip (name, name_v2, ...), all in ONE undo step. Slow (minutes); reports progress and honours Stop."}};
+        props["backend"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"template", "model", "kimodo", "qtmesh_t2m"}},
+            {"description", "Motion source. 'template' (default): the curated clip library. 'model': the experimental in-house ONNX model (same as model:true). 'kimodo': NVIDIA Kimodo text-to-motion diffusion (Kimodo-SOMA-RP-v1.2, commercially usable) natively (ONNX Runtime + llama.cpp, no Python; its ~9 GB of models download once on request: pass download:true) or through the optional Python sidecar (ai/kimodo/install.py). Built with Meta Llama 3: the text encoder is a Llama 3 derivative under the Meta Llama 3 Community License. Kimodo takes 'prompt' + 'duration' or 'segments', and 'variations', 'seed', 'diffusion_steps', 'root_motion', 'postprocess'; every variation becomes its own clip (name, name_v2, ...), all in ONE undo step. Slow (minutes); reports progress and honours Stop. 'qtmesh_t2m': QtMeshEditor's own text-to-motion model, EXPERIMENTAL, much smaller (~740 MB download incl. its Qwen3-Embedding text encoder, pass download:true once) and fast (seconds), intended for lower-end machines; one prompt per call (no segments), up to 5 s, root travel estimated from the planted foot (root_motion:false = in place); takes 'prompt', 'duration' (default 2), 'variations', 'seed', 'root_motion', 'clip_name'."}};
         props["segments"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "object"}}},
             {"description", "kimodo only: a multi-segment timeline [{\"text\":\"walk forward\",\"duration\":3},{\"text\":\"sit down\",\"duration\":2}] generated as ONE continuous motion with model-made transitions. Overrides prompt/duration."}};
-        props["variations"] = QJsonObject{{"type", "integer"}, {"description", "kimodo only: how many variations to generate (1..16, default 1)."}};
-        props["seed"] = QJsonObject{{"type", "integer"}, {"description", "kimodo only: random seed for reproducible results."}};
+        props["variations"] = QJsonObject{{"type", "integer"}, {"description", "kimodo / qtmesh_t2m: how many variations to generate (1..16, default 1)."}};
+        props["seed"] = QJsonObject{{"type", "integer"}, {"description", "kimodo / qtmesh_t2m: random seed for reproducible results."}};
         props["diffusion_steps"] = QJsonObject{{"type", "integer"}, {"description", "kimodo only: denoising steps (default: the model's own)."}};
-        props["root_motion"] = QJsonObject{{"type", "boolean"}, {"description", "kimodo only: keep the root translation (scaled to the rig's height). Default true; false = in-place motion."}};
+        props["root_motion"] = QJsonObject{{"type", "boolean"}, {"description", "kimodo / qtmesh_t2m: keep the root translation (Kimodo: its own, scaled to the rig's height; qtmesh_t2m: estimated from the planted foot). Default true; false = in-place motion."}};
         props["postprocess"] = QJsonObject{{"type", "boolean"}, {"description", "kimodo only: Kimodo's own foot-skate cleanup. Default true."}};
-        props["clip_name"] = QJsonObject{{"type", "string"}, {"description", "kimodo / motion_files: base clip name (default generated_kimodo)."}};
+        props["loop"] = QJsonObject{{"type", "boolean"}, {"description", "kimodo only (native runtime, one prompt): make each variation a seamless loop about 'duration' seconds long (0.5..10). A cycle is cut from a first generation when one matches; otherwise the motion is generated again with the same pose pinned at both ends (one stride apart). A motion with no cycle (an attack) returns to its own start pose. The report's kimodo.loops says how each loop was made. Default false."}};
+        props["hands"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"auto", "relaxed", "open", "fist", "grip", "point"}}, {"description", "kimodo only: finger shape written onto the clip (Kimodo itself drives no fingers). auto (default) = from each prompt segment (punch/fist -> fist, grab/hold/carry -> grip, point -> point, wave/open/clap -> open; 'with the right hand' shapes that hand only), otherwise that shape for the whole clip; relaxed = Kimodo's own hands. Changes blend over 0.2 s."}};
+        props["loop_mode"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"auto", "cut", "regenerate"}}, {"description", "kimodo loop: auto (default: cut when the cycle matches within 3 degrees, else regenerate), cut (always one generation), regenerate (always pin both ends). Implies loop:true."}};
+        props["clip_name"] = QJsonObject{{"type", "string"}, {"description", "kimodo / qtmesh_t2m / motion_files: base clip name (default generated_kimodo or generated_qtmesh_t2m)."}};
         props["runtime"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"auto", "native", "python"}},
             {"description", "kimodo only: 'auto' (default: native when its models are downloaded, else the Python sidecar), 'native' or 'python' (constraints files need python)."}};
-        props["download"] = QJsonObject{{"type", "boolean"}, {"description", "kimodo only: download the native Kimodo models (~9 GB, once) before generating. Default false: generation never downloads on its own."}};
+        props["download"] = QJsonObject{{"type", "boolean"}, {"description", "kimodo / qtmesh_t2m: download the selected backend's models (Kimodo ~9 GB, QtMesh T2M ~740 MB; once) before generating. Default false: generation never downloads on its own."}};
         props["motion_files"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}},
             {"description", "Re-apply saved QtMeshEditor motion interchange files (motion_NN.npz written by an earlier Kimodo run, kept under <AppData>/generated_motion/) to the rig with NO inference and no Python. Each file becomes one clip."}};
         props["script"] = QJsonObject{{"type", "object"}, {"description", "Composed motion timeline (#1010), skipping prompt parsing: {\"steps\":[{\"action\":\"walk\",\"duration_s\":2.0},{\"action\":\"sit\"},{\"action\":\"wave\",\"repeat\":2}]}. Each 'action' must resolve to a library action (synonyms allowed); unresolvable entries are reported, never silently played. Two or more steps are stitched into ONE continuous clip at their best-matching pose pair with a short crossfade. A plain multi-step 'prompt' composes the same way without this argument."}};
@@ -13401,7 +14007,9 @@ QJsonArray MCPServer::buildToolsList()
         props["entity_name"] = QJsonObject{{"type", "string"}, {"description", "Name of the entity to segment. If omitted, uses the first mesh entity."}};
         props["no_model"] = QJsonObject{{"type", "boolean"}, {"description", "Force the deterministic geometric fallback instead of the PointNet++ ML model. Default false."}};
         props["up_axis"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"x", "y", "z"}}, {"description", "Mesh up axis. Affects BOTH the ML model (the point cloud is remapped to the model's +Y-up training frame before inference) and the geometric fallback's head-vs-leg heuristic. Set this for X/Z-up meshes or labels will be wrong. Default 'y' (+Y up)."}};
-        props["category"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"auto", "body", "vegetation", "vehicle", "building"}}, {"description", "Mesh category (#818): selects the specialised label set + model. 'auto' (default) runs the tiny point-cloud category classifier first (downloads on first use; falls back to 'body' when unavailable). body = head/torso/arms/legs; vegetation = trunk/branch/foliage/root/flower; vehicle = vehicle_body/wheel/window/wing/rotor; building = wall/roof/window/door/chimney/foundation."}};
+        props["category"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"auto", "body", "vegetation", "vehicle", "building", "generic"}}, {"description", "Mesh category (#818): selects the specialised label set + model. 'auto' (default) runs the tiny point-cloud category classifier first (downloads on first use; falls back to 'body' when unavailable). body = head/torso/arms/legs; vegetation = trunk/branch/foliage/root/flower; vehicle = vehicle_body/wheel/window/wing/rotor; building = wall/roof/window/door/chimney/foundation. generic (#1179) = ANY object split into unnamed parts part_01, part_02, … (part_01 = largest) with SAM 2.1 on multi-view renders; ~160 MB model on first use, about a minute per mesh on CPU, no geometric fallback. Never chosen by 'auto'."}};
+        props["granularity"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"coarse", "medium", "fine"}}, {"description", "category 'generic' only: how finely to split (default 'medium'). coarse = a few big parts, fine = small parts like fingers, bottles, wheels."}};
+        props["views"] = QJsonObject{{"type", "integer"}, {"description", "category 'generic' only: rendered views, 4..64 (default: automatic, 12 for dense meshes and 20 for low-poly ones)."}};
         props["no_cleanup"] = QJsonObject{{"type", "boolean"}, {"description", "Return RAW model labels: skip the split-cleanup pass (#863) that de-fringes ragged part seams and reabsorbs small disconnected junction islands. Default false (cleanup ON)."}};
         appendTool(
             "segment_mesh",
@@ -13415,7 +14023,9 @@ QJsonArray MCPServer::buildToolsList()
             "automatically to a deterministic geometric segmenter (connected "
             "components + spatial heuristic, refined by rig bone proximity) when "
             "the model is unavailable or the build lacks ONNX — the result reports "
-            "which path ran.",
+            "which path ran. category 'generic' splits ANY object (props, vehicles, "
+            "creatures) into unnamed parts with SAM 2.1; `parts[].name` then reads "
+            "part_01, part_02, … and `label_names` maps label values to names.",
             props
         );
     }
@@ -13426,7 +14036,9 @@ QJsonArray MCPServer::buildToolsList()
         props["entity_name"] = QJsonObject{{"type", "string"}, {"description", "Entity to split. Empty → the first mesh entity in the scene."}};
         props["no_model"] = QJsonObject{{"type", "boolean"}, {"description", "Force the offline geometric/rig-prior segmentation (skip the ONNX model). Default false."}};
         props["up_axis"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"x", "y", "z"}}, {"description", "Mesh up axis for segmentation. Default 'y'."}};
-        props["category"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"auto", "body", "vegetation", "vehicle", "building"}}, {"description", "Segmentation category (default 'auto')."}};
+        props["category"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"auto", "body", "vegetation", "vehicle", "building", "generic"}}, {"description", "Segmentation category (default 'auto'). 'generic' = any object, unnamed parts part_01… (SAM 2.1, about a minute)."}};
+        props["granularity"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"coarse", "medium", "fine"}}, {"description", "category 'generic' only (default 'medium')."}};
+        props["views"] = QJsonObject{{"type", "integer"}, {"description", "category 'generic' only: rendered views, 4..64 (default: automatic, 12 for dense meshes and 20 for low-poly ones)."}};
         props["solidify"] = QJsonObject{{"type", "boolean"}, {"description", "Give each part real WALL VOLUME before capping (default false). For thin-shell game assets (single-sided surfaces) an exploded part otherwise exposes its hollow interior at the cut; solidify offsets an inner shell so the cut shows a solid wall. Adds geometry — only meaningful for thin shells."}};
         appendTool(
             "split_mesh_by_segments",
@@ -13547,23 +14159,49 @@ QJsonArray MCPServer::buildToolsList()
         props["output"] = QJsonObject{{"type", "string"}, {"description", "Optional path to save the generated mesh (e.g. /tmp/out.glb). If omitted, the mesh is loaded into the current scene instead."}};
         props["resolution"] = QJsonObject{{"type", "integer"}, {"description", "Marching-cubes grid resolution 16..1024 (default 256; 128 is a fast/preview tier). Higher = more detail + slower. Cost is res^3 floats in RAM: 512~=0.5 GB, 768~=1.7 GB, 1024~=4.3 GB. (TripoSR's encoder input is fixed at 512^2, so its detail gains taper off above 512; TripoSG uses a 224^2 DINOv2 encoder and this is purely the extraction grid.)"}};
         props["vertex_color"] = QJsonObject{{"type", "boolean"}, {"description", "TripoSR only: bake its predicted per-vertex color (default true). Ignored by triposg (geometry-only — colour comes from the AI texture pass)."}};
-        props["remove_bg"] = QJsonObject{{"type", "boolean"}, {"description", "Run background removal on the image first (default false). Recommended for photos with a background; the model needs an isolated subject. Falls back to the raw image if the model is unavailable."}};
-        props["matting"] = QJsonObject{{"type", "string"}, {"description", "Matting tier for remove_bg (#1016): 'fast' = U2Net 320px (default), 'best' = BiRefNet 1024px (MIT, ~930 MB, measured ~3x crisper edges on hair/fur). 'best' degrades to 'fast' when its model is unavailable."}};
+        props["remove_bg"] = QJsonObject{{"type", "boolean"}, {"description", "Run background removal on the image first. Default false for TripoSR/TripoSG; default true for triposplat/trellis2/pixal3d (those backends always need a subject matte — omit the field to get the backend default). Recommended for photos with a background. Falls back to the raw image if the model is unavailable."}};
+        props["matting"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"best", "fast"}}, {"description", "Matting tier for remove_bg (#1016): 'best' = BiRefNet 1024px (default; MIT, ~930 MB, measured ~3x crisper edges on hair/fur), 'fast' = U2Net 320px (opt-out). 'best' degrades to 'fast' when its model is unavailable."}};
         props["quality"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"fp32", "int8"}}, {"description", "Precision/size tier, downloaded on demand. TripoSR: fp32 = best (~1.7GB), int8 = smallest with slight quality loss (~430MB). TripoSG: fp32 only (int8 degrades geometry) — int8 is silently upgraded to fp32."}};
         props["smooth"] = QJsonObject{{"type", "boolean"}, {"description", "Taubin-smooth the extracted mesh to remove marching-cubes stair-stepping (default true; volume-preserving)."}};
         props["refine"] = QJsonObject{{"type", "boolean"}, {"description", "After smoothing, Newton-project each vertex back onto the network's true iso-surface via extra decoder queries (default true; recovers grid-quantized detail)."}};
         props["bake_texture"] = QJsonObject{{"type", "boolean"}, {"description", "TripoSR only: bake a real diffuse texture (xatlas unwrap + per-texel decoder color) instead of per-vertex colors (default true; falls back to vertex colors if the bake fails). Ignored by triposg (its colour comes from the GUI AI-texture pass; the CLI/MCP triposg mesh is geometry-only)."}};
         props["texture_size"] = QJsonObject{{"type", "integer"}, {"description", "Baked-texture resolution, any value 64..8192 (default 1024; GUI default for TRELLIS.2 is 2048). xatlas treats it as a hint, so the atlas can land slightly larger. Overrides game_preset's texture cap when both are given (past a Roblox limit it is honoured and flagged). TRELLIS.2's texture VOLUME is a separate knob: tex_res 512|1024."}};
+        {
+            QStringList guideIds;
+            for (const ShapeGuide::PresetInfo& p : ShapeGuide::presets())
+                guideIds << p.id;
+            props["guide"] = QJsonObject{{"type", "string"}, {"description", QStringLiteral(
+                "trellis2/pixal3d only. Shape guide: a rough blockout that steers where the "
+                "generation puts its volume. A preset id (%1), a mesh file path, the name "
+                "of a mesh in the scene, or 'triposg' (TripoSG builds the guide from the same "
+                "image at grid %2; default strength %3; with bake_onto_guide the result keeps "
+                "TripoSG's mesh with TRELLIS.2's textures). The image should show the same kind of object.")
+                .arg(guideIds.join(", "))
+                .arg(ShapeGuide::kTripoSGGuideResolution)
+                .arg(ShapeGuide::kTripoSGGuideDefaultStrength)}};
+            props["guide_strength"] = QJsonObject{{"type", "number"}, {"description",
+                "0..1 (default 0.33): share of the sparse-structure steps the guide replaces. "
+                "~0.3 = the image leads and the guide fixes size/placement; 0.5+ follows the "
+                "guide closely but fights an image that disagrees; 0 = guide only used for the bake."}};
+            props["bake_onto_guide"] = QJsonObject{{"type", "boolean"}, {"description",
+                "Bake the generation's textures (and detail normal map) onto the guide mesh itself, "
+                "keeping its low-poly topology, size and placement."}};
+            props["guide_reach"] = QJsonObject{{"type", "number"}, {"description",
+                "0..1 (default 0.08): projection reach of that bake as a fraction of the guide's size."}};
+        }
+        props["uv_layout"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"parts", "xatlas"}}, {"description", "UV layout of the baked texture. 'parts' (default): islands follow the model's parts and materials (regions by colour, cut to discs, area-preserving flattening) so the texture reads as face / hands / clothes and is easy to paint on. 'xatlas': plain xatlas charts (hundreds of small near-planar scraps, ~10% tighter packing). 'parts' falls back to xatlas on its own when it cannot handle a mesh (a warning says so)."}};
         props["upscale_texture"] = QJsonObject{{"type", "boolean"}, {"description", "Run Real-ESRGAN 2x on the baked diffuse before saving (default false; best-effort — keeps the un-upscaled texture if the upscale model is unavailable)."}};
         props["remove_degenerates"] = QJsonObject{{"type", "boolean"}, {"description", "Drop zero-area, repeated-index and duplicate triangles from the result. Default true."}};
         props["inpaint_seams"] = QJsonObject{{"type", "boolean"}, {"description", "#1017: after baking, AI-fill the atlas gutter (texels no UV chart covered) with LaMa so filtering and MIPs pull continued texture across seams instead of the dilation pass's smeared border colour. Default FALSE — the model is a ~200 MB first-use download and several CPU-seconds. Requires bake_texture; falls back silently to the dilated bake when the model is unavailable."}};
         props["generate_pbr"] = QJsonObject{{"type", "boolean"}, {"description", "Synthesize normal + roughness maps from the baked diffuse (#404 PBRify) and bind them into the material — the polished-surface look (default true; requires bake_texture; fails soft to diffuse-only if the models are unavailable)."}};
-        props["backend"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"trellis2", "pixal3d", "triposr", "triposg"}}, {"description", "Generation backend. DEFAULT: trellis2 when its runtime is installed on this machine, else triposr. trellis2 = Microsoft TRELLIS.2-4B (MIT) via the same trellis-cli runtime — highest quality, real PBR (base color/metallic/roughness) baked natively by QtMeshEditor WITHOUT NVIDIA nvdiffrast/nvdiffrec; pixal3d = TencentARC Pixal3D (MIT), a TRELLIS.2 fork that swaps the global DINOv3 cross-attention for view-aligned projection conditioning — an alternative to trellis2, same runtime, but needs its own pixal3d_* flow weights and has no res-512 texture flow (use resolution 1024 for textures); triposr = fast local single-pass LRM with color; triposg = 1.5B rectified-flow model — higher-fidelity GEOMETRY, slower, geometry-only."}};
+        props["backend"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"trellis2", "pixal3d", "triposr", "triposg", "triposplat"}}, {"description", "Generation backend. DEFAULT: trellis2 when its runtime is installed on this machine, else triposr. triposplat = VAST-AI TripoSplat (MIT): generates up to 262,144 3D Gaussians natively (no Python, CPU; ~13 min at flow_steps 10, ~25 min at the default 20), meshes them on a 1024^3 grid, simplifies to target_tris (default 150000) with a detail normal map and bakes the splat colours; also writes the raw splats as a 3DGS .ply (splat_output, default <output>_splats.ply) — the representation its demos render. Guidance must stay > 1 for it. Includes Meta's DINOv3 image encoder (DINOv3 License). trellis2 = Microsoft TRELLIS.2-4B (MIT) via the same trellis-cli runtime — highest quality, real PBR (base color/metallic/roughness) baked natively by QtMeshEditor WITHOUT NVIDIA nvdiffrast/nvdiffrec; pixal3d = TencentARC Pixal3D (MIT), a TRELLIS.2 fork that swaps the global DINOv3 cross-attention for view-aligned projection conditioning — an alternative to trellis2, same runtime, but needs its own pixal3d_* flow weights and has no res-512 texture flow (use resolution 1024 for textures); triposr = fast local single-pass LRM with color; triposg = 1.5B rectified-flow model — higher-fidelity GEOMETRY, slower, geometry-only."}};
         props["pixal_fov"] = QJsonObject{{"type", "number"}, {"description", "pixal3d only: horizontal field of view of the input image in DEGREES, which fixes the projection camera. Omit to use Pixal3D's own training value (49.13) — guessing mis-places the camera the whole backend depends on."}};
         props["no_naf"] = QJsonObject{{"type", "boolean"}, {"description", "pixal3d only: skip the NAF guided upsampler (removes the pixal3d_naf.gguf dependency, but the shape and texture stages lose their high-frequency projection branch). Default false."}};
-        props["flow_steps"] = QJsonObject{{"type", "integer"}, {"description", "TripoSG rectified-flow Euler steps 1..200 (default 25; 50 = reference quality, 10 = fast preview). Ignored by the other backends."}};
-        props["guidance"] = QJsonObject{{"type", "number"}, {"description", "TripoSG classifier-free-guidance scale 0..30 (default 7; 0 disables CFG and halves DiT cost). Ignored by the other backends."}};
-        props["seed"] = QJsonObject{{"type", "integer"}, {"description", "trellis2 only: deterministic generation seed (default 42)."}};
+        props["flow_steps"] = QJsonObject{{"type", "integer"}, {"description", "Flow-matching Euler steps. TripoSG: 1..200 (default 25; 50 = reference quality, 10 = fast preview). triposplat: 1..100 (default 20 = reference; 10 measured as reliable at half the time). Ignored by the other backends."}};
+        props["guidance"] = QJsonObject{{"type", "number"}, {"description", "Classifier-free-guidance scale 0..30. TripoSG: default 7 (0 disables CFG and halves DiT cost). triposplat: default 3; keep it above 1 — without guidance some seeds come out as scattered fragments. Ignored by the other backends."}};
+        props["seed"] = QJsonObject{{"type", "integer"}, {"description", "trellis2 / triposplat: deterministic generation seed (default 42)."}};
+        props["gaussians"] = QJsonObject{{"type", "integer"}, {"description", "triposplat only: number of Gaussians 32768..262144 (default 262144; rounded to a multiple of 32). Fewer = coarser splats and mesh."}};
+        props["splat_output"] = QJsonObject{{"type", "string"}, {"description", "triposplat only: where to write the generated Gaussians as a standard 3DGS .ply (opens in SuperSplat/SparkJS). Default: <output>_splats.ply when 'output' is set."}};
         props["preset"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"fast", "balanced", "high"}}, {"description", "trellis2 only: quality preset (default balanced). fast = 512 pipeline, balanced = 1024 cascade, high = 1536 cascade (more VRAM/time)."}};
         {
             QJsonArray presetEnum;
@@ -14099,10 +14737,11 @@ QJsonArray MCPServer::buildToolsList()
         props["eye"] = QJsonObject{{"type", "string"}, {"description", "Eye colour: #rrggbb or blue/green/brown/hazel/grey/dark."}};
         props["bust"] = QJsonObject{{"type", "boolean"}, {"description", "Head and shoulders only (previews)."}};
         props["skin_texture"] = QJsonObject{{"type", "boolean"}, {"description", "Bake a procedural skin texture (tone variation, blush, freckles, pores) for the body instead of a flat colour (default true)."}};
-        props["hair"] = QJsonObject{{"type", "string"}, {"description", "Hairstyle name from the hair bundle (e.g. short02, bob01, long01, ponytail01, afro01); omit for bald. Native head only."}};
+        props["hair"] = QJsonObject{{"type", "string"}, {"description", "Hairstyle: a name from the hair bundle (short02, bob01, long01, ponytail01, afro01), proc:<preset> for native procedural hair cards (short_straight, medium_layered, long_straight, wavy, curly, bob, ponytail, short_side_part, pixie, buzz, afro, curly_bob, shag, long_wavy, high_ponytail, low_ponytail, side_swept_long), or lib:<id> for an imported library hairstyle; omit for bald. Native head only."}};
+        props["hair_params"] = QJsonObject{{"type", "object"}, {"description", "Numeric overrides for a proc: hairstyle: length (m), density, volume, curliness, clumping, frizz, parting (-1..1), layers, taper, thickness, fringe, tipCurl, gravity, hairlineOffset, ponytail, tieHeight, whorl, quality (0-2), seed."}};
         props["hair_colour"] = QJsonObject{{"type", "string"}, {"description", "Hair colour: a preset (black, dark_brown, brown, light_brown, blonde, platinum_blonde, red, gray, white) or \"#rrggbb\" (default brown). Needs hair."}};
-        props["top"] = QJsonObject{{"type", "string"}, {"description", "Procedural top: none (default), tshirt, longsleeve, tank. Cut from the body, so it follows every shape and animation."}};
-        props["bottom"] = QJsonObject{{"type", "string"}, {"description", "Procedural bottom: none (default), shorts, pants."}};
+        props["top"] = QJsonObject{{"type", "string"}, {"description", "Procedural top: none, tshirt (default), longsleeve, tank. Cut from the body, so it follows every shape and animation."}};
+        props["bottom"] = QJsonObject{{"type", "string"}, {"description", "Procedural bottom: none, shorts (default), pants."}};
         props["top_colour"] = QJsonObject{{"type", "string"}, {"description", "Top colour: a name (white, black, gray, red, orange, yellow, green, teal, blue, navy, purple, pink, brown, beige, khaki, denim) or \"#rrggbb\"."}};
         props["bottom_colour"] = QJsonObject{{"type", "string"}, {"description", "Bottom colour (same names as top_colour)."}};
         props["eyelashes"] = QJsonObject{{"type", "boolean"}, {"description", "Eyelashes: a curved alpha-card strip along each lid margin that follows the blink and squint shapes (default true; needs the MHR head and open_eyes)."}};
@@ -15160,6 +15799,7 @@ QJsonArray MCPServer::buildToolsList()
         props["root_motion"] = QJsonObject{{"type", "boolean"}, {"description", "Estimate root movement from the camera projection (default true); false records in place."}};
         props["fps"] = QJsonObject{{"type", "number"}, {"description", "Capture rate (default 30)."}};
         props["smooth"] = QJsonObject{{"type", "boolean"}, {"description", "One-Euro smoothing (default true)."}};
+        props["refine_hands"] = QJsonObject{{"type", "boolean"}, {"description", "sam3dbody: Meta's hand refinement (hand crops + hand decoder, better fingers and wrists, ~2 extra backbone runs per frame; hands under 64 px are skipped). Default true; needs the hand graphs, otherwise body-only."}};
         props["algo"] = QJsonObject{{"type", "string"}, {"description", "sam3dbody (default): SAM 3D Body, accurate with fingers, seconds per frame (fps is capped at 30, default 10 for it; models ~3.6 GB on first use; falls back to pose-ik with the reason when unavailable) or pose-ik: MediaPipe landmarks, fast."}};
         QJsonArray required;
         required.append("video_path");
@@ -15605,6 +16245,19 @@ QJsonArray MCPServer::buildToolsList()
     }
     {
         QJsonObject props;
+        props["owner"] = QJsonObject{{"type", "string"}, {"description", "bone:<entity>/<bone> — the END bone of the chain (a hand or a foot); its parent and grandparent bend."}};
+        props["pole"] = QJsonObject{{"type", "boolean"}, {"description", "Also create a pole handle that sets the elbow/knee direction (default true)."}};
+        props["target_position"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "Optional world [x,y,z] for the target handle (default: where the end bone is now, so nothing moves)."}};
+        props["pole_position"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "Optional world [x,y,z] for the pole handle (default: on the side the middle joint already bends to)."}};
+        appendTool("create_ik_chain",
+                   "Create a 2-bone IK chain with viewport HANDLES: scene nodes for the target (and pole) are created and an ik "
+                   "constraint is added on the end bone. Move the handles (transform_mesh {name, position}) to pose the limb; "
+                   "influence (set_constraint) blends FK <-> IK; bake_constraints writes keyframes. Handles are editor-only (not "
+                   "exported as geometry) and are removed with the constraint. One undo step.",
+                   props, QJsonArray{"owner"});
+    }
+    {
+        QJsonObject props;
         props["id"] = QJsonObject{{"type", "string"}, {"description", "Constraint id (see list_constraints)."}};
         props["params"] = QJsonObject{{"type", "object"}, {"description", "Parameters to change (same keys as add_constraint, plus target / pole / name)."}};
         props["enabled"] = QJsonObject{{"type", "boolean"}, {"description", "false mutes the constraint, true re-enables it."}};
@@ -15817,6 +16470,8 @@ QJsonArray MCPServer::buildToolsList()
         );
     }
 
+    appendRigToolDefs(tools);
+
     // mirror_skin_weights (Skel slice E #559)
     {
         QJsonObject props;
@@ -15931,10 +16586,14 @@ QJsonArray MCPServer::buildToolsList()
         QJsonObject props;
         props["file"]       = QJsonObject{{"type", "string"}, {"description", "Path to the source mesh (any format the importer accepts: .mesh, .fbx, .gltf, .abc, etc.). Mesh must expose per-vertex normals."}};
         props["anim"]       = QJsonObject{{"type", "string"}, {"description", "Animation clip name to bake (skeletal: list_skeletal_animations; mesh-anim: the vertex clip; morph: the weight clip, defaults to \"MorphAnim\" when omitted)."}};
-        props["mode"]       = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"skeletal", "rigid", "mesh-anim", "morph"}},
-            {"description", "VAT variant (#522). skeletal (default): per-vertex post-skinning positions. rigid: one rotation+pivot per chunk (submesh) per frame, fitted to the animation - destruction / mechanical pieces. mesh-anim: a full-mesh vertex clip (Alembic cache / VAT_POSE stream). morph: a morph-weight clip resolved to vertex positions."}};
-        props["encoding"]   = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"rgba8", "rgba16", "exr"}},
-            {"description", "Texture bit depth: rgba8 (8-bit PNG, smallest), rgba16 (16-bit PNG, default), exr (float32, lossless)."}};
+        props["mode"]       = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"skeletal", "rigid", "mesh-anim", "morph", "bone-texture"}},
+            {"description", "VAT variant (#522). skeletal (default): per-vertex post-skinning positions. rigid: one rotation+pivot per chunk (submesh) per frame, fitted to the animation - destruction / mechanical pieces. mesh-anim: a full-mesh vertex clip (Alembic cache / VAT_POSE stream). morph: a morph-weight clip resolved to vertex positions. bone-texture (#1166): per-frame bone SKINNING matrices instead of vertex positions (O(bones x frames)); bakes every skeletal clip (or `animations`) into `<basename>_bones.exr` + `<basename>_bones.json` and writes the rigged mesh `<basename>.glb`; the shader skins on the GPU so one mesh + texture drive an instanced crowd."}};
+        props["animations"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}},
+            {"description", "bone-texture only: clips to stack into the texture (default: every skeletal clip; `anim` alone bakes one)."}};
+        props["export_mesh"] = QJsonObject{{"type", "boolean"},
+            {"description", "bone-texture only: also write the rigged mesh `<basename>.glb` (default true)."}};
+        props["encoding"]   = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"rgba8", "rgba16", "exr", "rgba32f", "rgba16f"}},
+            {"description", "Texture encoding. Vertex modes: rgba8 (8-bit PNG, smallest), rgba16 (16-bit PNG, default), exr (float32, lossless). bone-texture: rgba32f (float EXR, default; `exr` is accepted) or rgba16f (half EXR)."}};
         props["target"]     = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"agnostic", "unity", "unreal", "godot"}},
             {"description", "Target engine recorded in the sidecar (`_target`); a non-agnostic target also copies that engine's shader template next to the bake. Default agnostic."}};
         props["include_shaders"] = QJsonObject{{"type", "string"}, {"description", "Comma-separated engine templates to copy next to the bake: godot, unity, unreal, or all."}};
@@ -15952,7 +16611,9 @@ QJsonArray MCPServer::buildToolsList()
             "(height = 2 × frames; top half positions, bottom half normals - rigid: pivots + quaternions) "
             "plus `<basename>-remap_info.json` with the canonical `os-remap` sidecar shape and a `_mode` key. "
             "Off-the-shelf openvat reference shaders for Godot / Unity / Unreal / Blender consume the "
-            "per-vertex output unmodified; rigid bakes ship openvat_rigid.gdshader.",
+            "per-vertex output unmodified; rigid bakes ship openvat_rigid.gdshader. "
+            "mode bone-texture is the skeletal alternative (#1166): per-frame bone skinning matrices "
+            "for GPU skinning of instanced crowds (Godot template: bone_texture.gdshader + BoneTextureMesh.gd).",
             props,
             required
         );

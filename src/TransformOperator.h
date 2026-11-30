@@ -161,7 +161,7 @@ protected:
     void mousePressEvent(QMouseEvent *e);
     void mouseMoveEvent(QMouseEvent *e);
     void mouseReleaseEvent(QMouseEvent *e);
-    void wheelEvent(QWheelEvent *e){}
+    void wheelEvent(QWheelEvent * /*e*/){ /* the transform tool ignores wheel input */ }
 
 private:
     static TransformOperator*               m_pSingleton; // the only instance of this!
@@ -186,7 +186,8 @@ public:
     /// Ray-pick a skeleton-debug bone at `pos`. Only succeeds when the hit
     /// entity has its skeleton overlay visible. Selects the owning entity and
     /// bone in the animation controller. Returns false on miss.
-    bool tryPickBoneAt(const QPoint& pos, SelectionMode mode = NEW_SELECT);
+    bool tryPickBoneAt(const QPoint& pos, SelectionMode mode = NEW_SELECT,
+                       bool* refusedSelection = nullptr);
 private:
     //Ogre::SceneNode*                        m_pSelectedNode;
     Ogre::RaySceneQuery*                    m_pRayQuery  = nullptr;

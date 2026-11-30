@@ -100,8 +100,8 @@ public:
                               int layerIndex,
                               std::vector<uint8_t> before,
                               std::vector<uint8_t> after,
-                              int width,
-                              int height,
+                              int /*width*/,
+                              int /*height*/,
                               std::string entityName,
                               int channel)
         : QUndoCommand(QStringLiteral("Texture paint"))
@@ -109,8 +109,6 @@ public:
         , m_layerIndex(layerIndex)
         , m_before(std::move(before))
         , m_after(std::move(after))
-        , m_width(width)
-        , m_height(height)
         , m_entityName(std::move(entityName))
         , m_channel(channel)
     {
@@ -140,8 +138,6 @@ private:
     int m_layerIndex = 0;
     std::vector<uint8_t> m_before;
     std::vector<uint8_t> m_after;
-    int m_width = 0;
-    int m_height = 0;
     std::string m_entityName;
     int m_channel = 0;
     bool m_skipFirstRedo = true;
@@ -157,7 +153,7 @@ public:
                         int channel,
                         PaintLayerStack::Snapshot before,
                         PaintLayerStack::Snapshot after)
-        : QUndoCommand(std::move(label))
+        : QUndoCommand(label)
         , m_controller(controller)
         , m_entityName(std::move(entityName))
         , m_channel(channel)
@@ -200,8 +196,8 @@ public:
                                   int layerIndex,
                                   std::vector<uint8_t> before,
                                   std::vector<uint8_t> after,
-                                  int width,
-                                  int height,
+                                  int /*width*/,
+                                  int /*height*/,
                                   std::string entityName,
                                   int channel,
                                   QString label)
@@ -210,8 +206,6 @@ public:
         , m_layerIndex(layerIndex)
         , m_before(std::move(before))
         , m_after(std::move(after))
-        , m_width(width)
-        , m_height(height)
         , m_entityName(std::move(entityName))
         , m_channel(channel)
     {}
@@ -235,8 +229,6 @@ private:
     int m_layerIndex = 0;
     std::vector<uint8_t> m_before;
     std::vector<uint8_t> m_after;
-    int m_width = 0;
-    int m_height = 0;
     std::string m_entityName;
     int m_channel = 0;
     bool m_skipFirstRedo = true;
@@ -2747,6 +2739,16 @@ bool TexturePaintController::ensurePaintableTexture(int resolution)
         SentryReporter::addBreadcrumb("ui.action",
             QStringLiteral("Texture paint: loaded existing %1×%2 from '%3'")
                 .arg(m_buffer.width()).arg(m_buffer.height()).arg(existingTex));
+        const int lane = PaintChannelNS::ormLane(m_activeChannel);
+        if (lane >= 0) {
+            // Paint the channel's own lane, not the RGB of a packed ORM image
+            // (see extractOrmLane). The greyed buffer must never be written
+            // back into that image in place: after a glTF import it is the
+            // same texture the `metallic` slot renders as the packed map.
+            PaintChannelNS::extractOrmLane(m_buffer.data(), lane);
+            m_originalTexture.reset();
+            m_forceManualPaintTexture = true;
+        }
     }
 
     static unsigned int s_unique = 0;
@@ -5647,7 +5649,7 @@ void TexturePaintController::setUvOverlayVisible(bool on)
 {
     if (m_uvOverlayVisible == on) return;
     m_uvOverlayVisible = on;
-    if (on && m_uvOverlayUri.isEmpty()) refreshUvOverlay();
+    if (on && m_uvOverlayUri.isEmpty()) { refreshUvOverlay(); }
     emit uvOverlayChanged();
 }
 
@@ -5844,7 +5846,7 @@ void TexturePaintController::updateMeshHover(OgreWidget* widget, const QPoint& s
 
 void TexturePaintController::clearMeshHover()
 {
-    if (m_ringObj) m_ringObj->clear();
+    if (m_ringObj) { m_ringObj->clear(); }
     emit hoveredUVChanged(-1.0, -1.0);
 }
 

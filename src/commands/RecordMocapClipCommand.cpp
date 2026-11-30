@@ -69,10 +69,10 @@ RecordMocapClipCommand::RecordMocapClipCommand(
       m_entityName(std::move(entityName)),
       m_samples(std::move(samples)),
       m_mapping(std::move(mapping)),
-      m_options(options)
+      m_options(std::move(options))
 {
     setText(QObject::tr("Record performance capture '%1'")
-                .arg(options.clipName));
+                .arg(m_options.clipName));
 }
 
 RecordMocapClipCommand::~RecordMocapClipCommand() = default;

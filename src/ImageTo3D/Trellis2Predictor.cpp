@@ -1,8 +1,10 @@
 #include "Trellis2Predictor.h"
 
 #include "BackgroundRemover.h"
+#include "PillowResample.h"
 #include "Trellis2Bake.h"
 #include "Trellis2Interchange.h"
+#include "ShapeGuide.h"
 
 #include <QCoreApplication>
 #include <QThread>
@@ -333,7 +335,7 @@ QString Trellis2Predictor::runtimeDescription()
     if (!trellisCliPath().isEmpty())
         return QStringLiteral(
             "TRELLIS.2 models not downloaded yet. Open AI Model Settings → "
-            "QtMeshEditor Models and download 'TRELLIS.2 (trellis.cpp)' "
+            "QtMesh Editor Models and download 'TRELLIS.2 (trellis.cpp)' "
             "(plus 'TRELLIS.2 cascade' for the Balanced/High presets).");
     return QStringLiteral(
         "TRELLIS.2 runtime not installed. Either build trellis.cpp and point "
@@ -447,6 +449,8 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
         return false;
     }();
     QString warning;
+    QString guideNote;
+    const bool guideWanted = opts.guideIndices.size() >= 3 && opts.guidePositions.size() >= 9;
     bool matteReady = inputHasMatte;
     if (!inputHasMatte && opts.removeBackground && !mockRun) {
         if (!report(Stage::Encode, 0, 1))
@@ -487,17 +491,16 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
             bg.keepAlpha = true;
             bg.quality = usedQ;   // #1016: MUST match the model actually loaded
             const BackgroundRemover::Result cut =
-                BackgroundRemover::removeBackground(subject, model, bg);
+                BackgroundRemover::removeBackgroundWithFallback(subject, model, bg);
             if (cut.ok) {
                 subject = cut.image;
                 matteReady = true;
                 // #1016: say which matting model ran. Without this the tier
                 // bug was invisible — a failed matte just looked like a mesh
                 // with a backdrop slab, with nothing in the log to explain it.
-                fprintf(stderr, "[trellis2] matte: %s (%s)\n",
-                        usedQ == BackgroundRemover::Quality::Best
-                            ? "BiRefNet 1024" : "U2Net 320",
-                        qPrintable(QFileInfo(model).fileName()));
+                fprintf(stderr, "[trellis2] matte: %s\n",
+                        cut.qualityUsed == BackgroundRemover::Quality::Best
+                            ? "BiRefNet 1024" : "U2Net 320");
             } else {
                 fprintf(stderr, "[trellis2] matte FAILED (%s) — the whole frame "
                         "is treated as foreground; the background will be "
@@ -510,6 +513,27 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
             warning = QStringLiteral(
                 "built without ENABLE_ONNX — no U²-Net background removal; "
                 "the whole frame is treated as foreground.");
+        }
+    }
+
+    // ---- 1b. upstream input preparation (TRELLIS.2 only) ----------------------
+    // Microsoft's preprocess_image shrinks the input to a 1024 px long side
+    // with Pillow's LANCZOS before cropping. The res-1024 texture flow reacts
+    // to that resample: measured over seeds 1-6 on a navy-suit character, this
+    // (plus the tight crop below) took the mean suit metallic from 0.69 to
+    // 0.48 and gave fully clean seeds where the full-res input gave none.
+    // PillowResample is bit-exact with Pillow; skipped when the image already
+    // fits (the premultiply round trip would still alter it). Pixal3D was not
+    // measured, so it keeps the previous input. trellis.cpp only: the Python
+    // sidecar runs upstream's preprocess_image itself, and it decides whether
+    // the input carries a matte from the image it receives — a resample could
+    // round a barely-translucent alpha up to opaque and make it refuse the input.
+    if (!opts.pixal3d && kind == RuntimeKind::TrellisCpp) {
+        const QSize fit = PillowResample::fitLongSide(subject.size());
+        if (fit != subject.size()) {
+            const QImage scaled = PillowResample::resizeLikePillow(subject, fit);
+            if (!scaled.isNull())
+                subject = scaled;
         }
     }
 
@@ -670,6 +694,10 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
     if (opts.texVolumeRes == 512 || opts.texVolumeRes == 1024)
         args << QStringLiteral("--tex-res")
              << QString::number(opts.texVolumeRes);
+    // Upstream crops to the subject bbox with no margin; trellis-cli's
+    // default is x1.10. See step 1b for the measurement.
+    if (!opts.pixal3d)
+        args << QStringLiteral("--crop-margin") << QStringLiteral("1.0");
     if (opts.pixal3d) {
         // Same runtime, same model directory — only the flow weights differ
         // (trellis-cli prefixes them with `pixal3d_`; the decoders are shared).
@@ -681,6 +709,35 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
             args << QStringLiteral("--fov") << QString::number(opts.fovDeg);
         if (opts.noNaf)
             args << QStringLiteral("--no-naf");
+    }
+    // Shape guide: start the sparse-structure flow from the guide's latent
+    // (the --ss-control flag of the trellis.cpp fork pinned in cmake/TrellisCpp.cmake). A guide that cannot be encoded
+    // is reported and the generation continues unguided.
+    bool guideControlUsed = false;
+    if (guideWanted && opts.guideStrength > 0.0f) {
+        const QString latentPath = QDir(tmp.path()).filePath(QStringLiteral("guide.ss"));
+        // Only the path ShapeGuide::ensureEncoderBlocking handed over: it
+        // applies the digest policy, and an empty path means the cached file
+        // is missing or failed verification, so it must not be picked up here.
+        const QString encoder = opts.guideEncoderPath;
+        ShapeGuide::Mesh gm;
+        gm.positions = opts.guidePositions;
+        gm.indices = opts.guideIndices;
+        QString gerr;
+        if (encoder.isEmpty()) {
+            gerr = QStringLiteral("the shape-guide encoder is not installed or failed verification");
+        } else if (ShapeGuide::writeControlLatent(gm, encoder, latentPath, &gerr)) {
+            const float s = std::clamp(opts.guideStrength, 0.0f, 1.0f);
+            args << QStringLiteral("--ss-control") << latentPath
+                 << QStringLiteral("--ss-control-strength") << QString::number(s);
+            guideControlUsed = true;
+            guideNote += QStringLiteral("generation guided (strength %1)").arg(s, 0, 'f', 2);
+        }
+        if (!guideControlUsed) {
+            if (!warning.isEmpty())
+                warning += QStringLiteral(" ");
+            warning += QStringLiteral("shape guide not applied to the generation (%1).").arg(gerr);
+        }
     }
     QProcess proc;
     proc.setProgram(cli);
@@ -764,8 +821,29 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
     drainStderr();
     if (cancelled)
         return failResult(QStringLiteral("cancelled"));
-    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0)
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+        if (errBuf.contains("unknown option: --crop-margin"))
+            return failResult(QStringLiteral(
+                "trellis2: the trellis-cli at %1 is older than this QtMesh Editor (no --crop-margin). "
+                "If that path is an older install set by %2 or the QSettings key %3, clear it to use the "
+                "bundled runtime; otherwise rebuild the bundled runtime (cmake/TrellisCpp.cmake).")
+                    .arg(QDir::toNativeSeparators(cli), QLatin1String(kEnvCliVar),
+                         QLatin1String(kCliSettingsKey)));
+        if (guideControlUsed && errBuf.contains("unknown option: --ss-control"))
+            // Name the binary that ran: the usual cause is a stale override
+            // (QTMESH_TRELLIS2_CLI / QSettings ai/trellis2Cli) pointing at an
+            // older install, which wins over the bundled runtime.
+            return failResult(QStringLiteral(
+                "trellis2: the trellis-cli at %1 has no shape-guide support (--ss-control). "
+                "If that path is an older install set by %2 or the QSettings key %3, clear it to use the bundled runtime; "
+                "otherwise rebuild the bundled runtime (cmake/TrellisCpp.cmake pins a trellis.cpp with --ss-control), "
+                "or, from qtmesh/MCP, pass --guide-strength 0 with --bake-onto-guide to bake onto the guide without shape control "
+                "(the Inspector only bakes onto the guide from strength %4).")
+                    .arg(QDir::toNativeSeparators(cli), QLatin1String(kEnvCliVar),
+                         QLatin1String(kCliSettingsKey),
+                         QString::number(ShapeGuide::kBakeOnGuideMinStrength, 'f', 1)));
         return failFromTrellisCliProcess(proc, errBuf);
+    }
     Trellis2Interchange::ReadResult rr =
         Trellis2Interchange::readTrellisCppDump(outDump);
     if (!rr.ok)
@@ -785,6 +863,13 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
     const QString python = pythonPath();
     const QString script = generateScriptPath();
 
+    if (guideWanted && opts.guideStrength > 0.0f) {
+        if (!warning.isEmpty())
+            warning += QStringLiteral(" ");
+        warning += QStringLiteral(
+            "the Python TRELLIS.2 runtime cannot follow a shape guide; it only "
+            "steers the bundled trellis.cpp runtime.");
+    }
     QStringList args{script,
                      QStringLiteral("--input"), inputPng,
                      QStringLiteral("--output"), outQtm3d,
@@ -972,10 +1057,94 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
         gr.remeshResolution = envRes > 0 ? std::clamp(envRes, 64, 2048) : srcRes;
     }
     gr.exportWeldedSource = opts.bakeTexture;   // the bake needs a consistently wound source
-    const Trellis2Bake::GameReadyResult processed =
+    Trellis2Bake::GameReadyResult processed =
         Trellis2Bake::makeGameReady(src.positions, src.indices, gr);
     if (!processed.ok)
         return failResult(QStringLiteral("trellis2: %1").arg(processed.error));
+    // Shape guide as the bake target: the generation's textures (and its
+    // detail as a normal map) land on the user's own low-poly mesh. The guide
+    // goes to the grid frame the guide latent used, then a uniform-scale +
+    // translation ICP fits it onto the generated surface (the guide drove the
+    // generation, but the body still lands a few voxels off, and below 0.67
+    // strength the image decides the proportions).
+    float guideFitScale = 1.0f;
+    float guideFitYaw = 0.0f;
+    float guideFitOffset[3] = {0.0f, 0.0f, 0.0f};
+    ShapeGuide::GridPlacement guidePlacement;
+    // Whether the output IS the guide mesh. Requested, but dropped (keeping
+    // the generated mesh, with a warning) when the guide cannot be fitted or
+    // would break a hard triangle ceiling.
+    bool bakeOnGuide = guideWanted && opts.bakeOntoGuide;
+    auto addWarning = [&warning](const QString& w) {
+        if (!warning.isEmpty())
+            warning += QStringLiteral(" ");
+        warning += w;
+    };
+    if (bakeOnGuide && opts.strictTriangleBudget && opts.targetTriangles > 0
+        && static_cast<int>(opts.guideIndices.size() / 3) > opts.targetTriangles) {
+        addWarning(QStringLiteral(
+            "the shape guide has %1 triangles, over the %2-triangle ceiling of this preset: "
+            "kept the generated mesh instead of baking onto the guide.")
+                       .arg(opts.guideIndices.size() / 3)
+                       .arg(opts.targetTriangles));
+        bakeOnGuide = false;
+    }
+    if (bakeOnGuide) {
+        ShapeGuide::Mesh gm;
+        gm.positions = opts.guidePositions;
+        gm.indices = opts.guideIndices;
+        guidePlacement = ShapeGuide::placementFor(gm);
+        ShapeGuide::Mesh target = ShapeGuide::toGrid(gm, guidePlacement);
+        const bool welded = !processed.weldedPositions.empty();
+        const Trellis2Bake::TargetFit fit = Trellis2Bake::fitTargetToSource(
+            target.positions, target.indices,
+            welded ? processed.weldedPositions : src.positions,
+            welded ? processed.weldedIndices : src.indices);
+        if (!fit.ok) {
+            // A degenerate guide (no area) has nothing to bake onto: never
+            // hand it back as a successful result.
+            addWarning(QStringLiteral(
+                "the shape guide could not be fitted to the generation (no usable surface): "
+                "kept the generated mesh instead of baking onto the guide."));
+            bakeOnGuide = false;
+        } else {
+            guideFitScale = fit.scale;
+            guideFitYaw = fit.yaw;
+            for (int k = 0; k < 3; ++k) guideFitOffset[k] = fit.offset[k];
+            const float c = std::cos(fit.yaw), sn = std::sin(fit.yaw);
+            for (size_t v = 0; v + 2 < target.positions.size(); v += 3) {
+                float* p = &target.positions[v];
+                const float x = c * p[0] - sn * p[1], y = sn * p[0] + c * p[1];
+                p[0] = fit.scale * x + fit.offset[0];
+                p[1] = fit.scale * y + fit.offset[1];
+                p[2] = fit.scale * p[2] + fit.offset[2];
+            }
+            fprintf(stderr,
+                    "[trellis2] shape guide as bake target: %zu tris, fit yaw %.1f deg, scale %.3f "
+                    "offset (%.3f %.3f %.3f), mean gap %.4f -> %.4f\n",
+                    target.indices.size() / 3, guideFitYaw * 57.29578f, guideFitScale,
+                    guideFitOffset[0], guideFitOffset[1], guideFitOffset[2],
+                    fit.meanDistanceBefore, fit.meanDistanceAfter);
+            processed.positions = std::move(target.positions);
+            processed.indices = std::move(target.indices);
+            processed.outputTriangles = static_cast<int>(processed.indices.size() / 3);
+            if (!guideNote.isEmpty())
+                guideNote += QStringLiteral("; ");
+            guideNote += QStringLiteral("baked onto the guide (%1 triangles, fit scale %2, turned %3°)")
+                             .arg(processed.outputTriangles)
+                             .arg(guideFitScale, 0, 'f', 3)
+                             .arg(guideFitYaw * 57.29578f, 0, 'f', 0);
+            // The output IS the guide mesh: at a low strength the generation
+            // follows the image, so its texture can stretch over the guide.
+            if (opts.guideStrength < ShapeGuide::kBakeOnGuideMinStrength)
+                addWarning(QStringLiteral(
+                    "baked onto the guide at strength %1: below ~%2 the generation follows the "
+                    "image, so the texture may stretch over the guide (raise the strength, or "
+                    "drop --bake-onto-guide to keep the generated shape).")
+                               .arg(opts.guideStrength, 0, 'f', 2)
+                               .arg(ShapeGuide::kBakeOnGuideMinStrength, 0, 'f', 2));
+        }
+    }
     fprintf(stderr,
             "[trellis2] game-ready: %d -> %d tris (welded %d, dropped %d comps, "
             "simplify err %.4f%s)\n",
@@ -1008,6 +1177,11 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
     r.bakeTrellisUprightX = srcFamily.isEmpty()
                                 ? opts.pixal3d
                                 : srcFamily == QLatin1String("pixal3d");
+    // A baked guide is put into the TRELLIS grid frame by ShapeGuide::toGrid,
+    // whatever the model family, so Pixal3D's extra upright turn must not
+    // apply to it.
+    if (bakeOnGuide)
+        r.bakeTrellisUprightX = false;
 
     // ---- 5. native multi-channel PBR bake (Phase 7) ----------------------------
     bool baked = false;
@@ -1016,6 +1190,11 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
         bo.textureSize = opts.textureSize;
         bo.supersample = opts.supersample;
         bo.bakeNormalMap = opts.bakeNormalMap;
+        bo.partIslands = opts.partUvIslands;
+        if (bakeOnGuide)
+            bo.rayProjectFraction = std::clamp(opts.guideRayReach, 0.0f, 1.0f);
+        if (const QByteArray rp = qgetenv("QTMESH_TRELLIS2_RAY_PROJECT"); !rp.isEmpty())
+            bo.rayProjectFraction = std::clamp(rp.toFloat(), 0.0f, 1.0f);
         // The dense source carries the dual-grid's voxel terracing (the remesh
         // reproduces it faithfully): unsmoothed it bakes into the detail map as
         // contour-line banding on every flat panel, forehead and neck. Each pass
@@ -1059,6 +1238,12 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
             r.texture = std::move(bk.baseColor);
             r.roughnessMap = std::move(bk.roughness);
             r.metallicMap = std::move(bk.metallic);
+            r.uvCharts = bk.charts;
+            r.partUvIslands = bk.partIslands;
+            if (opts.partUvIslands && !bk.partIslands)
+                r.warning += (r.warning.isEmpty() ? QString() : QStringLiteral(" "))
+                    + QStringLiteral("part UV islands unavailable (%1) — used xatlas charts")
+                          .arg(bk.partIslandWarning);
             r.normalMap = std::move(bk.normalMap);
             baked = true;
         } else {
@@ -1089,6 +1274,31 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
 
     if (r.vertexCount <= 0 || r.triangleCount <= 0)
         return failResult(QStringLiteral("trellis2: generation produced an empty mesh."));
+
+    // Hand the baked guide back in its own coordinates. Positions are still in
+    // the grid frame here (the callers rotate grid -> editor), so undo the fit
+    // and the placement in grid terms: p' = R(editor) = (p - off)/fit/scale + R(centre).
+    if (bakeOnGuide && opts.guideKeepPlacement && guidePlacement.scale > 0.0f) {
+        r.nodeScale = 1.0f;   // already in the guide's own units
+        float rc[3];
+        ShapeGuide::editorToGridDir(guidePlacement.centre, rc);
+        const float k = 1.0f / (guideFitScale * guidePlacement.scale);
+        const float c = std::cos(guideFitYaw), sn = std::sin(guideFitYaw);
+        // Undo the fitted turn too (Rz(-yaw)), on normals as well.
+        auto unturn = [c, sn](float* p) {
+            const float x = c * p[0] + sn * p[1], y = -sn * p[0] + c * p[1];
+            p[0] = x; p[1] = y;
+        };
+        for (size_t v = 0; v + 2 < r.positions.size(); v += 3) {
+            float* p = &r.positions[v];
+            for (int a = 0; a < 3; ++a) p[a] = (p[a] - guideFitOffset[a]) * k;
+            unturn(p);
+            for (int a = 0; a < 3; ++a) p[a] += rc[a];
+        }
+        for (size_t v = 0; v + 2 < r.normals.size(); v += 3)
+            unturn(&r.normals[v]);
+    }
+    r.guideNote = guideNote;
 
     report(Stage::Decode, 1, 1);
     r.ok = true;

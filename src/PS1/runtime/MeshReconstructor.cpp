@@ -195,9 +195,12 @@ void expandBounds(MeshReconstructionStats &stats, const ReconstructedVertex &v)
 {
     if (!stats.boundsSeeded) {
         stats.boundsSeeded = true;
-        stats.boundsMinX = stats.boundsMaxX = v.px;
-        stats.boundsMinY = stats.boundsMaxY = v.py;
-        stats.boundsMinZ = stats.boundsMaxZ = v.pz;
+        stats.boundsMinX = v.px;
+        stats.boundsMaxX = v.px;
+        stats.boundsMinY = v.py;
+        stats.boundsMaxY = v.py;
+        stats.boundsMinZ = v.pz;
+        stats.boundsMaxZ = v.pz;
         return;
     }
     stats.boundsMinX = std::min(stats.boundsMinX, v.px);
@@ -1440,7 +1443,9 @@ void weldAndSmoothSubMesh(ReconstructedSubMesh &sub)
         if (it == uniqueIndex.constEnd()) {
             idx = static_cast<uint32_t>(welded.size());
             ReconstructedVertex nv = v;
-            nv.nx = nv.ny = nv.nz = 0.0f; // accumulate below
+            nv.nx = 0.0f; // accumulate below
+            nv.ny = 0.0f;
+            nv.nz = 0.0f;
             welded.append(nv);
             uniqueIndex.insert(k, idx);
         } else {

@@ -14,31 +14,31 @@ export const links = {
 export const media = {
   mergeDemo: {
     src: 'https://github.com/user-attachments/assets/441f90c5-1968-4838-8001-4ca24856a501',
-    alt: 'QtMeshEditor animation merge workflow with imported FBX assets'
+    alt: 'QtMesh Editor animation merge workflow with imported FBX assets'
   },
   pipelineCiCd: {
     src: 'https://github.com/user-attachments/assets/1c7a7965-4bec-4e6d-8197-78d4435c8d46',
-    alt: 'QtMeshEditor CI/CD pipeline overview'
+    alt: 'QtMesh Editor CI/CD pipeline overview'
   },
   skeletonPreview: {
     src: 'https://github.com/user-attachments/assets/289403ac-8952-488c-bc65-0a768ab278e1',
-    alt: 'Bone weight and skeleton validation preview in QtMeshEditor'
+    alt: 'Bone weight and skeleton validation preview in QtMesh Editor'
   },
   mcpPreview: {
     src: 'https://github.com/user-attachments/assets/ed3b7e9d-22ba-4e6e-a06c-868570db7a07',
-    alt: 'MCP tool integration controlling QtMeshEditor'
+    alt: 'MCP tool integration controlling QtMesh Editor'
   },
   aiMaterials: {
     src: 'https://github.com/user-attachments/assets/c58978d7-7564-41f2-8c95-527ddf7ae78e',
-    alt: 'AI-assisted material editor in QtMeshEditor'
+    alt: 'AI-assisted material editor in QtMesh Editor'
   }
 };
 
 export const hero = {
-  title: 'Catch 3D asset issues before they break your game.',
+  title: 'Create, refine, and animate 3D assets.',
   subtitle:
-    'QtMeshEditor helps developers and technical artists lint, validate, fix, and track 3D asset pipelines across GUI, CLI, Docker, GitHub Actions, and QtMesh Cloud reporting.',
-  ctaPrimary: 'Download QtMeshEditor',
+    'Hands-on editing, specialized AI models, and production tools in one open-source editor.',
+  ctaPrimary: 'Download QtMesh Editor',
   ctaSecondary: 'View on GitHub',
   ctaDocs: 'Documentation'
 };
@@ -109,7 +109,7 @@ export const pipelineExamples = {
   merge: `qtmesh anim base.fbx \\\n  --merge walk.fbx run.fbx jump.fbx idle.fbx \\\n  -o merged.fbx`,
   turntable: `qtmesh turntable character.fbx -o preview.png --frames 12 --size 512\nqtmesh turntable character.fbx -o frames/frame_%02d.png --frames 24`,
   isometric: `qtmesh isometric character.fbx -o iso.png --resolution 256\nqtmesh isometric character.fbx --animation "Walk" --frames 8 -o iso_anim.png --resolution 256\nqtmesh isometric character.fbx -o iso.png --padding 1.5 --camera-distance 5`,
-  vat: `# Bake a skeletal animation to a Vertex Animation Texture (OpenVAT format).\n# Emits a 16-bit PNG, a JSON sidecar, a vertex-order-aligned glTF,\n# and an Ogre bind sidecar so engine importers (Godot/Unity/Unreal)\n# can realign UV2 to the bake's column order on import.\nqtmesh vat character.fbx --anim "Run" --fps 30 -o bakes/run/\n\n# Drop the engine glue code next to the bake — accepts a comma-separated\n# subset of {godot, unity, unreal} or "all".\nqtmesh vat character.fbx --anim "Dance" --include-shaders godot,unity`,
+  vat: `# Bake a skeletal animation to a Vertex Animation Texture (OpenVAT format).\n# Emits a 16-bit PNG, a JSON sidecar, a vertex-order-aligned glTF,\n# and an Ogre bind sidecar so engine importers (Godot/Unity/Unreal)\n# can realign UV2 to the bake's column order on import.\nqtmesh vat character.fbx --anim "Run" --fps 30 -o bakes/run/\n\n# Drop the engine glue code next to the bake — accepts a comma-separated\n# subset of {godot, unity, unreal} or "all".\nqtmesh vat character.fbx --anim "Dance" --include-shaders godot,unity\n\n# Or bake BONE matrices instead of vertex positions (bone texture animation):\n# every clip stacked into one small float texture + the rigged mesh,\n# skinned on the GPU — one mesh + texture for a whole instanced crowd.\nqtmesh vat character.fbx --mode bone-texture --target godot -o bakes/crowd/`,
   docker: `docker run --rm --user "$(id -u):$(id -g)" -v $(pwd):/workspace \\\n  ghcr.io/fernandotonon/qtmesh scan ./assets --fail-on error`,
   githubAction: `name: QtMesh Scan\n\non:\n  push:\n    branches: [ "master" ]\n\njobs:\n  scan-assets-qtmesh:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n\n      - name: Run QtMesh scan\n        uses: __QTMESH_ACTION_REF__\n        with:\n          command: scan\n          image-tag: "__QTMESH_IMAGE_TAG__"\n        env:\n          QTMESH_CLOUD_TOKEN: \${{ secrets.QTMESH_CLOUD_TOKEN }}`,
   scanFixConvert: `qtmesh scan ./assets --fail-on error\nqtmesh fix character.fbx --all -o character_fixed.fbx\nqtmesh convert character_fixed.fbx -o character.glb2`
@@ -211,7 +211,22 @@ export const installOptions = [
   {
     platform: 'Linux',
     method: 'snap',
-    command: 'sudo snap install qtmesheditor\n# Alternative: download .deb from latest release\n# sudo apt install ./qtmesheditor_amd64.deb'
+    command: 'sudo snap install qtmesheditor'
+  },
+  {
+    platform: 'Linux',
+    method: 'Flatpak',
+    command: '# x86_64 only (release .flatpak is built from the amd64 .deb)\n# Download io.github.fernandotonon.QtMeshEditor.flatpak from GitHub Releases\nflatpak install --user ./io.github.fernandotonon.QtMeshEditor.flatpak\n# CLI: flatpak run --command=qtmesh io.github.fernandotonon.QtMeshEditor --help'
+  },
+  {
+    platform: 'Fedora / RHEL',
+    method: 'RPM',
+    command: '# Download qtmesheditor_amd64.rpm (or _arm64) from GitHub Releases\nsudo dnf install ./qtmesheditor_amd64.rpm'
+  },
+  {
+    platform: 'Debian / Ubuntu',
+    method: 'deb',
+    command: '# Download qtmesheditor_amd64.deb (or _arm64) from GitHub Releases\nsudo apt install ./qtmesheditor_amd64.deb'
   },
   {
     platform: 'Docker',
@@ -238,6 +253,7 @@ export const trustItems = [
 export const footerLinks = [
   { label: 'Documentation', href: links.docs },
   { label: 'QtMesh Cloud', href: links.qtmeshCloud },
+  { label: 'QtMesh Games', href: 'https://games.qtmesh.dev' },
   { label: 'GitHub', href: links.github },
   { label: 'Releases', href: links.allReleases },
   { label: 'Issues', href: links.issues },

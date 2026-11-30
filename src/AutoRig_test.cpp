@@ -4,6 +4,7 @@
 // under Xvfb on CI).
 
 #include <gtest/gtest.h>
+#include <limits>
 #include "UniRigPredictor.h"
 #include "SkinWeights.h"
 #include <stdexcept>
@@ -790,4 +791,173 @@ TEST(AutoRigFacing, BackwardsFacingMeshIsRiggedHeadFirst)
         << "the tail must sit opposite the mesh's TALL end; a backwards-facing "
            "mesh rigged front-first plays every clip in reverse "
            "(forward=" << forward << " backward=" << backward << ")";
+}
+
+// Upright characters: which way they face comes from the FEET. TRELLIS.2
+// generations face -Z; the humanoid template faces +Z, and fitting it without
+// turning it named every Left/Right bone mirrored, so Kimodo / T2M clips (which
+// take the side from the bone name) played turned around, walking backwards.
+namespace {
+// A standing figure (torso, legs, arms out) whose feet stick out toward
+// `toeDir` (+1 = +Z, -1 = -Z), or no feet at all (a robe down to the floor).
+std::vector<float> standingFigure(int toeDir, bool feet = true)
+{
+    std::vector<float> v;
+    auto box = [&](float x0, float x1, float y0, float y1, float z0, float z1) {
+        const int s = 6;
+        for (int i = 0; i <= s; ++i)
+            for (int j = 0; j <= s; ++j)
+                for (int k = 0; k <= s; ++k) {
+                    v.push_back(x0 + (x1 - x0) * i / s);
+                    v.push_back(y0 + (y1 - y0) * j / s);
+                    v.push_back(z0 + (z1 - z0) * k / s);
+                }
+    };
+    box(-0.20f, 0.20f, 0.95f, 1.60f, -0.10f, 0.10f);   // torso
+    box(-0.10f, 0.10f, 1.60f, 1.85f, -0.10f, 0.10f);   // head
+    box(-0.80f, -0.20f, 1.45f, 1.55f, -0.05f, 0.05f);  // arms
+    box(0.20f, 0.80f, 1.45f, 1.55f, -0.05f, 0.05f);
+    if (feet) {
+        box(-0.18f, -0.06f, 0.05f, 0.95f, -0.06f, 0.06f);   // legs
+        box(0.06f, 0.18f, 0.05f, 0.95f, -0.06f, 0.06f);
+        // feet: heel just behind the ankle, toes well in front of it
+        const float z0 = toeDir > 0 ? -0.07f : -0.25f, z1 = toeDir > 0 ? 0.25f : 0.07f;
+        box(-0.18f, -0.06f, 0.0f, 0.05f, z0, z1);
+        box(0.06f, 0.18f, 0.0f, 0.05f, z0, z1);
+    } else {
+        box(-0.25f, 0.25f, 0.0f, 0.95f, -0.15f, 0.15f);    // robe to the floor
+    }
+    return v;
+}
+double fittedX(const std::vector<float>& cloud, const char* bone)
+{
+    AutoRig::Options o;
+    o.upAxis = 1;
+    const auto placed = AutoRig::fitTemplate(AutoRig::templateJoints(AutoRig::Template::Humanoid),
+                                             cloud.data(), int(cloud.size() / 3), o, nullptr);
+    for (const auto& j : placed)
+        if (j.name == QLatin1String(bone)) return j.pos[0];
+    ADD_FAILURE() << "no joint " << bone;
+    return 0.0;
+}
+}  // namespace
+
+TEST(AutoRigFacing, FacingFromFeetReadsTheToes)
+{
+    const auto fwd = standingFigure(+1), back = standingFigure(-1);
+    EXPECT_EQ(AutoRig::facingFromFeet(fwd.data(), int(fwd.size() / 3), 1, 2), 1);
+    EXPECT_EQ(AutoRig::facingFromFeet(back.data(), int(back.size() / 3), 1, 2), -1);
+    const auto robe = standingFigure(+1, false);
+    EXPECT_EQ(AutoRig::facingFromFeet(robe.data(), int(robe.size() / 3), 1, 2), 0)
+        << "no feet = no signal: the caller keeps its convention";
+    EXPECT_EQ(AutoRig::facingFromFeet(nullptr, 0, 1, 2), 0);
+}
+
+TEST(AutoRigFacing, UprightTemplateNamesTheCharactersOwnLeft)
+{
+    // left = up x forward: +X when facing +Z, -X when facing -Z
+    EXPECT_GT(fittedX(standingFigure(+1), "LeftHand"), 0.0);
+    EXPECT_LT(fittedX(standingFigure(+1), "RightHand"), 0.0);
+    EXPECT_LT(fittedX(standingFigure(-1), "LeftHand"), 0.0)
+        << "a -Z-facing character (TRELLIS.2) must get its Left bones at -X";
+    EXPECT_GT(fittedX(standingFigure(-1), "RightHand"), 0.0);
+    EXPECT_LT(fittedX(standingFigure(-1), "LeftUpLeg"), 0.0);
+}
+
+TEST(AutoRigFacing, PedestalAndBadAxesGiveNoSignal)
+{
+    // A figure standing on a deep, sloped base: the bottom band is the base,
+    // whose shape says nothing about which way the figure faces.
+    auto cloud = standingFigure(-1);
+    for (int i = 0; i <= 20; ++i)
+        for (int k = 0; k <= 20; ++k) {
+            const float x = -0.5f + i * 0.05f, z = -0.6f + k * 0.06f;
+            cloud.insert(cloud.end(), {x, -0.10f + 0.02f * (z + 0.6f), z});
+        }
+    EXPECT_EQ(AutoRig::facingFromFeet(cloud.data(), int(cloud.size() / 3), 1, 2), 0);
+    const auto fig = standingFigure(+1);
+    EXPECT_EQ(AutoRig::facingFromFeet(fig.data(), int(fig.size() / 3), -1, 0), 0);
+    EXPECT_EQ(AutoRig::facingFromFeet(fig.data(), int(fig.size() / 3), 1, 3), 0);
+    EXPECT_EQ(AutoRig::facingFromFeet(fig.data(), int(fig.size() / 3), 2, 2), 0);
+}
+
+TEST(AutoRigFacing, StrideKeepsTheSignalAndNaNIsIgnored)
+{
+    // A long stride: one foot well ahead of the other along depth. Each foot is
+    // short, so it is still read as feet (not a pedestal) and the toes decide.
+    std::vector<float> v;
+    auto box = [&](float x0, float x1, float y0, float y1, float z0, float z1) {
+        for (int i = 0; i <= 6; ++i)
+            for (int jj = 0; jj <= 6; ++jj)
+                for (int k = 0; k <= 6; ++k)
+                    v.insert(v.end(), {x0 + (x1 - x0) * i / 6, y0 + (y1 - y0) * jj / 6,
+                                       z0 + (z1 - z0) * k / 6});
+    };
+    box(-0.20f, 0.20f, 0.95f, 1.85f, -0.10f, 0.10f);              // body
+    box(-0.18f, -0.06f, 0.05f, 0.95f, 0.30f, 0.42f);              // leg, stepped back
+    box(0.06f, 0.18f, 0.05f, 0.95f, -0.42f, -0.30f);              // leg, stepped forward
+    box(-0.18f, -0.06f, 0.0f, 0.05f, 0.18f, 0.43f);               // feet: toes toward -Z
+    box(0.06f, 0.18f, 0.0f, 0.05f, -0.60f, -0.29f);
+    EXPECT_EQ(AutoRig::facingFromFeet(v.data(), int(v.size() / 3), 1, 2), -1);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    v.insert(v.end(), {nan, 0.01f, nan});
+    EXPECT_EQ(AutoRig::facingFromFeet(v.data(), int(v.size() / 3), 1, 2), -1)
+        << "a non-finite vertex is skipped, not fed into the cell maths";
+}
+
+// Labels computed while an event loop ran are applied only when the geometry
+// they were computed on is still there: same positions, same triangle order.
+#include "TestHelpers.h"
+#include "Manager.h"
+#include <OgreEntity.h>
+#include <OgreHardwareBufferManager.h>
+#include <OgreMeshManager.h>
+#include <OgreSubMesh.h>
+
+TEST(AutoRigGeometry, GeometryMatchesDetectsReorderAndMoves)
+{
+    ASSERT_TRUE(tryInitOgre());
+    ASSERT_TRUE(canLoadMeshFiles());
+    auto mesh = Ogre::MeshManager::getSingleton().createManual(
+        "AutoRigGeometryMatches", Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
+    auto* sub = mesh->createSubMesh();
+    sub->useSharedVertices = false;
+    sub->vertexData = new Ogre::VertexData();
+    sub->vertexData->vertexDeclaration->addElement(0, 0, Ogre::VET_FLOAT3, Ogre::VES_POSITION);
+    float pos[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0};
+    auto vbuf = Ogre::HardwareBufferManager::getSingleton().createVertexBuffer(
+        3 * sizeof(float), 4, Ogre::HardwareBuffer::HBU_STATIC, /*useShadowBuffer=*/true);
+    vbuf->writeData(0, sizeof(pos), pos);
+    sub->vertexData->vertexBufferBinding->setBinding(0, vbuf);
+    sub->vertexData->vertexCount = 4;
+    uint16_t idx[] = {0, 1, 2, 1, 3, 2};
+    auto ibuf = Ogre::HardwareBufferManager::getSingleton().createIndexBuffer(
+        Ogre::HardwareIndexBuffer::IT_16BIT, 6, Ogre::HardwareBuffer::HBU_STATIC, true);
+    ibuf->writeData(0, sizeof(idx), idx);
+    sub->indexData->indexBuffer = ibuf;
+    sub->indexData->indexCount = 6;
+    mesh->_setBounds(Ogre::AxisAlignedBox(0, 0, 0, 1, 1, 0));
+    mesh->load();
+    Ogre::Entity* entity = Manager::getSingleton()->getSceneMgr()->createEntity(mesh);
+
+    std::vector<float> verts;
+    std::vector<uint32_t> indices;
+    ASSERT_TRUE(AutoRig::gatherGeometry(entity, verts, indices));
+    EXPECT_TRUE(AutoRig::geometryMatches(entity, verts, indices));
+
+    // Same mesh, same name, triangles swapped in place (an index reorder).
+    uint16_t swapped[] = {1, 3, 2, 0, 1, 2};
+    ibuf->writeData(0, sizeof(swapped), swapped);
+    EXPECT_FALSE(AutoRig::geometryMatches(entity, verts, indices));
+    ibuf->writeData(0, sizeof(idx), idx);
+    EXPECT_TRUE(AutoRig::geometryMatches(entity, verts, indices));
+
+    // A moved vertex.
+    pos[0] = 0.5f;
+    vbuf->writeData(0, sizeof(pos), pos);
+    EXPECT_FALSE(AutoRig::geometryMatches(entity, verts, indices));
+
+    EXPECT_FALSE(AutoRig::geometryMatches(nullptr, verts, indices));
+    Manager::getSingleton()->getSceneMgr()->destroyEntity(entity);
+    Ogre::MeshManager::getSingleton().remove(mesh);
 }

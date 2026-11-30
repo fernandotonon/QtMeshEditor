@@ -46,7 +46,7 @@ public:
     virtual QJsonObject callTool(const QString& name, const QJsonObject& args) = 0;
     /// Ask a long-running tool to stop; it returns a "cancelled" error result.
     /// Default: nothing to cancel (tools that return promptly).
-    virtual void cancelRunningTool() {}
+    virtual void cancelRunningTool() { /* default: no long-running tool to cancel */ }
 };
 
 /// Asynchronous planner (LLM) backend. `request` must eventually emit exactly

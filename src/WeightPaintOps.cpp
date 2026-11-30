@@ -290,6 +290,7 @@ int applyDab(const float* positions, int vertexCount,
         && adjacency.size() != static_cast<size_t>(vertexCount)) return 0;
 
     int modified = 0;
+    std::vector<int> touchedRows;
     for (int v = 0; v < vertexCount; ++v) {
         const double dx = positions[v * 3 + 0] - center[0];
         const double dy = positions[v * 3 + 1] - center[1];
@@ -313,7 +314,7 @@ int applyDab(const float* positions, int vertexCount,
 
         SkinWeights::VertexWeights& vw = weights[static_cast<size_t>(v)];
         const double current = weightOf(vw, activeBoneHandle);
-        double target = current;
+        double target;
         switch (options.mode) {
         case BrushMode::Add:
             target = current + amount * (1.0 - current);   // eases toward 1
@@ -333,6 +334,9 @@ int applyDab(const float* positions, int vertexCount,
             target = current + amount * (mean - current);
             break;
         }
+        default:
+            target = current;
+            break;
         }
 
         if (std::abs(target - current) < 1e-9) continue;
@@ -365,11 +369,20 @@ int applyDab(const float* positions, int vertexCount,
             vw = beforeWrite;
             continue;
         }
+        touchedRows.push_back(v);
         ++modified;
     }
 
-    if (modified > 0 && options.maxInfluences > 0)
-        capInfluencesRespectingLocks(weights, options.maxInfluences, lockedBones);
+    // Cap only the rows this dab wrote — pruning the whole mesh would
+    // rewrite weights far outside the brush.
+    if (modified > 0 && options.maxInfluences > 0) {
+        std::vector<SkinWeights::VertexWeights> subset;
+        subset.reserve(touchedRows.size());
+        for (const int v : touchedRows) subset.push_back(weights[static_cast<size_t>(v)]);
+        capInfluencesRespectingLocks(subset, options.maxInfluences, lockedBones);
+        for (size_t i = 0; i < touchedRows.size(); ++i)
+            weights[static_cast<size_t>(touchedRows[i])] = subset[i];
+    }
     return modified;
 }
 
