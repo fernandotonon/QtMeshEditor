@@ -132,6 +132,25 @@ ViewportTitleBar::ViewportTitleBar(QDockWidget* dock,
     if (m_lightsButton)   layout->addWidget(m_lightsButton);
 
     if (m_dock) {
+        m_previewButton = new QToolButton(this);
+        m_previewButton->setObjectName(QStringLiteral("viewportPreviewButton"));
+        m_previewButton->setAutoRaise(true);
+        m_previewButton->setCheckable(true);   // checked == this viewport has its own preview override
+        m_previewButton->setFocusPolicy(Qt::NoFocus);
+        m_previewButton->setFixedSize(kButtonWidth, kButtonHeight);
+        m_previewButton->setText(QStringLiteral("P"));
+        m_previewButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        m_previewButton->setPopupMode(QToolButton::InstantPopup);
+        m_previewButton->setStyleSheet(QString::fromLatin1(kTitleButtonStyle)
+                                       + QStringLiteral("QToolButton::menu-indicator{image:none;}"));
+        QFont pf = m_previewButton->font();
+        pf.setPixelSize(kViewportButtonFontPixelSize);
+        m_previewButton->setFont(pf);
+        m_previewButton->setToolTip(tr("Material preview for this viewport (follow global / own override)"));
+        layout->addWidget(m_previewButton);
+    }
+
+    if (m_dock) {
         // Re-implement the float/close buttons that `setTitleBarWidget`
         // removed. Use QStyle pixmaps so the icons follow the platform/theme.
         m_floatButton = new QToolButton(this);

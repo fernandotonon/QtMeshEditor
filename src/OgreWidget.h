@@ -42,7 +42,7 @@ namespace Ogre
     class SceneManager;
 }
 
-class OgreWidget : public QWidget, public Ogre::FrameListener
+class OgreWidget : public QWidget, public Ogre::FrameListener, public Ogre::RenderTargetListener
 {
   Q_OBJECT
 
@@ -89,6 +89,9 @@ protected:
   bool frameStarted(const Ogre::FrameEvent& evt) override;
   bool frameRenderingQueued(const Ogre::FrameEvent &evt) override;
   bool frameEnded(const Ogre::FrameEvent& evt) override;
+  /// Per-viewport material preview override (#615): applied only while THIS window renders.
+  void preRenderTargetUpdate(const Ogre::RenderTargetEvent& evt) override;
+  void postRenderTargetUpdate(const Ogre::RenderTargetEvent& evt) override;
 
 public: //keyboard entries are driven by the dockwidget because of focus issue
   void keyPressEvent(QKeyEvent *e) override;
@@ -103,6 +106,8 @@ private:
   Ogre::Viewport*       mViewport = nullptr;
   Ogre::SceneManager*   mSceneMgr = nullptr;
   std::unique_ptr<SpaceCamera> mCamera;
+  /// Holds the active MaterialPreviewState::ViewportPass between pre/postRenderTargetUpdate.
+  std::shared_ptr<void> m_previewPass;
 };
 
 #endif //__OGREWIDGET_H__

@@ -63,6 +63,8 @@ protected:
     virtual void paintEvent(QPaintEvent *e);
 
 private:
+    void setupPreviewOverrideMenu();
+
     int                 mIndex;
     OgreWidget*         m_pOgreWidget;
     MainWindow*         m_pMainWindow;

@@ -50,6 +50,7 @@ THE SOFTWARE.
 #include "HDR/HdrViewportController.h"
 #include "ShadowController.h"
 #include "ViewportLightSoloController.h"
+#include "MaterialPreviewState.h"
 #include "SentryReporter.h"
 
 namespace {
@@ -151,6 +152,7 @@ OgreWidget::OgreWidget( QWidget *parent ):
 
 OgreWidget::~OgreWidget()
 {
+    MaterialPreviewState::notifyViewportClosed(this);   // closing a viewport drops its override
     HdrViewportController::getSingleton()->unregisterWidget(this);
     ShadowController::instance()->unregisterViewport(this);
     ViewportLightSoloController::instance()->unregisterWidget(this);
@@ -168,6 +170,11 @@ OgreWidget::~OgreWidget()
         }
     }
     
+    m_previewPass.reset();
+    if (mOgreWindow) {
+        try { mOgreWindow->removeListener(this); } catch (...) {}
+    }
+
     // Destroy camera BEFORE removing viewports (viewport may reference camera)
     // This must happen before removing viewports
     mCamera.reset();
@@ -306,6 +313,7 @@ void OgreWidget::initOgreWindow(void)
                            &params );
 
     mOgreWindow->setActive(true);
+    mOgreWindow->addListener(this);   // per-viewport material preview override (#615)
 
     mCamera = std::make_unique<SpaceCamera>(this);
 
@@ -335,10 +343,12 @@ void OgreWidget::teardownOgreWindow()
     }
 
     mCamera.reset();
+    m_previewPass.reset();
 
     if (mOgreWindow)
     {
         try {
+            try { mOgreWindow->removeListener(this); } catch (...) {}
             try {
                 mOgreWindow->removeAllViewports();
             } catch (...) {
@@ -438,6 +448,16 @@ bool OgreWidget::frameStarted(const Ogre::FrameEvent& e)
         }
     }
     return true;
+}
+
+void OgreWidget::preRenderTargetUpdate(const Ogre::RenderTargetEvent&)
+{
+    m_previewPass = std::make_shared<MaterialPreviewState::ViewportPass>(this);
+}
+
+void OgreWidget::postRenderTargetUpdate(const Ogre::RenderTargetEvent&)
+{
+    m_previewPass.reset();   // puts every material back for the next window
 }
 
 bool OgreWidget::frameRenderingQueued(const Ogre::FrameEvent &e)

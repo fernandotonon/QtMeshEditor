@@ -74,6 +74,8 @@ public:
     QToolButton* meshInfoButton() const { return m_meshInfoButton; }
     QToolButton* viewCubeButton() const { return m_viewCubeButton; }
     QToolButton* lightsButton() const { return m_lightsButton; }
+    /// "P" button: per-viewport material-preview override menu (#615).
+    QToolButton* previewButton() const { return m_previewButton; }
     QToolButton* floatButton() const { return m_floatButton; }
     QToolButton* closeButton() const { return m_closeButton; }
     QLabel* titleLabel() const { return m_titleLabel; }
@@ -99,6 +101,7 @@ private:
     QToolButton* m_lightsButton = nullptr;
     QToolButton* m_floatButton = nullptr;
     QToolButton* m_closeButton = nullptr;
+    QToolButton* m_previewButton = nullptr;
 
     /// Drag-to-detach state. While the dock is docked, pressing on the
     /// title strip (not on a button) and dragging past the system drag
