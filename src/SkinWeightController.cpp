@@ -5,6 +5,8 @@
 #include "BoneNamingMap.h"
 #include "BoneWeightOverlay.h"
 #include "EditModeController.h"
+#include "commands/EnvelopeDocCommand.h"
+#include "EnvelopeController.h"
 #include "Manager.h"
 #include "PoseMirror.h"
 #include "SentryReporter.h"
@@ -650,6 +652,9 @@ bool SkinWeightController::beginStroke(OgreWidget* widget, const QPoint& screenP
     }
     // Snapshot up-front so the whole stroke is one undo step.
     m_strokeBefore = captureSnapshot(m_entity->getMesh().get());
+    if (auto* env = EnvelopeController::instance(); env && env->preservePaint())
+        m_strokeMaskBefore = env->paintedSnapshot(m_entity);
+    else m_strokeMaskBefore.clear();
     m_strokeActive = true;
     m_strokeDirty = false;
     SentryReporter::addBreadcrumb("scene.skel.weight.stroke", QStringLiteral("begin"));
@@ -692,6 +697,22 @@ void SkinWeightController::updateStroke(OgreWidget* widget, const QPoint& screen
     if (n > 0) {
         m_strokeDirty = true;
         scheduleFlush();               // coalesced, never per dab
+        // Envelope + paint (#563): mark brushed verts so a later
+        // envelope recompute leaves them alone.
+        if (auto* env = EnvelopeController::instance()) {
+            if (env->preservePaint()) {
+                // The brush's own vertices: same positions + index space as the dab.
+                const std::vector<float>& pp = pickPositions();
+                const int vc = static_cast<int>(m_data.weights.size());
+                const double r2 = o.radius * o.radius;
+                std::vector<int> idx;
+                for (int v = 0; v < vc; ++v) {
+                    const double dx = pp[v * 3] - hit[0], dy = pp[v * 3 + 1] - hit[1], dz = pp[v * 3 + 2] - hit[2];
+                    if (dx * dx + dy * dy + dz * dz <= r2) idx.push_back(v);
+                }
+                env->markPaintedIndices(m_entity, idx, vc);
+            }
+        }
     }
     // Keep the readout live while painting.
     updateHover(widget, screenPos);
@@ -707,8 +728,19 @@ void SkinWeightController::endStroke()
     // mesh has not reached yet.
     m_flushScheduled = false;
     flushToMesh();
+    auto* envc = EnvelopeController::instance();
+    const std::vector<std::uint8_t> maskAfter = envc ? envc->paintedSnapshot(m_entity) : std::vector<std::uint8_t>();
+    const bool maskChanged = envc && maskAfter != m_strokeMaskBefore;
+    QUndoStack* ustack = UndoManager::getSingleton()->stack();
+    if (maskChanged) ustack->beginMacro(QStringLiteral("Paint Skin Weights"));
     pushUndo(QStringLiteral("Paint Skin Weights"), std::move(m_strokeBefore));
+    if (maskChanged)
+        UndoManager::getSingleton()->push(new EnvelopePaintMaskCommand(
+            QString::fromStdString(m_entity->getName()), m_strokeMaskBefore, maskAfter,
+            QStringLiteral("Painted mask")));
+    if (maskChanged) ustack->endMacro();
     m_strokeBefore.clear();
+    m_strokeMaskBefore.clear();
     m_strokeDirty = false;
     SentryReporter::addBreadcrumb("scene.skel.weight.stroke", QStringLiteral("end"));
     emit weightPaintChanged();

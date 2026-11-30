@@ -1,4 +1,5 @@
 #include "CLIPipeline.h"
+#include "RigOps.h"
 #include "AIMotion/AIMotionCLI.h"
 #include "EmbeddedTextureCache.h"
 #include "PaintBakeTargets.h"
@@ -967,11 +968,19 @@ void CLIPipeline::printUsage()
         "                                    to pinocchio when its models/ONNX are unavailable. --skin also\n"
         "                                    computes skin weights in the same pass (chains `qtmesh skin`).\n"
         "                                    Works best on upright, single-component, T/A-pose meshes.\n"
-        "  skin <file> [--algo skintokens|geodesic-voxel|inverse-distance] [--max-influences N] [--falloff F] [--rigid]\n"
+        "  rig <file> --list-bones [--json]    List bones (parent, children, local TRS, weighted-vertex count). Read-only.\n"
+        "  rig <file> [--add-bone N [--parent P] [--pos x,y,z]] [--remove-bone N [--no-transfer-weights] [--remove-children]]\n"
+        "             [--rename-bone OLD NEW] [--duplicate-bone N] [--reparent BONE PARENT [--keep-local]]\n"
+        "             [--attach-bone BONE --to <target file>] [--capture-rest-pose [--animation A --time T] [--bones a,b]]\n"
+        "             [--paint-weights strokes.json] [--reset-rest-pose] [--normalize-weights] [--smooth-weights N] [--limit-weights N] -o <out> [--json]\n"
+        "                                    Rig editing (#564). Ops run in command-line order; `-o` is the edited file\n"
+        "                                    (the target file for --attach-bone). An empty PARENT detaches to a root.\n"
+        "  skin <file> [--algo skintokens|geodesic-voxel|inverse-distance|envelope] [--max-influences N] [--falloff F] [--rigid]\n"
         "              [--max-distance D] [--voxel-res N] [--smooth-iterations N] [--skip-unweighted] [--merge] -o <out> [--json]\n"
         "                                    Compute skin weights. Default algo: skintokens (ML skinner, #819 —\n"
         "                                    downloads ~2.3 GB models on first use; falls back to geodesic-voxel\n"
-        "                                    when models/ONNX are unavailable). Weights are Laplacian-smoothed + pruned\n"
+        "                                    when models/ONNX are unavailable). envelope = Maya-style tubular\n"
+        "                                    radii (#563). Weights are Laplacian-smoothed + pruned\n"
         "                                    (--smooth-iterations, 0 = off). Mesh must have a skeleton attached.\n"
         "                                    --merge keeps existing weights instead of replacing them.\n"
         "  skin <file> --evaluate [--voxel-res N] [--json]\n"
@@ -12568,9 +12577,11 @@ int CLIPipeline::cmdSkin(int argc, char* argv[])
             algoName = QString::fromLocal8Bit(argv[++i]).toLower();
             if (algoName != "skintokens" && algoName != "geodesic-voxel"
                 && algoName != "inverse-distance"
+                && algoName != "envelope"
                 && algoName != "unirig") {   // deprecated alias of skintokens
                 err() << "Error: --algo must be 'skintokens', "
-                         "'geodesic-voxel', or 'inverse-distance'." << Qt::endl;
+                         "'geodesic-voxel', 'inverse-distance', or 'envelope'."
+                      << Qt::endl;
                 return 2;
             }
             continue;
@@ -12632,7 +12643,7 @@ int CLIPipeline::cmdSkin(int argc, char* argv[])
     if (inputPath.isEmpty()) {
         err() << "Error: No input file specified." << Qt::endl;
         err() << "Usage: qtmesh skin <file> "
-                 "[--algo skintokens|geodesic-voxel|inverse-distance] "
+                 "[--algo skintokens|geodesic-voxel|inverse-distance|envelope] "
                  "[--max-influences N] [--falloff F] [--max-distance D] "
                  "[--voxel-res N] [--smooth-iterations N] "
                  "[--skip-unweighted] [--merge] -o <out> [--json]\n"
@@ -12792,9 +12803,112 @@ int CLIPipeline::cmdRig(int argc, char* argv[])
     bool mirrorWeights = false;
     int upAxis = 1;   // +Y default
 
+    // #564 rig-edit ops, applied in command-line order through RigOps (the
+    // same core the MCP tools use). `--parent`/`--pos`/... modify the op
+    // that precedes them.
+    struct RigEdit {
+        QString op;           // add-bone, remove-bone, rename-bone, ...
+        QString a, b;         // bone / names
+        QString parent;       // add-bone
+        QString pos;          // add-bone "x,y,z"
+        QString target;       // attach-bone --to
+        QString anim;         // capture-rest-pose
+        QString bones;        // capture-rest-pose "a,b"
+        double time = 0.0;
+        int n = 0;            // smooth iterations / limit
+        bool transfer = true;  // matches the MCP default (weights go to the parent)
+        bool removeChildren = false, keepLocal = false, timeSet = false;
+    };
+    QList<RigEdit> rigEdits;
+    bool listBones = false;
+    auto needVal = [&](int i, int count) {
+        for (int k = 1; k <= count; ++k)
+            if (i + k >= argc || QString::fromLocal8Bit(argv[i + k]).startsWith("-")) return false;
+        return true;
+    };
+
     for (int i = 1; i < argc; ++i) {
         const QString arg = QString::fromLocal8Bit(argv[i]);
         if (arg == "rig" || arg == "--cli") continue;
+        if (arg == "--list-bones") { listBones = true; continue; }
+        if (arg == "--add-bone" || arg == "--remove-bone" || arg == "--duplicate-bone"
+            || arg == "--attach-bone") {
+            if (!needVal(i, 1)) { err() << "Error: " << arg << " requires a bone name." << Qt::endl; return 2; }
+            RigEdit e; e.op = arg.mid(2); e.a = QString::fromLocal8Bit(argv[++i]);
+            rigEdits.push_back(e); continue;
+        }
+        if (arg == "--rename-bone" || arg == "--reparent") {
+            if (!needVal(i, 2)) { err() << "Error: " << arg << " requires two names." << Qt::endl; return 2; }
+            RigEdit e; e.op = arg.mid(2);
+            e.a = QString::fromLocal8Bit(argv[++i]); e.b = QString::fromLocal8Bit(argv[++i]);
+            rigEdits.push_back(e); continue;
+        }
+        if (arg == "--capture-rest-pose" || arg == "--reset-rest-pose"
+            || arg == "--normalize-weights") {
+            RigEdit e; e.op = arg.mid(2); rigEdits.push_back(e); continue;
+        }
+        if (arg == "--paint-weights") {
+            if (!needVal(i, 1)) { err() << "Error: --paint-weights requires a strokes .json file." << Qt::endl; return 2; }
+            RigEdit e; e.op = arg.mid(2); e.a = QString::fromLocal8Bit(argv[++i]);
+            rigEdits.push_back(e); continue;
+        }
+        if (arg == "--smooth-weights" || arg == "--limit-weights") {
+            if (!needVal(i, 1)) { err() << "Error: " << arg << " requires a number." << Qt::endl; return 2; }
+            bool ok = false;
+            RigEdit e; e.op = arg.mid(2); e.n = QString::fromLocal8Bit(argv[++i]).toInt(&ok);
+            if (!ok) { err() << "Error: " << arg << " requires an integer." << Qt::endl; return 2; }
+            rigEdits.push_back(e); continue;
+        }
+        if (!rigEdits.isEmpty()
+            && (arg == "--parent" || arg == "--pos" || arg == "--to" || arg == "--animation"
+                || arg == "--bones" || arg == "--time" || arg == "--transfer-weights"
+                || arg == "--no-transfer-weights" || arg == "--remove-children"
+                || arg == "--keep-local" || arg == "--keep-world")) {
+            // Modifiers of the preceding op. A modifier that does not belong to
+            // that op is an ERROR (silently dropping it ran a different edit).
+            RigEdit& last = rigEdits.last();
+            auto belongs = [&](const char* op) { return last.op == QLatin1String(op); };
+            auto value = [&](bool allowDash) -> QString {
+                if (i + 1 >= argc) return QString();
+                const QString v = QString::fromLocal8Bit(argv[i + 1]);
+                if (!allowDash && v.startsWith("-")) return QString();
+                ++i; return v;
+            };
+            auto bad = [&](const QString& why) { err() << "Error: " << arg << " " << why << Qt::endl; return 2; };
+            if (arg == "--parent") {
+                if (!belongs("add-bone")) return bad("only applies to --add-bone.");
+                last.parent = value(false);
+                if (last.parent.isEmpty()) return bad("requires a bone name.");
+            } else if (arg == "--pos") {
+                if (!belongs("add-bone")) return bad("only applies to --add-bone.");
+                last.pos = value(true);     // may start with '-' (negative x)
+                if (last.pos.isEmpty()) return bad("requires x,y,z.");
+            } else if (arg == "--to") {
+                if (!belongs("attach-bone")) return bad("only applies to --attach-bone.");
+                last.target = value(false);
+                if (last.target.isEmpty()) return bad("requires a target file.");
+            } else if (arg == "--animation" || arg == "--bones" || arg == "--time") {
+                if (!belongs("capture-rest-pose")) return bad("only applies to --capture-rest-pose.");
+                const QString v = value(false);
+                if (v.isEmpty()) return bad("requires a value.");
+                if (arg == "--animation") last.anim = v;
+                else if (arg == "--bones") last.bones = v;
+                else {
+                    bool ok = false;
+                    last.time = v.toDouble(&ok);
+                    if (!ok || !std::isfinite(last.time) || last.time < 0.0) return bad("requires a non-negative number of seconds.");
+                    last.timeSet = true;
+                }
+            } else if (arg == "--transfer-weights" || arg == "--no-transfer-weights" || arg == "--remove-children") {
+                if (!belongs("remove-bone")) return bad("only applies to --remove-bone.");
+                if (arg == "--remove-children") last.removeChildren = true;
+                else last.transfer = (arg == "--transfer-weights");
+            } else {   // --keep-local / --keep-world
+                if (!belongs("reparent")) return bad("only applies to --reparent.");
+                last.keepLocal = (arg == "--keep-local");
+            }
+            continue;
+        }
         if (arg == "--json") { jsonOutput = true; continue; }
         if (arg == "--skin") { alsoSkin = true; continue; }
         if (arg == "--rigid") { alsoSkin = true; rigid = true; continue; }
@@ -12871,7 +12985,7 @@ int CLIPipeline::cmdRig(int argc, char* argv[])
     }
     // --mirror-info writes nothing, so -o is not required (and requiring it
     // would make a pure diagnostic look like a mutating command).
-    if (outputPath.isEmpty() && !mirrorInfo) {
+    if (outputPath.isEmpty() && !mirrorInfo && !(listBones && rigEdits.isEmpty())) {
         err() << "Error: -o <output> required." << Qt::endl;
         return 2;
     }
@@ -12899,13 +13013,178 @@ int CLIPipeline::cmdRig(int argc, char* argv[])
     if (meshEntities.isEmpty()) {
         err() << "Error: failed to load " << inputPath << Qt::endl; return 1;
     }
-    if (meshEntities.size() > 1) {
+    bool hasAttach = false;
+    QString attachTargetPath;
+    for (const RigEdit& e : rigEdits) {
+        if (e.op != "attach-bone") continue;
+        hasAttach = true;
+        if (e.target.isEmpty()) {
+            err() << "Error: --attach-bone requires --to <target file>." << Qt::endl;
+            return 2;
+        }
+        if (!attachTargetPath.isEmpty()
+            && QFileInfo(e.target).absoluteFilePath() != QFileInfo(attachTargetPath).absoluteFilePath()) {
+            err() << "Error: --attach-bone with different --to files in one command is not supported "
+                     "(one export per run)." << Qt::endl;
+            return 2;
+        }
+        attachTargetPath = e.target;
+    }
+    if (hasAttach) {
+        for (const RigEdit& e : rigEdits)
+            if (e.op != "attach-bone") {
+                // The export is the TARGET file, so edits to the source would be lost.
+                err() << "Error: --attach-bone cannot be combined with other rig edits in one run "
+                         "(the output is the target file; edit the source first)." << Qt::endl;
+                return 2;
+            }
+    }
+    if ((listBones || !rigEdits.isEmpty()) && (mirrorInfo || mirrorWeights || alsoSkin)) {
+        err() << "Error: rig edits / --list-bones cannot be combined with --mirror-info, "
+                 "--mirror-weights, --skin or --rigid in one run." << Qt::endl;
+        return 2;
+    }
+    if (listBones && !rigEdits.isEmpty()) {
+        err() << "Error: --list-bones is read-only; run it without edit operations." << Qt::endl;
+        return 2;
+    }
+    Ogre::Entity* attachTarget = nullptr;
+    if (hasAttach) {
+        const QString tgt = attachTargetPath;
+        if (!QFileInfo::exists(tgt)) { err() << "Error: file not found: " << tgt << Qt::endl; return 1; }
+        const int before = meshEntities.size();
+        MeshImporterExporter::importer({QFileInfo(tgt).absoluteFilePath()});
+        QList<Ogre::Entity*> all;
+        for (Ogre::Entity* e : Manager::getSingleton()->getEntities())
+            if (e && e->getMovableType() == "Entity") all.push_back(e);
+        if (all.size() != before + 1) {
+            err() << "Error: " << tgt << " must contain exactly one mesh entity." << Qt::endl;
+            return 1;
+        }
+        attachTarget = all.last();
+    }
+    if (hasAttach ? meshEntities.size() != 1 : meshEntities.size() > 1) {
         err() << "Error: " << inputPath
               << " contains multiple mesh entities. `qtmesh rig` supports one "
                  "entity per file." << Qt::endl;
         return 1;
     }
     Ogre::Entity* entity = meshEntities.first();
+
+    // ── slice J (#564): bone/rest-pose/weight edits + listing ─────────────
+    if (listBones || !rigEdits.isEmpty()) {
+        QJsonArray log;
+        for (const RigEdit& e : rigEdits) {
+            RigOps::Result r;
+            const bool undo = false;
+            if (e.op == "add-bone") {
+                std::optional<Ogre::Vector3> pos;
+                if (!e.pos.isEmpty()) {
+                    const QStringList p = e.pos.split(',');
+                    bool a = false, b = false, c = false;
+                    if (p.size() != 3) { err() << "Error: --pos expects x,y,z." << Qt::endl; return 2; }
+                    const float x = p[0].toFloat(&a), y = p[1].toFloat(&b), z = p[2].toFloat(&c);
+                    if (!a || !b || !c) { err() << "Error: --pos expects numbers." << Qt::endl; return 2; }
+                    pos = Ogre::Vector3(x, y, z);
+                }
+                r = RigOps::addBone(entity, e.a, e.parent, pos, undo);
+            } else if (e.op == "remove-bone") {
+                r = RigOps::removeBone(entity, e.a, e.removeChildren, e.transfer, undo);
+            } else if (e.op == "rename-bone") {
+                r = RigOps::renameBone(entity, e.a, e.b, undo);
+            } else if (e.op == "duplicate-bone") {
+                r = RigOps::duplicateBone(entity, e.a, undo);
+            } else if (e.op == "reparent") {
+                r = RigOps::reparentBone(entity, e.a, e.b, !e.keepLocal, undo);
+            } else if (e.op == "attach-bone") {
+                r = RigOps::attachBones(entity, {e.a}, attachTarget, undo);
+            } else if (e.op == "capture-rest-pose") {
+                QString perr;
+                if (e.timeSet && e.anim.isEmpty()) {
+                    err() << "Error: --time requires --animation." << Qt::endl; return 2;
+                }
+                if (!e.anim.isEmpty() && !RigOps::poseAt(entity, e.anim, static_cast<float>(e.time), &perr)) {
+                    err() << "Error: " << perr << Qt::endl; return 1;
+                }
+                r = RigOps::captureRestPose(entity,
+                        e.bones.isEmpty() ? QStringList() : e.bones.split(','), undo);
+            } else if (e.op == "reset-rest-pose") {
+                r = RigOps::resetRestPose(entity, undo);
+            } else if (e.op == "normalize-weights") {
+                r = RigOps::weightOp(entity, RigOps::WeightOp::Normalize, 0);
+            } else if (e.op == "paint-weights") {
+                QFile sf(e.a);
+                QJsonParseError pe;
+                const QJsonDocument sd = sf.open(QIODevice::ReadOnly)
+                    ? QJsonDocument::fromJson(sf.readAll(), &pe) : QJsonDocument();
+                const QJsonArray strokes = sd.isArray() ? sd.array()
+                    : sd.object().value("strokes").toArray();
+                if (strokes.isEmpty()) {
+                    err() << "Error: " << e.a << " is not a strokes JSON (an array, or {\"strokes\":[...]})." << Qt::endl;
+                    return 2;
+                }
+                r = RigOps::paintStrokes(entity, strokes);
+            } else if (e.op == "smooth-weights") {
+                r = RigOps::weightOp(entity, RigOps::WeightOp::Smooth, e.n);
+            } else if (e.op == "limit-weights") {
+                r = RigOps::weightOp(entity, RigOps::WeightOp::Limit, e.n);
+            }
+            if (!r.ok) {
+                err() << "Error: " << e.op << ": " << r.error << Qt::endl;
+                return 1;
+            }
+            QJsonObject entry = r.data;
+            entry["op"] = e.op;
+            log.append(entry);
+        }
+
+        if (listBones && rigEdits.isEmpty()) {
+            const RigOps::Result r = RigOps::listBones(entity);
+            if (!r.ok) { err() << "Error: " << r.error << Qt::endl; return 1; }
+            if (jsonOutput) {
+                writeOutput(QString::fromUtf8(QJsonDocument(r.data).toJson(QJsonDocument::Indented)));
+            } else {
+                QString text = QStringLiteral("Bones: %1\n").arg(r.data["boneCount"].toInt());
+                for (const QJsonValue& v : r.data["bones"].toArray()) {
+                    const QJsonObject o = v.toObject();
+                    text += QStringLiteral("  %1  (parent: %2, children: %3, weighted verts: %4)\n")
+                                .arg(o["name"].toString(),
+                                     o["parent"].toString().isEmpty() ? QStringLiteral("-") : o["parent"].toString())
+                                .arg(o["children"].toInt()).arg(o["weightedVertices"].toInt());
+                    const auto fmt = [](const QJsonValue& v) {
+                        QStringList p;
+                        for (const QJsonValue& c : v.toArray()) p << QString::number(c.toDouble(), 'g', 5);
+                        return p.join(',');
+                    };
+                    text += QStringLiteral("      local: pos [%1] rot(wxyz) [%2] scale [%3]\n")
+                                .arg(fmt(o["position"]), fmt(o["rotation"]), fmt(o["scale"]));
+                }
+                writeOutput(text);
+            }
+            return 0;
+        }
+
+        Ogre::Entity* outEntity = attachTarget ? attachTarget : entity;
+        auto* enode = outEntity->getParentSceneNode();
+        const QString efmt = formatForExtension(outputPath);
+        SentryReporter::addBreadcrumb(QStringLiteral("file.export"),
+            QString("Exporting %1").arg(QFileInfo(outputPath).suffix()));
+        if (MeshImporterExporter::exporter(
+                enode, QFileInfo(outputPath).absoluteFilePath(), efmt) != 0) {
+            err() << "Error: export failed." << Qt::endl;
+            return 1;
+        }
+        if (jsonOutput) {
+            QJsonObject root;
+            root["operations"] = log;
+            root["output"] = outputPath;
+            writeOutput(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented)));
+        } else {
+            writeOutput(QStringLiteral("Applied %1 rig edit(s) -> %2\n")
+                            .arg(rigEdits.size()).arg(outputPath));
+        }
+        return 0;
+    }
 
     // ── slice E (#559): mirror modes ──────────────────────────────────────
     if (mirrorInfo || mirrorWeights) {

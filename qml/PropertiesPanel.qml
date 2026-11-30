@@ -4482,6 +4482,278 @@ Rectangle {
                 }
 
         }
+            // ---- Skel Slice I (#563): envelope weights -------------------
+            Rectangle {
+                width: parent.width - 16
+                height: 1
+                color: PropertiesPanelController.borderColor
+                opacity: 0.5
+            }
+
+            Text {
+                width: parent.width - 16
+                wrapMode: Text.Wrap
+                opacity: 0.8
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 10
+                text: "Maya-style tubular envelopes: each bone has head/tail "
+                    + "inner radii and an outer falloff. Auto-fit sizes them "
+                    + "from the mesh; Apply bakes into weights. Undoable."
+            }
+
+            Row {
+                spacing: 6
+                Rectangle {
+                    width: envOnLbl.implicitWidth + 18
+                    height: 24
+                    radius: 3
+                    color: EnvelopeController.enabled
+                         ? PropertiesPanelController.highlightColor
+                         : PropertiesPanelController.inputColor
+                    border.width: 1
+                    opacity: EnvelopeController.hasSkinnedSelection ? 1.0 : 0.45
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: "Envelopes"
+                    Accessible.checked: EnvelopeController.enabled
+                    Keys.onSpacePressed: if (EnvelopeController.hasSkinnedSelection) EnvelopeController.enabled = !EnvelopeController.enabled
+                    Keys.onReturnPressed: if (EnvelopeController.hasSkinnedSelection) EnvelopeController.enabled = !EnvelopeController.enabled
+                    border.color: activeFocus ? PropertiesPanelController.textColor : PropertiesPanelController.borderColor
+                    Text {
+                        id: envOnLbl
+                        anchors.centerIn: parent
+                        text: EnvelopeController.enabled ? "Envelopes: ON" : "Envelopes: OFF"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: EnvelopeController.hasSkinnedSelection
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ForbiddenCursor
+                        onClicked: EnvelopeController.enabled = !EnvelopeController.enabled
+                    }
+                }
+                Rectangle {
+                    width: envVizLbl.implicitWidth + 14
+                    height: 24
+                    radius: 3
+                    visible: EnvelopeController.enabled
+                    color: EnvelopeController.showCapsules
+                         ? PropertiesPanelController.highlightColor
+                         : PropertiesPanelController.inputColor
+                    border.width: 1
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: "Capsules"
+                    Accessible.checked: EnvelopeController.showCapsules
+                    Keys.onSpacePressed: EnvelopeController.showCapsules = !EnvelopeController.showCapsules
+                    Keys.onReturnPressed: EnvelopeController.showCapsules = !EnvelopeController.showCapsules
+                    border.color: activeFocus ? PropertiesPanelController.textColor : PropertiesPanelController.borderColor
+                    Text {
+                        id: envVizLbl
+                        anchors.centerIn: parent
+                        text: "Capsules"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: EnvelopeController.showCapsules =
+                                   !EnvelopeController.showCapsules
+                    }
+                }
+            }
+
+            Column {
+                width: parent.width - 16
+                spacing: 4
+                visible: EnvelopeController.enabled && EnvelopeController.hasSkinnedSelection
+
+                Row {
+                    width: parent.width
+                    spacing: 6
+                    Text {
+                        width: 72
+                        height: 26
+                        verticalAlignment: Text.AlignVCenter
+                        text: "Falloff"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    ThemedComboBox {
+                        width: parent.width - 78
+                        height: 26
+                        font.pixelSize: 11
+                        model: EnvelopeController.falloffIds
+                        currentIndex: EnvelopeController.falloffIndex
+                        onActivated: EnvelopeController.setFalloffIndex(currentIndex)
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: 6
+                    visible: EnvelopeController.hasBone
+                    Text {
+                        width: 72
+                        height: 22
+                        verticalAlignment: Text.AlignVCenter
+                        text: "Head r"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    Slider {
+                        id: envHeadSlider
+                        width: parent.width - 72 - 44
+                        height: 22
+                        from: 0.001
+                        to: 1.0
+                        value: EnvelopeController.headRadius
+                        onMoved: EnvelopeController.setHeadRadius(value)
+                        Connections {
+                            target: EnvelopeController
+                            function onEnvelopeChanged() {
+                                if (!envHeadSlider.pressed)
+                                    envHeadSlider.value = EnvelopeController.headRadius
+                            }
+                        }
+                    }
+                    Text {
+                        width: 40
+                        text: EnvelopeController.headRadius.toFixed(3)
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+                Row {
+                    width: parent.width
+                    spacing: 6
+                    visible: EnvelopeController.hasBone
+                    Text {
+                        width: 72
+                        height: 22
+                        verticalAlignment: Text.AlignVCenter
+                        text: "Tail r"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    Slider {
+                        id: envTailSlider
+                        width: parent.width - 72 - 44
+                        height: 22
+                        from: 0.001
+                        to: 1.0
+                        value: EnvelopeController.tailRadius
+                        onMoved: EnvelopeController.setTailRadius(value)
+                        Connections {
+                            target: EnvelopeController
+                            function onEnvelopeChanged() {
+                                if (!envTailSlider.pressed)
+                                    envTailSlider.value = EnvelopeController.tailRadius
+                            }
+                        }
+                    }
+                    Text {
+                        width: 40
+                        text: EnvelopeController.tailRadius.toFixed(3)
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+                Row {
+                    width: parent.width
+                    spacing: 6
+                    visible: EnvelopeController.hasBone
+                    Text {
+                        width: 72
+                        height: 22
+                        verticalAlignment: Text.AlignVCenter
+                        text: "Outer r"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    Slider {
+                        id: envOuterSlider
+                        width: parent.width - 72 - 44
+                        height: 22
+                        from: 0.001
+                        to: 2.0
+                        value: EnvelopeController.outerRadius
+                        onMoved: EnvelopeController.setOuterRadius(value)
+                        Connections {
+                            target: EnvelopeController
+                            function onEnvelopeChanged() {
+                                if (!envOuterSlider.pressed)
+                                    envOuterSlider.value = EnvelopeController.outerRadius
+                            }
+                        }
+                    }
+                    Text {
+                        width: 40
+                        text: EnvelopeController.outerRadius.toFixed(3)
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+
+                InspectorCheckBox {
+                    text: "Preserve painted weights"
+                    checked: EnvelopeController.preservePaint
+                    onToggled: EnvelopeController.preservePaint = checked
+                }
+
+                Flow {
+                    width: parent.width
+                    spacing: 6
+                    InspectorButton {
+                        text: "Auto-fit"
+                        onClicked: EnvelopeController.autoFitSelected()
+                    }
+                    InspectorButton {
+                        text: "Apply to weights"
+                        onClicked: EnvelopeController.applyToWeights()
+                    }
+                }
+                Flow {
+                    width: parent.width
+                    spacing: 6
+                    InspectorButton {
+                        text: "Reset painted → envelope"
+                        onClicked: EnvelopeController.resetPaintedToEnvelope()
+                    }
+                    InspectorButton {
+                        text: "Clear paint mask"
+                        onClicked: EnvelopeController.clearPaintedMask()
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    visible: EnvelopeController.status !== ""
+                    text: EnvelopeController.status
+                        + (EnvelopeController.paintedVertexCount > 0
+                           ? ("  ·  painted verts: " + EnvelopeController.paintedVertexCount)
+                           : "")
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 9
+                    opacity: 0.7
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    visible: !EnvelopeController.hasBone
+                    text: "Select a bone to edit its radii. Capsules draw for the selected bone."
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 9
+                    opacity: 0.65
+                }
+            }
+
             // ---- Skel Slice D (#558): weight painting -------------------
             Rectangle {
                 width: parent.width - 16

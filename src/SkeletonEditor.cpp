@@ -835,7 +835,8 @@ SkeletonEditor::Result SkeletonEditor::createBone(Ogre::Entity* entity, const Cr
     Ogre::Bone* bone = skel->createBone(newName.toStdString(), handle);
     if (parent)
         parent->addChild(bone);
-    bone->setPosition(defaultChildLocalPosition(parent));
+    bone->setPosition(opts.hasLocalPosition ? opts.localPosition
+                                            : defaultChildLocalPosition(parent));
     bone->setOrientation(Ogre::Quaternion::IDENTITY);
     bone->setScale(Ogre::Vector3::UNIT_SCALE);
     bone->setInitialState();

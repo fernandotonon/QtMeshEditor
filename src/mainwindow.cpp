@@ -136,6 +136,7 @@
 #include "AutoRigController.h"
 #include "SkeletonEditor.h"
 #include "BoneDisplayController.h"
+#include "EnvelopeController.h"
 #include "MeshDepthRenderer.h"
 #include "MaterialPresetLibrary.h"
 #include "PaintChannelPresets.h"
@@ -892,6 +893,7 @@ MainWindow::~MainWindow()
         UVEditorController::kill();
         QuadRetopoController::kill();
         SkinWeightsController::kill();
+        EnvelopeController::kill();
         FaceRigController::kill();
         LipsyncController::kill();
         LightsController::kill();
@@ -1196,6 +1198,11 @@ void MainWindow::initToolBar()
             "PropertiesPanel", 1, 0, "BoneDisplayController",
             [](QQmlEngine* engine, QJSEngine*) -> QObject* {
                 return BoneDisplayController::qmlInstance(engine, nullptr);
+            });
+        qmlRegisterSingletonType<EnvelopeController>(
+            "PropertiesPanel", 1, 0, "EnvelopeController",
+            [](QQmlEngine* engine, QJSEngine*) -> QObject* {
+                return EnvelopeController::qmlInstance(engine, nullptr);
             });
 #ifdef ENABLE_AUTO_UPDATER
         qmlRegisterSingletonType<UpdaterController>(

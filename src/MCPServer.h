@@ -523,6 +523,32 @@ private:
     /// Args: `plane` ("x"/"y"/"z", default x), `position_only` (bool).
     QJsonObject toolMirrorSkinWeights(const QJsonObject &args);
 
+    // Skel slice J (#564): rig-editing tools, implemented in MCPServerRig.cpp
+    // over the shared RigOps core (the same one `qtmesh rig` uses).
+    QJsonObject toolRigOp(const QString &op, const QJsonObject &args);
+    QJsonObject toolListBones(const QJsonObject &args);
+    QJsonObject toolAddBone(const QJsonObject &args);
+    QJsonObject toolRemoveBone(const QJsonObject &args);
+    QJsonObject toolRenameBone(const QJsonObject &args);
+    QJsonObject toolDuplicateBone(const QJsonObject &args);
+    QJsonObject toolReparentBone(const QJsonObject &args);
+    QJsonObject toolAttachBoneToEntity(const QJsonObject &args);
+    QJsonObject toolCaptureRestPose(const QJsonObject &args);
+    QJsonObject toolResetRestPose(const QJsonObject &args);
+    QJsonObject toolSnapBonesToPose(const QJsonObject &args);
+    QJsonObject toolNormalizeWeights(const QJsonObject &args);
+    QJsonObject toolSmoothWeights(const QJsonObject &args);
+    QJsonObject toolLimitWeights(const QJsonObject &args);
+    QJsonObject toolPaintSkinWeight(const QJsonObject &args);
+    QJsonObject toolSetBoneDisplay(const QJsonObject &args);
+    QJsonObject toolAddBoneGroup(const QJsonObject &args);
+    QJsonObject toolSetBoneLayer(const QJsonObject &args);
+    void appendRigToolDefs(QJsonArray &tools);
+public:
+    static QJsonObject makeErrorResultPublic(const QString &message);
+    static QJsonObject makeSuccessResultPublic(const QString &message);
+private:
+
     /// Pose-lib D-Project: write the first-selected entity's pose
     /// library to a `.poselib` sidecar JSON file. Args: `path`.
     QJsonObject toolSavePoseLibrary(const QJsonObject &args);

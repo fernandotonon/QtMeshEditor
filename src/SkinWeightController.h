@@ -149,6 +149,10 @@ public:
     /// pickPositions) without needing a viewport and a screen ray.
     const std::vector<float>& pickPositionsForTest() const { return pickPositions(); }
 
+    /// Drop the cached session (re-extracted on the next edit). Call after
+    /// something else rewrote the mesh weights behind this controller.
+    void invalidateSession() { closeSession(); }
+
 signals:
     void weightPaintChanged();
     void hoverChanged();
@@ -224,6 +228,7 @@ private:
     bool m_strokeActive = false;
     bool m_strokeDirty = false;
     std::vector<OwnerSnapshot> m_strokeBefore;
+    std::vector<std::uint8_t> m_strokeMaskBefore;   ///< envelope painted-mask at stroke start
     bool m_flushScheduled = false;
 
     double m_hoverWeight = -1.0;

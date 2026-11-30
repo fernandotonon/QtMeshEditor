@@ -31,11 +31,12 @@ Window {
     property int    voxelResolution:      64
     property int    smoothIterations:     3
 
-    readonly property var algorithmIds: ["skintokens", "geodesic-voxel", "inverse-distance"]
+    readonly property var algorithmIds: ["skintokens", "geodesic-voxel", "inverse-distance", "envelope"]
     readonly property var algorithmLabels: [
         "SkinTokens ML (default)",
         "Geodesic Voxel",
-        "Inverse Distance (legacy)"
+        "Inverse Distance (legacy)",
+        "Envelope (tubular radii)"
     ]
 
     property string lastStatus: ""
@@ -255,7 +256,7 @@ Window {
         RowLayout {
             spacing: 8
             Layout.fillWidth: true
-            visible: dialog.algorithm !== "inverse-distance"
+            visible: dialog.algorithm !== "inverse-distance" && dialog.algorithm !== "envelope"
             InspectorLabel { text: "Voxel resolution:"; Layout.preferredWidth: 130 }
             InspectorNumberField {
                 Layout.preferredWidth: 80

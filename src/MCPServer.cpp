@@ -877,6 +877,24 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("bone_pairing_report"), &MCPServer::toolBonePairingReport},
         {QStringLiteral("mirror_bone_selection"), &MCPServer::toolMirrorBoneSelection},
         {QStringLiteral("mirror_skin_weights"), &MCPServer::toolMirrorSkinWeights},
+        // Skel slice J (#564)
+        {QStringLiteral("list_bones"), &MCPServer::toolListBones},
+        {QStringLiteral("add_bone"), &MCPServer::toolAddBone},
+        {QStringLiteral("remove_bone"), &MCPServer::toolRemoveBone},
+        {QStringLiteral("rename_bone"), &MCPServer::toolRenameBone},
+        {QStringLiteral("duplicate_bone"), &MCPServer::toolDuplicateBone},
+        {QStringLiteral("reparent_bone"), &MCPServer::toolReparentBone},
+        {QStringLiteral("attach_bone_to_entity"), &MCPServer::toolAttachBoneToEntity},
+        {QStringLiteral("capture_rest_pose"), &MCPServer::toolCaptureRestPose},
+        {QStringLiteral("reset_rest_pose"), &MCPServer::toolResetRestPose},
+        {QStringLiteral("snap_bones_to_pose"), &MCPServer::toolSnapBonesToPose},
+        {QStringLiteral("normalize_weights"), &MCPServer::toolNormalizeWeights},
+        {QStringLiteral("smooth_weights"), &MCPServer::toolSmoothWeights},
+        {QStringLiteral("limit_weights"), &MCPServer::toolLimitWeights},
+        {QStringLiteral("paint_skin_weight"), &MCPServer::toolPaintSkinWeight},
+        {QStringLiteral("set_bone_display"), &MCPServer::toolSetBoneDisplay},
+        {QStringLiteral("add_bone_group"), &MCPServer::toolAddBoneGroup},
+        {QStringLiteral("set_bone_layer"), &MCPServer::toolSetBoneLayer},
         {QStringLiteral("save_pose_library"), &MCPServer::toolSavePoseLibrary},
         {QStringLiteral("load_pose_library"), &MCPServer::toolLoadPoseLibrary},
         {QStringLiteral("apply_pose_masked"), &MCPServer::toolApplyPoseMasked},
@@ -16132,6 +16150,8 @@ QJsonArray MCPServer::buildToolsList()
             props
         );
     }
+
+    appendRigToolDefs(tools);
 
     // mirror_skin_weights (Skel slice E #559)
     {

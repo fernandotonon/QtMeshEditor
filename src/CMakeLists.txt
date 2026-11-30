@@ -22,8 +22,11 @@ SpaceCamera.cpp
 SkeletonDebug.cpp
 BoneDisplay.cpp
 BoneDisplayController.cpp
+EnvelopeWeights.cpp
+EnvelopeController.cpp
 SkeletonTransform.cpp
 SkeletonEditor.cpp
+RigOps.cpp
 MeshImporterExporter.cpp
 MeshDracoEncoder.cpp
 EditorViewport.cpp
@@ -65,6 +68,7 @@ ModelDownloader.cpp
 ModelFetch.cpp
 LLMSettingsWidget.cpp
 MCPServer.cpp
+MCPServerRig.cpp
 MCPSettingsDialog.cpp
 SentryReporter.cpp
 BoneWeightOverlay.cpp
@@ -111,6 +115,7 @@ commands/NodeAnimCommands.cpp
 commands/PoseLibraryCommands.cpp
 commands/SkeletonResolver.cpp
 commands/ComputeSkinWeightsCommand.cpp
+commands/EnvelopeDocCommand.cpp
 commands/AutoRigCommand.cpp
 commands/SplitMeshCommand.cpp
 commands/ReplaceEntityMeshCommand.cpp
@@ -513,6 +518,8 @@ QuadRetopo.h
 QuadRetopoController.h
 SkinWeights.h
 SkinWeightsPost.h
+EnvelopeWeights.h
+EnvelopeController.h
 BoneNamingMap.h
 PoseMirror.h
 WeightPaintOps.h
