@@ -45,6 +45,7 @@
 #include <QQmlError>
 #include <QQuickWindow>
 #include <QSettings>
+#include "MaterialPreviewPaintLink.h"
 #include <QSet>
 #include <QTimer>
 #include <QByteArray>
@@ -662,6 +663,33 @@ void TexturePaintController::setTexturePaintEnabled(bool enabled)
     SentryReporter::addBreadcrumb("ui.action",
         enabled ? "Texture paint: enabled" : "Texture paint: disabled");
     emit texturePaintChanged();
+    syncMaterialPreview();
+}
+
+bool TexturePaintController::autoIsolateChannel() const
+{
+    return MaterialPreviewPaintLink::instance()->enabled();
+}
+
+void TexturePaintController::setAutoIsolateChannel(bool on)
+{
+    if (autoIsolateChannel() == on) return;
+    MaterialPreviewPaintLink::instance()->setEnabled(on);
+    syncMaterialPreview();   // turning it on mid-session isolates the current channel
+    emit autoIsolateChanged();
+}
+
+// Paint v2 auto-isolate (#616): show only the channel being painted in the
+// material preview; the previous preview state comes back when painting ends.
+void TexturePaintController::syncMaterialPreview()
+{
+    Ogre::Entity* entity = m_paintEnabled ? activeEntity() : nullptr;
+    const QString channel = m_target == TargetVertex
+        ? QStringLiteral("vertexcolor")
+        : QString::fromLatin1(PaintChannelNS::id(m_activeChannel));
+    MaterialPreviewPaintLink::instance()->sync(
+        QStringLiteral("texture"), entity != nullptr, channel,
+        MaterialPreviewPaintLink::materialsOf(entity));
 }
 
 void TexturePaintController::setBrushTool(int tool)
@@ -2222,6 +2250,7 @@ void TexturePaintController::setPaintTarget(int target)
     emit paintTargetChanged();
     emit sessionChanged();
     emit smartSelectChanged();  // the mask UI is texture-only
+    syncMaterialPreview();
 }
 
 void TexturePaintController::setActiveSlotIndex(int index)
@@ -4863,6 +4892,7 @@ void TexturePaintController::setActiveChannel(int channel)
     emit activeChannelChanged();
     emit layersChanged();
     emit slotsChanged();
+    syncMaterialPreview();
 }
 
 namespace {
