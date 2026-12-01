@@ -66,7 +66,7 @@ function Copy-OgreSdkDlls([string]$SdkBin, [string]$DestBin) {
         Write-Host "Ogre SDK bin not found ($SdkBin); skipping Ogre DLL copy pass"
         return
     }
-    $patterns = @("Ogre*.dll", "Plugin_*.dll", "Codec_*.dll", "RenderSystem_*.dll", "cg.dll")
+    $patterns = @("Ogre*.dll", "Plugin_*.dll", "Codec_*.dll", "RenderSystem_*.dll", "cg.dll", "libz.dll", "libzlib.dll", "zlib*.dll")
     foreach ($pattern in $patterns) {
         Get-ChildItem -Path $SdkBin -Filter $pattern -ErrorAction SilentlyContinue | ForEach-Object {
             $dest = Join-Path $DestBin $_.Name
@@ -84,6 +84,12 @@ if ($CopyMissingOgreDlls -and $OgreSdkBin) {
 
 $roots = @()
 Get-ChildItem -Path $BinDir -Filter "*.exe" -File | ForEach-Object { $roots += $_.FullName }
+# Ogre loads its plugins at runtime (plugins.cfg), so no .exe imports them and
+# their own dependencies were never checked: Codec_STBI.dll needing libz.dll
+# shipped broken in 3.75.0. Walk the plugin DLLs as roots too.
+foreach ($pattern in @("Plugin_*.dll", "Codec_*.dll", "RenderSystem_*.dll")) {
+    Get-ChildItem -Path $BinDir -Filter $pattern -File | ForEach-Object { $roots += $_.FullName }
+}
 if ($roots.Count -eq 0) {
     Write-Error "No .exe files found in $BinDir"
     exit 1
