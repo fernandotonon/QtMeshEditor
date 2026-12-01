@@ -1342,7 +1342,7 @@ jobs:
             for lib in QuickControls2 QuickControls2Impl QuickControls2Basic QuickControls2BasicStyleImpl \
                        QuickDialogs2 QuickDialogs2Utils QuickDialogs2QuickImpl \
                        QuickTemplates2 QuickLayouts Quick QmlModels QmlMeta QmlWorkerScript Qml QmlCore \
-                       Multimedia MultimediaQuick Concurrent \
+                       Multimedia MultimediaQuick Concurrent Svg \
                        OpenGL; do
                 cp -R "$QT_DIR/lib/libQt6${lib}.so"* ./pack-deb/usr/lib/qtmesheditor/ 2>/dev/null || true
             done
