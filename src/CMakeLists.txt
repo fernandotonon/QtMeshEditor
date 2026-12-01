@@ -1480,7 +1480,12 @@ else()
             "${OGRE_PLUGIN_DIR}/Plugin_*.dll"
             "${OGRE_PLUGIN_DIR}/Codec_*.dll"
             "${OGRE_PLUGIN_DIR}/RenderSystem_*.dll"
-            "${OGRE_PLUGIN_DIR}/cg.dll")
+            "${OGRE_PLUGIN_DIR}/cg.dll"
+            # Ogre's bundled zlib (Codec_STBI imports it). Its DLL name changed
+            # with zlib 1.3.2 in Ogre 14.6: libzlib.dll -> libz.dll.
+            "${OGRE_PLUGIN_DIR}/libz.dll"
+            "${OGRE_PLUGIN_DIR}/libzlib.dll"
+            "${OGRE_PLUGIN_DIR}/zlib*.dll")
         if(_OGRE_WIN_RUNTIME_DLLS)
             install(FILES ${_OGRE_WIN_RUNTIME_DLLS}
                     DESTINATION ${CMAKE_RUNTIME_OUTPUT_DIRECTORY})
