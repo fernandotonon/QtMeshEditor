@@ -554,13 +554,16 @@ jobs:
 
     - name: Copy gcc dll to the binary folder
       run: |
-            Write-Host "Using Qt MinGW 13.1.0 DLLs"
+            Write-Host "Using Qt MinGW 15.1 DLLs"
             $mingwBin = "D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin"
             Write-Host "MinGW bin directory: $mingwBin"
             Get-ChildItem "$mingwBin/*.dll" | Where-Object { $_.Name -match "(libgcc|libstdc|libwinpthread)" }
             Copy-Item "$mingwBin/libgcc_s_seh-1.dll" "${{github.workspace}}/bin" -ErrorAction SilentlyContinue
             Copy-Item "$mingwBin/libstdc++-6.dll" "${{github.workspace}}/bin" -ErrorAction SilentlyContinue
             Copy-Item "$mingwBin/libwinpthread-1.dll" "${{github.workspace}}/bin" -ErrorAction SilentlyContinue
+            # GCC's OpenMP runtime: ggml's CPU backend (local LLM + stable-diffusion)
+            # threads with OpenMP. Fail loudly rather than ship an exe that can't start.
+            Copy-Item "$mingwBin/libgomp-1.dll" "${{github.workspace}}/bin" -ErrorAction Stop
             # ONNX Runtime is MSVC-built: app-local deployment of the VC++
             # runtime it links (vcruntime140*, msvcp140*) so a clean Windows
             # without the VC redistributable can still start the process.
