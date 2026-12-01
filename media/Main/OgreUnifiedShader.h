@@ -25,6 +25,8 @@
 #include "HLSL_SM4Support.hlsl"
 
 #if OGRE_HLSL >= 4 && defined(OGRE_FRAGMENT_SHADER) && defined(USE_OGRE_FROM_FUTURE)
+// fp16 safe code paths are needed
+#define OGRE_RELAXED_PRECISION
 // #define float min16float - redefining float itself overwrites RTSS cbuffer parts
 #define vec2 min16float2
 #define vec3 min16float3
@@ -47,6 +49,10 @@
 #define ivec2 int2
 #define ivec3 int3
 #define ivec4 int4
+
+#define uvec2 uint2
+#define uvec3 uint3
+#define uvec4 uint4
 
 #define texture1D tex1D
 #define texture2D tex2D

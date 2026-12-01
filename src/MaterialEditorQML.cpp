@@ -30,9 +30,10 @@
 #ifdef ENABLE_STABLE_DIFFUSION
 #include "SDManager.h"
 #endif
+// PhotoDepth has a stub when ONNX is off (isAvailable() == false).
+#include "PhotoDepth.h"
 #ifdef ENABLE_ONNX
 #include "AIAssistManager.h"
-#include "PhotoDepth.h"
 #include <QImageReader>
 #include "TextureUpscaler.h"
 #include <QPointer>

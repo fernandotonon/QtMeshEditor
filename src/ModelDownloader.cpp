@@ -1,4 +1,5 @@
 #include "ModelDownloader.h"
+#include <QJSEngine>
 #include <QCryptographicHash>
 #include <QFileInfo>
 #include <QUrl>
@@ -58,7 +59,12 @@ ModelDownloader* ModelDownloader::qmlInstance(QQmlEngine *engine, QJSEngine *scr
 {
     Q_UNUSED(engine)
     Q_UNUSED(scriptEngine)
-    return instance();
+    // The engine owns whatever a singleton factory returns unless told
+    // otherwise, and deletes it with the engine: the process-wide instance
+    // would then dangle for the next engine / MainWindow (Qt 6.12 crash).
+    auto* obj = instance();
+    QJSEngine::setObjectOwnership(obj, QJSEngine::CppOwnership);
+    return obj;
 }
 
 ModelDownloader::ModelDownloader(QObject *parent)

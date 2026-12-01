@@ -4893,8 +4893,19 @@ void MainWindow::tabifyBottomToolDocks()
         if (!dock || dock == anchor || dock->isFloating() || dockWidgetArea(dock) != Qt::BottomDockWidgetArea)
             continue;
 
-        if (!anchorTabs.contains(dock) && !tabifiedDockWidgets(dock).contains(anchor))
-            tabifyDockWidget(anchor, dock);
+        if (anchorTabs.contains(dock) || tabifiedDockWidgets(dock).contains(anchor))
+            continue;
+
+        // Since Qt 6.12, tabifyDockWidget() does nothing when the dock already
+        // sits in ANOTHER tab group (e.g. Dope Sheet + Curve Editor, tabbed at
+        // startup): it stays in its own group. Take it out of that group first.
+        if (!tabifiedDockWidgets(dock).isEmpty()) {
+            const bool wasVisible = !dock->isHidden();
+            removeDockWidget(dock);
+            addDockWidget(Qt::BottomDockWidgetArea, dock);
+            dock->setVisible(wasVisible);
+        }
+        tabifyDockWidget(anchor, dock);
     }
 }
 
@@ -5509,16 +5520,20 @@ void MainWindow::closeEvent(QCloseEvent *event)
     // Shut down LLM worker to release model resources
     LLMManager::instance()->shutdownWorkerThread();
 
-    // Process pending deletions and let Ogre shut down cleanly
-    QApplication::quit();
     QMainWindow::closeEvent(event);
 
     // Use _exit() to skip static destructors — ggml-metal's global device cleanup
     // asserts if any compute pipeline sets remain, but there's no public API to
     // release them. CLIPipeline uses the same workaround. See:
     // https://github.com/ggml-org/llama.cpp/pull/17869
+    // It must come BEFORE QApplication::quit(): since Qt 6.12, quit() during a
+    // Quit Apple Event (Cmd+Q, Dock > Quit) calls [NSApp terminate:] right away,
+    // which exit()s and runs those destructors before we get here (SIGABRT).
 #ifdef Q_OS_MACOS
     _exit(0);
+#else
+    // Process pending deletions and let Ogre shut down cleanly
+    QApplication::quit();
 #endif
 }
 // LCOV_EXCL_STOP

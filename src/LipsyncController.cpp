@@ -1,4 +1,5 @@
 #include "LipsyncController.h"
+#include <QJSEngine>
 
 #include "AudioToFace/A2FPredictor.h"
 #include "AudioToFace/LipsyncApply.h"
@@ -70,7 +71,12 @@ LipsyncController* LipsyncController::instance()
 
 QObject* LipsyncController::qmlInstance(QQmlEngine*, QJSEngine*)
 {
-    return instance();
+    // The engine owns whatever a singleton factory returns unless told
+    // otherwise, and deletes it with the engine: the process-wide instance
+    // would then dangle for the next engine / MainWindow (Qt 6.12 crash).
+    auto* obj = instance();
+    QJSEngine::setObjectOwnership(obj, QJSEngine::CppOwnership);
+    return obj;
 }
 
 void LipsyncController::kill()

@@ -18,10 +18,18 @@ env:
   # Customize the CMake build type here (Release, Debug, RelWithDebInfo, etc.)
   BUILD_TYPE: Release
   AQT_VERSION: '==3.3.*'
-  QT_VERSION: '6.9.3'
-  ASSIMP_VERSION: '6.0.5'
+  # aqtinstall 3.3.0 (latest release) cannot read Qt 6.12's per-arch Windows
+  # repository layout ("Failed to locate XML data for Qt version 6.12.1").
+  # The fix (miurahr/aqtinstall#1048) is merged but unreleased, so every
+  # install-qt-action pins this master commit. Drop it once a release ships.
+  AQT_SOURCE: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
+  QT_VERSION: '6.12.1'
+  ASSIMP_VERSION: '6.0.6'
   ASSIMP_DIR_VERSION: '6.0'
-  OGRE_VERSION: '14.5.2'
+  # Bump when scripts/patches/assimp-*.patch changes, so the Assimp caches
+  # (whose keys cannot hash files checked out later in the job) are rebuilt.
+  ASSIMP_PATCH_REV: 'p2'
+  OGRE_VERSION: '14.6.4'
   # Bump to bust the macOS assimp/ogre caches. The cached OGRE/Assimp SDKs bake
   # an absolute Xcode SDK path (e.g. .../usr/lib/libz.tbd) into their CMake
   # export. The Pin-Xcode step also pins SDKROOT so CMake's ZLIB resolves under
@@ -32,7 +40,7 @@ env:
   # sdkpin2 = bust the stale assimp cache that still baked the Xcode 26.5
   # libz.tbd path — "No rule to make target .../MacOSX26.5.sdk/.../libz.tbd"
   # when OGRE consumed it under the pinned 26.3.)
-  MACOS_CACHE_VERSION: 'sdkpin2-assimp605'
+  MACOS_CACHE_VERSION: 'sdkpin2-assimp606p2-ogre1464'
 
 jobs:
 #  send-slack-notification:
@@ -221,7 +229,7 @@ jobs:
       id: cache-assimp-windows
       uses: actions/cache@v3
       env:
-        cache-name: cache-assimp-windows-mingw1310-605
+        cache-name: cache-assimp-windows-mingw1510-${{ env.ASSIMP_VERSION }}-${{ env.ASSIMP_PATCH_REV }}
       with:
         # It is caching the folder that also contains source and building files, maybe in the future it would be nice cache only the includes and dll
         path: |
@@ -230,14 +238,15 @@ jobs:
 
     - if: steps.cache-assimp-windows.outputs.cache-hit != 'true'
       name: Install Qt (for MinGW compiler)
-      uses: jurplel/install-qt-action@v3
+      uses: jurplel/install-qt-action@v4
       with:
         aqtversion: ${{ env.AQT_VERSION }}
+        aqtsource: ${{ env.AQT_SOURCE }}
         version: ${{ env.QT_VERSION }}
         host: 'windows'
         target: 'desktop'
         arch: 'win64_mingw'
-        tools: 'tools_cmake tools_mingw1310'
+        tools: 'tools_cmake tools_mingw1510'
 
     - if: steps.cache-assimp-windows.outputs.cache-hit != 'true'
       name: Check out Assimp repo
@@ -248,10 +257,29 @@ jobs:
           path: ${{github.workspace}}/assimp
 
     - if: steps.cache-assimp-windows.outputs.cache-hit != 'true'
+      name: Check out QtMeshEditor patches
+      uses: actions/checkout@v4
+      with:
+          sparse-checkout: scripts/patches
+          path: qtmesh-patches
+
+    - if: steps.cache-assimp-windows.outputs.cache-hit != 'true'
+      name: Patch Assimp (glTF inverseBindMatrices tolerance)
+      # Assimp 6.0.6 refuses any glTF whose inverseBindMatrix bottom row is
+      # not EXACTLY [0,0,0,1]; files with float noise there (0.99999994,
+      # including glbs written by earlier QtMeshEditor releases) stopped
+      # opening. --ignore-whitespace: Windows checkouts are CRLF.
+      shell: bash
+      run: |
+            for p in qtmesh-patches/scripts/patches/assimp-*.patch; do
+              git -C assimp apply --ignore-whitespace "../$p"
+            done
+
+    - if: steps.cache-assimp-windows.outputs.cache-hit != 'true'
       name: Build Assimp repo
       env:
          CMAKE_GENERATOR: "MinGW Makefiles"
-         PATH: "D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin;D:/a/QtMeshEditor/Qt/Tools/CMake_64/bin;${{ env.PATH }}"
+         PATH: "D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin;D:/a/QtMeshEditor/Qt/Tools/CMake_64/bin;${{ env.PATH }}"
       run: |
         Write-Host "Building Assimp with Qt MinGW 13.1.0"
         Write-Host "gcc version: $(gcc.exe --version | Select-Object -First 1)"
@@ -261,8 +289,8 @@ jobs:
         # bundled Draco fails to configure under MinGW (its `draco` install
         # target doesn't exist) and ENABLE_ONNX/MOCAP are likewise off here.
         # Linux + macOS ship Draco via a standalone static build (see those jobs).
-        cmake -S . -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DCMAKE_GENERATOR="MinGW Makefiles" -DCMAKE_C_COMPILER="D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin/gcc.exe" -DCMAKE_CXX_COMPILER="D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin/g++.exe" -DASSIMP_WARNINGS_AS_ERRORS=OFF
-        D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin/mingw32-make.exe install -j8
+        cmake -S . -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DCMAKE_GENERATOR="MinGW Makefiles" -DCMAKE_C_COMPILER="D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin/gcc.exe" -DCMAKE_CXX_COMPILER="D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin/g++.exe" -DASSIMP_WARNINGS_AS_ERRORS=OFF
+        D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin/mingw32-make.exe install -j8
         Copy-Item -Recurse -Force "C:/PROGRA~2/Assimp" "${{github.workspace}}/assimp-build"
       shell: powershell
             
@@ -274,7 +302,7 @@ jobs:
       id: cache-assimp-windows
       uses: actions/cache@v3
       env:
-        cache-name: cache-assimp-windows-mingw1310-605
+        cache-name: cache-assimp-windows-mingw1510-${{ env.ASSIMP_VERSION }}-${{ env.ASSIMP_PATCH_REV }}
       with:
         path: |
                C:/PROGRA~2/Assimp
@@ -284,7 +312,7 @@ jobs:
       id: cache-ogre-windows
       uses: actions/cache@v3
       env:
-        cache-name: cache-ogre-windows-assimp605
+        cache-name: cache-ogre-windows-${{ env.OGRE_VERSION }}-mingw1510-assimp${{ env.ASSIMP_VERSION }}-${{ env.ASSIMP_PATCH_REV }}
       with:
         path: ${{github.workspace}}/ogre-build/SDK
         # Need to delete manually if needed to rebuild. Until I find a better solution for detecting changes in the ogre repo.
@@ -324,19 +352,20 @@ jobs:
 
     - if: steps.cache-ogre-windows.outputs.cache-hit != 'true'
       name: Install Qt (for MinGW)
-      uses: jurplel/install-qt-action@v3
+      uses: jurplel/install-qt-action@v4
       with:
         aqtversion: ${{ env.AQT_VERSION }}
+        aqtsource: ${{ env.AQT_SOURCE }}
         version: ${{ env.QT_VERSION }}
         host: 'windows'
         target: 'desktop'
         arch: 'win64_mingw'
-        tools: 'tools_cmake tools_mingw1310'
+        tools: 'tools_cmake tools_mingw1510'
         
     - if: steps.cache-ogre-windows.outputs.cache-hit != 'true'
       name: Add Qt MinGW to PATH for Ogre build
       run: |
-        echo "D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        echo "D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
         echo "Added Qt MinGW 13.1.0 to PATH for Ogre build"
         where gcc.exe
         gcc --version
@@ -348,7 +377,7 @@ jobs:
       env:
         CMAKE_GENERATOR: "MinGW Makefiles"
         ASSIMP_DIR: "C:/Program Files (x86)/Assimp/lib/cmake/assimp-${{ env.ASSIMP_DIR_VERSION }}/"
-        PATH: "D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin;D:/a/QtMeshEditor/Qt/Tools/CMake_64/bin;${{ env.PATH }}"
+        PATH: "D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin;D:/a/QtMeshEditor/Qt/Tools/CMake_64/bin;${{ env.PATH }}"
       run: |
         Write-Host "Verifying Ogre build tools:"
         Write-Host "gcc location: $((Get-Command gcc.exe).Source)"
@@ -356,9 +385,9 @@ jobs:
         Write-Host "mingw32-make location: $((Get-Command mingw32-make.exe).Source)"
         Write-Host "cmake location: $((Get-Command cmake.exe).Source)"
         Set-Location "${{github.workspace}}/ogre"
-        cmake -B "${{github.workspace}}/ogre-build" -S . -DDOXYGEN_EXECUTABLE="C:\Program Files\doxygen\bin\doxygen.exe" -DCMAKE_C_COMPILER="D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin/gcc.exe" -DCMAKE_CXX_COMPILER="D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin/g++.exe" -DCMAKE_CXX_STANDARD=17 -DOGRE_BUILD_PLUGIN_ASSIMP=ON -DOGRE_BUILD_PLUGIN_PCZ=ON -DOGRE_BUILD_PLUGIN_DOT_SCENE=ON -DOGRE_BUILD_RENDERSYSTEM_GL=ON -DOGRE_BUILD_RENDERSYSTEM_GL3PLUS=ON -DOGRE_BUILD_RENDERSYSTEM_GLES2=OFF -DOGRE_BUILD_RENDERSYSTEM_D3D9=OFF -DOGRE_BUILD_RENDERSYSTEM_D3D11=OFF -DOGRE_BUILD_TESTS=OFF -DOGRE_BUILD_TOOLS=OFF -DOGRE_BUILD_SAMPLES=OFF -DOGRE_BUILD_COMPONENT_CSHARP=OFF -DOGRE_BUILD_COMPONENT_JAVA=OFF -DOGRE_BUILD_COMPONENT_PYTHON=OFF -DOGRE_INSTALL_TOOLS=OFF -DOGRE_INSTALL_DOCS=OFF -DOGRE_INSTALL_SAMPLES=OFF -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}}
+        cmake -B "${{github.workspace}}/ogre-build" -S . -DDOXYGEN_EXECUTABLE="C:\Program Files\doxygen\bin\doxygen.exe" -DCMAKE_C_COMPILER="D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin/gcc.exe" -DCMAKE_CXX_COMPILER="D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin/g++.exe" -DCMAKE_CXX_STANDARD=17 -DOGRE_BUILD_PLUGIN_ASSIMP=ON -DOGRE_BUILD_PLUGIN_PCZ=ON -DOGRE_BUILD_PLUGIN_DOT_SCENE=ON -DOGRE_BUILD_RENDERSYSTEM_GL=ON -DOGRE_BUILD_RENDERSYSTEM_GL3PLUS=ON -DOGRE_BUILD_RENDERSYSTEM_GLES2=OFF -DOGRE_BUILD_RENDERSYSTEM_D3D9=OFF -DOGRE_BUILD_RENDERSYSTEM_D3D11=OFF -DOGRE_BUILD_TESTS=OFF -DOGRE_BUILD_TOOLS=OFF -DOGRE_BUILD_SAMPLES=OFF -DOGRE_BUILD_COMPONENT_CSHARP=OFF -DOGRE_BUILD_COMPONENT_JAVA=OFF -DOGRE_BUILD_COMPONENT_PYTHON=OFF -DOGRE_INSTALL_TOOLS=OFF -DOGRE_INSTALL_DOCS=OFF -DOGRE_INSTALL_SAMPLES=OFF -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}}
         Set-Location "${{github.workspace}}/ogre-build"
-        D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin/mingw32-make.exe install -j8
+        D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin/mingw32-make.exe install -j8
         
  build-windows:
     # The CMake configure and build commands are platform agnostic and should work equally well on Windows or Mac.
@@ -375,7 +404,7 @@ jobs:
       id: cache-assimp-windows
       uses: actions/cache@v3
       env:
-        cache-name: cache-assimp-windows-mingw1310-605
+        cache-name: cache-assimp-windows-mingw1510-${{ env.ASSIMP_VERSION }}-${{ env.ASSIMP_PATCH_REV }}
       with:
         # It is caching the folder that also contains source and building files, maybe in the future it would be nice cache only the includes and dll
         path: |
@@ -386,25 +415,26 @@ jobs:
       id: cache-ogre-windows
       uses: actions/cache@v3
       env:
-        cache-name: cache-ogre-windows-assimp605
+        cache-name: cache-ogre-windows-${{ env.OGRE_VERSION }}-mingw1510-assimp${{ env.ASSIMP_VERSION }}-${{ env.ASSIMP_PATCH_REV }}
       with:
         path: ${{github.workspace}}/ogre-build/SDK
         # Need to delete manually if needed to rebuild. Until I find a better solution for detecting changes in the ogre repo.
         key: ${{ runner.os }}-build-${{ env.cache-name }}
 
     - name: Install Qt
-      uses: jurplel/install-qt-action@v3
+      uses: jurplel/install-qt-action@v4
       with:
         aqtversion: ${{ env.AQT_VERSION }}
+        aqtsource: ${{ env.AQT_SOURCE }}
         version: ${{ env.QT_VERSION }}
         host: 'windows'
         target: 'desktop'
         arch: 'win64_mingw'
-        tools: 'tools_cmake tools_mingw1310'
+        tools: 'tools_cmake tools_mingw1510'
         
     - name: Add Qt MinGW to PATH
       run: |
-        echo "D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        echo "D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
         echo "Added Qt MinGW 13.1.0 to PATH"
         where gcc.exe
         gcc --version
@@ -415,7 +445,7 @@ jobs:
          OGRE_DIR: ${{github.workspace}}/ogre-build/SDK/CMake/
          CMAKE_GENERATOR: "MinGW Makefiles"
          ASSIMP_DIR: C:/PROGRA~2/Assimp
-         PATH: "D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin;D:/a/QtMeshEditor/Qt/Tools/CMake_64/bin;${{ env.PATH }}"
+         PATH: "D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin;D:/a/QtMeshEditor/Qt/Tools/CMake_64/bin;${{ env.PATH }}"
       run: |
         Write-Host "Verifying compiler paths:"
         Write-Host "gcc location: $((Get-Command gcc.exe).Source)"
@@ -424,7 +454,7 @@ jobs:
         Write-Host "cmake location: $((Get-Command cmake.exe).Source)"
         gcc --version
         cmake --version
-        cmake -S . -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DCMAKE_CXX_FLAGS="-g" -DCMAKE_C_FLAGS="-g" -DQT_QMAKE_EXECUTABLE=qmake -DCMAKE_C_COMPILER="D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin/gcc.exe" -DCMAKE_CXX_COMPILER="D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin/g++.exe" -DCMAKE_EXE_LINKER_FLAGS=-static -DQt6_DIR=D:/a/QtMeshEditor/Qt/${{env.QT_VERSION}}/mingw_64/lib/cmake/Qt6 -DQT_DIR=D:/a/QtMeshEditor/Qt/${{env.QT_VERSION}}/mingw_64/lib/cmake/Qt6 -DQt6GuiTools_DIR=D:/a/QtMeshEditor/Qt/${{env.QT_VERSION}}/mingw_64/lib/cmake/Qt6GuiTools -DOGRE_DIR=${{github.workspace}}/ogre-build/SDK/CMake/ -DASSIMP_DIR=C:/PROGRA~2/Assimp/lib/cmake/assimp-${{ env.ASSIMP_DIR_VERSION }} -DENABLE_ONNX=ON -DENABLE_TRELLIS_CPP=ON -DENABLE_OPENRIGLOGIC=ON
+        cmake -S . -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DCMAKE_CXX_FLAGS="-g" -DCMAKE_C_FLAGS="-g" -DQT_QMAKE_EXECUTABLE=qmake -DCMAKE_C_COMPILER="D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin/gcc.exe" -DCMAKE_CXX_COMPILER="D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin/g++.exe" -DCMAKE_EXE_LINKER_FLAGS=-static -DQt6_DIR=D:/a/QtMeshEditor/Qt/${{env.QT_VERSION}}/mingw_64/lib/cmake/Qt6 -DQT_DIR=D:/a/QtMeshEditor/Qt/${{env.QT_VERSION}}/mingw_64/lib/cmake/Qt6 -DQt6GuiTools_DIR=D:/a/QtMeshEditor/Qt/${{env.QT_VERSION}}/mingw_64/lib/cmake/Qt6GuiTools -DOGRE_DIR=${{github.workspace}}/ogre-build/SDK/CMake/ -DASSIMP_DIR=C:/PROGRA~2/Assimp/lib/cmake/assimp-${{ env.ASSIMP_DIR_VERSION }} -DENABLE_ONNX=ON -DENABLE_TRELLIS_CPP=ON -DENABLE_OPENRIGLOGIC=ON
         # ENABLE_TRELLIS_CPP builds the bundled trellis-cli.exe (static MinGW,
         # OpenMP off, portable AVX baseline — cmake/TrellisCpp.cmake). The
         # install rules carry it + its license notices into bin/, so the zip
@@ -432,12 +462,12 @@ jobs:
 
     - name: Build
       env:
-        PATH: "D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin;D:/a/QtMeshEditor/Qt/Tools/CMake_64/bin;${{ env.PATH }}"
+        PATH: "D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin;D:/a/QtMeshEditor/Qt/Tools/CMake_64/bin;${{ env.PATH }}"
       run: |
         Write-Host "Using make from:"
         Write-Host "mingw32-make location: $((Get-Command mingw32-make.exe).Source)"
         mingw32-make --version
-        D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin/mingw32-make.exe install -j8
+        D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin/mingw32-make.exe install -j8
       shell: powershell
 
     - name: Verify bundled trellis-cli.exe
@@ -499,7 +529,7 @@ jobs:
         SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
       run: |
         cp "${{github.workspace}}/bin/QtMeshEditor.exe" "${{github.workspace}}/bin/QtMeshEditor.debug.exe"
-        "D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin/strip.exe" --strip-debug "${{github.workspace}}/bin/QtMeshEditor.exe"
+        "D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin/strip.exe" --strip-debug "${{github.workspace}}/bin/QtMeshEditor.exe"
         curl -sL https://sentry.io/get-cli/ | bash
         /usr/local/bin/sentry-cli debug-files upload --include-sources "${{github.workspace}}/bin/QtMeshEditor.debug.exe"
         rm -f "${{github.workspace}}/bin/QtMeshEditor.debug.exe"
@@ -522,7 +552,7 @@ jobs:
     - name: Copy gcc dll to the binary folder
       run: |
             Write-Host "Using Qt MinGW 13.1.0 DLLs"
-            $mingwBin = "D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin"
+            $mingwBin = "D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin"
             Write-Host "MinGW bin directory: $mingwBin"
             Get-ChildItem "$mingwBin/*.dll" | Where-Object { $_.Name -match "(libgcc|libstdc|libwinpthread)" }
             Copy-Item "$mingwBin/libgcc_s_seh-1.dll" "${{github.workspace}}/bin" -ErrorAction SilentlyContinue
@@ -583,7 +613,7 @@ jobs:
 
     - name: Verify Windows package DLL dependencies
       run: |
-            $mingw = "D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin"
+            $mingw = "D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin"
             $objdump = "$mingw/objdump.exe"
             $ogreSdk = "${{github.workspace}}/ogre-build/SDK/bin"
             if (-not (Test-Path $ogreSdk)) {
@@ -745,7 +775,7 @@ jobs:
         # Cache key is per-ARCH: runner.os is "Linux" for both amd64 and the
         # ubuntu-*-arm runner, so without matrix.arch the two builds would
         # clobber each other's cache (arm64 restoring amd64 .so's, etc.).
-        cache-name: cache-assimp-linux-${{ matrix.arch }}-605
+        cache-name: cache-assimp-linux-${{ matrix.arch }}-${{ env.ASSIMP_VERSION }}-${{ env.ASSIMP_PATCH_REV }}
       with:
         # Assimp cache files are stored in `/home/runner/work/QtMeshEditor/QtMeshEditor/assimp` on Linux
         path: |
@@ -768,6 +798,25 @@ jobs:
           repository: assimp/assimp
           ref: v${{ env.ASSIMP_VERSION }}
           path: /home/runner/work/QtMeshEditor/QtMeshEditor/assimp
+
+    - if: steps.cache-assimp-linux.outputs.cache-hit != 'true'
+      name: Check out QtMeshEditor patches
+      uses: actions/checkout@v4
+      with:
+          sparse-checkout: scripts/patches
+          path: qtmesh-patches
+
+    - if: steps.cache-assimp-linux.outputs.cache-hit != 'true'
+      name: Patch Assimp (glTF inverseBindMatrices tolerance)
+      # Assimp 6.0.6 refuses any glTF whose inverseBindMatrix bottom row is
+      # not EXACTLY [0,0,0,1]; files with float noise there (0.99999994,
+      # including glbs written by earlier QtMeshEditor releases) stopped
+      # opening. --ignore-whitespace: Windows checkouts are CRLF.
+      shell: bash
+      run: |
+            for p in qtmesh-patches/scripts/patches/assimp-*.patch; do
+              git -C assimp apply --ignore-whitespace "../$p"
+            done
 
     - if: steps.cache-assimp-linux.outputs.cache-hit != 'true'
       name: Build Assimp repo
@@ -824,7 +873,7 @@ jobs:
       id: cache-ogre-linux
       uses: actions/cache@v3
       env:
-        cache-name: cache-ogre-linux-${{ matrix.arch }}-assimp605
+        cache-name: cache-ogre-linux-${{ matrix.arch }}-${{ env.OGRE_VERSION }}-assimp${{ env.ASSIMP_VERSION }}-${{ env.ASSIMP_PATCH_REV }}
       with:
         path: |
                /usr/local/lib/lib*
@@ -840,7 +889,7 @@ jobs:
       id: cache-assimp-linux
       uses: actions/cache@v3
       env:
-        cache-name: cache-assimp-linux-${{ matrix.arch }}-605
+        cache-name: cache-assimp-linux-${{ matrix.arch }}-${{ env.ASSIMP_VERSION }}-${{ env.ASSIMP_PATCH_REV }}
       with:
         # Assimp cache files are stored in `/home/runner/work/QtMeshEditor/assimp` on Linux/macOS
         path: |
@@ -914,7 +963,7 @@ jobs:
             triplet: x86_64-linux-gnu
           - arch: arm64
             runner: ubuntu-24.04-arm
-            # Qt 6.9.3 arm64 lives under the aqt host "linux_arm64" (NOT "linux"
+            # Qt 6.x arm64 lives under the aqt host "linux_arm64" (NOT "linux"
             # — that host has no arm64 packages: aqt errors "qt_base not found").
             qt_host: linux_arm64
             qt_arch: linux_gcc_arm64
@@ -935,6 +984,7 @@ jobs:
       uses: jurplel/install-qt-action@v4
       with:
         aqtversion: ${{ env.AQT_VERSION }}
+        aqtsource: ${{ env.AQT_SOURCE }}
         version: ${{ env.QT_VERSION }}
         host: '${{ matrix.qt_host }}'
         target: 'desktop'
@@ -952,7 +1002,7 @@ jobs:
       id: cache-assimp-linux
       uses: actions/cache@v3
       env:
-        cache-name: cache-assimp-linux-${{ matrix.arch }}-605
+        cache-name: cache-assimp-linux-${{ matrix.arch }}-${{ env.ASSIMP_VERSION }}-${{ env.ASSIMP_PATCH_REV }}
       with:
         path: |
                /usr/local/lib/cmake/
@@ -971,7 +1021,7 @@ jobs:
       id: cache-ogre-linux
       uses: actions/cache@v3
       env:
-        cache-name: cache-ogre-linux-${{ matrix.arch }}-assimp605
+        cache-name: cache-ogre-linux-${{ matrix.arch }}-${{ env.OGRE_VERSION }}-assimp${{ env.ASSIMP_VERSION }}-${{ env.ASSIMP_PATCH_REV }}
       with:
         path: |
                /usr/local/lib/lib*
@@ -983,7 +1033,10 @@ jobs:
         key: ${{ runner.os }}-build-${{ env.cache-name }}
 
     - name: Install Sentry dependencies
-      run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libsecret-1-dev libvulkan-dev glslang-tools glslc libshaderc-dev
+      run: |
+        # libva2 + libva-drm2: Qt 6.12 Multimedia and its FFmpeg plugin link VA-API; without them
+        # the link fails with "undefined reference to vaErrorStr".
+        sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libsecret-1-dev libvulkan-dev glslang-tools glslc libshaderc-dev libva2 libva-drm2
 
     - name: Configure CMake
       run: |
@@ -1384,7 +1437,10 @@ jobs:
     # (build + xvfb + ~25 suites + coverage + sonar). Cap at 90 so a
     # cold ccache build on a large PR still finishes under the limit.
     # ubuntu-26.04 runners: a cold build + the suite alone take ~75 min.
-    timeout-minutes: 120
+    # 150: a dependency bump (new Qt/Ogre headers) misses ccache on every file
+    # and PR runs cannot write the cache, so such a PR builds cold (~50 min) on
+    # every push; build + tests + sonar then ran past 120 min.
+    timeout-minutes: 150
     permissions: read-all
     env: 
           LD_LIBRARY_PATH: gcc_64/lib/:/usr/local/lib/:/usr/local/lib/OGRE/:/usr/local/lib/pkgconfig/:/lib/x86_64-linux-gnu/
@@ -1404,9 +1460,10 @@ jobs:
             sudo apt-get update || true
 
     - name: Install Qt
-      uses: jurplel/install-qt-action@v3
+      uses: jurplel/install-qt-action@v4
       with:
         aqtversion: ${{ env.AQT_VERSION }}
+        aqtsource: ${{ env.AQT_SOURCE }}
         version: ${{ env.QT_VERSION }}
         host: 'linux'
         target: 'desktop'
@@ -1425,7 +1482,7 @@ jobs:
       uses: actions/cache@v3
       env:
         # This job runs on amd64 — restore the amd64 producer's cache.
-        cache-name: cache-assimp-linux-amd64-605
+        cache-name: cache-assimp-linux-amd64-${{ env.ASSIMP_VERSION }}-${{ env.ASSIMP_PATCH_REV }}
       with:
         path: |
                /usr/local/lib/cmake/
@@ -1444,7 +1501,7 @@ jobs:
       id: cache-ogre-linux
       uses: actions/cache@v3
       env:
-        cache-name: cache-ogre-linux-amd64-assimp605
+        cache-name: cache-ogre-linux-amd64-${{ env.OGRE_VERSION }}-assimp${{ env.ASSIMP_VERSION }}-${{ env.ASSIMP_PATCH_REV }}
       with:
         path: |
                /usr/local/lib/lib*
@@ -1520,7 +1577,7 @@ jobs:
             timeout 600 sudo apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
                 libxcb-cursor0 libxcb-xinerama0 libx11-dev xvfb \
                 mesa-utils libgl1-mesa-dri libegl-mesa0 libgbm1 libglx-mesa0 \
-                libsecret-1-dev libsodium-dev
+                libsecret-1-dev libsodium-dev libva2 libva-drm2
             # Start Xvfb with GLX support for Ogre GL initialization
             Xvfb :99 -screen 0 1024x768x24 +extension GLX > /dev/null 2>&1 &
             sleep 3
@@ -2292,6 +2349,25 @@ jobs:
           path: /Users/runner/work/QtMeshEditor/QtMeshEditor/assimp
 
     - if: steps.cache-assimp-macos.outputs.cache-hit != 'true'
+      name: Check out QtMeshEditor patches
+      uses: actions/checkout@v4
+      with:
+          sparse-checkout: scripts/patches
+          path: qtmesh-patches
+
+    - if: steps.cache-assimp-macos.outputs.cache-hit != 'true'
+      name: Patch Assimp (glTF inverseBindMatrices tolerance)
+      # Assimp 6.0.6 refuses any glTF whose inverseBindMatrix bottom row is
+      # not EXACTLY [0,0,0,1]; files with float noise there (0.99999994,
+      # including glbs written by earlier QtMeshEditor releases) stopped
+      # opening. --ignore-whitespace: Windows checkouts are CRLF.
+      shell: bash
+      run: |
+            for p in qtmesh-patches/scripts/patches/assimp-*.patch; do
+              git -C assimp apply --ignore-whitespace "../$p"
+            done
+
+    - if: steps.cache-assimp-macos.outputs.cache-hit != 'true'
       name: Build Assimp repo
       # Draco built standalone below (not via -DASSIMP_BUILD_DRACO) — see the
       # Linux job for the rationale (Assimp's Draco integration is broken per
@@ -2442,9 +2518,10 @@ jobs:
             git pull
             
     - name: Install Qt
-      uses: jurplel/install-qt-action@v3
+      uses: jurplel/install-qt-action@v4
       with:
         aqtversion: ${{ env.AQT_VERSION }}
+        aqtsource: ${{ env.AQT_SOURCE }}
         version: ${{ env.QT_VERSION }}
         host: 'mac'
         target: 'desktop'

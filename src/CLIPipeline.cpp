@@ -63,6 +63,7 @@
 #include "HDR/HdrMaterialScript.h"
 #include "RTShaderHelper.h"
 #include <QColor>
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QFile>
 #include <QJsonObject>

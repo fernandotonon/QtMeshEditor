@@ -12,7 +12,7 @@ This document outlines the comprehensive testing infrastructure updates made to 
 
 **Windows Unit Tests (`unit-tests-windows`)**
 - Runs comprehensive MaterialEditorQML tests on Windows platform
-- Uses MinGW compiler with Qt 6.9.1
+- Uses MinGW 15.1 with Qt 6.12.1
 - Executes all test categories: unit, QML integration, performance, and component tests
 - Uploads test results as artifacts for analysis
 

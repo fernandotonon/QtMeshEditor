@@ -41,6 +41,7 @@ THE SOFTWARE.
 
 #include "PoseLibrary.h"
 #include "RTShaderHelper.h"
+#include <OgreMeshSerializer.h>
 #include <OgreSkeletonManager.h>
 #include <OgreSkeleton.h>
 #include <OgreBone.h>
@@ -930,6 +931,12 @@ void Manager::initRoot()
         {
             throw std::logic_error("Erro: Iniciando Root\nFILE: "+std::string(__FILE__)+"\nLINE: "+QString::number(__LINE__).toStdString());
         }
+#if OGRE_VERSION >= ((14 << 16) | (6 << 8))
+        // Ogre 14.6 refuses pre-1.8 .mesh files (Ogre 1.7 and older) unless
+        // this is enabled. Opening and upgrading old meshes is something an
+        // editor is used for, so keep loading them as before.
+        Ogre::MeshSerializer::enablePre1_8Formats(true);
+#endif
     }
     catch (std::logic_error const& le)
     {

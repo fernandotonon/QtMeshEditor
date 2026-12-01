@@ -283,11 +283,13 @@ TEST_F(BoneDragReleaseTest, ZeroDeltaSetUpdateClearsManualControlled) {
 }
 
 // Documents Ogre's parentless-bone behavior that drove the
-// TransformOperator move-handler fix: _setDerivedPosition is a no-op on
-// nodes with no parent, so the bone-drag handler falls back to
-// setPosition for true skeleton roots. Without this, root bones (the
-// locomotion bones) silently refused to translate.
-TEST_F(BoneDragReleaseTest, OgreSetDerivedPositionIsNoOpOnParentlessBone) {
+// TransformOperator move-handler fix: up to Ogre 14.5 _setDerivedPosition
+// is a no-op on nodes with no parent, so the bone-drag handler falls back
+// to setPosition for true skeleton roots. Without this, root bones (the
+// locomotion bones) silently refused to translate. Ogre 14.6 writes the
+// position for parentless nodes too (local == derived there), so the
+// fallback is redundant but still correct on both.
+TEST_F(BoneDragReleaseTest, OgreSetDerivedPositionOnParentlessBone) {
     Ogre::Entity* entity = createAnimatedTestEntity("BDR_ParentlessRoot");
     ASSERT_NE(entity, nullptr);
     Ogre::Bone* root = entity->getSkeleton()->getBone("Root");
@@ -295,9 +297,14 @@ TEST_F(BoneDragReleaseTest, OgreSetDerivedPositionIsNoOpOnParentlessBone) {
 
     const Ogre::Vector3 origLocal = root->getPosition();
     root->_setDerivedPosition(Ogre::Vector3(5, 0, 0));
+#if OGRE_VERSION >= ((14 << 16) | (6 << 8))
+    EXPECT_EQ(root->getPosition(), Ogre::Vector3(5, 0, 0));
+    root->setPosition(origLocal);
+#else
     EXPECT_EQ(root->getPosition(), origLocal)
         << "Ogre changed _setDerivedPosition behavior for parentless nodes; "
            "the parentless-bone fallback in TransformOperator may now be unnecessary.";
+#endif
 
     // For parentless bones, plain setPosition is the right call.
     root->setPosition(Ogre::Vector3(5, 0, 0));

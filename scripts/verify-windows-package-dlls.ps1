@@ -5,7 +5,7 @@
 # Usage (CI):
 #   pwsh scripts/verify-windows-package-dlls.ps1 `
 #     -BinDir "$env:GITHUB_WORKSPACE/bin" `
-#     -Objdump "D:/a/QtMeshEditor/Qt/Tools/mingw1310_64/bin/objdump.exe" `
+#     -Objdump "D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin/objdump.exe" `
 #     -OgreSdkBin "$env:GITHUB_WORKSPACE/ogre-build/SDK/bin"
 
 param(

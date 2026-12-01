@@ -21,7 +21,7 @@ const char* kModeBindKey = "qtme.skinning.display";
 // Ogre 1.8) — mirrored here so Linear mode can erase the imprint
 // and return the material to the default path. Ogre stores AND
 // reads it on `getTechnique(0)`'s UserObjectBindings (verified
-// v14.5.2: imprintSkeletonData line ~494, preAddToRenderState line
+// v14.5.2 and v14.6.4: imprintSkeletonData line ~494, preAddToRenderState line
 // ~170) — NOT on a pass.
 const char* kOgreHsDataKey = "HS_SRS_DATA";
 

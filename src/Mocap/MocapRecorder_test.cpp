@@ -321,7 +321,6 @@ TEST_F(MocapRecorderTest, RecordCommandIsSingleUndoStep)
     EXPECT_FLOAT_EQ(weightAt(m_mesh, "FaceCap", "jawOpen", 1.0f), 0.9f);
 }
 
-#endif  // ENABLE_MOCAP
 
 TEST_F(MocapRecorderTest, CalibrationIsOnByDefaultAndScalesUnderReportedChannels)
 {
@@ -333,3 +332,5 @@ TEST_F(MocapRecorderTest, CalibrationIsOnByDefaultAndScalesUnderReportedChannels
     EXPECT_GT(weightAt(m_mesh, "FaceCap", "jawOpen", 0.5f), 0.4f + 1e-3f);   // raw 0.4, scaled up
     EXPECT_LE(weightAt(m_mesh, "FaceCap", "jawOpen", 0.5f), 1.0f);
 }
+
+#endif  // ENABLE_MOCAP

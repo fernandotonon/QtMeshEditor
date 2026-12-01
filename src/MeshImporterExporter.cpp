@@ -915,6 +915,15 @@ static void assignBoneWeights(
             auto* bone = skeleton->getBone(handle);
             Ogre::Matrix4 globalTransform = bone->_getFullTransform();
             aiBoneObj->mOffsetMatrix = toAiMatrix(globalTransform.inverse());
+            // A bone transform is affine, but the general 4x4 inverse leaves
+            // float noise in the bottom row (0.99999994 instead of 1). glTF
+            // writes it as an inverseBindMatrix, and Assimp >= 6.0.6 refuses
+            // to import a file whose inverseBindMatrix bottom row is not
+            // exactly [0, 0, 0, 1], so our own exports stopped re-opening.
+            aiBoneObj->mOffsetMatrix.d1 = 0.f;
+            aiBoneObj->mOffsetMatrix.d2 = 0.f;
+            aiBoneObj->mOffsetMatrix.d3 = 0.f;
+            aiBoneObj->mOffsetMatrix.d4 = 1.f;
 
             aiBoneObj->mNumWeights = static_cast<unsigned int>(weights.size());
             aiBoneObj->mWeights = new aiVertexWeight[aiBoneObj->mNumWeights];
