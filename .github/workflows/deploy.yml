@@ -726,7 +726,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
           file: QtMeshEditor-${{github.ref_name}}-bin-Windows.zip
-          update_latest_release: true
+          tag_name: ${{ github.ref_name }}  # this run's release, not "the latest"
           overwrite: false
           verbose: true
 
@@ -740,7 +740,7 @@ jobs:
           # next to the .iss) — the upload must point there, not the repo root,
           # or the installer asset is never attached to the release.
           file: packaging/windows/Output/QtMeshEditor-${{github.ref_name}}-setup-Windows.exe
-          update_latest_release: true
+          tag_name: ${{ github.ref_name }}  # this run's release, not "the latest"
           overwrite: false
           verbose: true
 
@@ -1342,7 +1342,7 @@ jobs:
             for lib in QuickControls2 QuickControls2Impl QuickControls2Basic QuickControls2BasicStyleImpl \
                        QuickDialogs2 QuickDialogs2Utils QuickDialogs2QuickImpl \
                        QuickTemplates2 QuickLayouts Quick QmlModels QmlMeta QmlWorkerScript Qml QmlCore \
-                       Multimedia MultimediaQuick Concurrent \
+                       Multimedia MultimediaQuick Concurrent Svg \
                        OpenGL; do
                 cp -R "$QT_DIR/lib/libQt6${lib}.so"* ./pack-deb/usr/lib/qtmesheditor/ 2>/dev/null || true
             done
@@ -1438,7 +1438,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
           file: ${{github.workspace}}/*.deb
-          update_latest_release: true
+          tag_name: ${{ github.ref_name }}  # this run's release, not "the latest"
           overwrite: false
           verbose: true
 
@@ -3046,7 +3046,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
           file: QtMeshEditor-${{github.ref_name}}-MacOS.dmg
-          update_latest_release: true
+          # Upload to THIS run's release, not "the latest" one: the 3.75.0 dmg
+          # landed on 3.75.1 because the slow macOS job finished after 3.75.1
+          # was published.
+          tag_name: ${{ github.ref_name }}
           overwrite: false
           verbose: true
 
