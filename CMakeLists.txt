@@ -220,10 +220,17 @@ if(ENABLE_LOCAL_LLM)
     set(GGML_FMA OFF CACHE BOOL "" FORCE)
     set(GGML_BMI2 OFF CACHE BOOL "" FORCE)
 
-    # On Windows with MinGW, disable CPU backend to avoid SDK compatibility issues
+    # The CPU backend used to be forced OFF on MinGW ("SDK compatibility"),
+    # which left Windows builds with no ggml backend at all unless built with
+    # CUDA: local LLM inference had nothing to run on, and stable-diffusion.cpp
+    # (which calls ggml_backend_cpu_init) could not link. Re-enabled with the
+    # MinGW 15.1 toolchain; QTMESH_GGML_CPU_MINGW=OFF restores the old setting.
     if(WIN32 AND MINGW)
-        set(GGML_CPU OFF CACHE BOOL "" FORCE)
-        message(STATUS "Disabling CPU backend on MinGW due to SDK compatibility")
+        option(QTMESH_GGML_CPU_MINGW "Build ggml's CPU backend on Windows/MinGW" ON)
+        if(NOT QTMESH_GGML_CPU_MINGW)
+            set(GGML_CPU OFF CACHE BOOL "" FORCE)
+            message(STATUS "Disabling ggml CPU backend on MinGW (QTMESH_GGML_CPU_MINGW=OFF)")
+        endif()
     endif()
 
     FetchContent_Declare(
