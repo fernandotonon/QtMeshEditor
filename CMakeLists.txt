@@ -227,8 +227,10 @@ if(ENABLE_LOCAL_LLM)
     # MinGW 15.1 toolchain; QTMESH_GGML_CPU_MINGW=OFF restores the old setting.
     if(WIN32 AND MINGW)
         option(QTMESH_GGML_CPU_MINGW "Build ggml's CPU backend on Windows/MinGW" ON)
+        # Always write it: a build dir configured before this change has
+        # GGML_CPU=OFF cached, and flipping the option back ON must take effect.
+        set(GGML_CPU ${QTMESH_GGML_CPU_MINGW} CACHE BOOL "" FORCE)
         if(NOT QTMESH_GGML_CPU_MINGW)
-            set(GGML_CPU OFF CACHE BOOL "" FORCE)
             message(STATUS "Disabling ggml CPU backend on MinGW (QTMESH_GGML_CPU_MINGW=OFF)")
         endif()
     endif()

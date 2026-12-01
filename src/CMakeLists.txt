@@ -931,7 +931,11 @@ if(ENABLE_OPENEXR AND tinyexr_SOURCE_DIR)
     target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
         ${tinyexr_SOURCE_DIR}
         ${tinyexr_SOURCE_DIR}/deps/miniz)
-    if(TARGET tinyexr_miniz)
+    # stable-diffusion.cpp compiles its own miniz into libstable-diffusion
+    # (thirdparty/zip.c). Linking tinyexr's copy as well gave MinGW 115
+    # "multiple definition of mz_*" errors, so tinyexr uses sd's miniz then
+    # (it only calls mz_compress / mz_uncompress).
+    if(TARGET tinyexr_miniz AND NOT TARGET stable-diffusion)
         target_link_libraries(${CMAKE_PROJECT_NAME} tinyexr_miniz)
     endif()
 endif()
@@ -1232,7 +1236,11 @@ if(BUILD_TESTS)
         target_include_directories(UnitTests PRIVATE
             ${tinyexr_SOURCE_DIR}
             ${tinyexr_SOURCE_DIR}/deps/miniz)
-        if(TARGET tinyexr_miniz)
+        # stable-diffusion.cpp compiles its own miniz into libstable-diffusion
+        # (thirdparty/zip.c). Linking tinyexr's copy as well gave MinGW 115
+        # "multiple definition of mz_*" errors, so tinyexr uses sd's miniz then
+        # (it only calls mz_compress / mz_uncompress).
+        if(TARGET tinyexr_miniz AND NOT TARGET stable-diffusion)
             target_link_libraries(UnitTests tinyexr_miniz)
         endif()
     endif()
