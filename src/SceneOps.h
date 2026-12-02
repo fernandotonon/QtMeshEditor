@@ -104,6 +104,8 @@ struct Plan {
     /** Visibility of every swapped entity's submeshes captured by applyPlan
      *  (restored by revertPlan). */
     mutable std::vector<std::vector<bool>> visBefore;
+    /** Live per-SubEntity material names captured by applyPlan (restored by revertPlan). */
+    mutable std::vector<std::vector<std::string>> matBefore;
     int newSubMeshIndex = -1; ///< see SetResult::changedIndex.
 };
 

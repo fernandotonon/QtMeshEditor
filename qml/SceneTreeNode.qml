@@ -150,7 +150,7 @@ Column {
                             ? ("submesh|" + treeNode.entityNameOfRow() + "|" + treeNode.nodeIndex.row)
                             : ("mesh|" + treeNode.nodeName)
                     }
-                    nodeRow.Drag.start()
+                    nodeRow.Drag.startDrag(Qt.MoveAction)
                 }
             }
         }

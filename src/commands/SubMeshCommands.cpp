@@ -12,13 +12,17 @@ SubMeshPlanCommand::SubMeshPlanCommand(SceneOps::Plan plan, const QString& text,
 void SubMeshPlanCommand::redo()
 {
     mOk = SceneOps::applyPlan(mPlan);
-    if (mOk)
-        SentryReporter::addBreadcrumb(mBreadcrumb,
-                                      QStringLiteral("meshes=%1").arg(mPlan.swaps.size()));
+    if (!mOk) {
+        setObsolete(true); // nothing was committed: do not keep a no-op undo step
+        return;
+    }
+    SentryReporter::addBreadcrumb(mBreadcrumb,
+                                  QStringLiteral("meshes=%1").arg(mPlan.swaps.size()));
 }
 
 void SubMeshPlanCommand::undo()
 {
+    if (!mOk) return; // redo committed nothing
     SceneOps::revertPlan(mPlan);
 }
 
@@ -33,19 +37,31 @@ MoveEntityCommand::MoveEntityCommand(std::string entityName, std::string fromNod
 
 void MoveEntityCommand::redo()
 {
-    mOk = SceneOps::attachEntityToNode(mEntity, mTo);
-    if (mOk && mBake.ok && !mBake.swaps.empty())
-        mOk = SceneOps::applyPlan(mBake);
-    if (mOk)
-        SentryReporter::addBreadcrumb(QStringLiteral("scene.tree.move_entity"),
-                                      QStringLiteral("baked=%1").arg(!mBake.swaps.empty()));
+    mAttached = SceneOps::attachEntityToNode(mEntity, mTo);
+    mBaked = false;
+    mOk = mAttached;
+    if (mAttached && mBake.ok && !mBake.swaps.empty()) {
+        mBaked = SceneOps::applyPlan(mBake);
+        if (!mBaked) { // restore the original attachment before reporting failure
+            SceneOps::attachEntityToNode(mEntity, mFrom);
+            mAttached = false;
+            mOk = false;
+        }
+    }
+    if (!mOk) {
+        setObsolete(true);
+        return;
+    }
+    SentryReporter::addBreadcrumb(QStringLiteral("scene.tree.move_entity"),
+                                  QStringLiteral("baked=%1").arg(!mBake.swaps.empty()));
 }
 
 void MoveEntityCommand::undo()
 {
-    if (mBake.ok && !mBake.swaps.empty())
+    if (mBaked)
         SceneOps::revertPlan(mBake);
-    SceneOps::attachEntityToNode(mEntity, mFrom);
+    if (mAttached)
+        SceneOps::attachEntityToNode(mEntity, mFrom);
 }
 
 SetSubMeshVisibleCommand::SetSubMeshVisibleCommand(std::string entityName, int index,

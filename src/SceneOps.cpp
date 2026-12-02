@@ -545,17 +545,55 @@ void restoreVisibility(const std::string& entityName, const std::vector<bool>& v
         for (unsigned i = 0; i < e->getNumSubEntities() && i < v.size(); ++i)
             e->getSubEntity(i)->setVisible(v[i]);
 }
+
+std::vector<std::string> materialsOf(const std::string& entityName)
+{
+    std::vector<std::string> v;
+    if (Ogre::Entity* e = findEntity(entityName))
+        for (unsigned i = 0; i < e->getNumSubEntities(); ++i)
+            v.push_back(e->getSubEntity(i)->getMaterialName());
+    return v;
+}
+
+// Re-bind live materials only where they differ from what the (re)built mesh
+// already gives the sub-entity, so shared mesh defaults are never touched.
+void restoreMaterials(const std::string& entityName, const std::vector<std::string>& v)
+{
+    if (Ogre::Entity* e = findEntity(entityName))
+        for (unsigned i = 0; i < e->getNumSubEntities() && i < v.size(); ++i)
+            if (!v[i].empty() && e->getSubEntity(i)->getMaterialName() != v[i])
+                e->getSubEntity(i)->setMaterialName(v[i]);
+}
 } // namespace
 
 bool applyPlan(const Plan& plan)
 {
     if (!plan.ok) return false;
+    // Validate every target before touching any, so a missing second mesh can
+    // never leave the first one already edited.
+    for (const Swap& s : plan.swaps) {
+        Ogre::Entity* e = findEntity(s.entityName);
+        if (!e || !e->getParentSceneNode()) return false;
+    }
     plan.visBefore.clear();
-    for (const Swap& s : plan.swaps) plan.visBefore.push_back(visibilityOf(s.entityName));
-    for (const Swap& s : plan.swaps)
-        if (!swapEntityMesh(s.entityName, s.after)) return false;
-    // Carry hidden submeshes across the rebuild: a new submesh is visible when
-    // any submesh it descends from was (or when its origin is unknown).
+    plan.matBefore.clear();
+    for (const Swap& s : plan.swaps) {
+        plan.visBefore.push_back(visibilityOf(s.entityName));
+        plan.matBefore.push_back(materialsOf(s.entityName));
+    }
+    for (size_t i = 0; i < plan.swaps.size(); ++i) {
+        if (swapEntityMesh(plan.swaps[i].entityName, plan.swaps[i].after)) continue;
+        // Roll back only the swaps that completed.
+        for (size_t j = i; j-- > 0;) {
+            swapEntityMesh(plan.swaps[j].entityName, plan.swaps[j].before);
+            restoreVisibility(plan.swaps[j].entityName, plan.visBefore[j]);
+            restoreMaterials(plan.swaps[j].entityName, plan.matBefore[j]);
+        }
+        return false;
+    }
+    // Carry hidden submeshes (and per-entity materials) across the rebuild: a
+    // new submesh is visible when any submesh it descends from was (or when
+    // its origin is unknown); a single-source piece keeps its live material.
     for (const Swap& s : plan.swaps) {
         Ogre::Entity* e = findEntity(s.entityName);
         if (!e) continue;
@@ -566,6 +604,13 @@ bool applyPlan(const Plan& plan)
                 if (old < 0 || static_cast<size_t>(old) >= vb.size() || vb[old]) visible = true;
             }
             e->getSubEntity(k)->setVisible(visible);
+            if (s.origin[k].size() == 1) {
+                const auto& [swapIdx, old] = s.origin[k].front();
+                const auto& mb = plan.matBefore[static_cast<size_t>(swapIdx)];
+                if (old >= 0 && static_cast<size_t>(old) < mb.size() && !mb[old].empty() &&
+                    e->getSubEntity(k)->getMaterialName() != mb[old])
+                    e->getSubEntity(k)->setMaterialName(mb[old]);
+            }
         }
     }
     return true;
@@ -578,6 +623,8 @@ bool revertPlan(const Plan& plan)
         ok = swapEntityMesh(it->entityName, it->before) && ok;
     for (size_t i = 0; i < plan.swaps.size() && i < plan.visBefore.size(); ++i)
         restoreVisibility(plan.swaps[i].entityName, plan.visBefore[i]);
+    for (size_t i = 0; i < plan.swaps.size() && i < plan.matBefore.size(); ++i)
+        restoreMaterials(plan.swaps[i].entityName, plan.matBefore[i]);
     return ok;
 }
 

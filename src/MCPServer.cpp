@@ -8191,6 +8191,9 @@ QJsonObject MCPServer::toolDeleteEntity(const QJsonObject &args)
 
     // Destroy the node properly (same as TransformOperator::removeSelected)
     Manager::getSingleton()->destroySceneNode(node);
+    // Stored commands resolve entities by name; a later entity reusing the name
+    // must not be hit by an older edit (same as the GUI delete path).
+    UndoManager::getSingleton()->clear();
 
     return makeSuccessResult(QString("Deleted '%1' from the scene.").arg(name));
 }

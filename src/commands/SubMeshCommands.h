@@ -76,6 +76,8 @@ private:
     std::string mEntity, mFrom, mTo;
     SceneOps::Plan mBake;
     bool mOk = false;
+    bool mAttached = false;
+    bool mBaked = false;
 };
 
 /** Toggle one SubEntity's visibility (in-scene authoring state). */
