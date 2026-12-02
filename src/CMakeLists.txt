@@ -69,6 +69,7 @@ ModelFetch.cpp
 LLMSettingsWidget.cpp
 MCPServer.cpp
 MCPServerRig.cpp
+MCPServerSceneOps.cpp
 MCPSettingsDialog.cpp
 SentryReporter.cpp
 BoneWeightOverlay.cpp
@@ -118,6 +119,7 @@ commands/ComputeSkinWeightsCommand.cpp
 commands/EnvelopeDocCommand.cpp
 commands/AutoRigCommand.cpp
 commands/SplitMeshCommand.cpp
+commands/SubMeshCommands.cpp
 commands/ReplaceEntityMeshCommand.cpp
 commands/LatticeCommands.cpp
 commands/ExplodePartsCommand.cpp
@@ -400,6 +402,7 @@ EditModeController.cpp
 EditorModeController.cpp
 HalfEdgeMesh.cpp
 SubMeshOps.cpp
+SceneOps.cpp
 PartOpsMesh.cpp
 PartOpsScene.cpp
 PartOpsController.cpp

@@ -549,6 +549,19 @@ private:
     QJsonObject toolAddBoneGroup(const QJsonObject &args);
     QJsonObject toolSetBoneLayer(const QJsonObject &args);
     void appendRigToolDefs(QJsonArray &tools);
+
+    // SceneOps (#623): submesh / entity hierarchy tools (MCPServerSceneOps.cpp).
+    QJsonObject toolListSubmeshes(const QJsonObject &args);
+    QJsonObject toolSetSubmeshVisible(const QJsonObject &args);
+    QJsonObject toolMoveSubmesh(const QJsonObject &args);
+    QJsonObject toolJoinSubmeshes(const QJsonObject &args);
+    QJsonObject toolSplitSubmesh(const QJsonObject &args);
+    QJsonObject toolRemoveSubmesh(const QJsonObject &args);
+    QJsonObject toolMoveEntity(const QJsonObject &args);
+    QJsonObject toolUndoRedo(const QJsonObject &args, bool redo);
+    QJsonObject toolUndo(const QJsonObject &args) { return toolUndoRedo(args, false); }
+    QJsonObject toolRedo(const QJsonObject &args) { return toolUndoRedo(args, true); }
+    void appendSceneOpsToolDefs(QJsonArray &tools);
 public:
     static QJsonObject makeErrorResultPublic(const QString &message);
     static QJsonObject makeSuccessResultPublic(const QString &message);

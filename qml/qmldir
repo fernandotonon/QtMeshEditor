@@ -20,6 +20,8 @@ MaterialListModal 1.0 MaterialListModal.qml
 ThemedButton 1.0 ThemedButton.qml
 ThemedCheckBox 1.0 ThemedCheckBox.qml
 ThemedComboBox 1.0 ThemedComboBox.qml
+ThemedMenu 1.0 ThemedMenu.qml
+ThemedMenuItem 1.0 ThemedMenuItem.qml
 ThemedSpinBox 1.0 ThemedSpinBox.qml
 ThemedLabel 1.0 ThemedLabel.qml
 ThemedTextField 1.0 ThemedTextField.qml

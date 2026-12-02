@@ -153,6 +153,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/RecordMocapClipCommand.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPServer.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPServerRig.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPServerSceneOps.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPSettingsDialog.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshInfoOverlay.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CLIPipeline.cpp
@@ -327,6 +328,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/ComputeSkinWeightsCommand.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/AutoRigCommand.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/SplitMeshCommand.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/SubMeshCommands.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/ReplaceEntityMeshCommand.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/LatticeCommands.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/ExplodePartsCommand.cpp
@@ -463,6 +465,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/EditorModeController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/HalfEdgeMesh.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SubMeshOps.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/SceneOps.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PartOpsMesh.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PartOpsScene.cpp
 

@@ -1279,6 +1279,26 @@ Rectangle {
                 }
             }
 
+            // SceneOps (#623): surface a refused operation ("cannot remove the
+            // only submesh", skeleton mismatch, ...) instead of failing silently.
+            Text {
+                id: sceneOpsError
+                visible: text.length > 0
+                width: outlinerColumn.width
+                wrapMode: Text.WordWrap
+                color: "#e0805a"
+                font.pixelSize: 10
+                Timer { id: sceneOpsErrorTimer; interval: 6000; onTriggered: sceneOpsError.text = "" }
+            }
+            Connections {
+                target: outlinerColumn.treeModel
+                ignoreUnknownSignals: true
+                function onOperationFailed(message) {
+                    sceneOpsError.text = message
+                    sceneOpsErrorTimer.restart()
+                }
+            }
+
             Connections {
                 target: outlinerColumn.treeModel
                 function onModelReset() {

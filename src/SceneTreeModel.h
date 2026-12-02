@@ -53,6 +53,7 @@ public:
         TypeLabelRole,
         SelectedRole,
         MaterialNameRole,
+        VisibleRole,   ///< SubEntity::isVisible (submesh rows only)
     };
 
     explicit SceneTreeModel(QObject* parent = nullptr);
@@ -76,6 +77,33 @@ public:
     Q_INVOKABLE bool canReparent(const QString& nodeName, const QString& newParentName) const;
     Q_INVOKABLE bool reparentNode(const QString& nodeName, const QString& newParentName);
 
+    // --- SceneOps (epic #623): submesh / entity hierarchy operations ---------
+    // Rows address submesh items as (row, parentIndex) like setMaterial.
+    // Failures return false and set lastError() / emit operationFailed().
+    Q_INVOKABLE bool setSubMeshVisible(int row, const QModelIndex& parentIndex, bool visible);
+    Q_INVOKABLE bool isSubMeshVisible(int row, const QModelIndex& parentIndex) const;
+    /** Names of every mesh entity except the one owning this submesh row. */
+    Q_INVOKABLE QStringList otherMeshNames(int row, const QModelIndex& parentIndex) const;
+    Q_INVOKABLE bool canMoveSubMesh(int row, const QModelIndex& parentIndex,
+                                    const QString& targetEntityName) const;
+    Q_INVOKABLE bool moveSubMesh(int row, const QModelIndex& parentIndex,
+                                 const QString& targetEntityName);
+    /** Drag-and-drop variant: addresses the source by entity name + submesh index. */
+    Q_INVOKABLE bool moveSubMeshByEntity(const QString& entityName, int subIndex,
+                                         const QString& targetEntityName);
+    /** Number of selected submeshes that all belong to ONE mesh (0 otherwise). */
+    Q_INVOKABLE int joinableSelectedSubMeshCount() const;
+    /** Join the selected submeshes of one mesh; `material` empty = first wins. */
+    Q_INVOKABLE bool joinSelectedSubMeshes(const QString& material = QString());
+    /** mode: "component" | "material" | "selection" (edit-mode face selection). */
+    Q_INVOKABLE bool splitSubMesh(int row, const QModelIndex& parentIndex, const QString& mode);
+    Q_INVOKABLE bool removeSubMesh(int row, const QModelIndex& parentIndex);
+    /** Scene node names an entity can be moved onto (excluding its own). */
+    Q_INVOKABLE QStringList moveTargetNodeNames(const QString& entityName) const;
+    Q_INVOKABLE bool moveEntity(const QString& entityName, const QString& targetNodeName,
+                                bool keepWorld);
+    Q_INVOKABLE QString lastError() const { return mLastError; }
+
 public slots:
     void rebuild();
     void updateSelection();
@@ -87,11 +115,16 @@ signals:
     // change — so QML material pickers (the scene-tree submesh dropdown) can
     // re-fetch availableMaterials() instead of caching a stale list.
     void materialsChanged();
+    void operationFailed(const QString& message);
 
 private:
     void buildChildren(Ogre::SceneNode* sceneNode, SceneTreeItem* parentItem);
     SceneTreeItem* itemFromIndex(const QModelIndex& index) const;
 
+    bool fail(const QString& message);
+    bool subMeshAt(int row, const QModelIndex& parentIndex, QString* entityName, int* index) const;
+
+    QString mLastError;
     SceneTreeItem* mRootItem = nullptr;
     QTimer* mRebuildTimer = nullptr;
 };

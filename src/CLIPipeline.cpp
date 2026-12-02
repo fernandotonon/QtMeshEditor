@@ -96,6 +96,7 @@
 #include "SubMeshOps.h"
 #include "PartOpsMesh.h"
 #include "PartOpsScene.h"
+#include "SceneOps.h"
 #include "MeshDecimator.h"
 #include "EditableMesh.h"
 #include "TexturePaintBuffer.h"
@@ -1803,6 +1804,7 @@ int CLIPipeline::run(int argc, char* argv[])
     else if (cmd == "rig") rc = cmdRig(argc, argv);
     else if (cmd == "facerig") rc = cmdFaceRig(argc, argv);
     else if (cmd == "segment") rc = cmdSegment(argc, argv);
+    else if (cmd == "submesh") rc = cmdSubmesh(argc, argv);
     else if (cmd == "lattice") rc = cmdLattice(argc, argv);
     else if (cmd == "generate3d") rc = cmdGenerate3d(argc, argv);
     else if (cmd == "morph") rc = cmdMorph(argc, argv);
@@ -16203,6 +16205,205 @@ int CLIPipeline::cmdPs1(int argc, char* argv[])
 // ---------------------------------------------------------------------------
 // qtmesh lattice — lattice (free-form) deformation
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// SceneOps (epic #623, Slice G): `qtmesh submesh`
+// ---------------------------------------------------------------------------
+int CLIPipeline::cmdSubmesh(int argc, char* argv[])
+{
+    QString inputPath, outputPath, targetPath, splitBy, material, facesArg;
+    QString joinArg, moveArg, splitArg, removeArg;
+    bool list = false, jsonOutput = false;
+
+    auto need = [&](int& i, const char* flag) -> const char* {
+        if (i + 1 >= argc) {
+            err() << "Error: " << flag << " requires a value." << Qt::endl;
+            return nullptr;
+        }
+        return argv[++i];
+    };
+    for (int i = 1; i < argc; ++i) {
+        const QString arg = QString::fromLocal8Bit(argv[i]);
+        if (arg == "submesh" || arg == "--cli") continue;
+        if (arg == "--list") { list = true; continue; }
+        if (arg == "--json") { jsonOutput = true; continue; }
+        struct Opt { const char* name; QString* dst; };
+        const Opt opts[] = {
+            {"-o", &outputPath}, {"--output", &outputPath}, {"--to", &targetPath},
+            {"--by", &splitBy}, {"--material", &material}, {"--faces", &facesArg},
+            {"--join", &joinArg}, {"--move", &moveArg}, {"--split", &splitArg},
+            {"--remove", &removeArg},
+        };
+        bool matched = false;
+        for (const Opt& o : opts) {
+            if (arg == o.name) {
+                const char* v = need(i, o.name);
+                if (!v) return 2;
+                *o.dst = QString::fromLocal8Bit(v);
+                matched = true;
+                break;
+            }
+        }
+        if (matched) continue;
+        if (arg.startsWith('-')) {
+            err() << "Error: unknown option " << arg << Qt::endl;
+            return 2;
+        }
+        if (inputPath.isEmpty()) inputPath = arg;
+    }
+
+    const int ops = int(!joinArg.isEmpty()) + int(!moveArg.isEmpty())
+                  + int(!splitArg.isEmpty()) + int(!removeArg.isEmpty());
+    if (inputPath.isEmpty() || (!list && ops != 1)) {
+        err() << "Usage: qtmesh submesh <file> --list [--json]\n"
+                 "       qtmesh submesh <file> --join 0,1,2 [--material M] -o out\n"
+                 "       qtmesh submesh <file> --split <i> --by material|selection|connected "
+                 "[--faces 1,2,3] -o out\n"
+                 "       qtmesh submesh <file> --remove <i> -o out\n"
+                 "       qtmesh submesh <file> --move <i> --to <target mesh> -o out "
+                 "(writes the TARGET with the submesh added)\n";
+        return 2;
+    }
+    if (!list && outputPath.isEmpty()) {
+        err() << "Error: -o <output> is required." << Qt::endl;
+        return 2;
+    }
+    if (!moveArg.isEmpty() && targetPath.isEmpty()) {
+        err() << "Error: --move needs --to <target mesh file>." << Qt::endl;
+        return 2;
+    }
+    const QFileInfo fi(inputPath);
+    if (!fi.exists()) { err() << "Error: file not found: " << inputPath << Qt::endl; return 1; }
+    if (!targetPath.isEmpty() && !QFileInfo::exists(targetPath)) {
+        err() << "Error: file not found: " << targetPath << Qt::endl;
+        return 1;
+    }
+    auto parseList = [](const QString& s, std::vector<int>* out) {
+        for (const QString& p : s.split(',', Qt::SkipEmptyParts)) {
+            bool ok = false;
+            const int v = p.trimmed().toInt(&ok);
+            if (!ok || v < 0) return false;
+            out->push_back(v);
+        }
+        return !out->empty();
+    };
+    auto parseOne = [](const QString& s, int* out) {
+        bool ok = false;
+        *out = s.toInt(&ok);
+        return ok && *out >= 0;
+    };
+
+    if (!initOgreHeadless()) return 1;
+    SentryReporter::addBreadcrumb(QStringLiteral("mesh.submesh.cli"),
+                                  QStringLiteral("op=%1").arg(list ? "list" : "edit"));
+
+    auto firstNewEntity = [](const std::vector<Ogre::Entity*>& before) -> Ogre::Entity* {
+        for (Ogre::Entity* e : Manager::getSingleton()->getEntities())
+            if (e && e->getMovableType() == "Entity"
+                && std::find(before.begin(), before.end(), e) == before.end())
+                return e;
+        return nullptr;
+    };
+    auto snapshot = []() {
+        std::vector<Ogre::Entity*> v;
+        for (Ogre::Entity* e : Manager::getSingleton()->getEntities())
+            if (e && e->getMovableType() == "Entity") v.push_back(e);
+        return v;
+    };
+
+    MeshImporterExporter::importer({fi.absoluteFilePath()});
+    Ogre::Entity* entity = firstNewEntity({});
+    if (!entity) { err() << "Error: failed to load " << inputPath << Qt::endl; return 1; }
+
+    if (list) {
+        QJsonArray subs;
+        const auto& map = entity->getMesh()->getSubMeshNameMap();
+        for (unsigned i = 0; i < entity->getNumSubEntities(); ++i) {
+            QString name;
+            for (const auto& kv : map) if (kv.second == i) name = QString::fromStdString(kv.first);
+            subs.append(QJsonObject{{"index", static_cast<int>(i)}, {"name", name},
+                {"material", QString::fromStdString(entity->getSubEntity(i)->getMaterialName())}});
+        }
+        if (jsonOutput) {
+            cliWrite(QString::fromUtf8(QJsonDocument(QJsonObject{{"submeshes", subs}})
+                                           .toJson(QJsonDocument::Compact)) + "\n");
+        } else {
+            for (const QJsonValue& v : subs) {
+                const QJsonObject o = v.toObject();
+                cliWrite(QString("%1\t%2\t%3\n").arg(o["index"].toInt()).arg(o["name"].toString(),
+                                                                              o["material"].toString()));
+            }
+        }
+        return 0;
+    }
+
+    SceneOps::Plan plan;
+    Ogre::Entity* outEntity = entity;
+    if (!joinArg.isEmpty()) {
+        std::vector<int> idx;
+        if (!parseList(joinArg, &idx)) { err() << "Error: --join needs indices like 0,1,2." << Qt::endl; return 2; }
+        plan = SceneOps::planJoin(entity, idx, material.toStdString());
+    } else if (!removeArg.isEmpty()) {
+        int idx = 0;
+        if (!parseOne(removeArg, &idx)) { err() << "Error: --remove needs a submesh index." << Qt::endl; return 2; }
+        plan = SceneOps::planRemove(entity, idx);
+    } else if (!splitArg.isEmpty()) {
+        int idx = 0;
+        if (!parseOne(splitArg, &idx)) { err() << "Error: --split needs a submesh index." << Qt::endl; return 2; }
+        if (splitBy == "connected" || splitBy == "component") {
+            plan = SceneOps::planSplitByComponent(entity, idx);
+        } else if (splitBy == "material") {
+            plan = SceneOps::planSplitByMaterial(entity, idx);
+        } else if (splitBy == "selection") {
+            std::vector<int> faces;
+            if (!parseList(facesArg, &faces)) {
+                err() << "Error: --by selection needs --faces 1,2,3 (face indices of that submesh)." << Qt::endl;
+                return 2;
+            }
+            plan = SceneOps::planSplitBySelection(entity, idx,
+                                                   std::vector<uint32_t>(faces.begin(), faces.end()));
+        } else {
+            err() << "Error: --by must be material, selection or connected." << Qt::endl;
+            return 2;
+        }
+    } else {
+        int idx = 0;
+        if (!parseOne(moveArg, &idx)) { err() << "Error: --move needs a submesh index." << Qt::endl; return 2; }
+        const std::vector<Ogre::Entity*> before = snapshot();
+        MeshImporterExporter::importer({QFileInfo(targetPath).absoluteFilePath()});
+        Ogre::Entity* target = firstNewEntity(before);
+        if (!target) { err() << "Error: failed to load " << targetPath << Qt::endl; return 1; }
+        plan = SceneOps::planMove(entity, idx, target);
+        outEntity = target;
+    }
+    if (!plan.ok) {
+        err() << "Error: " << plan.error << Qt::endl;
+        return 1;
+    }
+    const std::string outName = outEntity->getName();
+    if (!SceneOps::applyPlan(plan)) {
+        err() << "Error: could not apply the edit." << Qt::endl;
+        return 1;
+    }
+    Ogre::Entity* result = SceneOps::findEntity(outName);
+    if (!result || !result->getParentSceneNode()) { err() << "Error: edit lost the entity." << Qt::endl; return 1; }
+    if (MeshImporterExporter::exporter(result->getParentSceneNode(),
+                                       QFileInfo(outputPath).absoluteFilePath(),
+                                       formatForExtension(outputPath)) != 0) {
+        err() << "Error: export failed for " << outputPath << Qt::endl;
+        return 1;
+    }
+    if (jsonOutput) {
+        cliWrite(QString::fromUtf8(QJsonDocument(QJsonObject{
+            {"output", QFileInfo(outputPath).fileName()},
+            {"submeshes", static_cast<int>(result->getMesh()->getNumSubMeshes())}})
+            .toJson(QJsonDocument::Compact)) + "\n");
+    } else {
+        cliWrite(QString("Wrote %1 (%2 submeshes)\n").arg(QFileInfo(outputPath).fileName())
+                     .arg(result->getMesh()->getNumSubMeshes()));
+    }
+    return 0;
+}
 
 int CLIPipeline::cmdLattice(int argc, char* argv[])
 {
