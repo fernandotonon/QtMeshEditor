@@ -93,6 +93,10 @@ SceneTreeModel::SceneTreeModel(QObject* parent)
 
     rebuild();
 
+    mVisibilityListener = SceneOps::addVisibilityListener([this]() {
+        emit dataChanged(QModelIndex(), QModelIndex(), {VisibleRole});
+    });
+
     auto scheduleRebuild = [this]() { mRebuildTimer->start(); };
     connect(Manager::getSingleton(), &Manager::sceneNodeCreated, this, scheduleRebuild);
     connect(Manager::getSingleton(), &Manager::sceneNodeDestroyed, this, scheduleRebuild);
@@ -112,6 +116,7 @@ SceneTreeModel::SceneTreeModel(QObject* parent)
 
 SceneTreeModel::~SceneTreeModel()
 {
+    SceneOps::removeVisibilityListener(mVisibilityListener);
     delete mRootItem;
 }
 

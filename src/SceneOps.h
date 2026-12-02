@@ -8,6 +8,7 @@
 #include <QString>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -141,6 +142,11 @@ bool revertPlan(const Plan& plan);
 
 /** Per-SubEntity visibility (in-scene authoring state, never exported). */
 bool setSubEntityVisible(const std::string& entityName, int index, bool visible);
+
+/// Visibility listeners: called after ANY submesh visibility change (tree
+/// toggle, undo/redo, MCP, mesh rebuild). Returns an id for removal.
+int addVisibilityListener(std::function<void()> fn);
+void removeVisibilityListener(int id);
 bool isSubEntityVisible(const std::string& entityName, int index);
 
 /** Plan for moving an entity onto another scene node. An Ogre entity has no

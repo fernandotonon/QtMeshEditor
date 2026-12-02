@@ -1,4 +1,5 @@
 #include "PartOpsMesh.h"
+#include "UvSeamData.h"
 
 #include "EditableMesh.h"
 
@@ -59,6 +60,11 @@ Ogre::MeshPtr PartOpsMesh::buildMesh(const std::vector<EditableSubMesh>& subMesh
     Ogre::MeshPtr mesh = em.createNewMesh(baseName, recomputeNormals);
     if (!mesh)
         return mesh;
+
+    // Persist n-gon faces and UV seam/pin marks so they survive the rebuild
+    // (createNewMesh uploads triangles only). Triangle-only inputs add nothing.
+    writeNgonFacesToMesh(mesh.get(), subMeshes);
+    UvSeamData::writeBindingsToMesh(mesh.get(), subMeshes);
 
     // Register each part's name on the submesh (Mesh::nameSubMesh) so the Scene
     // tree shows "head"/"torso"/… instead of a positional index, and the name

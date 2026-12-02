@@ -88,6 +88,20 @@ EditableSubMesh buildFromPolys(const EditableSubMesh& src, const std::vector<Pol
         }
     }
     if (asFaces) triangulateFaces(out);
+    // Carry UV-authoring marks (seams / pins) over to the compacted indices.
+    for (uint64_t key : src.seamEdges) {
+        auto a = remap.find(static_cast<unsigned int>(key >> 32));
+        auto b = remap.find(static_cast<unsigned int>(key & 0xffffffffu));
+        if (a != remap.end() && b != remap.end()) {
+            const unsigned int lo = std::min(a->second, b->second);
+            const unsigned int hi = std::max(a->second, b->second);
+            out.seamEdges.insert((static_cast<uint64_t>(lo) << 32) | hi);
+        }
+    }
+    for (unsigned int v : src.pinnedVertices) {
+        auto it = remap.find(v);
+        if (it != remap.end()) out.pinnedVertices.insert(it->second);
+    }
     return out;
 }
 
@@ -159,6 +173,12 @@ SetResult joinSubMeshes(const SubMeshSet& in, const std::vector<int>& indices,
         for (size_t v = 0; v < s.vertices.size(); ++v)
             merged.originalPositions.push_back(v < s.originalPositions.size()
                                                    ? s.originalPositions[v] : s.vertices[v].position);
+        for (uint64_t key : s.seamEdges) {
+            const unsigned int a = static_cast<unsigned int>(key >> 32) + base;
+            const unsigned int b = static_cast<unsigned int>(key & 0xffffffffu) + base;
+            merged.seamEdges.insert((static_cast<uint64_t>(std::min(a, b)) << 32) | std::max(a, b));
+        }
+        for (unsigned int v : s.pinnedVertices) merged.pinnedVertices.insert(v + base);
         for (const Poly& p : polysOf(s)) {
             Poly np;
             for (unsigned int v : p) np.push_back(v + base);
@@ -530,6 +550,28 @@ Ogre::Entity* swapEntityMesh(const std::string& entityName, const Ogre::MeshPtr&
 }
 
 namespace {
+std::map<int, std::function<void()>>& visibilityListeners()
+{
+    static std::map<int, std::function<void()>> l;
+    return l;
+}
+void notifyVisibility()
+{
+    const auto copy = visibilityListeners();
+    for (const auto& kv : copy) kv.second();
+}
+} // namespace
+
+int addVisibilityListener(std::function<void()> fn)
+{
+    static int next = 1;
+    visibilityListeners()[next] = std::move(fn);
+    return next++;
+}
+
+void removeVisibilityListener(int id) { visibilityListeners().erase(id); }
+
+namespace {
 std::vector<bool> visibilityOf(const std::string& entityName)
 {
     std::vector<bool> v;
@@ -544,6 +586,7 @@ void restoreVisibility(const std::string& entityName, const std::vector<bool>& v
     if (Ogre::Entity* e = findEntity(entityName))
         for (unsigned i = 0; i < e->getNumSubEntities() && i < v.size(); ++i)
             e->getSubEntity(i)->setVisible(v[i]);
+    notifyVisibility();
 }
 
 std::vector<std::string> materialsOf(const std::string& entityName)
@@ -613,6 +656,7 @@ bool applyPlan(const Plan& plan)
             }
         }
     }
+    notifyVisibility();
     return true;
 }
 
@@ -633,6 +677,7 @@ bool setSubEntityVisible(const std::string& entityName, int index, bool visible)
     Ogre::Entity* e = findEntity(entityName);
     if (!e || index < 0 || static_cast<unsigned>(index) >= e->getNumSubEntities()) return false;
     e->getSubEntity(static_cast<unsigned>(index))->setVisible(visible);
+    notifyVisibility();
     return true;
 }
 

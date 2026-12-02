@@ -118,6 +118,7 @@ signals:
     void operationFailed(const QString& message);
 
 private:
+    int mVisibilityListener = 0;
     void buildChildren(Ogre::SceneNode* sceneNode, SceneTreeItem* parentItem);
     SceneTreeItem* itemFromIndex(const QModelIndex& index) const;
 

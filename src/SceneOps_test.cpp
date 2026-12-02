@@ -75,6 +75,25 @@ TEST(SceneOpsPure, JoinConcatenatesAndKeepsFirstMaterial)
     EXPECT_EQ(r.set.names[1], "s1");
 }
 
+TEST(SceneOpsPure, SeamsAndPinsSurviveJoinAndSplit)
+{
+    auto a = makeTri(0, "m");
+    auto b = makeTri(5, "m");
+    a.seamEdges.insert((uint64_t(0) << 32) | 1u);
+    b.seamEdges.insert((uint64_t(1) << 32) | 2u);
+    b.pinnedVertices.insert(2u);
+    SetResult j = joinSubMeshes(setOf({a, b}), {0, 1});
+    ASSERT_TRUE(j.ok);
+    EXPECT_EQ(j.set.subs[0].seamEdges.size(), 2u);
+    EXPECT_TRUE(j.set.subs[0].seamEdges.count((uint64_t(4) << 32) | 5u));
+    EXPECT_TRUE(j.set.subs[0].pinnedVertices.count(5u));
+    SetResult s = splitSubMeshByConnectedComponent(j.set, 0);
+    ASSERT_TRUE(s.ok);
+    ASSERT_EQ(s.set.subs.size(), 2u);
+    EXPECT_TRUE(s.set.subs[1].seamEdges.count((uint64_t(1) << 32) | 2u));
+    EXPECT_TRUE(s.set.subs[1].pinnedVertices.count(2u));
+}
+
 TEST(SceneOpsPure, JoinMaterialOverrideAndErrors)
 {
     auto in = setOf({makeTri(0, "matA"), makeTri(5, "matB")});
