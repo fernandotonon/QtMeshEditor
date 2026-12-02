@@ -3,6 +3,7 @@
 
 #include <OgreVector2.h>
 #include <QUndoCommand>
+#include <string>
 
 #include <vector>
 
@@ -33,7 +34,10 @@ public:
 private:
     void apply(bool useNew);
 
-    Ogre::Entity* m_entity = nullptr;
+    Ogre::Entity* resolveEntity() const;
+
+    Ogre::Entity* m_entity = nullptr; // creation-time pointer; only trusted via resolveEntity()
+    std::string m_entityName;
     int m_uvChannel = 0;
     std::vector<VertChange> m_changes;
     bool m_firstRedo = true;

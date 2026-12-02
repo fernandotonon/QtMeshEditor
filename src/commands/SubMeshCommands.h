@@ -91,6 +91,7 @@ private:
     std::string mEntity;
     int mIndex;
     bool mVisible;
+    bool mPrevious = true; // visibility before the first redo
 };
 
 #endif // SUBMESH_COMMANDS_H

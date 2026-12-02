@@ -337,3 +337,40 @@ TEST_F(SceneOpsSceneTest, TreeModelWrappersReportErrors)
     EXPECT_TRUE(model.moveEntity(QString::fromStdString(kNodeA), QString::fromStdString(kNodeB), false));
     EXPECT_EQ(now(kNodeA)->getParentSceneNode(), nodeB);
 }
+
+// Review follow-ups: visibility must survive structural edits and undo, and an
+// idempotent visibility request must not flip anything on undo.
+TEST_F(SceneOpsSceneTest, HiddenSubmeshStaysHiddenAcrossRemoveAndUndo)
+{
+    ASSERT_TRUE(setSubEntityVisible(kNodeA, 1, false));
+    Plan p = planRemove(now(kNodeA), 0);
+    ASSERT_TRUE(p.ok) << p.error.toStdString();
+    UndoManager::getSingleton()->push(new RemoveSubMeshCommand(std::move(p)));
+    ASSERT_EQ(now(kNodeA)->getNumSubEntities(), 1u);
+    EXPECT_FALSE(isSubEntityVisible(kNodeA, 0)); // old submesh 1 is still hidden
+    UndoManager::getSingleton()->undo();
+    ASSERT_EQ(now(kNodeA)->getNumSubEntities(), 2u);
+    EXPECT_TRUE(isSubEntityVisible(kNodeA, 0));
+    EXPECT_FALSE(isSubEntityVisible(kNodeA, 1));
+}
+
+TEST_F(SceneOpsSceneTest, MovedSubmeshKeepsItsVisibility)
+{
+    ASSERT_TRUE(setSubEntityVisible(kNodeA, 1, false));
+    Plan p = planMove(now(kNodeA), 1, now(kNodeB));
+    ASSERT_TRUE(p.ok) << p.error.toStdString();
+    UndoManager::getSingleton()->push(new MoveSubMeshCommand(std::move(p)));
+    ASSERT_EQ(now(kNodeB)->getNumSubEntities(), 3u);
+    EXPECT_FALSE(isSubEntityVisible(kNodeB, 2)); // appended, still hidden
+    EXPECT_TRUE(isSubEntityVisible(kNodeB, 0));
+    UndoManager::getSingleton()->undo();
+    EXPECT_FALSE(isSubEntityVisible(kNodeA, 1));
+}
+
+TEST_F(SceneOpsSceneTest, IdempotentVisibilityUndoRestoresPreviousState)
+{
+    auto* undo = UndoManager::getSingleton();
+    undo->push(new SetSubMeshVisibleCommand(kNodeA, 0, true)); // already visible
+    undo->undo();
+    EXPECT_TRUE(isSubEntityVisible(kNodeA, 0));
+}

@@ -14,6 +14,23 @@
 
 // ---- SceneTreeItem ----
 
+namespace {
+// The tree keeps raw SubEntity pointers until its debounced rebuild runs, and a
+// structural edit (join/split/remove/move) destroys the Entity first. Find the
+// owner by comparing against the LIVE scene — never dereference a stale pointer.
+Ogre::Entity* liveOwnerOf(Ogre::SubEntity* sub)
+{
+    Manager* mgr = Manager::getSingletonPtr();
+    if (!mgr || !sub) return nullptr;
+    for (Ogre::Entity* e : mgr->getEntities()) {
+        if (!e || e->getMovableType() != "Entity") continue;
+        for (unsigned i = 0; i < e->getNumSubEntities(); ++i)
+            if (e->getSubEntity(i) == sub) return e;
+    }
+    return nullptr;
+}
+} // namespace
+
 SceneTreeItem::SceneTreeItem(const QString& name, ItemType type, void* ogrePtr, SceneTreeItem* parent)
     : mName(name), mType(type), mOgrePtr(ogrePtr), mParent(parent)
 {
@@ -267,8 +284,10 @@ QVariant SceneTreeModel::data(const QModelIndex& index, int role) const
         return QVariant();
     }
     case VisibleRole:
-        if (item->type() == SceneTreeItem::SubEntity)
-            return static_cast<Ogre::SubEntity*>(item->ogrePtr())->isVisible();
+        if (item->type() == SceneTreeItem::SubEntity) {
+            auto* sub = static_cast<Ogre::SubEntity*>(item->ogrePtr());
+            return liveOwnerOf(sub) ? sub->isVisible() : true;
+        }
         return true;
     default:
         return QVariant();
@@ -501,13 +520,14 @@ bool SceneTreeModel::fail(const QString& message)
     return false;
 }
 
+
 bool SceneTreeModel::subMeshAt(int row, const QModelIndex& parentIndex,
                                QString* entityName, int* index) const
 {
     auto* item = itemFromIndex(this->index(row, 0, parentIndex));
     if (!item || item->type() != SceneTreeItem::SubEntity) return false;
     auto* sub = static_cast<Ogre::SubEntity*>(item->ogrePtr());
-    auto* ent = sub ? sub->getParent() : nullptr;
+    auto* ent = liveOwnerOf(sub);
     if (!ent) return false;
     if (entityName) *entityName = QString::fromStdString(ent->getName());
     // Children are appended in submesh order, so the row IS the submesh index.
@@ -519,8 +539,9 @@ bool SceneTreeModel::setSubMeshVisible(int row, const QModelIndex& parentIndex, 
 {
     QString ent; int idx = -1;
     if (!subMeshAt(row, parentIndex, &ent, &idx)) return fail(tr("not a submesh row"));
-    UndoManager::getSingleton()->push(
-        new SetSubMeshVisibleCommand(ent.toStdString(), idx, visible));
+    if (SceneOps::isSubEntityVisible(ent.toStdString(), idx) != visible)
+        UndoManager::getSingleton()->push(
+            new SetSubMeshVisibleCommand(ent.toStdString(), idx, visible));
     const QModelIndex mi = index(row, 0, parentIndex);
     emit dataChanged(mi, mi, {VisibleRole});
     return true;
@@ -528,7 +549,9 @@ bool SceneTreeModel::setSubMeshVisible(int row, const QModelIndex& parentIndex, 
 
 bool SceneTreeModel::isSubMeshVisible(int row, const QModelIndex& parentIndex) const
 {
-    return data(index(row, 0, parentIndex), VisibleRole).toBool();
+    QString ent; int idx = -1;
+    if (!subMeshAt(row, parentIndex, &ent, &idx)) return true; // stale row: rebuild pending
+    return SceneOps::isSubEntityVisible(ent.toStdString(), idx);
 }
 
 QStringList SceneTreeModel::otherMeshNames(int row, const QModelIndex& parentIndex) const

@@ -82,7 +82,10 @@ Column {
     Connections {
         target: treeModel
         function onSelectionUpdated() { treeNode.refreshSelected() }
-        function onDataChanged() {
+        function onDataChanged(topLeft, bottomRight, roles) {
+            // Only visibility changes matter; selection-only updates fire while
+            // the tree may still hold pre-rebuild items.
+            if (roles && roles.indexOf(Qt.UserRole + 6) < 0) return
             if (treeNode.isSubmeshType && treeNode.treeModel)
                 treeNode.subVisible = treeNode.treeModel.isSubMeshVisible(
                     treeNode.nodeIndex.row, treeNode.treeModel.parent(treeNode.nodeIndex))

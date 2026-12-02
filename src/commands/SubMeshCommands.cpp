@@ -53,6 +53,7 @@ SetSubMeshVisibleCommand::SetSubMeshVisibleCommand(std::string entityName, int i
     : QUndoCommand(parent), mEntity(std::move(entityName)), mIndex(index), mVisible(visible)
 {
     setText(visible ? QStringLiteral("Show Submesh") : QStringLiteral("Hide Submesh"));
+    mPrevious = SceneOps::isSubEntityVisible(mEntity, mIndex);
 }
 
 void SetSubMeshVisibleCommand::redo()
@@ -64,5 +65,5 @@ void SetSubMeshVisibleCommand::redo()
 
 void SetSubMeshVisibleCommand::undo()
 {
-    SceneOps::setSubEntityVisible(mEntity, mIndex, !mVisible);
+    SceneOps::setSubEntityVisible(mEntity, mIndex, mPrevious);
 }

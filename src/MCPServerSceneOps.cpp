@@ -118,8 +118,9 @@ QJsonObject MCPServer::toolSetSubmeshVisible(const QJsonObject& args)
     if (!args.value("visible").isBool())
         return makeErrorResult("Error: 'visible' must be a boolean");
     const bool visible = args.value("visible").toBool();
-    UndoManager::getSingleton()->push(
-        new SetSubMeshVisibleCommand(e->getName(), idx, visible));
+    if (SceneOps::isSubEntityVisible(e->getName(), idx) != visible) // no-op requests add no undo step
+        UndoManager::getSingleton()->push(
+            new SetSubMeshVisibleCommand(e->getName(), idx, visible));
     return makeSuccessResult(json(describe(SceneOps::findEntity(e->getName()))));
 }
 

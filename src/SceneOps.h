@@ -42,6 +42,9 @@ struct SetResult {
     QString error;
     SubMeshSet set;
     int changedIndex = -1; ///< index of the new/merged submesh, when meaningful.
+    /** For each submesh of `set`, the indices (in the INPUT set) it was built
+     *  from — used to carry per-submesh visibility across the rebuild. */
+    std::vector<std::vector<int>> origin;
 };
 
 // ---- pure core ------------------------------------------------------------
@@ -88,12 +91,19 @@ struct Swap {
     std::string entityName;
     Ogre::MeshPtr before; ///< resident original (for undo).
     Ogre::MeshPtr after;  ///< freshly built replacement.
+    /** For each submesh of `after`: the (swap index, old submesh index) pairs
+     *  it descends from, so hidden submeshes stay hidden (empty = unknown,
+     *  treated as visible). */
+    std::vector<std::vector<std::pair<int, int>>> origin;
 };
 
 struct Plan {
     bool ok = false;
     QString error;
     std::vector<Swap> swaps;
+    /** Visibility of every swapped entity's submeshes captured by applyPlan
+     *  (restored by revertPlan). */
+    mutable std::vector<std::vector<bool>> visBefore;
     int newSubMeshIndex = -1; ///< see SetResult::changedIndex.
 };
 

@@ -182,9 +182,11 @@ SetResult joinSubMeshes(const SubMeshSet& in, const std::vector<int>& indices,
         if (ii == first) {
             r.set.subs.push_back(merged);
             r.set.names.push_back(in.names[i]);
+            r.origin.emplace_back(uniq.begin(), uniq.end());
         } else if (!uniq.count(ii)) {
             r.set.subs.push_back(in.subs[i]);
             r.set.names.push_back(in.names[i]);
+            r.origin.push_back({ii});
         }
     }
     return r;
@@ -226,9 +228,12 @@ SetResult splitSubMeshBySelection(const SubMeshSet& in, int index,
             r.set.subs.push_back(buildFromPolys(src, b, asFaces));
             r.set.names.push_back(in.names[i].isEmpty() ? QStringLiteral("selection")
                                                         : in.names[i] + QStringLiteral(".selection"));
+            r.origin.push_back({index});
+            r.origin.push_back({index});
         } else {
             r.set.subs.push_back(in.subs[i]);
             r.set.names.push_back(in.names[i]);
+            r.origin.push_back({static_cast<int>(i)});
         }
     }
     return r;
@@ -277,6 +282,7 @@ SetResult splitSubMeshByConnectedComponent(const SubMeshSet& in, int index)
         if (static_cast<int>(i) != index) {
             r.set.subs.push_back(in.subs[i]);
             r.set.names.push_back(in.names[i]);
+            r.origin.push_back({static_cast<int>(i)});
             continue;
         }
         for (size_t g = 0; g < order.size(); ++g) {
@@ -284,6 +290,7 @@ SetResult splitSubMeshByConnectedComponent(const SubMeshSet& in, int index)
             const QString base = in.names[i].isEmpty() ? QStringLiteral("part") : in.names[i];
             r.set.names.push_back(g == 0 ? in.names[i]
                                          : QStringLiteral("%1.%2").arg(base).arg(g));
+            r.origin.push_back({index});
         }
     }
     return r;
@@ -310,6 +317,7 @@ SetResult removeSubMesh(const SubMeshSet& in, int index)
         if (static_cast<int>(i) == index) continue;
         r.set.subs.push_back(in.subs[i]);
         r.set.names.push_back(in.names[i]);
+        r.origin.push_back({static_cast<int>(i)});
     }
     return r;
 }
@@ -359,7 +367,13 @@ Plan planFromResult(Ogre::Entity* entity, const SetResult& r, const char* tag)
     if (!r.ok) { p.error = r.error; return p; }
     Ogre::MeshPtr built = buildMesh(r.set, entity->getName() + "_" + tag, skeletonOf(entity));
     if (!built) { p.error = QStringLiteral("failed to build the edited mesh"); return p; }
-    p.swaps.push_back({entity->getName(), entity->getMesh(), built});
+    Swap sw{entity->getName(), entity->getMesh(), built, {}};
+    for (const auto& o : r.origin) {
+        std::vector<std::pair<int, int>> pairs;
+        for (int old : o) pairs.emplace_back(0, old);
+        sw.origin.push_back(std::move(pairs));
+    }
+    p.swaps.push_back(std::move(sw));
     p.newSubMeshIndex = r.changedIndex;
     p.ok = true;
     return p;
@@ -472,8 +486,14 @@ Plan planMove(Ogre::Entity* src, int index, Ogre::Entity* dst)
     if (!srcNew || !dstNew) return planFail(QStringLiteral("failed to build the edited meshes"));
 
     Plan p;
-    p.swaps.push_back({src->getName(), src->getMesh(), srcNew});
-    p.swaps.push_back({dst->getName(), dst->getMesh(), dstNew});
+    Swap srcSwap{src->getName(), src->getMesh(), srcNew, {}};
+    for (int i = 0; i < static_cast<int>(a.subs.size()) + 1; ++i)
+        if (i != index) srcSwap.origin.push_back({{0, i}});
+    Swap dstSwap{dst->getName(), dst->getMesh(), dstNew, {}};
+    for (int i = 0; i < static_cast<int>(b.subs.size()) - 1; ++i) dstSwap.origin.push_back({{1, i}});
+    dstSwap.origin.push_back({{0, index}}); // the moved submesh keeps its visibility
+    p.swaps.push_back(std::move(srcSwap));
+    p.swaps.push_back(std::move(dstSwap));
     p.newSubMeshIndex = static_cast<int>(b.subs.size()) - 1;
     p.ok = true;
     return p;
@@ -509,11 +529,45 @@ Ogre::Entity* swapEntityMesh(const std::string& entityName, const Ogre::MeshPtr&
     return ne;
 }
 
+namespace {
+std::vector<bool> visibilityOf(const std::string& entityName)
+{
+    std::vector<bool> v;
+    if (Ogre::Entity* e = findEntity(entityName))
+        for (unsigned i = 0; i < e->getNumSubEntities(); ++i)
+            v.push_back(e->getSubEntity(i)->isVisible());
+    return v;
+}
+
+void restoreVisibility(const std::string& entityName, const std::vector<bool>& v)
+{
+    if (Ogre::Entity* e = findEntity(entityName))
+        for (unsigned i = 0; i < e->getNumSubEntities() && i < v.size(); ++i)
+            e->getSubEntity(i)->setVisible(v[i]);
+}
+} // namespace
+
 bool applyPlan(const Plan& plan)
 {
     if (!plan.ok) return false;
+    plan.visBefore.clear();
+    for (const Swap& s : plan.swaps) plan.visBefore.push_back(visibilityOf(s.entityName));
     for (const Swap& s : plan.swaps)
         if (!swapEntityMesh(s.entityName, s.after)) return false;
+    // Carry hidden submeshes across the rebuild: a new submesh is visible when
+    // any submesh it descends from was (or when its origin is unknown).
+    for (const Swap& s : plan.swaps) {
+        Ogre::Entity* e = findEntity(s.entityName);
+        if (!e) continue;
+        for (unsigned k = 0; k < e->getNumSubEntities() && k < s.origin.size(); ++k) {
+            bool visible = s.origin[k].empty();
+            for (const auto& [swapIdx, old] : s.origin[k]) {
+                const auto& vb = plan.visBefore[static_cast<size_t>(swapIdx)];
+                if (old < 0 || static_cast<size_t>(old) >= vb.size() || vb[old]) visible = true;
+            }
+            e->getSubEntity(k)->setVisible(visible);
+        }
+    }
     return true;
 }
 
@@ -522,6 +576,8 @@ bool revertPlan(const Plan& plan)
     bool ok = true;
     for (auto it = plan.swaps.rbegin(); it != plan.swaps.rend(); ++it)
         ok = swapEntityMesh(it->entityName, it->before) && ok;
+    for (size_t i = 0; i < plan.swaps.size() && i < plan.visBefore.size(); ++i)
+        restoreVisibility(plan.swaps[i].entityName, plan.visBefore[i]);
     return ok;
 }
 
@@ -580,7 +636,9 @@ Plan planMoveEntity(Ogre::Entity* entity, Ogre::SceneNode* target, bool keepWorl
         }
     Ogre::MeshPtr built = buildMesh(set, entity->getName() + "_rebased", QString());
     if (!built) return planFail(QStringLiteral("failed to build the re-based mesh"));
-    p.swaps.push_back({entity->getName(), entity->getMesh(), built});
+    Swap sw{entity->getName(), entity->getMesh(), built, {}};
+    for (int i = 0; i < static_cast<int>(set.subs.size()); ++i) sw.origin.push_back({{0, i}});
+    p.swaps.push_back(std::move(sw));
     return p;
 }
 
