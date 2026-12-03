@@ -805,6 +805,15 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("group_nodes"), &MCPServer::toolGroupNodes},
         {QStringLiteral("ungroup_node"), &MCPServer::toolUngroupNode},
         {QStringLiteral("reparent_node"), &MCPServer::toolReparentNode},
+        {QStringLiteral("list_submeshes"), &MCPServer::toolListSubmeshes},
+        {QStringLiteral("set_submesh_visible"), &MCPServer::toolSetSubmeshVisible},
+        {QStringLiteral("move_submesh"), &MCPServer::toolMoveSubmesh},
+        {QStringLiteral("join_submeshes"), &MCPServer::toolJoinSubmeshes},
+        {QStringLiteral("split_submesh"), &MCPServer::toolSplitSubmesh},
+        {QStringLiteral("remove_submesh"), &MCPServer::toolRemoveSubmesh},
+        {QStringLiteral("move_entity"), &MCPServer::toolMoveEntity},
+        {QStringLiteral("undo"), &MCPServer::toolUndo},
+        {QStringLiteral("redo"), &MCPServer::toolRedo},
         {QStringLiteral("set_pivot_mode"), &MCPServer::toolSetPivotMode},
         {QStringLiteral("get_pivot_mode"), &MCPServer::toolGetPivotMode},
         {QStringLiteral("pack_textures"), &MCPServer::toolPackTextures},
@@ -1089,6 +1098,9 @@ QJsonObject MCPServer::callTool(const QString &name, const QJsonObject &args)
         QStringLiteral("delete_entity"), QStringLiteral("create_light"), QStringLiteral("delete_light"),
         QStringLiteral("set_light_property"), QStringLiteral("apply_light_rig"), QStringLiteral("duplicate_entity"),
         QStringLiteral("group_nodes"), QStringLiteral("ungroup_node"), QStringLiteral("reparent_node"),
+        QStringLiteral("set_submesh_visible"), QStringLiteral("move_submesh"), QStringLiteral("join_submeshes"),
+        QStringLiteral("split_submesh"), QStringLiteral("remove_submesh"), QStringLiteral("move_entity"),
+        QStringLiteral("undo"), QStringLiteral("redo"),
         QStringLiteral("apply_atlas"), QStringLiteral("optimize_mesh"), QStringLiteral("weld_vertices"), QStringLiteral("bake_vat"), QStringLiteral("retarget_animation"), QStringLiteral("add_generator"), QStringLiteral("set_generator"), QStringLiteral("bake_generator"), QStringLiteral("remove_generator"),
         QStringLiteral("add_constraint"), QStringLiteral("create_ik_chain"), QStringLiteral("set_constraint"), QStringLiteral("move_constraint"),
         QStringLiteral("remove_constraint"), QStringLiteral("bake_constraints"),
@@ -8179,6 +8191,9 @@ QJsonObject MCPServer::toolDeleteEntity(const QJsonObject &args)
 
     // Destroy the node properly (same as TransformOperator::removeSelected)
     Manager::getSingleton()->destroySceneNode(node);
+    // Stored commands resolve entities by name; a later entity reusing the name
+    // must not be hit by an older edit (same as the GUI delete path).
+    UndoManager::getSingleton()->clear();
 
     return makeSuccessResult(QString("Deleted '%1' from the scene.").arg(name));
 }
@@ -16471,6 +16486,7 @@ QJsonArray MCPServer::buildToolsList()
     }
 
     appendRigToolDefs(tools);
+    appendSceneOpsToolDefs(tools);
 
     // mirror_skin_weights (Skel slice E #559)
     {

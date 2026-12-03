@@ -46,6 +46,8 @@ QHash<QString, QString> buildTaxonomy()
     };
     add("scene", {"get_scene_info", "get_mesh_info", "select_entity", "create_primitive", "delete_entity", "duplicate_entity",
                   "transform_mesh", "transform_submesh", "group_nodes", "ungroup_node", "reparent_node",
+                  "list_submeshes", "set_submesh_visible", "move_submesh", "join_submeshes",
+                  "split_submesh", "remove_submesh", "move_entity", "undo", "redo",
                   "set_pivot_mode", "get_pivot_mode", "set_snap_settings", "get_snap_settings",
                   "validate_mesh", "get_memory_usage", "analyze_draw_calls"});
     add("scene_io", {"load_mesh", "export_mesh", "export_pose", "save_scene", "open_scene", "import_alembic",

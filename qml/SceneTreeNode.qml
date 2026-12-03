@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import PropertiesPanel 1.0
+import ThemeManager 1.0
 
 Column {
     id: treeNode
@@ -20,6 +21,18 @@ Column {
                                            || treeModel.data(nodeIndex, 259) === "Light") : false
     property bool isLightType: treeModel ? (treeModel.data(nodeIndex, 259) === "Light") : false
     property bool renaming: false
+    // SceneOps (#623)
+    property bool isSubmeshType: typeLabel() === "Submesh"
+    property bool isMeshType: typeLabel() === "Mesh"
+    property bool subVisible: treeModel && isSubmeshType
+                              ? treeModel.isSubMeshVisible(nodeIndex.row, treeModel.parent(nodeIndex)) : true
+    // "<entity>|<submesh row>" for a submesh, "<entity>" for a mesh (drag payload)
+    function entityNameOfRow() {
+        if (!treeModel) return ""
+        if (isMeshType) return nodeName
+        if (isSubmeshType) return treeModel.data(treeModel.parent(nodeIndex)) || ""
+        return ""
+    }
 
     width: parent ? parent.width : 200
 
@@ -69,6 +82,14 @@ Column {
     Connections {
         target: treeModel
         function onSelectionUpdated() { treeNode.refreshSelected() }
+        function onDataChanged(topLeft, bottomRight, roles) {
+            // Only visibility changes matter; selection-only updates fire while
+            // the tree may still hold pre-rebuild items.
+            if (roles && roles.indexOf(Qt.UserRole + 6) < 0) return
+            if (treeNode.isSubmeshType && treeNode.treeModel)
+                treeNode.subVisible = treeNode.treeModel.isSubMeshVisible(
+                    treeNode.nodeIndex.row, treeNode.treeModel.parent(treeNode.nodeIndex))
+        }
     }
 
     // Row for this node
@@ -93,6 +114,13 @@ Column {
                 if (mouse.button === Qt.RightButton) {
                     if (treeNode.isLightType)
                         lightContextMenu.popup()
+                    else if (treeNode.isSubmeshType) {
+                        // Right-click keeps an existing multi-selection (Join needs it).
+                        if (!treeNode.selected)
+                            treeModel.selectItem(nodeIndex.row, treeModel.parent(nodeIndex), false)
+                        subMeshMenu.popup()
+                    } else if (treeNode.isMeshType)
+                        meshMenu.popup()
                     return
                 }
                 if (treeModel) {
@@ -107,6 +135,43 @@ Column {
                     treeNode.renaming = true
             }
 
+        }
+
+        // Drag a submesh onto another mesh to move it; drag a mesh onto a node
+        // to move the mesh there (SceneOps #625 / #629).
+        DragHandler {
+            id: opsDragHandler
+            target: null
+            enabled: treeNode.isSubmeshType || treeNode.isMeshType
+            onActiveChanged: {
+                if (active) {
+                    nodeRow.Drag.mimeData = {
+                        "text/plain": treeNode.isSubmeshType
+                            ? ("submesh|" + treeNode.entityNameOfRow() + "|" + treeNode.nodeIndex.row)
+                            : ("mesh|" + treeNode.nodeName)
+                    }
+                    nodeRow.Drag.startDrag(Qt.MoveAction)
+                }
+            }
+        }
+        Drag.dragType: Drag.Automatic
+        Drag.supportedActions: Qt.MoveAction
+        Drag.proposedAction: Qt.MoveAction
+
+        DropArea {
+            anchors.fill: parent
+            enabled: treeNode.isMeshType || treeNode.isNodeType
+            onDropped: function(drop) {
+                var parts = (drop.text || "").split("|")
+                if (!treeModel || parts.length < 2) return
+                if (parts[0] === "submesh" && treeNode.isMeshType) {
+                    treeModel.moveSubMeshByEntity(parts[1], parseInt(parts[2]), treeNode.nodeName)
+                } else if (parts[0] === "mesh" && treeNode.isNodeType) {
+                    if (!treeModel.moveEntity(parts[1], treeNode.nodeName, true))
+                        treeModel.moveEntity(parts[1], treeNode.nodeName, false)
+                }
+                drop.accept()
+            }
         }
 
         Row {
@@ -135,6 +200,30 @@ Column {
                     visible: treeNode.hasChildren
                     z: 10  // Above rowMouse
                     onClicked: treeNode.expanded = !treeNode.expanded
+                }
+            }
+
+            // Per-submesh visibility toggle (SceneOps #624)
+            Item {
+                visible: treeNode.isSubmeshType
+                width: visible ? 16 : 0
+                height: 22
+                Text {
+                    anchors.centerIn: parent
+                    text: treeNode.subVisible ? "\uD83D\uDC41" : "\u2715"
+                    opacity: treeNode.subVisible ? 1.0 : 0.55
+                    font.pixelSize: 11
+                    color: treeNode.selected ? "white" : PropertiesPanelController.textColor
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    z: 20
+                    cursorShape: Qt.PointingHandCursor
+                    ToolTip.visible: containsMouse
+                    ToolTip.text: treeNode.subVisible ? qsTr("Hide submesh") : qsTr("Show submesh")
+                    hoverEnabled: true
+                    onClicked: treeModel.setSubMeshVisible(nodeIndex.row, treeModel.parent(nodeIndex),
+                                                           !treeNode.subVisible)
                 }
             }
 
@@ -185,6 +274,7 @@ Column {
                                 - (treeNode.impactBadgeText() !== "" ? badgeText.implicitWidth + 12 : 0)
                                 - (matSelector.visible ? matSelector.width + 4 : 0)
                                 - (treeNode.isNodeType ? 26 : 0)
+                                - (treeNode.isSubmeshType ? 20 : 0)
                                 - 8)
                 anchors.verticalCenter: parent.verticalCenter
             }
@@ -297,18 +387,129 @@ Column {
         }
     }
 
-    Menu {
+    // ---- SceneOps menus (#623) ------------------------------------------------
+    ThemedMenu {
+        id: subMeshMenu
+        onAboutToShow: joinMenuItem.enabled = treeModel ? treeModel.joinableSelectedSubMeshCount() >= 2 : false
+        ThemedMenuItem {
+            text: treeNode.subVisible ? qsTr("Hide") : qsTr("Show")
+            onTriggered: treeModel.setSubMeshVisible(nodeIndex.row, treeModel.parent(nodeIndex),
+                                                     !treeNode.subVisible)
+        }
+        ThemedMenu {
+            id: moveToMeshMenu
+            title: qsTr("Move to mesh")
+            onAboutToShow: moveToMeshInst.model = treeModel.otherMeshNames(
+                               nodeIndex.row, treeModel.parent(nodeIndex))
+            ThemedMenuItem {
+                text: qsTr("No other meshes available")
+                enabled: false
+                visible: moveToMeshInst.count === 0
+                height: visible ? implicitHeight : 0
+            }
+            Instantiator {
+                id: moveToMeshInst
+                model: []
+                delegate: ThemedMenuItem {
+                    text: modelData
+                    onTriggered: treeModel.moveSubMesh(treeNode.nodeIndex.row,
+                                                       treeModel.parent(treeNode.nodeIndex), modelData)
+                }
+                onObjectAdded: function(i, o) { moveToMeshMenu.insertItem(i, o) }
+                onObjectRemoved: function(i, o) { moveToMeshMenu.removeItem(o) }
+            }
+        }
+        ThemedMenuItem {
+            id: joinMenuItem
+            text: qsTr("Join selected submeshes (Ctrl+click to select several)")
+            enabled: false
+            onTriggered: treeModel.joinSelectedSubMeshes("")
+        }
+        ThemedMenu {
+            title: qsTr("Split")
+            ThemedMenuItem {
+                text: qsTr("By connected component")
+                onTriggered: treeModel.splitSubMesh(nodeIndex.row, treeModel.parent(nodeIndex), "component")
+            }
+            ThemedMenuItem {
+                text: qsTr("By material")
+                onTriggered: treeModel.splitSubMesh(nodeIndex.row, treeModel.parent(nodeIndex), "material")
+            }
+            ThemedMenuItem {
+                text: qsTr("By selected faces (Edit Mode)")
+                onTriggered: treeModel.splitSubMesh(nodeIndex.row, treeModel.parent(nodeIndex), "selection")
+            }
+        }
+        MenuSeparator {
+            contentItem: Rectangle {
+                implicitHeight: 1
+                color: ThemeManager.borderColor
+            }
+        }
+        ThemedMenuItem {
+            text: qsTr("Remove submesh")
+            onTriggered: treeModel.removeSubMesh(nodeIndex.row, treeModel.parent(nodeIndex))
+        }
+    }
+
+    ThemedMenu {
+        id: meshMenu
+        ThemedMenu {
+            id: moveKeepWorldMenu
+            title: qsTr("Move to node (keep world position)")
+            onAboutToShow: keepWorldInst.model = treeModel.moveTargetNodeNames(treeNode.nodeName)
+            ThemedMenuItem {
+                text: qsTr("No other nodes available")
+                enabled: false
+                visible: keepWorldInst.count === 0
+                height: visible ? implicitHeight : 0
+            }
+            Instantiator {
+                id: keepWorldInst
+                model: []
+                delegate: ThemedMenuItem {
+                    text: modelData
+                    onTriggered: treeModel.moveEntity(treeNode.nodeName, modelData, true)
+                }
+                onObjectAdded: function(i, o) { moveKeepWorldMenu.insertItem(i, o) }
+                onObjectRemoved: function(i, o) { moveKeepWorldMenu.removeItem(o) }
+            }
+        }
+        ThemedMenu {
+            id: moveKeepLocalMenu
+            title: qsTr("Move to node (keep local, follows node)")
+            onAboutToShow: keepLocalInst.model = treeModel.moveTargetNodeNames(treeNode.nodeName)
+            ThemedMenuItem {
+                text: qsTr("No other nodes available")
+                enabled: false
+                visible: keepLocalInst.count === 0
+                height: visible ? implicitHeight : 0
+            }
+            Instantiator {
+                id: keepLocalInst
+                model: []
+                delegate: ThemedMenuItem {
+                    text: modelData
+                    onTriggered: treeModel.moveEntity(treeNode.nodeName, modelData, false)
+                }
+                onObjectAdded: function(i, o) { moveKeepLocalMenu.insertItem(i, o) }
+                onObjectRemoved: function(i, o) { moveKeepLocalMenu.removeItem(o) }
+            }
+        }
+    }
+
+    ThemedMenu {
         id: lightContextMenu
 
-        MenuItem {
+        ThemedMenuItem {
             text: qsTr("Rename")
             onTriggered: treeNode.renaming = true
         }
-        MenuItem {
+        ThemedMenuItem {
             text: qsTr("Duplicate")
             onTriggered: LightsController.duplicateLightByName(treeNode.nodeName)
         }
-        MenuItem {
+        ThemedMenuItem {
             text: qsTr("Delete")
             onTriggered: LightsController.deleteLightByName(treeNode.nodeName)
         }
