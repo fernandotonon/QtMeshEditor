@@ -32,6 +32,7 @@ THE SOFTWARE.
 #include "SentryReporter.h"
 #include "SubMeshTransform.h"
 #include "UvSeamData.h"
+#include "VertexShading.h"
 #include <OgreRTShaderSystem.h>
 #include <OgreSubEntity.h>
 #include <OgreEntity.h>
@@ -1572,6 +1573,24 @@ Ogre::ColourValue EditableMesh::getVertexColor(size_t subMeshIndex, size_t verte
     if (subMeshIndex < m_subMeshes.size() && vertexIndex < m_subMeshes[subMeshIndex].vertices.size())
         return m_subMeshes[subMeshIndex].vertices[vertexIndex].color;
     return Ogre::ColourValue::White;
+}
+
+FaceShadingMode EditableMesh::faceShadingMode(size_t subMeshIndex, size_t faceIndex) const
+{
+    if (subMeshIndex >= m_subMeshes.size()) return FaceShadingMode::Smooth;
+    return VertexShading::modeOf(m_subMeshes[subMeshIndex], faceIndex);
+}
+
+bool EditableMesh::setFaceShadingMode(size_t subMeshIndex, size_t faceIndex, FaceShadingMode mode)
+{
+    if (subMeshIndex >= m_subMeshes.size()) return false;
+    return VertexShading::setMode(m_subMeshes[subMeshIndex], faceIndex, mode).ok;
+}
+
+Ogre::ColourValue EditableMesh::faceFlatColour(size_t subMeshIndex, size_t faceIndex) const
+{
+    if (subMeshIndex >= m_subMeshes.size()) return Ogre::ColourValue::White;
+    return VertexShading::faceColour(m_subMeshes[subMeshIndex], faceIndex);
 }
 
 void EditableMesh::recalculateNormals()

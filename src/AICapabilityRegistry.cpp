@@ -88,6 +88,9 @@ QHash<QString, QString> buildTaxonomy()
     add("node_animation", {"list_node_animations", "add_node_animation_clip", "set_node_keyframe",
                            "set_node_animation_playing", "delete_node_animation_clip", "move_node_keyframe",
                            "delete_node_keyframe", "get_node_animation"});
+    add("paint", {"set_face_shading_mode", "get_face_shading_summary", "fill_vertex_color", "extract_palette",
+                  "quantize_to_palette", "bake_ao_to_vertex", "bake_dirt_to_vertex", "reset_vertex_alpha",
+                  "eyedropper_sample", "set_vertex_paint_brush"});
     add("mocap", {"capture_face_from_video", "capture_body_from_video", "list_capture_devices",
                   "start_live_capture", "set_capture_channels", "stop_live_capture",
                   "generate_lipsync"});

@@ -8,6 +8,7 @@
 #include "GlobalDefinitions.h"
 
 #include "TransformOperator.h"
+#include "VertexPaintController.h"
 #include "NodeAnimationManager.h"
 #include "LightManager.h"
 #include "LightVisualizer.h"
@@ -1343,6 +1344,11 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
                     // pick path so the user can still select a
                     // different mesh without first switching off
                     // the wand.
+                    if (texPaint->paintTarget() == TexturePaintController::TargetVertex
+                        && VertexPaintController::instance()->hasWandSelection()) {
+                        VertexPaintController::instance()->clearWandSelection();
+                        return;
+                    }
                     if (texPaint->hasSelectionMask()) {
                         texPaint->clearSelectionMask();
                         SentryReporter::addBreadcrumb("ui.action",

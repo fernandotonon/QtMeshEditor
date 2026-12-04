@@ -10,6 +10,7 @@
 #include "PaintLayerStack.h"
 #include "PaintBakeTargets.h"
 #include "PaintChannel.h"
+#include "EditableMesh.h"
 #include "SymmetryMirrorMap.h"
 #include "ProjectionPainter.h"
 #include "DecalSession.h"
@@ -216,6 +217,9 @@ public:
     static TexturePaintController* instance();
     static TexturePaintController* qmlInstance(QQmlEngine* engine, QJSEngine* scriptEngine);
     static void kill();
+    /// Drop the cached vertex-paint EditableMesh when it belongs to `entity`
+    /// (another system rewrote that entity's buffers). Never constructs the singleton.
+    static void forgetPaintMeshFor(Ogre::Entity* entity);
 
     /// @name Paint-mode toggle (mirrors vertex-paint toggle on EditMode)
     /// @{
@@ -1237,6 +1241,10 @@ private:
     // doesn't depend on the user-facing Edit Mode workspace.
     std::unique_ptr<EditableMesh> m_paintMesh;
     Ogre::Entity* m_paintMeshEntity = nullptr;
+    // VertexPaint (#631): live vertex-target stroke bookkeeping (one undo step per stroke).
+    std::vector<EditableSubMesh> m_vertexStrokeBefore;
+    bool m_vertexStrokeDirty = false;
+    void paintVertexDab(const Ogre::Vector3& localPos, const Ogre::Vector3& localNormal);
 
     // Texture slot model. Populated from the selected entity's
     // materials. The active slot drives which TUS the painter writes
@@ -1395,6 +1403,7 @@ private:
     bool m_wandStrokeActive = false;
     Ogre::Vector2 m_wandSeedUV = Ogre::Vector2::ZERO;
     double m_wandStartTolerance = 0.15;
+    Ogre::Vector3 m_wandSeedLocal = Ogre::Vector3::ZERO;  ///< Vertex-target wand seed (mesh-local).
     QPoint m_wandStartScreenPos;
 
     /// Regenerate `m_maskOverlayUri` (PNG, base64) from `m_mask`.

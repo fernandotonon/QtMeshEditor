@@ -17,6 +17,8 @@
 #include "SpaceCamera.h"
 #include "UndoManager.h"
 #include "VertexColorBaker.h"
+#include "VertexPaintController.h"
+#include "VertexPaintOps.h"
 #include "EmbeddedTextureCache.h"
 #include "PropertiesPanelController.h"
 #include "RTShaderHelper.h"
@@ -409,6 +411,14 @@ TexturePaintController* TexturePaintController::instance()
     if (!s_instance)
         s_instance = new TexturePaintController();
     return s_instance;
+}
+
+void TexturePaintController::forgetPaintMeshFor(Ogre::Entity* entity)
+{
+    if (!s_instance || !entity || s_instance->m_paintMeshEntity != entity) return;
+    s_instance->m_paintMesh.reset();
+    s_instance->m_paintMeshEntity = nullptr;
+    s_instance->m_hitCache.valid = false;
 }
 
 TexturePaintController* TexturePaintController::qmlInstance(QQmlEngine*, QJSEngine*)
@@ -3396,11 +3406,97 @@ bool TexturePaintController::hitTestUVForStroke(const QPoint& screenPos,
     return true;
 }
 
+void TexturePaintController::paintVertexDab(const Ogre::Vector3& localPos, const Ogre::Vector3& localNormal)
+{
+    auto* vp = VertexPaintController::instance();
+    if (m_tool == ToolColorPicker) {
+        // Eyedropper (#636): flat face -> its colour, smooth face -> the blend at the cursor.
+        QColor picked;
+        if (vp->eyedrop(*m_paintMesh, localPos, &picked))
+            if (auto* em = EditModeController::instance()) em->setVertexPaintColor(picked);
+        return;
+    }
+    if (m_tool == ToolFill) {
+        // Bucket on the Vertex target: fills the selection / the region under the cursor with the
+        // chosen fill mode (solid, random palette, gradient). One fill per press.
+        if (m_strokeJustBegan) {
+            m_strokeJustBegan = false;
+            if (vp->bucketFill(*m_paintMesh, m_paintMeshEntity, localPos)) {
+                // The fill rewrote the entity through its own undo command: drop the stale cache
+                // (re-read at the next stroke) so later strokes don't paint over old colours.
+                m_paintMesh.reset();
+                m_paintMeshEntity = nullptr;
+                m_hitCache.valid = false;
+            }
+        }
+        return;
+    }
+    if (m_tool == ToolSmartSelect) {
+        // Magic Wand on the Vertex target: select a face / island / material / sharp-edge region
+        // (the wand mode lives in the Inspector's Vertex section). One selection per press.
+        if (m_strokeJustBegan) {
+            m_strokeJustBegan = false;
+            vp->wandSelect(*m_paintMesh, m_paintMeshEntity, localPos, 0);
+            // Hold + drag horizontally scrubs the tolerance (sharp-edge angle / colour), like the texture wand.
+            m_wandStrokeActive = true;
+            m_wandSeedLocal = localPos;
+            m_wandStartTolerance = vp->wandTolerance();
+        }
+        return;
+    }
+    const QColor c = texturePaintColor();
+    VertexPaint::BrushParams p;
+    p.center = localPos;
+    p.normal = localNormal;
+    p.radius = static_cast<float>(texturePaintRadius());
+    p.colour = Ogre::ColourValue(static_cast<float>(c.redF()), static_cast<float>(c.greenF()),
+                                 static_cast<float>(c.blueF()), static_cast<float>(c.alphaF()));
+    p.strength = static_cast<float>(texturePaintStrength());
+    p.falloff = static_cast<float>(texturePaintFalloff());
+    const auto* em = EditModeController::instance();
+    p.square = em && em->vertexPaintShape() == EditModeController::ShapeSquare;
+    if (m_colorSource == ColorGradient && m_activeRamp.isValid()) {
+        p.useColourSource = true;
+        p.colourSource.source = BrushEngine::ColorSource::Gradient;
+        p.colourSource.ramp = &m_activeRamp;
+        p.colourSource.mode = static_cast<BrushEngine::GradientMode>(m_gradientMode);
+    }
+    if (m_footprintType == BrushFootprint::FootprintType::StampImage && !m_stampImage.empty()) {
+        p.stamp = &m_stampImage;
+        p.stampRotationRad = BrushFootprint::degToRad(m_stampSettings.fixedAngleDeg);
+    }
+    // Symmetry: mirrored about the mesh-local origin (world-space mirroring of a
+    // vertex brush is a follow-up; local covers the common authoring case).
+    const int axes = (m_symmetryEnabled && m_symmetryAxes != SymAxisNone) ? m_symmetryAxes : 0;
+    bool topology = false;
+    if (vp->paintDab(*m_paintMesh, m_paintMeshEntity, p, axes, m_symmetryPivotLocal, &topology)) {
+        m_vertexStrokeDirty = true;
+        if (topology) m_hitCache.valid = false;
+    }
+}
+
 void TexturePaintController::processPendingStrokeUpdate()
 {
     if (!m_strokeActive || !m_paintEnabled) return;
     OgreWidget* widget = m_pendingStrokeWidget;
     const QPoint screenPos = m_pendingStrokePos;
+
+    if (m_tool == ToolSmartSelect && m_wandStrokeActive && m_target == TargetVertex) {
+        auto* vp = VertexPaintController::instance();
+        const QString mode = vp->wandMode();
+        if (widget && m_paintMesh && m_paintMeshEntity
+            && (mode == QLatin1String("sharp") || mode == QLatin1String("colour"))) {
+            int vw = 0, vh = 0;
+            widget->pixelSizeForCameraPicking(vw, vh);
+            const double dx = static_cast<double>(screenPos.x() - m_wandStartScreenPos.x());
+            const double t = std::clamp(m_wandStartTolerance + dx / static_cast<double>(vw > 0 ? vw : 800), 0.0, 1.0);
+            const int before = vp->wandSharpAngle();
+            vp->setWandTolerance(t);
+            if (vp->wandSharpAngle() != before)  // 1/120 steps: skip no-op re-selects on big meshes
+                vp->wandSelect(*m_paintMesh, m_paintMeshEntity, m_wandSeedLocal, 0);
+        }
+        return;
+    }
 
     if (m_tool == ToolSmartSelect && m_wandStrokeActive) {
         if (widget) {
@@ -3426,19 +3522,7 @@ void TexturePaintController::processPendingStrokeUpdate()
         Ogre::Vector3 localPos, localNormal;
         if (!hitTestLocalPoint(widget, screenPos, localPos, localNormal)) return;
         drawHoverRingAt(localPos, localNormal);
-        const QColor c = texturePaintColor();
-        const Ogre::ColourValue paint(c.redF(), c.greenF(), c.blueF(), c.alphaF());
-        const auto* em = EditModeController::instance();
-        const bool square = em && em->vertexPaintShape() == EditModeController::ShapeSquare;
-        const bool changed = EditModeController::applyVertexColorBrush(
-            *m_paintMesh, localPos,
-            static_cast<float>(texturePaintRadius()),
-            paint,
-            static_cast<float>(texturePaintStrength()),
-            static_cast<float>(texturePaintFalloff()),
-            square);
-        if (changed)
-            m_paintMesh->commitVertexColorsToEntity(m_paintMeshEntity);
+        paintVertexDab(localPos, localNormal);
         return;
     }
 
@@ -3842,6 +3926,9 @@ bool TexturePaintController::beginStroke(OgreWidget* widget, const QPoint& scree
             return false;
         }
         m_paintMesh->ensureVertexColorBuffers(m_paintMeshEntity);
+        m_vertexStrokeBefore = m_paintMesh->subMeshes();
+        m_vertexStrokeDirty = false;
+        VertexPaintController::instance()->beginVertexStroke();
     } else {
         // Tear down a stale session if the selection moved to a
         // different entity since the session was created. Without
@@ -4125,6 +4212,11 @@ void TexturePaintController::endStroke()
         m_strokePreSnapshot.clear();
         m_strokeActive = false;
         SentryReporter::addBreadcrumb("ui.action", "Vertex paint stroke end");
+        if (m_vertexStrokeDirty && m_paintMesh && m_paintMeshEntity)
+            VertexPaintController::instance()->finishStroke(m_paintMeshEntity, std::move(m_vertexStrokeBefore),
+                                                            m_paintMesh->subMeshes());
+        m_vertexStrokeBefore.clear();
+        m_vertexStrokeDirty = false;
         return;
     }
 

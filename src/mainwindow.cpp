@@ -119,6 +119,7 @@
 #include "MeshLodController.h"
 #include "MeshDecimatorController.h"
 #include "PartOpsController.h"
+#include "VertexPaintController.h"
 #include "LatticeController.h"
 #include "MeshValidator.h"
 #include "AssetScanController.h"
@@ -176,6 +177,7 @@
 #include <QQmlError>
 #include <QToolButton>
 #include <QStyle>
+#include <QRadioButton>
 #include <QMenu>
 #include <QWidgetAction>
 #include <QButtonGroup>
@@ -883,6 +885,7 @@ MainWindow::~MainWindow()
         // Paint controller holds an EditableMesh + ring overlay objects
         // owned by the SceneManager. Kill it before Manager teardown
         // so its destructor runs against a live Ogre.
+        VertexPaintController::kill(); // owns an overlay on the SceneManager
         TexturePaintController::kill();
         EditModeController::kill();
         SubEntityHighlight::kill();
@@ -1120,6 +1123,11 @@ void MainWindow::initToolBar()
             "PropertiesPanel", 1, 0, "PartOpsController",
             [](QQmlEngine* engine, QJSEngine*) -> QObject* {
                 return PartOpsController::qmlInstance(engine, nullptr);
+            });
+        qmlRegisterSingletonType<VertexPaintController>(
+            "PropertiesPanel", 1, 0, "VertexPaintController",
+            [](QQmlEngine* engine, QJSEngine*) -> QObject* {
+                return VertexPaintController::qmlInstance(engine, nullptr);
             });
         qmlRegisterSingletonType<LatticeController>(
             "PropertiesPanel", 1, 0, "LatticeController",
@@ -3107,6 +3115,59 @@ void MainWindow::initToolBar()
     });
     connect(tpcPaint, &TexturePaintController::stampChanged, this, syncFootprintUi);
 
+    // ---- Vertex brush options (shown only on the Vertex target) ----
+    {
+        auto* vp = VertexPaintController::instance();
+        auto* vHost = new QWidget(paintSettings);
+        auto* vLay = new QVBoxLayout(vHost);
+        vLay->setContentsMargins(0, 0, 0, 0);
+        vLay->setSpacing(4);
+        auto* vTitle = new QLabel(tr("Vertex brush"), vHost);
+        vTitle->setStyleSheet(QStringLiteral("font-weight: bold;"));
+        vLay->addWidget(vTitle);
+
+        auto addCombo = [&](const QString& label, const QStringList& texts,
+                            const QStringList& ids) {
+            auto* row = new QHBoxLayout();
+            row->addWidget(new QLabel(label, vHost));
+            auto* c = new QComboBox(vHost);
+            for (int i = 0; i < texts.size(); ++i) c->addItem(texts[i], ids[i]);
+            row->addWidget(c, 1);
+            vLay->addLayout(row);
+            return c;
+        };
+        auto* strokeCombo = addCombo(tr("Stroke mode:"),
+            {tr("Inherit face mode"), tr("Paint as Flat"), tr("Paint as Smooth")},
+            {"0", "1", "2"});
+        auto* chanCombo = addCombo(tr("Channel:"),
+            {tr("All (RGBA)"), tr("Colour only"), tr("Alpha only"), tr("Red only"),
+             tr("Green only"), tr("Blue only")},
+            {"all", "colour", "alpha", "r", "g", "b"});
+        auto* snapCheck = new QCheckBox(tr("Snap brush colour to the brush palette"), vHost);
+        vLay->addWidget(snapCheck);
+        paintLay->addWidget(vHost);
+
+        auto syncFromController = [=]() {
+            QSignalBlocker b2(strokeCombo), b3(chanCombo), b4(snapCheck);
+            strokeCombo->setCurrentIndex(std::clamp(vp->strokeShading(), 0, 2));
+            chanCombo->setCurrentIndex(std::max(0, chanCombo->findData(vp->channelMode())));
+            snapCheck->setChecked(vp->constrainToPalette());
+        };
+        syncFromController();
+        connect(vp, &VertexPaintController::settingsChanged, vHost, syncFromController);
+        connect(strokeCombo, &QComboBox::activated, vHost, [vp](int i) { vp->setStrokeShading(i); });
+        connect(chanCombo, &QComboBox::activated, vHost, [vp, chanCombo](int i) {
+            vp->setChannelMode(chanCombo->itemData(i).toString()); });
+        connect(snapCheck, &QCheckBox::toggled, vHost, [vp](bool on) { vp->setConstrainToPalette(on); });
+
+        auto syncVisible = [vHost]() {
+            vHost->setVisible(TexturePaintController::instance()->paintTarget()
+                              == static_cast<int>(TexturePaintController::TargetVertex));
+        };
+        syncVisible();
+        connect(tpcPaint, &TexturePaintController::paintTargetChanged, vHost, syncVisible);
+    }
+
     addSectionSeparator();
     buildBrushPresetSection(paintSettings, paintLay, paintToggleStyle);
 
@@ -3219,9 +3280,66 @@ void MainWindow::initToolBar()
                               "Click a region to select pixels of similar color.\n"
                               "Drag horizontally while clicking to widen / narrow.\n"
                               "Click outside the mesh to clear the selection.\n"
-                              "Enabled only in Texture paint mode."));
+                              "Texture target: selects similar pixels.\n"
+                              "Vertex target: selects faces (Face / Island / Material /\n"
+                              "sharp-edge island, chosen in the paint panel).\n"
+                              "Enabled in Texture and Vertex paint modes."));
     wandButton->setFont(topoFont);
     wandButton->setStyleSheet(topoBtnStyle);
+    wandButton->setPopupMode(QToolButton::MenuButtonPopup);
+    {
+        auto* wandMenu = new QMenu(wandButton);
+        auto* host = new QWidget();
+        auto* lay = new QVBoxLayout(host);
+        lay->setContentsMargins(8, 8, 8, 8);
+        lay->setSpacing(6);
+        auto* title = new QLabel(tr("Wand (vertex paint)"), host);
+        title->setStyleSheet(QStringLiteral("font-weight: bold;"));
+        lay->addWidget(title);
+        auto* modeGroup = new QButtonGroup(host);
+        const QList<QPair<QString, QString>> modes = {
+            {tr("Face"), "face"}, {tr("Island"), "island"},
+            {tr("Material"), "material"}, {tr("Island (stop at sharp edges)"), "sharp"},
+            {tr("By colour (connected faces)"), "colour"}};
+        for (const auto& m : modes) {
+            auto* rb = new QRadioButton(m.first, host);
+            rb->setProperty("wandMode", m.second);
+            modeGroup->addButton(rb);
+            lay->addWidget(rb);
+        }
+        auto* dragHint = new QLabel(tr("Hold and drag horizontally to widen / narrow."), host);
+        dragHint->setStyleSheet(QStringLiteral("color: gray;"));
+        lay->addWidget(dragHint);
+        auto* vp = VertexPaintController::instance();
+        auto sync = [=]() {
+            dragHint->setVisible(vp->wandMode() == QLatin1String("sharp")
+                                 || vp->wandMode() == QLatin1String("colour"));
+            for (auto* b : modeGroup->buttons()) {
+                QSignalBlocker bb(b);
+                b->setChecked(b->property("wandMode").toString() == vp->wandMode());
+            }
+        };
+        sync();
+        connect(vp, &VertexPaintController::settingsChanged, host, sync);
+        connect(modeGroup, &QButtonGroup::buttonToggled, host, [vp](QAbstractButton* b, bool on) {
+            if (on) vp->setWandMode(b->property("wandMode").toString()); });
+        auto* wa = new QWidgetAction(wandMenu);
+        wa->setDefaultWidget(host);
+        wandMenu->addAction(wa);
+        // Options exist only for the Vertex target: no menu (and no arrow) otherwise.
+        auto syncWandMenu = [wandButton, wandMenu]() {
+            const bool vertex = TexturePaintController::instance()->texturePaintEnabled()
+                                && TexturePaintController::instance()->paintTarget()
+                                == static_cast<int>(TexturePaintController::TargetVertex);
+            wandButton->setMenu(vertex ? wandMenu : nullptr);
+            wandButton->setPopupMode(vertex ? QToolButton::MenuButtonPopup : QToolButton::DelayedPopup);
+        };
+        syncWandMenu();
+        connect(TexturePaintController::instance(), &TexturePaintController::paintTargetChanged,
+                wandButton, syncWandMenu);
+        connect(TexturePaintController::instance(), &TexturePaintController::texturePaintChanged,
+                wandButton, syncWandMenu);
+    }
 
     auto syncWandChecked = [wandButton]() {
         const bool wandActive =
@@ -3237,9 +3355,9 @@ void MainWindow::initToolBar()
     // buttons' disabled treatment.
     auto syncWandEnabled = [wandButton]() {
         auto* tpc = TexturePaintController::instance();
-        const bool canWand =
-            tpc->texturePaintEnabled()
-            && tpc->paintTarget() == static_cast<int>(TexturePaintController::TargetTexture);
+        const bool canWand = tpc->texturePaintEnabled()
+            && (tpc->paintTarget() == static_cast<int>(TexturePaintController::TargetTexture)
+                || tpc->paintTarget() == static_cast<int>(TexturePaintController::TargetVertex));
         wandButton->setEnabled(canWand);
         if (!canWand && wandButton->isChecked()) {
             // Auto-uncheck so the next paint-mode re-entry starts clean.
@@ -3270,6 +3388,7 @@ void MainWindow::initToolBar()
             &TexturePaintController::texturePaintChanged, this, syncWandEnabled);
     connect(TexturePaintController::instance(),
             &TexturePaintController::paintTargetChanged, this, syncWandEnabled);
+    connect(EditorModeController::instance(), &EditorModeController::modeChanged, this, syncWandEnabled);
 
     QAction* wandAction = ui->objectsToolbar->addWidget(wandButton);
     wandAction->setObjectName("modeMaterialWandAction");
@@ -3434,6 +3553,58 @@ void MainWindow::initToolBar()
                 TexturePaintController::instance()->setBrushTool(targetTool);
         });
 
+        if (targetTool == static_cast<int>(TexturePaintController::ToolFill)) {
+            // Fill options (solid / random palette / gradients) exist only for the Vertex target.
+            btn->setToolTip(tr("Bucket — fill\nTexture target: flood-fill pixels.\n"
+                               "Vertex target: fills the wand / Edit Mode selection, or the region under the\n"
+                               "cursor (per the Wand mode), using the fill type chosen in the arrow menu."));
+            btn->setPopupMode(QToolButton::MenuButtonPopup);
+            auto* fillMenu = new QMenu(btn);
+            auto* host = new QWidget();
+            auto* lay = new QVBoxLayout(host);
+            lay->setContentsMargins(8, 8, 8, 8);
+            lay->setSpacing(6);
+            auto* title = new QLabel(tr("Bucket fill (vertex paint)"), host);
+            title->setStyleSheet(QStringLiteral("font-weight: bold;"));
+            lay->addWidget(title);
+            auto* group = new QButtonGroup(host);
+            const QList<QPair<QString, QString>> fills = {
+                {tr("Solid colour (FG)"), "solid"}, {tr("Random from palette"), "random"},
+                {tr("Gradient FG \u2192 BG (linear)"), "linear"}, {tr("Gradient FG \u2192 BG (radial)"), "radial"}};
+            for (const auto& f : fills) {
+                auto* rb = new QRadioButton(f.first, host);
+                rb->setProperty("fillMode", f.second);
+                group->addButton(rb);
+                lay->addWidget(rb);
+            }
+            auto* vp = VertexPaintController::instance();
+            auto sync = [=]() {
+                for (auto* b : group->buttons()) {
+                    QSignalBlocker bb(b);
+                    b->setChecked(b->property("fillMode").toString() == vp->fillMode());
+                }
+            };
+            sync();
+            connect(vp, &VertexPaintController::settingsChanged, host, sync);
+            connect(group, &QButtonGroup::buttonToggled, host, [vp](QAbstractButton* b, bool on) {
+                if (on) vp->setFillMode(b->property("fillMode").toString()); });
+            auto* wa = new QWidgetAction(fillMenu);
+            wa->setDefaultWidget(host);
+            fillMenu->addAction(wa);
+            auto syncFillMenu = [btn, fillMenu]() {
+                const bool vertex = TexturePaintController::instance()->texturePaintEnabled()
+                                    && TexturePaintController::instance()->paintTarget()
+                                    == static_cast<int>(TexturePaintController::TargetVertex);
+                btn->setMenu(vertex ? fillMenu : nullptr);
+            btn->setPopupMode(vertex ? QToolButton::MenuButtonPopup : QToolButton::DelayedPopup);
+            };
+            syncFillMenu();
+            connect(TexturePaintController::instance(), &TexturePaintController::paintTargetChanged,
+                    btn, syncFillMenu);
+            connect(TexturePaintController::instance(), &TexturePaintController::texturePaintChanged,
+                    btn, syncFillMenu);
+        }
+
         QAction* act = ui->objectsToolbar->addWidget(btn);
         act->setObjectName(tdef.objectName);
         toolButtons.push_back(btn);
@@ -3463,7 +3634,10 @@ void MainWindow::initToolBar()
         for (size_t i = 0; i < toolButtons.size() && i < toolIds.size(); ++i) {
             QSignalBlocker b(toolButtons[i]);
             toolButtons[i]->setChecked(cur == toolIds[i]);
-            toolButtons[i]->setEnabled(canTextureTool);
+            const bool vertexTool = tpc->paintTarget() == static_cast<int>(TexturePaintController::TargetVertex)
+                && (toolIds[i] == static_cast<int>(TexturePaintController::ToolColorPicker)
+                    || toolIds[i] == static_cast<int>(TexturePaintController::ToolFill));
+            toolButtons[i]->setEnabled(canTextureTool || vertexTool);
         }
     };
     syncToolButtons();
@@ -3473,6 +3647,7 @@ void MainWindow::initToolBar()
             &TexturePaintController::texturePaintChanged, this, syncToolButtons);
     connect(TexturePaintController::instance(),
             &TexturePaintController::paintTargetChanged, this, syncToolButtons);
+    connect(EditorModeController::instance(), &EditorModeController::modeChanged, this, syncToolButtons);
 
     // FG/BG color swatch widget — Photoshop / GIMP style. Two overlapping
     // rectangles showing the foreground and background colors. The user
@@ -7246,6 +7421,10 @@ void MainWindow::buildColorSwatchSection(QWidget* paintSettings, QVBoxLayout* pa
         auto refreshSwatches = [tpcPaint, palCombo, swatchGrid, clearGrid,
                                 makeSwatchTile, swatchHost]() {
             clearGrid(swatchGrid);
+            // The brush palette is also the palette the vertex-paint tools use
+            // (random fill, quantize, "snap brush colour to palette").
+            if (auto* vp = VertexPaintController::instance())
+                vp->setActivePalette(palCombo->currentText());
             const QStringList hexes = tpcPaint->colorPaletteSwatches(palCombo->currentText());
             int i = 0;
             for (const QString& hex : hexes) {

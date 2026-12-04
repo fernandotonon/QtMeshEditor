@@ -562,6 +562,19 @@ private:
     QJsonObject toolUndo(const QJsonObject &args) { return toolUndoRedo(args, false); }
     QJsonObject toolRedo(const QJsonObject &args) { return toolUndoRedo(args, true); }
     void appendSceneOpsToolDefs(QJsonArray &tools);
+
+    // VertexPaint (#631): shading modes, flat-aware fills, palettes, AO / dirt bakes (MCPServerVertexPaint.cpp).
+    QJsonObject toolSetFaceShadingMode(const QJsonObject &args);
+    QJsonObject toolGetFaceShadingSummary(const QJsonObject &args);
+    QJsonObject toolFillVertexColor(const QJsonObject &args);
+    QJsonObject toolExtractPalette(const QJsonObject &args);
+    QJsonObject toolQuantizeToPalette(const QJsonObject &args);
+    QJsonObject toolBakeAoToVertex(const QJsonObject &args);
+    QJsonObject toolBakeDirtToVertex(const QJsonObject &args);
+    QJsonObject toolResetVertexAlpha(const QJsonObject &args);
+    QJsonObject toolEyedropperSample(const QJsonObject &args);
+    QJsonObject toolSetVertexPaintBrush(const QJsonObject &args);
+    void appendVertexPaintToolDefs(QJsonArray &tools);
 public:
     static QJsonObject makeErrorResultPublic(const QString &message);
     static QJsonObject makeSuccessResultPublic(const QString &message);
