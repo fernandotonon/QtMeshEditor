@@ -201,6 +201,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ThemeManager.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BatchExporter.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MaterialPresetLibrary.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/StylizedShaders.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PaintChannelPresets.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MaterialPreviewState.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MaterialPreviewPresets.cpp
@@ -615,6 +616,7 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ThemeManager.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BatchExporter.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MaterialPresetLibrary.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/StylizedShaders.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PaintChannel.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PaintChannelPresets.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MaterialPreviewState.h

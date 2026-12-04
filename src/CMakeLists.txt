@@ -136,6 +136,7 @@ SceneTreeModel.cpp
 ThemeManager.cpp
 BatchExporter.cpp
 MaterialPresetLibrary.cpp
+StylizedShaders.cpp
 PaintChannelPresets.cpp
 MaterialPreviewState.cpp
 MaterialPreviewPresets.cpp
@@ -514,6 +515,7 @@ SceneTreeModel.h
 ThemeManager.h
 BatchExporter.h
 MaterialPresetLibrary.h
+StylizedShaders.h
 PaintChannelPresets.h
 MaterialPreviewState.h
 MaterialPreviewPresets.h
