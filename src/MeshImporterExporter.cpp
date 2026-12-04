@@ -2683,6 +2683,16 @@ static void tryLoadSidecarMaterialScript(const QFileInfo& meshFile)
             sweepUnloadedInGroup();
         }
 
+        if (scriptBytes.contains("QtMesh/Stylized/")) {
+            // scripts cannot carry user bindings: restore look/source/tunables
+            auto mit = Ogre::MaterialManager::getSingleton().getResourceIterator();
+            for (auto& kv : mit) {
+                auto* m = static_cast<Ogre::Material*>(kv.second.get());
+                if (m->getName().rfind("Preset/", 0) == 0)
+                    StylizedShaders::adoptLoadedMaterial(m);
+            }
+        }
+
         SentryReporter::addBreadcrumb("file.import",
             QStringLiteral("Loaded sidecar material: %1").arg(sidecar));
     } catch (const Ogre::Exception& e) {

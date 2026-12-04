@@ -13157,6 +13157,8 @@ Rectangle {
                                 if (MaterialPresetLibrary.setPresetTunable(
                                         presetsRoot.lastApplied, tunRow.td.key, value))
                                     tunRow.shown = value
+                                else
+                                    value = tunRow.shown
                             }
                         }
                         Text {

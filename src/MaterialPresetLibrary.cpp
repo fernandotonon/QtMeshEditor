@@ -285,16 +285,22 @@ std::string stylizedVariantFor(const QString& presetName, StylizedShaders::Look 
                                const std::string& baseName, const QString& original)
 {
     auto* mgr = Ogre::MaterialManager::getSingletonPtr();
-    if (!mgr || original.isEmpty() || original.startsWith(QStringLiteral("Preset/")))
-        return baseName;
+    if (!mgr || original.isEmpty()) return baseName;
     const std::string origStd = original.toStdString();
     if (!mgr->resourceExists(origStd)) return baseName;
     Ogre::MaterialPtr orig = mgr->getByName(origStd);
+    StylizedShaders::Look origLook;
+    if (StylizedShaders::lookOfMaterial(orig.get(), &origLook)) return baseName;  // already a stylized variant
     const DiffuseSource src = diffuseSourceOf(orig.get());
     if (!src.valid()) return baseName;
 
     const std::string variantName = baseName + "/" + origStd;
-    if (mgr->resourceExists(variantName)) return variantName;
+    if (mgr->resourceExists(variantName)) {
+        // refresh in case the source's texture changed since the variant was built
+        Ogre::MaterialPtr existing = mgr->getByName(variantName);
+        StylizedShaders::setBaseTexture(existing.get(), src.tex, src.name);
+        return variantName;
+    }
 
     Ogre::MaterialPtr base = mgr->getByName(baseName);
     Ogre::MaterialPtr variant = mgr->create(variantName,

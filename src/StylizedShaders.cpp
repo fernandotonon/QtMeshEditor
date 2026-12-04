@@ -888,6 +888,56 @@ QString sourceMaterialOf(const Ogre::Material* mat)
     return a.has_value() ? QString::fromStdString(Ogre::any_cast<Ogre::String>(a)) : QString();
 }
 
+namespace {
+// Read a tunable's value back from a pass's GPU parameters (script-loaded materials).
+bool readConstant(Ogre::Pass* pass, const Tunable& t, std::array<float, 3>* out)
+{
+    for (int stage = 0; stage < 2; ++stage) {
+        const bool vertex = stage == 0;
+        if (vertex ? !pass->hasVertexProgram() : !pass->hasFragmentProgram()) continue;
+        auto params = vertex ? pass->getVertexProgramParameters()
+                             : pass->getFragmentProgramParameters();
+        if (!params || !params->hasNamedParameters()) continue;
+        const auto* def = params->_findNamedConstantDefinition(t.key.toStdString(), false);
+        if (!def) continue;
+        const float* f = params->getFloatPointer(def->physicalIndex);
+        (*out)[0] = f[0];
+        if (t.isColour) { (*out)[1] = f[1]; (*out)[2] = f[2]; }
+        return true;
+    }
+    return false;
+}
+} // namespace
+
+bool adoptLoadedMaterial(Ogre::Material* mat)
+{
+    if (!mat || mat->getNumTechniques() == 0 || mat->getTechnique(0)->getNumPasses() == 0)
+        return false;
+    const QString name = QString::fromStdString(mat->getName());
+    if (!name.startsWith(QStringLiteral("Preset/"))) return false;
+    const QStringList parts = name.mid(7).split(QLatin1Char('/'));
+    Look look;
+    if (parts.isEmpty() || !lookForName(parts.first(), &look)) return false;
+    Ogre::Pass* p0 = mat->getTechnique(0)->getPass(0);
+    const std::string fp = p0->hasFragmentProgram() ? p0->getFragmentProgramName() : "";
+    if (fp.rfind("QtMesh/Stylized/", 0) != 0) return false;   // plain fallback: leave untagged
+    for (unsigned ti = 0; ti < mat->getNumTechniques(); ++ti) {
+        Ogre::Technique* tech = mat->getTechnique(static_cast<unsigned short>(ti));
+        for (unsigned pi = 0; pi < tech->getNumPasses(); ++pi) {
+            Ogre::Pass* p = tech->getPass(static_cast<unsigned short>(pi));
+            for (const Tunable& t : tunablesFor(look)) {
+                std::array<float, 3> v = t.def;
+                if (readConstant(p, t, &v)) storeValue(p, t.key, v);
+            }
+        }
+    }
+    p0->getUserObjectBindings().setUserAny(
+        kLookKey, Ogre::Any(Ogre::String(nameForLook(look).toStdString())));
+    if (parts.size() > 1)
+        setSourceMaterial(mat, name.mid(7 + parts.first().size() + 1));
+    return true;
+}
+
 bool lookOfMaterial(const Ogre::Material* mat, Look* out)
 {
     if (!mat || mat->getNumTechniques() == 0 || mat->getTechnique(0)->getNumPasses() == 0)

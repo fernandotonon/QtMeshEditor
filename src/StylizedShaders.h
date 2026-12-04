@@ -107,6 +107,11 @@ QString sourceMaterialOf(const Ogre::Material* mat);
 /// True when `mat` was built by buildMaterial (carries the look tag).
 bool lookOfMaterial(const Ogre::Material* mat, Look* out);
 
+/// Re-tag a material parsed from a .material sidecar (name Preset/<look>[/<source>]):
+/// restores the look/source/tunable bindings that scripts cannot carry. False if it
+/// is not a stylized-program material.
+bool adoptLoadedMaterial(Ogre::Material* mat);
+
 } // namespace StylizedShaders
 
 #endif // STYLIZED_SHADERS_H
