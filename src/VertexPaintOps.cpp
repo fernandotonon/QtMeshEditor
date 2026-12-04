@@ -530,7 +530,7 @@ FillResult fillFacesRandomPalette(std::vector<EditableSubMesh>& subs, const std:
     std::vector<FaceRef> sorted = faces;
     std::sort(sorted.begin(), sorted.end());
     sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
-    std::mt19937 rng(seed);
+    std::mt19937 rng(seed); // NOSONAR(cpp:S2245): seeded on purpose — a reproducible colour pick, not a security use
     std::map<FaceRef, Ogre::ColourValue> pick;
     for (const FaceRef& f : sorted) pick[f] = palette[rng() % palette.size()];
     return fillFaces(subs, sorted, [&](const FaceRef& f, const Ogre::Vector3&) { return pick[f]; });
