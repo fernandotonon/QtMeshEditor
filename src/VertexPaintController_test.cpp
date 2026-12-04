@@ -4,6 +4,8 @@
 // entity-level suites; the pure logic is covered in VertexShadingMode_test.cpp & friends.
 
 #include <gtest/gtest.h>
+#include <QJsonArray>
+#include <QJsonObject>
 
 #include "EditableMesh.h"
 #include "Manager.h"
@@ -64,6 +66,17 @@ protected:
     }
     Ogre::Entity* entity = nullptr;
 };
+
+namespace {
+QJsonObject baryOpts(std::initializer_list<double> v)
+{
+    QJsonArray a;
+    for (double d : v) a.append(d);
+    QJsonObject o;
+    o.insert(QStringLiteral("barycentric"), a);
+    return o;
+}
+} // namespace
 
 TEST_F(VertexPaintControllerTest, FlatSplitsVerticesAndUndoRestoresThemExactly)
 {
@@ -213,11 +226,11 @@ TEST_F(VertexPaintControllerTest, EyedropperReadsFlatAndSmoothFaces)
     ASSERT_TRUE(r.ok);
     EXPECT_EQ(r.details.value("colour").toString(), QStringLiteral("#0ac81e"));
     EXPECT_EQ(r.details.value("mode").toString(), QStringLiteral("flat"));
-    r = VertexPaintController::eyedropper(entity, 1, QJsonObject{{"barycentric", QJsonArray{1, 1, 1}}});
+    r = VertexPaintController::eyedropper(entity, 1, baryOpts({1.0, 1.0, 1.0}));
     ASSERT_TRUE(r.ok);
     EXPECT_EQ(r.details.value("mode").toString(), QStringLiteral("smooth"));
     EXPECT_FALSE(VertexPaintController::eyedropper(entity, 99, {}).ok);
-    EXPECT_FALSE(VertexPaintController::eyedropper(entity, 1, QJsonObject{{"barycentric", QJsonArray{1, 2}}}).ok);
+    EXPECT_FALSE(VertexPaintController::eyedropper(entity, 1, baryOpts({1.0, 2.0})).ok);
 }
 
 TEST_F(VertexPaintControllerTest, LiveBrushHonoursStrokeOverrideChannelAndPressure)
