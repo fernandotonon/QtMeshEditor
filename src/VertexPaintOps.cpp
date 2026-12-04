@@ -543,17 +543,17 @@ FillResult fillFacesGradient(std::vector<EditableSubMesh>& subs, const std::vect
     cents.reserve(faces.size());
     for (const FaceRef& f : faces)
         cents.push_back(f.sub < subs.size() ? faceCentroid(subs[f.sub], f.face) : anchor);
-    float far = 0.0f;
+    float farthest = 0.0f;
     Ogre::Vector3 axis = Ogre::Vector3::ZERO;
     for (const auto& c : cents) {
         const float d = (c - anchor).length();
-        if (d > far) { far = d; axis = (c - anchor) / d; }
+        if (d > farthest) { farthest = d; axis = (c - anchor) / d; }
     }
     return fillFaces(subs, faces, [&](const FaceRef&, const Ogre::Vector3& c) {
         float t = 0.0f;
-        if (far > 1e-9f) {
-            t = (shape == GradientShape::Radial) ? (c - anchor).length() / far
-                                                 : (c - anchor).dotProduct(axis) / far;
+        if (farthest > 1e-9f) {
+            t = (shape == GradientShape::Radial) ? (c - anchor).length() / farthest
+                                                 : (c - anchor).dotProduct(axis) / farthest;
         }
         const GradientRamp::Rgba col = ramp.sample(std::clamp(t, 0.0f, 1.0f));
         return Ogre::ColourValue(col.r, col.g, col.b, col.a);

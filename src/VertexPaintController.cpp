@@ -615,9 +615,9 @@ bool VertexPaintController::paintDab(EditableMesh& mesh, Ogre::Entity* entity, V
     p.pressure = static_cast<float>(m_penPressure);
 
     if (m_constrain && !m_constrainPalette.empty()) {
-        const VertexPalette::Swatch near = m_constrainPalette[static_cast<size_t>(
+        const VertexPalette::Swatch snapped = m_constrainPalette[static_cast<size_t>(
             VertexPalette::nearestIndex(m_constrainPalette, VertexPalette::toSwatch(p.colour), VertexPalette::Metric::Rgb))];
-        p.colour = Ogre::ColourValue(near.r / 255.0f, near.g / 255.0f, near.b / 255.0f, p.colour.a);
+        p.colour = Ogre::ColourValue(snapped.r / 255.0f, snapped.g / 255.0f, snapped.b / 255.0f, p.colour.a);
     }
     if (p.useColourSource) {
         if (m_haveLastDab) m_strokePath += m_lastDab.distance(p.center);
