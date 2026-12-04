@@ -6628,8 +6628,18 @@ int CLIPipeline::cmdMaterial(int argc, char* argv[])
         QString arg(argv[i]);
         if (arg == "material" || arg == "--cli") continue;
         if (arg == "--list-presets") { listPresets = true; continue; }
-        if (arg == "--tunable" && i + 1 < argc) { tunableArgs << QString(argv[++i]); continue; }
-        if (arg == "--list-tunables" && i + 1 < argc) { listTunablesPreset = QString(argv[++i]); continue; }
+        if (arg == "--tunable" || arg == "--list-tunables") {
+            // a trailing option must not be skipped silently (the command would
+            // then default its output to the input and overwrite it)
+            if (i + 1 >= argc || QString(argv[i + 1]).isEmpty()) {
+                err() << "Error: " << arg << " needs a value." << Qt::endl;
+                return 2;
+            }
+            if (arg == "--tunable") tunableArgs << QString(argv[i + 1]);
+            else listTunablesPreset = QString(argv[i + 1]);
+            ++i;
+            continue;
+        }
         if (arg == "--preview-list-presets") { previewList = true; continue; }
         if (arg == "--preview-apply" || arg == "--preview-toggle") {
             // A preview option without a value must not fall through to the ordinary

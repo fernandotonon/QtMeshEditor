@@ -13134,6 +13134,8 @@ Rectangle {
                     Row {
                         id: tunRow
                         property var td: modelData
+                        // live readout: the model entry only refreshes on a preset change
+                        property real shown: td.isColour ? 0 : td.value
                         spacing: 6
                         width: parent.width
 
@@ -13151,12 +13153,15 @@ Rectangle {
                             anchors.verticalCenter: parent.verticalCenter
                             from: tunRow.td.min; to: tunRow.td.max
                             value: tunRow.td.isColour ? 0 : tunRow.td.value
-                            onMoved: MaterialPresetLibrary.setPresetTunable(
-                                         presetsRoot.lastApplied, tunRow.td.key, value)
+                            onMoved: {
+                                if (MaterialPresetLibrary.setPresetTunable(
+                                        presetsRoot.lastApplied, tunRow.td.key, value))
+                                    tunRow.shown = value
+                            }
                         }
                         Text {
                             visible: !tunRow.td.isColour
-                            text: tunRow.td.isColour ? "" : Number(tunRow.td.value).toFixed(2)
+                            text: tunRow.td.isColour ? "" : Number(tunRow.shown).toFixed(2)
                             color: PropertiesPanelController.textColor
                             font.pixelSize: 10; width: 44
                             horizontalAlignment: Text.AlignRight
@@ -13181,6 +13186,8 @@ Rectangle {
                                 if (MaterialPresetLibrary.setPresetTunable(
                                         presetsRoot.lastApplied, tunRow.td.key, text))
                                     presetsRoot.refreshTunables()
+                                else
+                                    text = tunRow.td.value   // rejected: restore the accepted colour
                             }
                         }
                     }

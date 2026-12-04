@@ -1535,8 +1535,15 @@ QJsonObject MCPServer::toolSetStylizedTunable(const QJsonObject &args)
     if (!lib->setPresetTunable(preset, key, value))
         return makeErrorResult(QString("Error: could not set '%1' on '%2' (unknown key or invalid value)")
                                    .arg(key, preset));
+    QString applied;   // read back what the shader actually uses (clamped)
+    for (const QVariant& tv : lib->presetTunables(preset)) {
+        const QVariantMap m = tv.toMap();
+        if (m["key"].toString() == key)
+            applied = m["isColour"].toBool() ? m["value"].toString()
+                                             : QString::number(m["value"].toDouble(), 'g', 6);
+    }
     return makeSuccessResult(QString("Set %1.%2 = %3 (affects every mesh using the preset)")
-                                 .arg(preset, key, jv.isString() ? jv.toString() : QString::number(jv.toDouble())));
+                                 .arg(preset, key, applied));
 }
 
 QJsonObject MCPServer::toolApplyMaterialPreset(const QJsonObject &args)

@@ -590,7 +590,7 @@ QVariantList MaterialPresetLibrary::presetTunables(const QString& name)
         m["label"] = t.label;
         m["isColour"] = t.isColour;
         m["value"] = t.isColour ? QVariant(hexOf(v))
-                                : QVariant(std::round(static_cast<double>(v[0]) * 1000.0) / 1000.0);
+                                : QVariant(static_cast<double>(v[0]));
         m["min"] = static_cast<double>(t.minValue);
         m["max"] = static_cast<double>(t.maxValue);
         out << m;
@@ -605,8 +605,9 @@ bool MaterialPresetLibrary::setPresetTunable(const QString& name, const QString&
     if (!StylizedShaders::lookForName(name, &look)) return false;
 
     bool isColour = false, known = false;
+    StylizedShaders::Tunable tunable;
     for (const auto& t : StylizedShaders::tunablesFor(look))
-        if (t.key == key) { isColour = t.isColour; known = true; break; }
+        if (t.key == key) { tunable = t; isColour = t.isColour; known = true; break; }
     if (!known) return false;
 
     std::array<float, 3> v{{0.f, 0.f, 0.f}};
@@ -623,11 +624,18 @@ bool MaterialPresetLibrary::setPresetTunable(const QString& name, const QString&
         bool ok = false;
         const double d = value.toDouble(&ok);
         if (!ok || !std::isfinite(d)) return false;
-        v[0] = static_cast<float>(d);
+        // clamp in double BEFORE narrowing: 1e100 -> float is +inf, which would
+        // otherwise fall back to the default instead of the upper bound
+        v[0] = static_cast<float>(qBound(static_cast<double>(tunable.minValue), d,
+                                         static_cast<double>(tunable.maxValue)));
     }
 
     Ogre::MaterialPtr mat = stylizedMaterial(name, look);
-    if (!mat || !StylizedShaders::setTunable(mat.get(), look, key, v)) return false;
+    // A fallback (fixed-function) material has no shader to receive the value.
+    StylizedShaders::Look builtLook;
+    if (!mat || !StylizedShaders::lookOfMaterial(mat.get(), &builtLook) || builtLook != look)
+        return false;
+    if (!StylizedShaders::setTunable(mat.get(), look, key, v)) return false;
     for (const Ogre::MaterialPtr& variant : presetMaterials(name))
         if (variant != mat) StylizedShaders::setTunable(variant.get(), look, key, v);
     SentryReporter::addBreadcrumb(QStringLiteral("render.shader.stylized"),

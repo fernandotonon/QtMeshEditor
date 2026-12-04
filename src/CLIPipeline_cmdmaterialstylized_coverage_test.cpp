@@ -41,3 +41,11 @@ TEST(CLIPipelineMaterialStylized, ListPresetsStillSucceeds)
 {
     EXPECT_EQ(runMaterial({"--list-presets"}), 0);
 }
+
+TEST(CLIPipelineMaterialStylized, TrailingOptionWithoutAValueIsAUsageError)
+{
+    // must not fall through and default the output to the input model
+    EXPECT_EQ(runMaterial({"m.fbx", "--preset", "Toon", "--tunable"}), 2);
+    EXPECT_EQ(runMaterial({"--list-tunables"}), 2);
+    EXPECT_EQ(runMaterial({"m.fbx", "--preset", "Toon", "--tunable", ""}), 2);
+}

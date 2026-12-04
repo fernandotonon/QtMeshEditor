@@ -28,6 +28,7 @@ THE SOFTWARE.
 
 #include "MaterialPreviewState.h"
 #include "MeshImporterExporter.h"
+#include "StylizedShaders.h"
 #include "AlembicImporter.h"
 #include "AlembicExporter.h"
 #include "UsdBridge.h"
@@ -2634,6 +2635,11 @@ static void tryLoadSidecarMaterialScript(const QFileInfo& meshFile)
     QByteArray scriptBytes = f.readAll();
     if (scriptBytes.isEmpty())
         return;
+
+    // A sidecar written for a stylized-shader preset references the embedded
+    // QtMesh/Stylized/* GLSL programs; register them before the script parses.
+    if (scriptBytes.contains("QtMesh/Stylized/"))
+        StylizedShaders::ensurePrograms();
 
     const Ogre::String group = meshFile.path().toStdString();
     try {

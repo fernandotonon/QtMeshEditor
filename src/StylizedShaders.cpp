@@ -912,12 +912,21 @@ bool setTunable(Ogre::Material* mat, Look look, const QString& key,
             c[0] = clampTunable(t, v[0]);
         }
         try {
+            // The main colour tunable also drives the export-friendly fixed-function
+            // diffuse (glTF/FBX export reads pass colours), so exports follow edits.
+            const bool mainColour = t.isColour && (t.key == QLatin1String("baseColour")
+                                                   || t.key == QLatin1String("holoColour")
+                                                   || t.key == QLatin1String("xrayColour"));
             for (unsigned ti = 0; ti < mat->getNumTechniques(); ++ti) {
                 Ogre::Technique* tech = mat->getTechnique(static_cast<unsigned short>(ti));
                 for (unsigned pi = 0; pi < tech->getNumPasses(); ++pi) {
                     Ogre::Pass* p = tech->getPass(static_cast<unsigned short>(pi));
                     applyToPass(p, t.key, t.isColour, c);
                     storeValue(p, t.key, c);
+                    if (mainColour && pi == 0) {
+                        p->setDiffuse(toColour(c));
+                        p->setAmbient(toColour(c) * 0.4f);
+                    }
                 }
             }
         } catch (const Ogre::Exception&) {

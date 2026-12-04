@@ -36,6 +36,14 @@ QList<Ogre::Entity*> sceneEntities()
     return out;
 }
 
+Ogre::Entity* entityOnNode(const QString& nodeName)
+{
+    for (auto* e : sceneEntities())
+        if (e->getParentSceneNode() && e->getParentSceneNode()->getName() == nodeName.toStdString())
+            return e;
+    return nullptr;
+}
+
 // Number of distinct colours in a frame — a render that linked and ran has
 // more than the flat background.
 int distinctColours(const QImage& img)
@@ -241,6 +249,9 @@ TEST_F(StylizedShadersGl, TunablesRoundTripAndClamp)
     ASSERT_TRUE(getTunable(mat.get(), Look::ToonOutline, "baseColour", &v));
     EXPECT_FLOAT_EQ(v[1], 0.2f);
 
+    // the main colour also drives the export-friendly pass diffuse
+    EXPECT_FLOAT_EQ(mat->getTechnique(0)->getPass(0)->getDiffuse().g, 0.2f);
+
     EXPECT_FALSE(setTunable(mat.get(), Look::ToonOutline, "noSuchKey", {{1.f, 0.f, 0.f}}));
     EXPECT_FALSE(setTunable(nullptr, Look::ToonOutline, "bands", {{1.f, 0.f, 0.f}}));
     EXPECT_FALSE(getTunable(mat.get(), Look::ToonOutline, "noSuchKey", &v));
@@ -267,6 +278,12 @@ TEST_F(StylizedShadersGl, EveryLookRendersSomethingOnASphere)
         for (auto* e : entities)
             for (unsigned i = 0; i < e->getNumSubEntities(); ++i)
                 EXPECT_EQ(e->getSubEntity(i)->getMaterialName(), ("Preset/" + n).toStdString());
+        {   // a fixed-function FALLBACK keeps the material name, so require the shader build
+            auto built = Ogre::MaterialManager::getSingleton().getByName(("Preset/" + n).toStdString());
+            Look tagged;
+            ASSERT_TRUE(lookOfMaterial(built.get(), &tagged)) << n.toStdString() << " fell back to fixed-function";
+            EXPECT_TRUE(built->getBestTechnique()->getPass(0)->hasFragmentProgram()) << n.toStdString();
+        }
 
         QList<QImage> frames;
         QString err;
@@ -281,9 +298,8 @@ TEST_F(StylizedShadersGl, EveryLookRendersSomethingOnASphere)
 TEST_F(StylizedShadersGl, ApplyIsUndoableAndReapplyIsIdempotent)
 {
     PrimitiveObject::createCube(QStringLiteral("StylizedCube"));
-    const auto entities = sceneEntities();
-    ASSERT_FALSE(entities.isEmpty());
-    Ogre::Entity* e = entities.last();
+    Ogre::Entity* e = entityOnNode("StylizedCube");
+    ASSERT_NE(e, nullptr);
     const std::string before = e->getSubEntity(0)->getMaterialName();
 
     auto* sel = SelectionSet::getSingleton();
@@ -302,7 +318,8 @@ TEST_F(StylizedShadersGl, ApplyIsUndoableAndReapplyIsIdempotent)
 
     UndoManager::getSingleton()->undo();   // reapply
     UndoManager::getSingleton()->undo();   // first apply
-    e = sceneEntities().last();
+    e = entityOnNode("StylizedCube");
+    ASSERT_NE(e, nullptr);
     EXPECT_EQ(e->getSubEntity(0)->getMaterialName(), before);
 }
 
@@ -319,6 +336,11 @@ TEST_F(StylizedShadersGl, LibraryTunableApiEditsThePresetMaterial)
     EXPECT_FALSE(lib->setPresetTunable("Rim Light", "rimColour", "not a colour"));
     EXPECT_FALSE(lib->setPresetTunable("Rim Light", "rimPower", "abc"));
     EXPECT_FALSE(lib->setPresetTunable("Rim Light", "nope", 1.0));
+    // huge finite numbers clamp to the declared bound (not the default)
+    EXPECT_TRUE(lib->setPresetTunable("Rim Light", "rimPower", 1e100));
+    for (const QVariant& v : lib->presetTunables("Rim Light"))
+        if (v.toMap()["key"].toString() == "rimPower") EXPECT_DOUBLE_EQ(v.toMap()["value"].toDouble(), 8.0);
+    EXPECT_TRUE(lib->setPresetTunable("Rim Light", "rimPower", 5.5));
     EXPECT_FALSE(lib->setPresetTunable("Plastic (Red)", "rimPower", 1.0));
 
     double power = -1;
@@ -378,7 +400,8 @@ TEST_F(StylizedShadersGl, PresetKeepsTheOriginalDiffuseTextureThroughAVariant)
     tus->_setTexturePtr(tex);
 
     PrimitiveObject::createCube(QStringLiteral("StylizedTexCube"));
-    Ogre::Entity* e = sceneEntities().last();
+    Ogre::Entity* e = entityOnNode("StylizedTexCube");
+    ASSERT_NE(e, nullptr);
     e->getSubEntity(0)->setMaterialName("SS_Orig");
     auto* sel = SelectionSet::getSingleton();
     sel->clear();
@@ -404,5 +427,6 @@ TEST_F(StylizedShadersGl, PresetKeepsTheOriginalDiffuseTextureThroughAVariant)
 
     UndoManager::getSingleton()->undo();
     UndoManager::getSingleton()->undo();
-    EXPECT_EQ(sceneEntities().last()->getSubEntity(0)->getMaterialName(), "SS_Orig");
+    ASSERT_NE(entityOnNode("StylizedTexCube"), nullptr);
+    EXPECT_EQ(entityOnNode("StylizedTexCube")->getSubEntity(0)->getMaterialName(), "SS_Orig");
 }
