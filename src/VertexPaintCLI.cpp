@@ -129,9 +129,11 @@ int runPaint(int argc, char* argv[])
     QString input, output, mode, colour, toColour, faceText, fillMode = QStringLiteral("face"), metric = QStringLiteral("rgb"),
             algo = QStringLiteral("median-cut"), saveName;
     bool jsonOut = false, keepColours = false, radial = false, nearestCorner = false;
-    int seed = 1, extractCount = 0;
+    int seed = 1;
     QJsonObject where;
-    struct Step { QString kind; QString arg; };
+    // Modifiers (--mode/--colour/--to/--fill-mode) given AFTER an operation bind to that operation only;
+// ones given before the first operation are defaults for every operation that sets none of its own.
+struct Step { QString kind; QString arg; QString mode, colour, to, fillMode; };
     std::vector<Step> steps;
 
     for (int i = 1; i < argc; ++i) {
@@ -148,11 +150,11 @@ int runPaint(int argc, char* argv[])
         else if (a == "--radial") radial = true;
         else if (a == "--nearest-corner") nearestCorner = true;
         else if (a == "-o" || a == "--output") { if (!value(&output)) return 2; }
-        else if (a == "--mode") { if (!value(&mode)) return 2; }
-        else if (a == "--colour" || a == "--color") { if (!value(&colour)) return 2; }
-        else if (a == "--to") { if (!value(&toColour)) return 2; }
+        else if (a == "--mode") { if (!value(&v)) return 2; (steps.empty() ? mode : steps.back().mode) = v; }
+        else if (a == "--colour" || a == "--color") { if (!value(&v)) return 2; (steps.empty() ? colour : steps.back().colour) = v; }
+        else if (a == "--to") { if (!value(&v)) return 2; (steps.empty() ? toColour : steps.back().to) = v; }
         else if (a == "--faces") { if (!value(&faceText)) return 2; }
-        else if (a == "--fill-mode") { if (!value(&fillMode)) return 2; }
+        else if (a == "--fill-mode") { if (!value(&v)) return 2; (steps.empty() ? fillMode : steps.back().fillMode) = v; }
         else if (a == "--metric") { if (!value(&metric)) return 2; }
         else if (a == "--algo") { if (!value(&algo)) return 2; }
         else if (a == "--save") { if (!value(&saveName)) return 2; }
@@ -168,16 +170,16 @@ int runPaint(int argc, char* argv[])
             if (!parseVec3(v, &p)) { fail(QStringLiteral("--barycentric needs a,b,c")); return 2; }
             where["barycentric"] = p;
         }
-        else if (a == "--list-shading") steps.push_back({"list", {}});
-        else if (a == "--set-shading") { if (!value(&v)) return 2; faceText = v; steps.push_back({"set-shading", v}); }
-        else if (a == "--fill") { if (!value(&v)) return 2; faceText = v; steps.push_back({"fill", v}); }
-        else if (a == "--fill-palette") { if (!value(&v)) return 2; steps.push_back({"fill-palette", v}); }
-        else if (a == "--fill-gradient") steps.push_back({"fill-gradient", {}});
-        else if (a == "--extract-palette") { if (!value(&v)) return 2; extractCount = v.toInt(); steps.push_back({"extract", v}); }
-        else if (a == "--quantize-palette") { if (!value(&v)) return 2; steps.push_back({"quantize", v}); }
-        else if (a == "--quantize-ps1") steps.push_back({"ps1", {}});
-        else if (a == "--eyedropper") { if (!value(&v)) return 2; steps.push_back({"eyedropper", v}); }
-        else if (a == "--reset-alpha") steps.push_back({"reset-alpha", {}});
+        else if (a == "--list-shading") steps.push_back({"list", {}, {}, {}, {}, {}});
+        else if (a == "--set-shading") { if (!value(&v)) return 2; steps.push_back({"set-shading", v, {}, {}, {}, {}}); }
+        else if (a == "--fill") { if (!value(&v)) return 2; steps.push_back({"fill", v, {}, {}, {}, {}}); }
+        else if (a == "--fill-palette") { if (!value(&v)) return 2; steps.push_back({"fill-palette", v, {}, {}, {}, {}}); }
+        else if (a == "--fill-gradient") steps.push_back({"fill-gradient", {}, {}, {}, {}, {}});
+        else if (a == "--extract-palette") { if (!value(&v)) return 2; steps.push_back({"extract", v, {}, {}, {}, {}}); }
+        else if (a == "--quantize-palette") { if (!value(&v)) return 2; steps.push_back({"quantize", v, {}, {}, {}, {}}); }
+        else if (a == "--quantize-ps1") steps.push_back({"ps1", {}, {}, {}, {}, {}});
+        else if (a == "--eyedropper") { if (!value(&v)) return 2; steps.push_back({"eyedropper", v, {}, {}, {}, {}}); }
+        else if (a == "--reset-alpha") steps.push_back({"reset-alpha", {}, {}, {}, {}, {}});
         else if (a.startsWith('-')) { fail(QStringLiteral("unknown option %1").arg(a)); return usage(); }
         else if (input.isEmpty()) input = a;
         else { fail(QStringLiteral("unexpected argument %1").arg(a)); return usage(); }
@@ -190,28 +192,39 @@ int runPaint(int argc, char* argv[])
     for (const Step& s : steps)
         if (s.kind != "list" && s.kind != "extract" && s.kind != "eyedropper") mutating = true;
     if (mutating && output.isEmpty()) { fail(QStringLiteral("editing options need -o <output mesh>")); return 2; }
-    FaceShadingMode shading = FaceShadingMode::Smooth;
     VertexPalette::Metric metricV = VertexPalette::Metric::Rgb;
     VertexPalette::Algorithm algoV = VertexPalette::Algorithm::MedianCut;
     if (!VertexPalette::metricFromId(metric.toStdString(), &metricV)) { fail(QStringLiteral("--metric must be rgb or ciede2000")); return 2; }
     if (!VertexPalette::algorithmFromId(algo.toStdString(), &algoV)) { fail(QStringLiteral("--algo must be median-cut or kmeans")); return 2; }
-    QColor col(255, 0, 0), toCol(0, 0, 0);
-    for (const Step& s : steps) {
-        if (s.kind == "set-shading" && (mode.isEmpty() || !VertexShading::modeFromId(mode.toStdString(), &shading))) {
+    // Resolve every operation's own parameters up front (a later operation must not change an earlier one's).
+    struct Resolved { FaceShadingMode shading = FaceShadingMode::Smooth; QColor col{255, 0, 0}, toCol{0, 0, 0};
+                      QString fillMode; int extractCount = 0; };
+    std::vector<Resolved> resolved(steps.size());
+    for (size_t si = 0; si < steps.size(); ++si) {
+        const Step& s = steps[si];
+        Resolved& rs = resolved[si];
+        const QString smode = s.mode.isEmpty() ? mode : s.mode;
+        const QString scol = s.colour.isEmpty() ? colour : s.colour;
+        const QString sto = s.to.isEmpty() ? toColour : s.to;
+        rs.fillMode = s.fillMode.isEmpty() ? fillMode : s.fillMode;
+        if (s.kind == "set-shading" && (smode.isEmpty() || !VertexShading::modeFromId(smode.toStdString(), &rs.shading))) {
             fail(QStringLiteral("--set-shading needs --mode flat|smooth|textured|textured-smooth")); return 2;
         }
-        if ((s.kind == "fill" || s.kind == "fill-gradient") && (colour.isEmpty() || !parseColourArg(colour, &col))) {
+        if ((s.kind == "fill" || s.kind == "fill-gradient") && (scol.isEmpty() || !parseColourArg(scol, &rs.col))) {
             fail(QStringLiteral("%1 needs --colour \"#rrggbb\"").arg(s.kind == "fill" ? "--fill" : "--fill-gradient")); return 2;
         }
-        if (s.kind == "fill-gradient" && (toColour.isEmpty() || !parseColourArg(toColour, &toCol))) {
+        if (s.kind == "fill-gradient" && (sto.isEmpty() || !parseColourArg(sto, &rs.toCol))) {
             fail(QStringLiteral("--fill-gradient needs --to \"#rrggbb\"")); return 2;
         }
         if ((s.kind == "set-shading" || s.kind == "fill") && !s.arg.isEmpty()) {
             std::vector<int> tmp;
             if (!parseFaceList(s.arg, &tmp)) { fail(QStringLiteral("bad face list '%1' (use 0,2,5-8)").arg(s.arg)); return 2; }
         }
-        if (s.kind == "extract" && (extractCount < 1 || extractCount > 256)) { fail(QStringLiteral("--extract-palette needs a count in 1..256")); return 2; }
-        if (s.kind == "fill" && fillMode != "face" && fillMode != "island" && fillMode != "material") {
+        if (s.kind == "extract") {
+            rs.extractCount = s.arg.toInt();
+            if (rs.extractCount < 1 || rs.extractCount > 256) { fail(QStringLiteral("--extract-palette needs a count in 1..256")); return 2; }
+        }
+        if (s.kind == "fill" && rs.fillMode != "face" && rs.fillMode != "island" && rs.fillMode != "material") {
             fail(QStringLiteral("--fill-mode must be face, island or material")); return 2;
         }
     }
@@ -224,7 +237,9 @@ int runPaint(int argc, char* argv[])
 
     QJsonObject report;
     QJsonArray log;
-    for (const Step& s : steps) {
+    for (size_t si = 0; si < steps.size(); ++si) {
+        const Step& s = steps[si];
+        const Resolved& rs = resolved[si];
         Controller::OpResult r;
         std::vector<int> faces;
         if ((s.kind == "set-shading" || s.kind == "fill") ) parseFaceList(s.arg, &faces);
@@ -239,17 +254,17 @@ int runPaint(int argc, char* argv[])
                         .arg(o["textured"].toInt()).arg(o["texturedSmooth"].toInt()));
             continue;
         }
-        if (s.kind == "set-shading") r = Controller::setShadingMode(entity, faces, shading, !keepColours, false);
-        else if (s.kind == "fill") r = Controller::fillByMode(entity, fillMode, faces, col, {}, false);
+        if (s.kind == "set-shading") r = Controller::setShadingMode(entity, faces, rs.shading, !keepColours, false);
+        else if (s.kind == "fill") r = Controller::fillByMode(entity, rs.fillMode, faces, rs.col, {}, false);
         else if (s.kind == "fill-palette") {
             std::vector<VertexPalette::Swatch> pal;
             if (!loadPaletteArg(s.arg, &pal, &err)) { fail(err); return 1; }
             r = Controller::fillRandomPalette(entity, faces, pal, static_cast<uint32_t>(std::max(seed, 0)), false);
         } else if (s.kind == "fill-gradient")
-            r = Controller::fillGradient(entity, faces, col, toCol,
+            r = Controller::fillGradient(entity, faces, rs.col, rs.toCol,
                                          radial ? VertexPaint::GradientShape::Radial : VertexPaint::GradientShape::Linear, false);
         else if (s.kind == "extract") {
-            r = Controller::extractPalette(entity, extractCount, algoV);
+            r = Controller::extractPalette(entity, rs.extractCount, algoV);
             if (r.ok && !saveName.isEmpty()) {
                 ColorPaletteLibrary::Palette p;
                 p.name = saveName.toStdString();

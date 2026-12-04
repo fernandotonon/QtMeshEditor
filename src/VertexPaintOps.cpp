@@ -274,18 +274,22 @@ StrokeResult applyBrush(std::vector<EditableSubMesh>& subs, const BrushParams& p
         // Stroke override: bring the touched faces into the requested mode FIRST
         // (this may split / merge vertices, so weights are recomputed after).
         if (p.shading != StrokeShading::Inherit) {
-            const FaceShadingMode want = (p.shading == StrokeShading::Flat) ? FaceShadingMode::Flat
-                                                                            : FaceShadingMode::Smooth;
-            std::vector<size_t> toChange;
+            const bool wantFlat = (p.shading == StrokeShading::Flat);
+            // Flat -> Textured (and Smooth -> TexturedSmooth) are the same flatness: a stroke
+            // override only fixes the flatness and keeps the texture bit, so group the touched
+            // faces by their FULL destination mode.
+            std::map<FaceShadingMode, std::vector<size_t>> byDest;
             for (size_t f : touchedFaces(sub, dab)) {
                 const FaceShadingMode have = VertexShading::modeOf(sub, f);
-                // Flat -> Textured (and Smooth -> TexturedSmooth) are the same flatness;
-                // a stroke override only fixes the flatness, never drops the texture bit.
-                if (VertexShading::isFlatLike(have) != (want == FaceShadingMode::Flat)) toChange.push_back(f);
+                if (VertexShading::isFlatLike(have) == wantFlat) continue;
+                const bool textured = (have == FaceShadingMode::Textured || have == FaceShadingMode::TexturedSmooth);
+                const FaceShadingMode dest = wantFlat ? (textured ? FaceShadingMode::Textured : FaceShadingMode::Flat)
+                                                      : (textured ? FaceShadingMode::TexturedSmooth : FaceShadingMode::Smooth);
+                byDest[dest].push_back(f);
             }
-            if (!toChange.empty()) {
+            for (const auto& [dest, toChange] : byDest) {
                 const size_t before = sub.vertices.size();
-                const auto res = VertexShading::setModes(sub, toChange, want);
+                const auto res = VertexShading::setModes(sub, toChange, dest);
                 if (res.ok && (res.verticesSplit || res.verticesMerged || sub.vertices.size() != before))
                     r.topologyChanged = true;
                 if (res.ok && res.changed) r.changed = true;

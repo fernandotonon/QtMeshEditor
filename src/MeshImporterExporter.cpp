@@ -5297,6 +5297,9 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
                         FaceRig::writeArkitSidecar(file.filePath(), poseNames);
                 }
                 writeBoneDisplaySidecar(_uri, const_cast<Ogre::Entity*>(e));
+                // Same rule for the shading sidecar: a failed overwrite must not
+                // change the metadata of the file still on disk.
+                writeShadingSidecar(_uri, const_cast<Ogre::Entity*>(e));
             }
 
             delete scene;
@@ -5316,7 +5319,6 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
         // inside the success branch above, so a failed overwrite cannot
         // replace the sidecar of the file that is still on disk.
         writePoseLibrarySidecar(_uri, const_cast<Ogre::Entity*>(e));
-        writeShadingSidecar(_uri, const_cast<Ogre::Entity*>(e));
         writeGeneratorSidecar(_uri, e);
         writeConstraintSidecar(_uri, e);
         writeMotionGraphSidecar(_uri, e);
