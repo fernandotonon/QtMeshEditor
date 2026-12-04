@@ -13169,9 +13169,11 @@ Rectangle {
                             border.color: PropertiesPanelController.borderColor
                             anchors.verticalCenter: parent.verticalCenter
                         }
-                        ThemedTextField {
+                        TextField {
                             visible: tunRow.td.isColour
                             width: tunRow.td.isColour ? parent.width - 92 - 20 - 12 : 0
+                            height: 24
+                            font.pixelSize: 11
                             text: tunRow.td.isColour ? tunRow.td.value : ""
                             maximumLength: 9
                             anchors.verticalCenter: parent.verticalCenter
