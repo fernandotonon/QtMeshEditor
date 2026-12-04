@@ -19,6 +19,7 @@
 #include <cmath>
 #include "SceneLightsIO.h"
 #include "SceneLightsCLI.h"
+#include "VertexPaintCLI.h"
 #include "Mocap/MocapCLI.h"
 #include "AudioToFace/LipsyncCLI.h"
 #include "DNA/DnaCLI.h"
@@ -938,6 +939,12 @@ void CLIPipeline::printUsage()
         "  hdri [--list]                     List bundled HDRI catalog + on-disk status.\n"
         "  hdri --download <name>            Download one CC0 HDRI from Poly Haven into AppData/hdri/.\n"
         "  hdri --download-all               Download every downloadable catalog entry.\n"
+        "  vertex-paint <file> --list-shading [--json]\n"
+        "  vertex-paint <file> --set-shading <faces> --mode flat|smooth|textured|textured-smooth -o <out>\n"
+        "  vertex-paint <file> --fill <faces> --colour \"#rrggbb\" | --quantize-palette <name> | --quantize-ps1 ... -o <out>\n"
+        "                                    Per-face flat / smooth vertex colours, fills, palettes (#631)\n"
+        "  vertex-bake <file> --ao [--target rgb|alpha|both] | --dirt [--colour C] [--strength S] -o <out>\n"
+        "                                    Bake ambient occlusion / dirt mask into vertex colour (#631)\n"
         "  light <file> --list [--json]      List scene lights (metadata / sidecar / Assimp fallback).\n"
         "  light --list-rigs [--json]        List built-in light rig preset ids.\n"
         "  light <file> --add directional|point|spot --pos x,y,z [--dir x,y,z]\n"
@@ -1795,6 +1802,8 @@ int CLIPipeline::run(int argc, char* argv[])
     else if (cmd == "uv") rc = cmdUv(argc, argv);
     else if (cmd == "hdri") rc = cmdHdri(argc, argv);
     else if (cmd == "light") rc = SceneLightsCLI::run(argc, argv);
+    else if (cmd == "vertex-paint") rc = VertexPaintCLI::runPaint(argc, argv);
+    else if (cmd == "vertex-bake") rc = VertexPaintCLI::runBake(argc, argv);
     else if (cmd == "mocap") rc = MocapCLI::run(argc, argv);
     else if (cmd == "lipsync") rc = AudioToFace::LipsyncCLI::run(argc, argv);
     else if (cmd == "dna") rc = Dna::DnaCLI::run(argc, argv);

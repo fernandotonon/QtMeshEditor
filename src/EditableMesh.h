@@ -33,6 +33,24 @@ THE SOFTWARE.
 #include <vector>
 #include <string>
 #include <unordered_set>
+#include <cstdint>
+#include <utility>
+
+/**
+ * @brief Per-face shading model (VertexPaint epic #631, Slice A #632).
+ *
+ * Values mirror the PS1 MAT vocabulary: Smooth = `G` (Gouraud, per-corner
+ * colours interpolate), Flat = `F`/`C` (one solid colour per face), Textured
+ * = `D` (texture + flat tint), TexturedSmooth = `H` (texture + smooth tint).
+ * The numeric values are persisted (project sidecar / mesh bindings) — never
+ * renumber them.
+ */
+enum class FaceShadingMode : uint8_t {
+    Smooth = 0,
+    Flat = 1,
+    Textured = 2,
+    TexturedSmooth = 3,
+};
 
 /**
  * @brief Vertex bone assignment data for skeletal meshes.
@@ -138,6 +156,20 @@ struct EditableSubMesh {
     std::unordered_set<uint64_t> seamEdges;
     /// Pinned UV vertices (local vertex indices).
     std::unordered_set<unsigned int> pinnedVertices;
+
+    /// Per-face shading mode (`FaceShadingMode` as uint8_t), indexed like
+    /// `faces` when that array is non-empty, else like `triangles`. EMPTY =
+    /// no shading metadata (every face Smooth, and exporters infer flat vs
+    /// smooth from the colours like they always did). A face past the end
+    /// of the array is Smooth. Flat-like faces (Flat / Textured) own their
+    /// corner vertices exclusively — see VertexShading.h.
+    std::vector<uint8_t> faceShading;
+
+    /// (duplicate, source) vertex pairs recorded when a flat face split a
+    /// corner away from the vertex its neighbours still use. Lets the
+    /// Smooth transition merge back exactly the vertices it created and
+    /// nothing else (an unwelded import has legitimate identical twins).
+    std::vector<std::pair<unsigned int, unsigned int>> splitOrigin;
 };
 
 /**
@@ -562,6 +594,14 @@ public:
 
     void setVertexColor(size_t subMeshIndex, size_t vertexIndex, const Ogre::ColourValue& color);
     Ogre::ColourValue getVertexColor(size_t subMeshIndex, size_t vertexIndex) const;
+
+    /// Per-face shading (VertexPaint #632). Thin wrappers over VertexShading.h;
+    /// the logic (vertex split / merge) lives there so it stays testable.
+    FaceShadingMode faceShadingMode(size_t subMeshIndex, size_t faceIndex) const;
+    /// Splits / merges corner vertices as needed; returns false when out of range.
+    bool setFaceShadingMode(size_t subMeshIndex, size_t faceIndex, FaceShadingMode mode);
+    /// Resolved single colour of a face (mean of its corners).
+    Ogre::ColourValue faceFlatColour(size_t subMeshIndex, size_t faceIndex) const;
     /// @}
 
     /**

@@ -805,6 +805,16 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("group_nodes"), &MCPServer::toolGroupNodes},
         {QStringLiteral("ungroup_node"), &MCPServer::toolUngroupNode},
         {QStringLiteral("reparent_node"), &MCPServer::toolReparentNode},
+        {QStringLiteral("set_face_shading_mode"), &MCPServer::toolSetFaceShadingMode},
+        {QStringLiteral("get_face_shading_summary"), &MCPServer::toolGetFaceShadingSummary},
+        {QStringLiteral("fill_vertex_color"), &MCPServer::toolFillVertexColor},
+        {QStringLiteral("extract_palette"), &MCPServer::toolExtractPalette},
+        {QStringLiteral("quantize_to_palette"), &MCPServer::toolQuantizeToPalette},
+        {QStringLiteral("bake_ao_to_vertex"), &MCPServer::toolBakeAoToVertex},
+        {QStringLiteral("bake_dirt_to_vertex"), &MCPServer::toolBakeDirtToVertex},
+        {QStringLiteral("reset_vertex_alpha"), &MCPServer::toolResetVertexAlpha},
+        {QStringLiteral("eyedropper_sample"), &MCPServer::toolEyedropperSample},
+        {QStringLiteral("set_vertex_paint_brush"), &MCPServer::toolSetVertexPaintBrush},
         {QStringLiteral("list_submeshes"), &MCPServer::toolListSubmeshes},
         {QStringLiteral("set_submesh_visible"), &MCPServer::toolSetSubmeshVisible},
         {QStringLiteral("move_submesh"), &MCPServer::toolMoveSubmesh},
@@ -970,7 +980,9 @@ bool MCPServer::isHeavyTool(const QString &name)
         QStringLiteral("capture_body_from_video"),
         QStringLiteral("cloud_upload"),
         QStringLiteral("paint_bake"),
-        QStringLiteral("paint_apply_stencil")
+        QStringLiteral("paint_apply_stencil"),
+        QStringLiteral("bake_ao_to_vertex"),
+        QStringLiteral("bake_dirt_to_vertex")
     };
     return heavyTools.contains(name);
 }
@@ -1100,6 +1112,8 @@ QJsonObject MCPServer::callTool(const QString &name, const QJsonObject &args)
         QStringLiteral("group_nodes"), QStringLiteral("ungroup_node"), QStringLiteral("reparent_node"),
         QStringLiteral("set_submesh_visible"), QStringLiteral("move_submesh"), QStringLiteral("join_submeshes"),
         QStringLiteral("split_submesh"), QStringLiteral("remove_submesh"), QStringLiteral("move_entity"),
+        QStringLiteral("set_face_shading_mode"), QStringLiteral("fill_vertex_color"), QStringLiteral("quantize_to_palette"),
+        QStringLiteral("bake_ao_to_vertex"), QStringLiteral("bake_dirt_to_vertex"), QStringLiteral("reset_vertex_alpha"),
         QStringLiteral("undo"), QStringLiteral("redo"),
         QStringLiteral("apply_atlas"), QStringLiteral("optimize_mesh"), QStringLiteral("weld_vertices"), QStringLiteral("bake_vat"), QStringLiteral("retarget_animation"), QStringLiteral("add_generator"), QStringLiteral("set_generator"), QStringLiteral("bake_generator"), QStringLiteral("remove_generator"),
         QStringLiteral("add_constraint"), QStringLiteral("create_ik_chain"), QStringLiteral("set_constraint"), QStringLiteral("move_constraint"),
@@ -16487,6 +16501,7 @@ QJsonArray MCPServer::buildToolsList()
 
     appendRigToolDefs(tools);
     appendSceneOpsToolDefs(tools);
+    appendVertexPaintToolDefs(tools);
 
     // mirror_skin_weights (Skel slice E #559)
     {

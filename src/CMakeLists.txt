@@ -407,6 +407,14 @@ PartOpsMesh.cpp
 PartOpsScene.cpp
 PartOpsController.cpp
 LatticeDeformer.cpp
+VertexShading.cpp
+VertexPaintOps.cpp
+VertexPalette.cpp
+VertexBake.cpp
+VertexPaintController.cpp
+commands/VertexPaintCommands.cpp
+VertexPaintCLI.cpp
+MCPServerVertexPaint.cpp
 LatticeController.cpp
 )
 
@@ -593,6 +601,13 @@ MeshDecimator.h
 MeshDecimatorController.h
 PartOpsController.h
 LatticeDeformer.h
+VertexShading.h
+VertexPaintOps.h
+VertexPalette.h
+VertexBake.h
+VertexPaintController.h
+commands/VertexPaintCommands.h
+VertexPaintCLI.h
 LatticeController.h
 commands/LatticeCommands.h
 MeshValidator.h

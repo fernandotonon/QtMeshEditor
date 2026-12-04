@@ -374,6 +374,14 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshLodController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PartOpsController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/LatticeDeformer.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexShading.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPaintOps.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPalette.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexBake.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPaintController.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/VertexPaintCommands.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPaintCLI.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPServerVertexPaint.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/LatticeController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/UvUnwrapController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/UVEditorController.cpp

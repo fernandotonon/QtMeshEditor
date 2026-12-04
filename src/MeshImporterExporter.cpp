@@ -103,6 +103,10 @@ THE SOFTWARE.
 #include "CLIPipeline.h"
 #include "PS1/PS1PLY.h"
 #include "PS1/PS1MAT.h"
+#include <QSettings>
+#include "VertexPaintController.h"
+#include "VertexPalette.h"
+#include "VertexShading.h"
 #include "PS1/PS1RSD.h"
 #include "PS1/PS1TMD.h"
 #include "PS1/PS1TIM.h"
@@ -210,6 +214,34 @@ QString MeshImporterExporter::exportTextureName(const QString& originalName)
         return fi.fileName();
     return fi.completeBaseName() + ".png";
 }
+
+namespace {
+
+/// Carry the MAT shading letters over to the face shading modes (VertexPaint #631):
+/// C -> Flat, G -> Smooth, D/T -> Textured, H -> TexturedSmooth, so a later RSD export
+/// writes back exactly the letters that were imported. Flat-like faces are given private
+/// corner vertices (the importer welds equal-coloured neighbours together).
+void applyRsdMatShading(Ogre::Entity* entity, const QVector<PS1MAT::MatEntry>& entries,
+                        const QVector<QPair<int, int>>& faceMap)
+{
+    if (!entity || entries.isEmpty() || faceMap.size() != entries.size()) return;
+    std::vector<std::vector<uint8_t>> perSub(entity->getNumSubEntities());
+    bool any = false;
+    for (int i = 0; i < entries.size(); ++i) {
+        const int sub = faceMap[i].first, face = faceMap[i].second;
+        FaceShadingMode mode;
+        if (sub < 0 || face < 0 || static_cast<size_t>(sub) >= perSub.size()
+            || !VertexShading::modeFromMatType(entries[i].typeChar, &mode))
+            continue;
+        auto& v = perSub[static_cast<size_t>(sub)];
+        if (v.size() <= static_cast<size_t>(face)) v.resize(static_cast<size_t>(face) + 1, 0);
+        v[static_cast<size_t>(face)] = static_cast<uint8_t>(mode);
+        any = true;
+    }
+    if (any) VertexPaintController::applyImportedShading(entity, perSub);
+}
+
+} // namespace
 
 namespace {
 
@@ -3030,6 +3062,69 @@ static QString poseLibrarySidecarPath(const QString& meshPath)
                                      + QStringLiteral(".poselib"));
 }
 
+// ---------------------------------------------------------------------------
+// Face shading sidecar (VertexPaint #631): `<basename>.shading.json` carries the
+// per-face shading modes (flat / smooth / textured…) beside formats that cannot
+// (glTF, FBX, .mesh, …). The split flat-face vertices already travel in the mesh
+// itself; this restores the MODES so a reopened file still knows which faces are flat.
+// A submesh whose face count no longer matches the file is skipped, never guessed.
+// ---------------------------------------------------------------------------
+static QString shadingSidecarPath(const QString& meshPath)
+{
+    const QFileInfo fi(meshPath);
+    return fi.absoluteDir().filePath(fi.completeBaseName() + QStringLiteral(".shading.json"));
+}
+
+static void writeShadingSidecar(const QString& meshPath, Ogre::Entity* en)
+{
+    if (meshPath.isEmpty() || !en) return;
+    const QString path = shadingSidecarPath(meshPath);
+    QJsonArray subs;
+    const unsigned n = en->getMesh()->getNumSubMeshes();
+    for (unsigned i = 0; i < n; ++i) {
+        std::vector<uint8_t> modes;
+        if (!VertexShading::readModesFromMesh(en->getMesh().get(), i, &modes)) continue;
+        subs.append(QJsonObject{{"index", static_cast<int>(i)},
+                                {"faces", static_cast<int>(modes.size())},
+                                {"modes", VertexShading::encodeModes(modes)}});
+    }
+    if (subs.isEmpty()) { // nothing authored: drop a stale sidecar so it cannot resurrect
+        QFile::remove(path);
+        return;
+    }
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        Ogre::LogManager::getSingleton().logWarning("Shading sidecar write failed: " + path.toStdString());
+        return;
+    }
+    f.write(QJsonDocument(QJsonObject{{"schema", "qtmesh-face-shading-v1"}, {"submeshes", subs}})
+                .toJson(QJsonDocument::Indented));
+}
+
+static void loadShadingSidecar(const QString& meshPath, Ogre::Entity* en)
+{
+    if (meshPath.isEmpty() || !en) return;
+    QFile f(shadingSidecarPath(meshPath));
+    if (!f.exists() || !f.open(QIODevice::ReadOnly)) return;
+    const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+    if (root.value("schema").toString() != QLatin1String("qtmesh-face-shading-v1")) return;
+    const auto subs = VertexPaintController::readSubMeshes(en);
+    std::vector<std::vector<uint8_t>> perSub(subs.size());
+    bool any = false;
+    for (const QJsonValue& v : root.value("submeshes").toArray()) {
+        const QJsonObject o = v.toObject();
+        const int idx = o.value("index").toInt(-1);
+        std::vector<uint8_t> modes;
+        if (idx < 0 || static_cast<size_t>(idx) >= subs.size()
+            || !VertexShading::decodeModes(o.value("modes").toString(), &modes)
+            || modes.size() != VertexShading::faceCount(subs[static_cast<size_t>(idx)]))
+            continue; // stale or foreign: skip rather than mislabel faces
+        perSub[static_cast<size_t>(idx)] = std::move(modes);
+        any = true;
+    }
+    if (any) VertexPaintController::applyImportedShading(en, perSub);
+}
+
 static void writePoseLibrarySidecar(const QString& meshPath, Ogre::Entity* en)
 {
     if (meshPath.isEmpty() || !en) return;
@@ -3557,6 +3652,7 @@ void MeshImporterExporter::importer(const QStringList &_uriList, unsigned int ad
                 const bool useFaceMaterialsImport = !rsdMatEntries.isEmpty();
 
                 Ogre::MeshPtr mesh;
+                QVector<QPair<int, int>> rsdFaceMap; ///< PLY face -> (submesh, polygon) of the built mesh (MAT shading, #631).
                 const QFileInfo geomFi(geomPath);
                 if (!geomFi.suffix().compare(QStringLiteral("tmd"), Qt::CaseInsensitive)) {
                     const std::string meshName = (file.baseName() + QStringLiteral("_rsd_tmd")).toStdString();
@@ -3603,7 +3699,7 @@ void MeshImporterExporter::importer(const QStringList &_uriList, unsigned int ad
                             fm.unlit = me.unlit;
                             faceMats[fi] = fm;
                         }
-                        mesh = PS1PLY::importPsyqPlyWithFaceMaterials(geomPath, meshName, faceMats);
+                        mesh = PS1PLY::importPsyqPlyWithFaceMaterials(geomPath, meshName, faceMats, &rsdFaceMap);
                         if (!mesh)
                             mesh = rsdFaceColors.isEmpty()
                                 ? PS1PLY::importPsyqPly(geomPath, meshName)
@@ -3635,6 +3731,7 @@ void MeshImporterExporter::importer(const QStringList &_uriList, unsigned int ad
 
                 sn = Manager::getSingleton()->addSceneNode(file.baseName());
                 en = Manager::getSingleton()->createEntity(sn, mesh);
+                applyRsdMatShading(const_cast<Ogre::Entity*>(en), rsdMatEntries, rsdFaceMap);
                 applyNormalMapsToEntity(en);
 
                 // Apply MAT override if we loaded a script-defined material.
@@ -3877,6 +3974,7 @@ void MeshImporterExporter::importer(const QStringList &_uriList, unsigned int ad
             // applying a pose writes to the skeleton. Loading only stores
             // data against the pointer, but the API is shared.
             loadPoseLibrarySidecar(file.filePath(), const_cast<Ogre::Entity*>(en));
+            loadShadingSidecar(file.filePath(), const_cast<Ogre::Entity*>(en));
             loadBoneDisplaySidecar(file.filePath(), const_cast<Ogre::Entity*>(en));
             // Procedural generators (#524) — after the poses and node clips
             // they may target exist.
@@ -4619,6 +4717,7 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
         // Pose libraries have no representation in any mesh format —
         // persist them beside the asset so they survive save/reopen (#521).
         writePoseLibrarySidecar(_uri, const_cast<Ogre::Entity*>(e));
+        writeShadingSidecar(_uri, const_cast<Ogre::Entity*>(e));
         writeBoneDisplaySidecar(_uri, const_cast<Ogre::Entity*>(e));
         writeGeneratorSidecar(_uri, e);
         writeConstraintSidecar(_uri, e);
@@ -4642,6 +4741,7 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
         // Pose libraries have no representation in any mesh format —
         // persist them beside the asset so they survive save/reopen (#521).
         writePoseLibrarySidecar(_uri, const_cast<Ogre::Entity*>(e));
+        writeShadingSidecar(_uri, const_cast<Ogre::Entity*>(e));
         writeBoneDisplaySidecar(_uri, const_cast<Ogre::Entity*>(e));
         writeGeneratorSidecar(_uri, e);
         writeConstraintSidecar(_uri, e);
@@ -4812,7 +4912,26 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
                 const QColor faceColor = haveColors ? faceColors[fi] : QColor(255, 255, 255);
                 const int corners = (eft.cornerCount == 4) ? 4 : 3;
                 const bool gotCornerColors = eft.hasCornerColors;
-                const bool smoothShade = gotCornerColors && !cornersUniform(eft);
+                // Authored shading (VertexPaint #631) wins over the colour heuristic: a Smooth face
+                // stays `G`/`H` even when its corners happen to agree, a Flat one stays `C`/`D`.
+                const bool shadingAuthored = eft.shading >= 0 && eft.shading <= 3;
+                const bool authoredFlat = shadingAuthored
+                    && VertexShading::isFlatLike(static_cast<FaceShadingMode>(eft.shading));
+                const bool smoothShade = gotCornerColors
+                    && (shadingAuthored ? !authoredFlat : !cornersUniform(eft));
+                // A flat face carries one colour: the mean of its corners (== corner 0 when they agree).
+                const auto flatCornerColour = [&]() -> QColor {
+                    if (!gotCornerColors) return QColor(255, 255, 255);
+                    if (!authoredFlat) return eft.cornerColors[0];
+                    const int n = std::clamp(eft.cornerCount, 1, 4);
+                    int r = 0, g = 0, b = 0;
+                    for (int k = 0; k < n; ++k) {
+                        r += eft.cornerColors[static_cast<size_t>(k)].red();
+                        g += eft.cornerColors[static_cast<size_t>(k)].green();
+                        b += eft.cornerColors[static_cast<size_t>(k)].blue();
+                    }
+                    return QColor((r + n / 2) / n, (g + n / 2) / n, (b + n / 2) / n);
+                };
 
                 const int smIdx = (fi < faceTexInfos.size()) ? faceTexInfos[fi].submeshIndex : -1;
                 if (smIdx >= 0) {
@@ -4847,8 +4966,8 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
                         me.rgb = me.vertColors.first();
                     } else if (gotCornerColors) {
                         me.typeChar = 'D';                    // textured flat colour
-                        const QColor c = eft.cornerColors[0].isValid() ? eft.cornerColors[0]
-                                                                       : QColor(255, 255, 255);
+                        const QColor fc = flatCornerColour();
+                        const QColor c = fc.isValid() ? fc : QColor(255, 255, 255);
                         me.vertColors.push_back(c);
                         me.rgb = c;
                     } else {
@@ -4863,11 +4982,26 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
                     me.rgb = me.vertColors.first();
                 } else {
                     me.typeChar = 'C';                        // flat colour
-                    const QColor c = gotCornerColors ? eft.cornerColors[0] : faceColor;
+                    const QColor c = gotCornerColors ? flatCornerColour() : faceColor;
                     me.vertColors.push_back(c.isValid() ? c : QColor(255, 255, 255));
                     me.rgb = me.vertColors.first();
                 }
                 entries.push_back(me);
+            }
+        }
+
+        // Optional PS1 colour depth: the same 5-bit round-off the editor's "PS1 15-bit"
+        // quantise button applies, so the in-editor preview is what gets written.
+        if (!entries.isEmpty() && (QSettings().value(QStringLiteral("ps1/quantize15"), false).toBool()
+                                   || qEnvironmentVariableIsSet("QTMESH_PS1_QUANTIZE15"))) {
+            const auto q = [](const QColor& c) {
+                return QColor(VertexPalette::ps1Quantize8(static_cast<uint8_t>(c.red())),
+                              VertexPalette::ps1Quantize8(static_cast<uint8_t>(c.green())),
+                              VertexPalette::ps1Quantize8(static_cast<uint8_t>(c.blue())));
+            };
+            for (auto& me : entries) {
+                me.rgb = q(me.rgb);
+                for (auto& c : me.vertColors) c = q(c);
             }
         }
 
@@ -5163,6 +5297,9 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
                         FaceRig::writeArkitSidecar(file.filePath(), poseNames);
                 }
                 writeBoneDisplaySidecar(_uri, const_cast<Ogre::Entity*>(e));
+                // Same rule for the shading sidecar: a failed overwrite must not
+                // change the metadata of the file still on disk.
+                writeShadingSidecar(_uri, const_cast<Ogre::Entity*>(e));
             }
 
             delete scene;

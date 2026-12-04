@@ -26,6 +26,7 @@ bool isCliSubcommand(const QString& arg)
         QStringLiteral("decimate"), QStringLiteral("atlas"), QStringLiteral("atlas-apply"),
         QStringLiteral("optimize"), QStringLiteral("bake-vertex-colors"),
         QStringLiteral("paint-bake"), QStringLiteral("paint"),
+        QStringLiteral("vertex-paint"), QStringLiteral("vertex-bake"),
         QStringLiteral("vat"), QStringLiteral("uv"), QStringLiteral("hdri"), QStringLiteral("light"),
         QStringLiteral("retopo"),
         QStringLiteral("skin"), QStringLiteral("rig"), QStringLiteral("facerig"),
