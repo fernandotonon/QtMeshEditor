@@ -18,8 +18,11 @@
 // conversation facade and delegates multi-step work here.
 
 #include "AIAgentTypes.h"
+#include "AIAgentVerifier.h"
 #include "AICapabilityRegistry.h"
+#include "AIModelLifecycle.h"
 
+#include <QElapsedTimer>
 #include <QJSEngine>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -105,6 +108,12 @@ class AIAgentManager : public QObject
     Q_PROPERTY(QString stepProgressLabel READ stepProgressLabel NOTIFY stepProgressChanged)
     /// 0..1 within the current stage; < 0 while indeterminate.
     Q_PROPERTY(double stepProgress READ stepProgress NOTIFY stepProgressChanged)
+    /// Whether the local vision model can inspect images (#1004). The panel
+    /// shows `visualInspectionStatus`; visual checks are skipped when false.
+    Q_PROPERTY(bool visualInspectionAvailable READ visualInspectionAvailable NOTIFY visualStatusChanged)
+    Q_PROPERTY(QString visualInspectionStatus READ visualInspectionStatus NOTIFY visualStatusChanged)
+    /// One line about the model memory policy ("budget 15 GB · chat model 2.9 GB resident").
+    Q_PROPERTY(QString memoryStatus READ memoryStatus NOTIFY visualStatusChanged)
 
 public:
     static AIAgentManager* instance();
@@ -125,6 +134,23 @@ public:
     /// Extra text appended to every planner prompt (the scene summary). The
     /// facade refreshes it per turn (#1021c).
     void setContextProvider(std::function<QString()> provider) { m_contextProvider = std::move(provider); }
+
+    // ---- harness v3 (#1004 visual QA, #1005 model lifecycle, #1006 verification, #1007 metrics) ----
+    bool visualInspectionAvailable() const { return m_visualAvailable; }
+    QString visualInspectionStatus() const { return m_visualStatus; }
+    QString memoryStatus() const;
+    /// Re-read the vision availability from the executor (`agent_status`).
+    Q_INVOKABLE void refreshVisualStatus();
+    /// Production host for the lifecycle coordinator (LLMManager). Tests pass a fake.
+    void setLifecycleHost(std::unique_ptr<AIModelLifecycle::Host> host);
+    AIModelLifecycle::Coordinator& lifecycle() { return m_lifecycle; }
+    QJsonObject lifecycleDiagnostics() const { return m_lifecycle.diagnostics(); }
+    /// Postcondition policy of the running/last task (budget words in the request).
+    const AIAgentVerify::Policy& policy() const { return m_policy; }
+    void setPolicy(const AIAgentVerify::Policy& p) { m_policy = p; m_policyPinned = true; }
+    void setVerificationEnabled(bool on) { m_verifyEnabled = on; }
+    /// Counters of the last finished (or running) task.
+    AIAgent::TaskStats stats() const;
 
     // ---- state ----
     AIAgent::State state() const { return m_state; }
@@ -211,6 +237,7 @@ signals:
     void chatMessage(const QString& role, const QString& text, bool isTool);
     void stepFinished(int index, bool ok);
     void stepProgressChanged();
+    void visualStatusChanged();
     void taskFinished(bool ok, const QString& summary);
 
 private slots:
@@ -251,6 +278,10 @@ private:
     void adoptPlan(AIAgent::Plan plan);
     void executeNext();
     void runStep(int index);
+    /// Postcondition + visual checks after a successful step. Returns false
+    /// when the step was turned into a failure (the replan path took over).
+    bool verifyStep(int index);
+    bool runVisualCheck(int index, const QString& tool, const AIAgent::Observation& ob);
     void handleStepFailure(int index, const AIAgent::Observation& ob);
     void openUndoGroupIfNeeded(const QString& tool);
     void closeUndoGroup();
@@ -298,6 +329,17 @@ private:
     void trace(const QString& kind, const QString& text);
     void setStepProgress(const QString& label, double fraction);
     bool m_traceFresh = false;
+
+    AIAgentVerify::Policy m_policy;
+    bool m_verifyEnabled = true;
+    bool m_policyPinned = false;
+    bool m_visualAvailable = false;
+    QString m_visualStatus = QStringLiteral("Visual inspection: not checked yet");
+    AIModelLifecycle::Coordinator m_lifecycle;
+    std::unique_ptr<AIModelLifecycle::Host> m_lifecycleHost;
+    QElapsedTimer m_taskTimer;
+    AIAgent::TaskStats m_stats;
+    bool m_finalStatsFrozen = false;
 };
 
 #endif // AIAGENTMANAGER_H

@@ -563,6 +563,14 @@ private:
     QJsonObject toolRedo(const QJsonObject &args) { return toolUndoRedo(args, true); }
     void appendSceneOpsToolDefs(QJsonArray &tools);
 
+    // AI agent harness v3 (epic #1000): verification, visual QA, batch factory (MCPServerAgent.cpp).
+    QJsonObject toolVerifyAsset(const QJsonObject &args);
+    QJsonObject toolInspectImage(const QJsonObject &args);
+    QJsonObject toolGenerateReferenceImage(const QJsonObject &args);
+    QJsonObject toolAgentStatus(const QJsonObject &args);
+    QJsonObject toolBatchAssets(const QJsonObject &args);
+    void appendAgentToolDefs(QJsonArray &tools);
+
     // VertexPaint (#631): shading modes, flat-aware fills, palettes, AO / dirt bakes (MCPServerVertexPaint.cpp).
     QJsonObject toolSetFaceShadingMode(const QJsonObject &args);
     QJsonObject toolGetFaceShadingSummary(const QJsonObject &args);

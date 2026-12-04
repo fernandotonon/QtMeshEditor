@@ -815,6 +815,11 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("reset_vertex_alpha"), &MCPServer::toolResetVertexAlpha},
         {QStringLiteral("eyedropper_sample"), &MCPServer::toolEyedropperSample},
         {QStringLiteral("set_vertex_paint_brush"), &MCPServer::toolSetVertexPaintBrush},
+        {QStringLiteral("verify_asset"), &MCPServer::toolVerifyAsset},
+        {QStringLiteral("inspect_image"), &MCPServer::toolInspectImage},
+        {QStringLiteral("generate_reference_image"), &MCPServer::toolGenerateReferenceImage},
+        {QStringLiteral("agent_status"), &MCPServer::toolAgentStatus},
+        {QStringLiteral("batch_assets"), &MCPServer::toolBatchAssets},
         {QStringLiteral("list_submeshes"), &MCPServer::toolListSubmeshes},
         {QStringLiteral("set_submesh_visible"), &MCPServer::toolSetSubmeshVisible},
         {QStringLiteral("move_submesh"), &MCPServer::toolMoveSubmesh},
@@ -969,6 +974,9 @@ bool MCPServer::isHeavyTool(const QString &name)
         QStringLiteral("add_arkit_blendshapes"),
         QStringLiteral("generate_lipsync"),
         QStringLiteral("generate_mesh_from_image"),
+        QStringLiteral("generate_reference_image"),
+        QStringLiteral("batch_assets"),
+        QStringLiteral("inspect_image"),
         QStringLiteral("generate_body_from_photo"),
         QStringLiteral("save_scene"),
         QStringLiteral("open_scene"),
@@ -16501,6 +16509,7 @@ QJsonArray MCPServer::buildToolsList()
 
     appendRigToolDefs(tools);
     appendSceneOpsToolDefs(tools);
+    appendAgentToolDefs(tools);
     appendVertexPaintToolDefs(tools);
 
     // mirror_skin_weights (Skel slice E #559)

@@ -6,6 +6,16 @@
 
 namespace AIAgent {
 
+QJsonObject TaskStats::toJson() const
+{
+    return {{"steps", steps}, {"invalidCalls", invalidCalls}, {"retries", retries}, {"replans", replans},
+            {"confirmations", confirmations}, {"verifications", verifications}, {"verifyWarnings", verifyWarnings},
+            {"verifyFailures", verifyFailures}, {"visualChecks", visualChecks}, {"visualSkipped", visualSkipped},
+            {"modelSwaps", modelSwaps}, {"modelSwapMs", static_cast<double>(modelSwapMs)},
+            {"wallMs", static_cast<double>(wallMs)}, {"worstVerdict", worstVerdict},
+            {"executedTools", QJsonArray::fromStringList(executedTools)}};
+}
+
 QString Step::signature() const
 {
     QJsonObject o{{"tool", tool}, {"arguments", arguments}};

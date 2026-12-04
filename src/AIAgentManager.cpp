@@ -1,11 +1,14 @@
 #include "AIAgentManager.h"
 
+#include "AIAgentWorkflows.h"
+#include "AIVisualInspection.h"
 #include "LLMManager.h"
 #include "MCPServer.h"
 #include "SentryReporter.h"
 #include "UndoManager.h"
 
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -62,6 +65,43 @@ public:
     }
 private:
     bool m_pending = false;
+};
+
+/// LLMManager as the lifecycle host: the chat model is the orchestrator.
+class LlmLifecycleHost : public AIModelLifecycle::Host
+{
+public:
+    bool orchestratorLoaded() const override { return LLMManager::instance()->isModelLoaded(); }
+    QString orchestratorName() const override { return LLMManager::instance()->currentModelName(); }
+    qint64 orchestratorMB() const override
+    {
+        // The GGUF size plus runtime/KV overhead is a good resident-memory estimate.
+        const QString name = LLMManager::instance()->currentModelName();
+        const qint64 bytes = QFileInfo(LLMManager::instance()->getModelFilePath(name)).size();
+        return bytes > 0 ? bytes * 12 / 10 / (1024 * 1024) : 0;
+    }
+    void unloadOrchestrator() override
+    {
+        // never pull the model out from under a generation another feature started
+        if (!LLMManager::instance()->isGenerating()) LLMManager::instance()->unloadModel();
+    }
+    bool reloadOrchestrator(const QString& name) override
+    {
+        auto* llm = LLMManager::instance();
+        if (llm->isModelLoaded()) return true;
+        QEventLoop loop;
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        const auto c1 = QObject::connect(llm, &LLMManager::modelLoadCompleted, &loop, &QEventLoop::quit);
+        const auto c2 = QObject::connect(llm, &LLMManager::modelLoadError, &loop, &QEventLoop::quit);
+        QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+        timeout.start(180000);
+        llm->loadModel(name);
+        if (!llm->isModelLoaded()) loop.exec();
+        QObject::disconnect(c1);
+        QObject::disconnect(c2);
+        return llm->isModelLoaded();
+    }
 };
 } // namespace
 
@@ -153,6 +193,60 @@ void AIAgentManager::setPlanner(AgentPlannerBackend* planner)
 void AIAgentManager::ensurePlanner()
 {
     if (!m_planner) setPlanner(new LlmPlannerBackend(this));
+    if (!m_lifecycleHost) {
+        setLifecycleHost(std::make_unique<LlmLifecycleHost>());
+        qint64 override = qEnvironmentVariableIntValue("QTMESH_AI_MEMORY_BUDGET_MB");
+        if (override <= 0) override = QSettings().value(QStringLiteral("ai/memoryBudgetMB"), 0).toLongLong();
+        m_lifecycle.setPolicy(AIModelLifecycle::MemoryPolicy::forPhysicalMemory(AIModelLifecycle::physicalMemoryMB(), override));
+    }
+}
+
+void AIAgentManager::setLifecycleHost(std::unique_ptr<AIModelLifecycle::Host> host)
+{
+    m_lifecycleHost = std::move(host);
+    m_lifecycle.setHost(m_lifecycleHost.get());
+}
+
+QString AIAgentManager::memoryStatus() const
+{
+    const QJsonObject d = m_lifecycle.diagnostics();
+    QString s = QStringLiteral("Memory budget %1 GB").arg(d.value("budgetMB").toDouble() / 1024.0, 0, 'f', 1);
+    if (d.value("orchestratorLoaded").toBool())
+        s += QStringLiteral(" · chat model %1 GB resident").arg(d.value("orchestratorMB").toDouble() / 1024.0, 0, 'f', 1);
+    else if (d.value("released").toBool())
+        s += QStringLiteral(" · chat model released for a specialist");
+    if (d.value("swaps").toInt() > 0) s += QStringLiteral(" · %1 swap(s)").arg(d.value("swaps").toInt());
+    return s;
+}
+
+void AIAgentManager::refreshVisualStatus()
+{
+    bool avail = false;
+    QString status = QStringLiteral("Visual inspection: unavailable — no vision tool in this build");
+    if (m_executor && m_registry.hasTool(QStringLiteral("agent_status"))) {
+        const QJsonObject res = m_executor->callTool(QStringLiteral("agent_status"), {});
+        if (!res.value("isError").toBool()) {
+            const QString text = res.value("content").toArray().first().toObject().value("text").toString();
+            const QJsonObject o = QJsonDocument::fromJson(text.toUtf8()).object().value("visual").toObject();
+            avail = o.value("available").toBool();
+            status = o.value("status").toString(status);
+        }
+    }
+    if (avail == m_visualAvailable && status == m_visualStatus) return;
+    m_visualAvailable = avail;
+    m_visualStatus = status;
+    emit visualStatusChanged();
+}
+
+AIAgent::TaskStats AIAgentManager::stats() const
+{
+    TaskStats s = m_stats;
+    if (!m_finalStatsFrozen) {
+        // live view while the task runs
+        s.wallMs = m_taskTimer.isValid() ? m_taskTimer.elapsed() : 0;
+        s.replans = m_replans;
+    }
+    return s;
 }
 
 void AIAgentManager::setTrustedMode(bool on)
@@ -352,6 +446,11 @@ bool AIAgentManager::startTask(const QString& request)
     m_cancelRequested = false; m_lastSummary.clear(); m_lastError.clear();
     m_touchedObjects.clear();
     m_traceFresh = true;
+    m_stats = TaskStats{};
+    m_finalStatsFrozen = false;
+    m_taskTimer.start();
+    if (!m_policyPinned) m_policy = AIAgentVerify::Policy::fromGoal(goal);
+    refreshVisualStatus();
     emit planChanged(); emit confirmationChanged();
     trace(QStringLiteral("task"), goal);
 
@@ -366,6 +465,17 @@ bool AIAgentManager::routeGoal(const QStringList& extraTerms)
 {
     m_route = m_registry.route(m_plan.goal, extraTerms);
     m_docCapabilities = m_route.capabilities;
+    // A known multi-step shape (#1007): pin the recipe's tools so shortlist pruning cannot hide one.
+    const AIAgentWorkflows::Kind kind = AIAgentWorkflows::detect(m_plan.goal);
+    for (const QString& tool : AIAgentWorkflows::recipeTools(kind, m_visualAvailable)) {
+        if (!m_registry.hasTool(tool)) continue;
+        const QString cap = AICapabilityRegistry::taxonomy().value(tool);
+        if (cap.isEmpty()) continue;
+        if (!m_docCapabilities.contains(cap)) m_docCapabilities << cap;
+        bool present = false;
+        for (const auto& sc : m_route.scores) present = present || sc.name == tool;
+        if (!present) m_route.scores.push_back({tool, cap, m_route.bestScore + 1.0});
+    }
     QStringList top;
     for (int i = 0; i < m_route.scores.size() && i < 6; ++i)
         top << QStringLiteral("%1(%2)").arg(m_route.scores[i].name).arg(m_route.scores[i].score, 0, 'f', 1);
@@ -484,6 +594,8 @@ QString AIAgentManager::systemPrompt(const QStringList& capabilityIds, bool with
         "8. Never invent file paths. generate_mesh_from_image takes EITHER the user's real image in image_path OR, when the user gave no image, a description of the object in prompt (text → image → 3D). To create something that does not exist yet, use prompt.\n")
         .arg(m_registry.promptIndex(), capabilityIds.join(", "), m_registry.promptToolsFor(capabilityIds, m_route))
         .arg(m_limits.maxSteps);
+    const QString workflow = AIAgentWorkflows::hintFor(m_plan.goal, m_visualAvailable);
+    if (!workflow.isEmpty()) s += QStringLiteral("\n%1").arg(workflow);
     const QString history = withHistory ? conversationContext() : QString();
     if (!history.isEmpty()) s += QStringLiteral("\n%1\n").arg(history);
     QString ctx = sceneContext();
@@ -563,6 +675,11 @@ void AIAgentManager::requestReplan(int failedIndex)
                          "(generate_mesh_from_image {\"prompt\": \"<describe the object>\"} generates the image from text), "
                          "or ask the user for the file in the summary.\n")
         : QString();
+    const QString verifyHint = failed.error.startsWith(QLatin1String("verification failed")) || failed.error.startsWith(QLatin1String("visual check failed"))
+        ? QStringLiteral("The tool RAN but its result failed an objective check — do NOT repeat it. Use the suggested capability to fix the result "
+                         "(mesh_optimize → decimate_mesh, rigging → auto_rig/compute_skin_weights, animation → generate_motion, uv → auto_uv_unwrap, "
+                         "generation_3d → generate it again with a better prompt), then verify_asset again.\n")
+        : QString();
     QString user = QStringLiteral(
         "Original task: %1\n"
         "Plan so far: %2\n"
@@ -577,7 +694,7 @@ void AIAgentManager::requestReplan(int failedIndex)
              obsLines.join('\n'))
         .arg(failedIndex + 1).arg(failed.tool, failed.error.left(300),
              QString::fromUtf8(QJsonDocument(failed.arguments).toJson(QJsonDocument::Compact)))
-        .arg(pathHint);
+        .arg(pathHint + verifyHint);
     trace(QStringLiteral("replan request (user)"), user);
     m_planner->request(systemPromptWithinBudget(user, 700), user, 700);
 }
@@ -934,6 +1051,7 @@ void AIAgentManager::executeNext()
         Observation ob; ob.stepIndex = idx; ob.tool = s.tool;
         ob.status = QStringLiteral("invalid_arguments"); ob.error = err;
         m_observations << ob;
+        ++m_stats.invalidCalls;
         s.attempts++; s.status = Step::Failed; s.error = err;
         sayTool(QStringLiteral("[%1] rejected before running: %2").arg(s.tool, err));
         emit planChanged();
@@ -954,6 +1072,7 @@ void AIAgentManager::executeNext()
     if (!reason.isEmpty() && !m_trustedMode) {
         m_pendingIndex = idx;
         m_pendingReason = QStringLiteral("Step %1 (%2) %3").arg(idx + 1).arg(s.tool, reason);
+        ++m_stats.confirmations;
         setState(State::AwaitingConfirmation);
         emit confirmationChanged();
         SentryReporter::addBreadcrumb("ai.agent.confirm", QStringLiteral("waiting: %1").arg(m_pendingReason));
@@ -990,8 +1109,36 @@ void AIAgentManager::runStep(int idx)
 
     openUndoGroupIfNeeded(s.tool);
     setStepProgress(QString(), -1.0);
+    if (s.attempts == 1) ++m_stats.steps; else ++m_stats.retries;
+
+    // #1005: make room for a memory-heavy specialist (chat model released only
+    // when it cannot coexist; always restored below, also after a cancel).
+    QElapsedTimer swapTimer;
+    swapTimer.start();
+    const QString swapNote = m_lifecycle.begin(s.tool);
+    if (!swapNote.isEmpty()) {
+        ++m_stats.modelSwaps;
+        sayTool(swapNote + QStringLiteral("…"));
+        SentryReporter::addBreadcrumb("ai.agent.step", swapNote);
+    }
+    const qint64 releaseMs = swapNote.isEmpty() ? 0 : swapTimer.elapsed();
     const QJsonObject result = m_executor->callTool(s.tool, s.arguments);
     setStepProgress(QString(), -1.0);   // the tool returned — no bar between steps
+    if (m_lifecycle.released()) {
+        swapTimer.restart();
+        QString restoreNote;
+        const bool restored = m_lifecycle.end(&restoreNote);
+        m_stats.modelSwapMs += releaseMs + swapTimer.elapsed();
+        sayTool(restoreNote);
+        if (!restored) {
+            m_lastError = restoreNote;
+            s.status = Step::Failed;
+            s.error = restoreNote;
+            emit planChanged();
+            finish(State::Failed);
+            return;
+        }
+    }
 
     // Cancel may have been requested from inside the tool call (GUI event
     // processing runs during a long tool) — cancel() already finished the
@@ -1006,9 +1153,11 @@ void AIAgentManager::runStep(int idx)
     if (ob.status == QLatin1String("success")) {
         s.status = Step::Succeeded;
         s.error.clear();
+        m_stats.executedTools << s.tool;
         QString line = ob.raw.section('\n', 0, 0).trimmed();
         if (line.size() > 160) line = line.left(157) + QLatin1String("...");
         sayTool(QStringLiteral("[%1] %2").arg(s.tool, line.isEmpty() ? QStringLiteral("ok") : line));
+        if (!verifyStep(idx)) return;   // the result failed its postconditions → replan path
         emit planChanged();
         emit stepFinished(idx, true);
         QTimer::singleShot(0, this, &AIAgentManager::executeNext);
@@ -1033,6 +1182,102 @@ void AIAgentManager::runStep(int idx)
     emit planChanged();
     emit stepFinished(idx, false);
     handleStepFailure(idx, ob);
+}
+
+namespace {
+QString imageArtifact(const AIAgent::Observation& ob)
+{
+    static const QStringList exts = {"png", "jpg", "jpeg", "webp"};
+    for (const QString& a : ob.artifacts)
+        if (exts.contains(QFileInfo(a).suffix().toLower())) return a;
+    return {};
+}
+
+QJsonObject toolJson(const QJsonObject& toolResult)
+{
+    const QString text = toolResult.value("content").toArray().first().toObject().value("text").toString();
+    return QJsonDocument::fromJson(text.toUtf8()).object();
+}
+} // namespace
+
+// Objective postconditions of a step's output (#1006) and, for images, the
+// optional visual check (#1004). A failing verdict turns the step into a
+// failure so the planner repairs it with the suggested capability.
+bool AIAgentManager::verifyStep(int idx)
+{
+    if (!m_verifyEnabled || !m_executor) return true;
+    Step& s = m_plan.steps[idx];
+    Observation& ob = m_observations.last();
+    const QStringList cats = AIAgentVerify::categoriesForTool(s.tool);
+    if (!cats.isEmpty() && m_registry.hasTool(QStringLiteral("verify_asset"))) {
+        const AIAgentVerify::Policy pol = AIAgentVerify::effectivePolicy(s.tool, m_policy);
+        const QJsonObject res = m_executor->callTool(QStringLiteral("verify_asset"),
+            {{"policy", pol.toJson()}, {"categories", QJsonArray::fromStringList(cats)}});
+        const QJsonObject json = toolJson(res);
+        if (!res.value("isError").toBool() && json.contains("verdict")) {
+            const AIAgentVerify::Result r = AIAgentVerify::Result::fromJson(json);
+            ++m_stats.verifications;
+            ob.facts["verification"] = r.toJson();
+            trace(QStringLiteral("verify %1").arg(s.tool), r.toPromptLine());
+            using AIAgentVerify::Verdict;
+            if (static_cast<int>(r.verdict) > static_cast<int>(AIAgentVerify::verdictFromName(m_stats.worstVerdict.isEmpty() ? QStringLiteral("pass") : m_stats.worstVerdict)))
+                m_stats.worstVerdict = AIAgentVerify::verdictName(r.verdict);
+            else if (m_stats.worstVerdict.isEmpty()) m_stats.worstVerdict = AIAgentVerify::verdictName(r.verdict);
+            for (const QString& w : r.warnings()) { ob.warnings << w; ++m_stats.verifyWarnings; }
+            if (r.verdict == Verdict::Warning) sayTool(QStringLiteral("[verify] %1").arg(r.toPromptLine()));
+            if (!r.ok()) {
+                ++m_stats.verifyFailures;
+                const QString msg = QStringLiteral("verification failed: %1").arg(r.toPromptLine());
+                sayTool(QStringLiteral("[verify] %1").arg(r.toPromptLine()));
+                SentryReporter::addBreadcrumb("ai.agent.verify", QStringLiteral("%1: %2").arg(s.tool, AIAgentVerify::verdictName(r.verdict)), "warning");
+                s.status = Step::Failed;
+                s.error = msg;
+                ob.warnings << msg;
+                emit planChanged();
+                emit stepFinished(idx, false);
+                handleStepFailure(idx, ob);
+                return false;
+            }
+        }
+    }
+    return runVisualCheck(idx, s.tool, ob);
+}
+
+bool AIAgentManager::runVisualCheck(int idx, const QString& tool, const Observation& ob)
+{
+    const bool reference = tool == QLatin1String("generate_reference_image");
+    const bool render = tool == QLatin1String("take_screenshot");
+    if (!reference && !render) return true;
+    if (!m_visualAvailable || !m_registry.hasTool(QStringLiteral("inspect_image"))) {
+        ++m_stats.visualSkipped;
+        return true;   // degrade: no vision model, objective checks only
+    }
+    const QString image = imageArtifact(ob);
+    if (image.isEmpty()) return true;
+    ++m_stats.visualChecks;
+    const QStringList checks = reference ? QStringList{QStringLiteral("reference_suitability")} : QStringList{QStringLiteral("render_defects")};
+    const QJsonObject res = m_executor->callTool(QStringLiteral("inspect_image"),
+        {{"image_path", image}, {"checks", QJsonArray::fromStringList(checks)}, {"blocking", reference}});
+    const QJsonObject json = toolJson(res);
+    if (res.value("isError").toBool() || !json.value("available").toBool()) return true;
+    const AIAgentVerify::Result r = AIAgentVerify::Result::fromJson(json.value("verification").toObject());
+    trace(QStringLiteral("visual %1").arg(tool), r.toPromptLine());
+    Step& s = m_plan.steps[idx];
+    if (r.ok()) {
+        for (const QString& w : r.warnings()) { m_observations.last().warnings << QStringLiteral("visual: %1").arg(w); ++m_stats.verifyWarnings; }
+        return true;
+    }
+    ++m_stats.verifyFailures;
+    const QString msg = QStringLiteral("visual check failed: %1 — regenerate the reference with a corrected prompt (full body, centred, plain background)")
+                            .arg(r.failures().join(QStringLiteral("; ")));
+    sayTool(QStringLiteral("[inspect] %1").arg(msg));
+    SentryReporter::addBreadcrumb("ai.agent.verify", QStringLiteral("visual check failed on %1").arg(tool), "warning");
+    s.status = Step::Failed;
+    s.error = msg;
+    emit planChanged();
+    emit stepFinished(idx, false);
+    handleStepFailure(idx, m_observations.last());
+    return false;
 }
 
 void AIAgentManager::handleStepFailure(int idx, const Observation& ob)
@@ -1062,6 +1307,9 @@ void AIAgentManager::finish(State terminal, const QString& plannerSummary)
     closeUndoGroup();
     m_awaiting = Awaiting::None;
     m_currentStep = -1;
+    m_stats.wallMs = m_taskTimer.isValid() ? m_taskTimer.elapsed() : 0;
+    m_stats.replans = m_replans;
+    m_finalStatsFrozen = true;
     QString summary;
     if (!m_plan.steps.isEmpty()) summary = summarize(m_plan, m_observations, terminal);
     if (!plannerSummary.isEmpty()) summary = summary.isEmpty() ? plannerSummary : plannerSummary + '\n' + summary;

@@ -49,11 +49,11 @@ QHash<QString, QString> buildTaxonomy()
                   "list_submeshes", "set_submesh_visible", "move_submesh", "join_submeshes",
                   "split_submesh", "remove_submesh", "move_entity", "undo", "redo",
                   "set_pivot_mode", "get_pivot_mode", "set_snap_settings", "get_snap_settings",
-                  "validate_mesh", "get_memory_usage", "analyze_draw_calls"});
+                  "validate_mesh", "get_memory_usage", "analyze_draw_calls", "verify_asset", "agent_status"});
     add("scene_io", {"load_mesh", "export_mesh", "export_pose", "save_scene", "open_scene", "import_alembic",
                      "list_files", "search_files", "read_file"});
     add("view", {"take_screenshot", "get_camera_info", "camera_control", "toggle_skeleton_debug",
-                 "toggle_bone_weights", "toggle_normals", "toggle_mesh_info"});
+                 "toggle_bone_weights", "toggle_normals", "toggle_mesh_info", "inspect_image"});
     add("materials", {"set_viewport_preview", "apply_preview_preset", "set_preview_state", "get_preview_state", "clear_preview_state", "create_material", "modify_material", "get_material", "list_materials", "apply_material",
                       "list_material_presets", "apply_material_preset", "describe_material", "list_textures",
                       "set_texture"});
@@ -70,7 +70,7 @@ QHash<QString, QString> buildTaxonomy()
                     "add_arkit_blendshapes"});
     add("segmentation", {"segment_mesh", "split_mesh_by_segments", "explode_mesh_parts", "join_mesh_parts"});
     add("mesh_deform", {"lattice_begin", "lattice_get", "lattice_set_points", "lattice_apply", "lattice_cancel", "lattice_deform"});
-    add("generation_3d", {"generate_mesh_from_image", "generate_body_from_photo", "generate_character"});
+    add("generation_3d", {"generate_mesh_from_image", "generate_reference_image", "batch_assets", "generate_body_from_photo", "generate_character"});
     add("animation", {"animate", "list_skeletal_animations", "get_animation_info", "set_animation_length",
                       "set_animation_time", "add_keyframe", "remove_keyframe", "play_animation",
                       "merge_animations", "resample_animation", "simplify_animation", "analyze_animation",
