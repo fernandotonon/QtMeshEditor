@@ -13,6 +13,7 @@ namespace StylizedShaders {
 namespace {
 
 constexpr const char* kLookKey = "stylized_look";
+constexpr const char* kSourceKey = "stylized_source";
 constexpr const char* kValueKeyPrefix = "stylized.";
 
 // ── Program names ───────────────────────────────────────────────────────
@@ -93,6 +94,16 @@ VARY_IN vec4 vColour;
 
 uniform vec4 lightPosView;
 uniform float time;
+uniform sampler2D diffuseMap;   // the submesh's ORIGINAL diffuse texture (variants only)
+uniform float useTexture;       // 1 when diffuseMap is bound
+uniform float textureAmount;    // 0 = flat tunable colour, 1 = the texture
+
+vec3 albedo(vec3 base)
+{
+    if (useTexture > 0.5)
+        return mix(base, TEX2D(diffuseMap, vUv).rgb, textureAmount);
+    return base;
+}
 
 vec3 lightDir()
 {
@@ -139,7 +150,8 @@ void main()
         float edge = smoothstep(0.0, max(softness, 0.001), x - f);
         t = clamp(f - 1.0 + edge, 0.0, b - 1.0) / (b - 1.0);
     }
-    vec3 col = mix(shadowColour * baseColour, baseColour, t);
+    vec3 base = albedo(baseColour);
+    vec3 col = mix(shadowColour * base, base, t);
 
     if (highlight < 0.999) {
         vec3 H = normalize(L + V);
@@ -163,7 +175,7 @@ void main()
     vec3 L = lightDir();
     vec3 V = viewDir();
     float lit = dot(N, L) * 0.5 + 0.5;
-    vec3 col = baseColour * mix(shadowColour, vec3(1.0), lit);
+    vec3 col = albedo(baseColour) * mix(shadowColour, vec3(1.0), lit);
     float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), max(rimPower, 0.1));
     col += rimColour * rim * rimStrength;
     fragColour = vec4(col, 1.0);
@@ -184,11 +196,12 @@ void main()
     vec3 N = surfaceNormal();
     vec3 L0 = normalize(vec3(-0.35, 0.55, 0.75));
     float d = dot(N, L0) * 0.5 + 0.5;
-    vec3 col = mix(shadowColour, baseColour, smoothstep(0.0, 1.0, d));
+    vec3 base = albedo(baseColour);
+    vec3 col = mix(shadowColour, base, smoothstep(0.0, 1.0, d));
     vec3 H = normalize(L0 + vec3(0.0, 0.0, 1.0));
     col += vec3(1.0) * pow(max(dot(N, H), 0.0), max(shininess, 1.0)) * highlight;
     // soft bounce light from below so the dark side is not a flat disc
-    col += baseColour * 0.18 * pow(clamp(-N.y, 0.0, 1.0), 2.0);
+    col += base * 0.18 * pow(clamp(-N.y, 0.0, 1.0), 2.0);
     fragColour = vec4(col, 1.0);
 }
 )GLSL";
@@ -240,8 +253,9 @@ void main()
     vec3 L = lightDir();
     vec3 V = viewDir();
     float t = dot(N, L) * 0.5 + 0.5;
-    vec3 kCool = coolColour + 0.25 * baseColour;
-    vec3 kWarm = warmColour + 0.5 * baseColour;
+    vec3 sc = albedo(baseColour);
+    vec3 kCool = coolColour + 0.25 * sc;
+    vec3 kWarm = warmColour + 0.5 * sc;
     vec3 col = mix(kCool, kWarm, t);
     vec3 R = reflect(-L, N);
     col = mix(col, vec3(1.0), pow(max(dot(R, V), 0.0), 32.0));
@@ -264,7 +278,7 @@ void main()
     // wrap lighting (half-lambert) so facets turned away from the key light
     // stay readable instead of collapsing to the ambient floor
     float d = dot(N, lightDir()) * 0.5 + 0.5;
-    fragColour = vec4(baseColour * (ambientAmount + (1.0 - ambientAmount) * d), 1.0);
+    fragColour = vec4(albedo(baseColour) * (ambientAmount + (1.0 - ambientAmount) * d), 1.0);
 }
 )GLSL";
 
@@ -290,9 +304,9 @@ void main()
 QString preamble(bool glsl150, bool vertex)
 {
     if (glsl150)
-        return QStringLiteral("#version 150\n#define ATTR in\n#define VARY_OUT out\n#define VARY_IN in\n")
+        return QStringLiteral("#version 150\n#define ATTR in\n#define VARY_OUT out\n#define VARY_IN in\n#define TEX2D texture\n")
                + (vertex ? QString() : QStringLiteral("out vec4 fragColour;\n"));
-    return QStringLiteral("#version 120\n#define ATTR attribute\n#define VARY_OUT varying\n#define VARY_IN varying\n")
+    return QStringLiteral("#version 120\n#define ATTR attribute\n#define VARY_OUT varying\n#define VARY_IN varying\n#define TEX2D texture2D\n")
            + (vertex ? QString() : QStringLiteral("#define fragColour gl_FragColor\n"));
 }
 
@@ -499,11 +513,13 @@ QVector<Tunable> tunablesFor(Look look)
              colourT("shadowColour", "Shadow tint", 0.45f, 0.40f, 0.62f),
              floatT("bands", "Light bands", 3.f, 1.f, 8.f),
              floatT("softness", "Band softness", 0.02f, 0.001f, 0.5f),
-             floatT("highlight", "Highlight (1 = off)", 0.96f, 0.8f, 1.f)};
+             floatT("highlight", "Highlight (1 = off)", 0.96f, 0.8f, 1.f),
+             floatT("textureAmount", "Texture amount", 1.f, 0.f, 1.f)};
         if (look == Look::ToonOutline) t += outlineTunables();
         break;
     case Look::Outline:
-        t = {colourT("baseColour", "Ink fill colour", 0.92f, 0.90f, 0.84f)};
+        t = {colourT("baseColour", "Ink fill colour", 0.92f, 0.90f, 0.84f),
+             floatT("textureAmount", "Texture amount", 1.f, 0.f, 1.f)};
         t += outlineTunables();
         break;
     case Look::RimLight:
@@ -511,13 +527,15 @@ QVector<Tunable> tunablesFor(Look look)
              colourT("shadowColour", "Shadow tint", 0.25f, 0.25f, 0.35f),
              colourT("rimColour", "Rim colour", 0.55f, 0.85f, 1.0f),
              floatT("rimPower", "Rim falloff", 3.0f, 0.5f, 8.f),
-             floatT("rimStrength", "Rim strength", 1.0f, 0.f, 3.f)};
+             floatT("rimStrength", "Rim strength", 1.0f, 0.f, 3.f),
+             floatT("textureAmount", "Texture amount", 1.f, 0.f, 1.f)};
         break;
     case Look::Matcap:
         t = {colourT("baseColour", "Light colour", 0.88f, 0.78f, 0.70f),
              colourT("shadowColour", "Shadow colour", 0.18f, 0.14f, 0.16f),
              floatT("highlight", "Highlight", 0.6f, 0.f, 2.f),
-             floatT("shininess", "Shininess", 40.f, 2.f, 200.f)};
+             floatT("shininess", "Shininess", 40.f, 2.f, 200.f),
+             floatT("textureAmount", "Texture amount", 1.f, 0.f, 1.f)};
         break;
     case Look::Hologram:
         t = {colourT("holoColour", "Hologram colour", 0.20f, 0.90f, 1.0f),
@@ -536,11 +554,13 @@ QVector<Tunable> tunablesFor(Look look)
         t = {colourT("baseColour", "Surface colour", 0.75f, 0.65f, 0.55f),
              colourT("coolColour", "Cool tone", 0.0f, 0.0f, 0.55f),
              colourT("warmColour", "Warm tone", 0.6f, 0.6f, 0.0f),
-             floatT("edgeDarken", "Edge darkening", 0.5f, 0.f, 1.f)};
+             floatT("edgeDarken", "Edge darkening", 0.5f, 0.f, 1.f),
+             floatT("textureAmount", "Texture amount", 1.f, 0.f, 1.f)};
         break;
     case Look::FlatShaded:
         t = {colourT("baseColour", "Base colour", 0.78f, 0.78f, 0.80f),
-             floatT("ambientAmount", "Ambient", 0.25f, 0.f, 1.f)};
+             floatT("ambientAmount", "Ambient", 0.25f, 0.f, 1.f),
+             floatT("textureAmount", "Texture amount", 1.f, 0.f, 1.f)};
         break;
     case Look::VertexColor:
         t = {floatT("shadeAmount", "Shading", 0.35f, 0.f, 1.f)};
@@ -824,6 +844,48 @@ bool buildMaterial(Ogre::MaterialPtr& mat, Look look, QString* error)
         mat->compile(false);
         return false;
     }
+}
+
+bool setBaseTexture(Ogre::Material* mat, const Ogre::TexturePtr& tex, const QString& texName)
+{
+    if (!mat || (!tex && texName.isEmpty())) return false;
+    try {
+        for (unsigned ti = 0; ti < mat->getNumTechniques(); ++ti) {
+            Ogre::Technique* tech = mat->getTechnique(static_cast<unsigned short>(ti));
+            if (tech->getNumPasses() == 0) continue;
+            Ogre::Pass* pass = tech->getPass(0);
+            while (pass->getNumTextureUnitStates() > 0) pass->removeTextureUnitState(0);
+            Ogre::TextureUnitState* tus = pass->createTextureUnitState();
+            tus->setName("diffuse_map");
+            if (tex) tus->_setTexturePtr(tex);
+            else tus->setTextureName(texName.toStdString());
+            Ogre::RTShader::ShaderGenerator::_markNonFFP(tus);   // RTSS must not fold it in
+            if (pass->hasFragmentProgram()) {
+                auto fp = pass->getFragmentProgramParameters();
+                fp->setIgnoreMissingParams(true);
+                fp->setNamedConstant("diffuseMap", 0);
+                fp->setNamedConstant("useTexture", 1.0f);
+            }
+        }
+    } catch (const Ogre::Exception&) {
+        return false;
+    }
+    return true;
+}
+
+void setSourceMaterial(Ogre::Material* mat, const QString& sourceName)
+{
+    if (!mat || mat->getNumTechniques() == 0 || mat->getTechnique(0)->getNumPasses() == 0) return;
+    mat->getTechnique(0)->getPass(0)->getUserObjectBindings().setUserAny(
+        kSourceKey, Ogre::Any(Ogre::String(sourceName.toStdString())));
+}
+
+QString sourceMaterialOf(const Ogre::Material* mat)
+{
+    if (!mat || mat->getNumTechniques() == 0 || mat->getTechnique(0)->getNumPasses() == 0) return {};
+    const auto& b = mat->getTechnique(0)->getPass(0)->getUserObjectBindings();
+    const Ogre::Any& a = b.getUserAny(kSourceKey);
+    return a.has_value() ? QString::fromStdString(Ogre::any_cast<Ogre::String>(a)) : QString();
 }
 
 bool lookOfMaterial(const Ogre::Material* mat, Look* out)

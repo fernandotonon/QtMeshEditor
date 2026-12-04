@@ -363,3 +363,46 @@ TEST_F(StylizedShadersGl, SkinnedMeshRendersUnderAStylizedPreset)
     ASSERT_EQ(frames.size(), 1);
     EXPECT_GT(distinctColours(frames.first()), 3);
 }
+
+// A stylized preset keeps each submesh's own diffuse texture via a variant.
+TEST_F(StylizedShadersGl, PresetKeepsTheOriginalDiffuseTextureThroughAVariant)
+{
+    auto tex = Ogre::TextureManager::getSingleton().createManual(
+        "SS_Test_Diffuse", Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME,
+        Ogre::TEX_TYPE_2D, 4, 4, 0, Ogre::PF_BYTE_RGBA);
+    auto& mm = Ogre::MaterialManager::getSingleton();
+    if (mm.resourceExists("SS_Orig")) mm.remove("SS_Orig");
+    auto orig = mm.create("SS_Orig", Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
+    auto* tus = orig->getTechnique(0)->getPass(0)->createTextureUnitState();
+    tus->setName("diffuse_map");
+    tus->_setTexturePtr(tex);
+
+    PrimitiveObject::createCube(QStringLiteral("StylizedTexCube"));
+    Ogre::Entity* e = sceneEntities().last();
+    e->getSubEntity(0)->setMaterialName("SS_Orig");
+    auto* sel = SelectionSet::getSingleton();
+    sel->clear();
+    sel->append(e->getParentSceneNode());
+
+    MaterialPresetLibrary::instance()->applyPreset("Toon");
+    const std::string applied = e->getSubEntity(0)->getMaterialName();
+    EXPECT_EQ(applied, "Preset/Toon/SS_Orig");
+    auto variant = mm.getByName(applied);
+    ASSERT_TRUE(variant);
+    EXPECT_EQ(variant->getTechnique(0)->getPass(0)->getNumTextureUnitStates(), 1);
+    EXPECT_EQ(StylizedShaders::sourceMaterialOf(variant.get()), "SS_Orig");
+
+    // re-applying (or switching preset) never chains variants of variants
+    MaterialPresetLibrary::instance()->applyPreset("Gooch");
+    EXPECT_EQ(e->getSubEntity(0)->getMaterialName(), "Preset/Gooch/SS_Orig");
+
+    // tunables reach the variants
+    EXPECT_TRUE(MaterialPresetLibrary::instance()->setPresetTunable("Toon", "textureAmount", 0.25));
+    std::array<float, 3> v{};
+    ASSERT_TRUE(getTunable(variant.get(), Look::Toon, "textureAmount", &v));
+    EXPECT_FLOAT_EQ(v[0], 0.25f);
+
+    UndoManager::getSingleton()->undo();
+    UndoManager::getSingleton()->undo();
+    EXPECT_EQ(sceneEntities().last()->getSubEntity(0)->getMaterialName(), "SS_Orig");
+}

@@ -7,6 +7,7 @@
 #include <array>
 
 #include <OgreMaterial.h>
+#include <OgreTexture.h>
 
 /**
  * Stylized / NPR shader presets (epic #743): toon, outline, rim light, matcap,
@@ -92,6 +93,16 @@ bool setTunable(Ogre::Material* mat, Look look, const QString& key,
                 const std::array<float, 3>& v);
 bool getTunable(const Ogre::Material* mat, Look look, const QString& key,
                 std::array<float, 3>* out);
+
+/// Bind the submesh's ORIGINAL diffuse texture to a built material (base pass
+/// of every technique) and switch the shaders' `useTexture` on. Prefer `tex`
+/// (embedded textures are not always resolvable by name); `texName` is the
+/// fallback. Looks that ignore it (Hologram, X-Ray, Vertex Color) are unaffected.
+bool setBaseTexture(Ogre::Material* mat, const Ogre::TexturePtr& tex, const QString& texName);
+/// Remember / read which original material a texture variant was made from, so
+/// re-applying a preset never chains variants of variants.
+void setSourceMaterial(Ogre::Material* mat, const QString& sourceName);
+QString sourceMaterialOf(const Ogre::Material* mat);
 
 /// True when `mat` was built by buildMaterial (carries the look tag).
 bool lookOfMaterial(const Ogre::Material* mat, Look* out);

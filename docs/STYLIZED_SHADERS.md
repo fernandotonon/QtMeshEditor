@@ -53,6 +53,19 @@ them up with no extra wiring.
   colour — the preset still applies and a `render.shader.stylized` breadcrumb records why.
 * Materials are built with `compile(false)` like the PBR presets.
 
+## Textures are kept
+
+A stylized preset is a shared material, but every submesh keeps its own diffuse
+texture: for each distinct original material the library builds a variant
+`Preset/<name>/<original>` of the stylized material with that material's diffuse
+texture bound (`albedo` / `diffuse_map`, else the first colour texture; normal, roughness,
+metallic, AO and emissive maps are skipped). The shaders mix the flat tunable colour and
+the texture by **Texture amount** (`textureAmount`, 1 = texture, 0 = flat colour).
+Submeshes without a texture use the plain preset material. Variants remember their
+source material, so switching presets never chains variants of variants, undo restores
+the originals, and tunable edits reach every variant. Hologram, X-Ray and Vertex Color
+ignore textures by design.
+
 ## Tunables
 
 Every look has a few parameters (colours, `bands`, `softness`, `highlight`,
