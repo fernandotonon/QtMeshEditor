@@ -702,6 +702,8 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("apply_material"), &MCPServer::toolApplyMaterial},
         {QStringLiteral("list_material_presets"), &MCPServer::toolListMaterialPresets},
         {QStringLiteral("apply_material_preset"), &MCPServer::toolApplyMaterialPreset},
+        {QStringLiteral("list_stylized_tunables"), &MCPServer::toolListStylizedTunables},
+        {QStringLiteral("set_stylized_tunable"), &MCPServer::toolSetStylizedTunable},
         {QStringLiteral("set_hdr_environment"), &MCPServer::toolSetHdrEnvironment},
         {QStringLiteral("get_hdr_environment"), &MCPServer::toolGetHdrEnvironment},
         {QStringLiteral("set_tonemap"), &MCPServer::toolSetTonemap},
@@ -1084,6 +1086,7 @@ QJsonObject MCPServer::callTool(const QString &name, const QJsonObject &args)
             {QStringLiteral("list_morph_targets"), QStringLiteral("morph")},
             {QStringLiteral("describe_material"), QStringLiteral("material_editor")},
             {QStringLiteral("apply_material_preset"), QStringLiteral("material_editor")},
+            {QStringLiteral("set_stylized_tunable"), QStringLiteral("material_editor")},
             {QStringLiteral("create_material"), QStringLiteral("material_editor")},
             {QStringLiteral("generate_mesh_texture"), QStringLiteral("stable_diffusion")},
             {QStringLiteral("cloud_upload"), QStringLiteral("cloud_upload")},
@@ -1471,11 +1474,76 @@ QJsonObject MCPServer::toolApplyMaterial(const QJsonObject &args)
 
 QJsonObject MCPServer::toolListMaterialPresets(const QJsonObject &)
 {
-    auto names = MaterialPresetLibrary::instance()->presetNames();
+    auto* lib = MaterialPresetLibrary::instance();
+    auto names = lib->presetNames();
     QString out = QString("Material presets (%1):").arg(names.size());
-    for (const auto& n : names)
+    for (const auto& n : names) {
         out += "\n  - " + n;
+        const QString desc = lib->presetDescription(n);
+        if (!desc.isEmpty())
+            out += QStringLiteral(" [stylized GLSL] — ") + desc;
+    }
+    out += QStringLiteral("\nStylized presets have tunables: see list_stylized_tunables / set_stylized_tunable.");
     return makeSuccessResult(out);
+}
+
+QJsonObject MCPServer::toolListStylizedTunables(const QJsonObject &args)
+{
+    const QString preset = args["preset"].toString();
+    auto* lib = MaterialPresetLibrary::instance();
+    if (preset.isEmpty() || !lib->isStylized(preset))
+        return makeErrorResult(QString("Error: '%1' is not a stylized preset (see list_material_presets)")
+                                   .arg(preset));
+    QString out = QString("%1 — %2\nTunables:").arg(preset, lib->presetDescription(preset));
+    for (const QVariant& v : lib->presetTunables(preset)) {
+        const QVariantMap m = v.toMap();
+        const bool colour = m["isColour"].toBool();
+        out += QString("\n  %1 (%2): %3 = %4")
+                   .arg(m["key"].toString(), colour ? "colour #rrggbb" : QString("number %1..%2")
+                            .arg(m["min"].toDouble()).arg(m["max"].toDouble()),
+                        m["label"].toString(), m["value"].toString());
+    }
+    return makeSuccessResult(out);
+}
+
+QJsonObject MCPServer::toolSetStylizedTunable(const QJsonObject &args)
+{
+    const QString preset = args["preset"].toString();
+    const QString key = args["key"].toString();
+    auto* lib = MaterialPresetLibrary::instance();
+    if (preset.isEmpty() || !lib->isStylized(preset))
+        return makeErrorResult(QString("Error: '%1' is not a stylized preset (see list_material_presets)")
+                                   .arg(preset));
+    if (key.isEmpty() || !args.contains("value"))
+        return makeErrorResult("Error: 'key' and 'value' are required (see list_stylized_tunables)");
+    const QJsonValue jv = args["value"];
+    QVariant value;
+    if (jv.isDouble()) {
+        value = jv.toDouble();
+    } else if (jv.isString()) {
+        value = jv.toString();
+    } else if (jv.isArray() && jv.toArray().size() == 3) {
+        const QJsonArray a = jv.toArray();
+        for (const auto& c : a)
+            if (!c.isDouble())
+                return makeErrorResult("Error: colour arrays must be [r, g, b] numbers in 0..1");
+        value = QColor::fromRgbF(qBound(0.0, a[0].toDouble(), 1.0), qBound(0.0, a[1].toDouble(), 1.0),
+                                 qBound(0.0, a[2].toDouble(), 1.0));
+    } else {
+        return makeErrorResult("Error: 'value' must be a number, a colour string or an [r,g,b] array");
+    }
+    if (!lib->setPresetTunable(preset, key, value))
+        return makeErrorResult(QString("Error: could not set '%1' on '%2' (unknown key or invalid value)")
+                                   .arg(key, preset));
+    QString applied;   // read back what the shader actually uses (clamped)
+    for (const QVariant& tv : lib->presetTunables(preset)) {
+        const QVariantMap m = tv.toMap();
+        if (m["key"].toString() == key)
+            applied = m["isColour"].toBool() ? m["value"].toString()
+                                             : QString::number(m["value"].toDouble(), 'g', 6);
+    }
+    return makeSuccessResult(QString("Set %1.%2 = %3 (affects every mesh using the preset)")
+                                 .arg(preset, key, applied));
 }
 
 QJsonObject MCPServer::toolApplyMaterialPreset(const QJsonObject &args)
@@ -13223,8 +13291,34 @@ QJsonArray MCPServer::buildToolsList()
     // list_material_presets
     appendTool(
         "list_material_presets",
-        "List the built-in material presets (Plastic / Metal / Wood / Glass / Unlit / Wireframe + PBR templates: Metallic-Roughness, Specular-Glossiness, Unlit PBR + HDR Environment presets: Polished Metal (HDR), Glass (HDR), Skin (HDR-friendly), etc.). Pass any returned name to apply_material_preset.",
+        "List the built-in material presets (Plastic / Metal / Wood / Glass / Unlit / Wireframe + stylized GLSL shaders: Toon, Toon + Outline, Outline, Rim Light, Matcap, Hologram, X-Ray, Gooch, Flat Shaded, Vertex Color + PBR templates: Metallic-Roughness, Specular-Glossiness, Unlit PBR + HDR Environment presets: Polished Metal (HDR), Glass (HDR), Skin (HDR-friendly), etc.). Pass any returned name to apply_material_preset.",
         QJsonObject());
+
+    // list_stylized_tunables / set_stylized_tunable (epic #743)
+    {
+        QJsonObject inputSchema;
+        inputSchema["type"] = "object";
+        inputSchema["properties"] = QJsonObject{
+            {"preset", QJsonObject{{"type", "string"}, {"description", "A stylized preset name (e.g. 'Toon', 'Rim Light')."}}}};
+        inputSchema["required"] = QJsonArray{"preset"};
+        tools.append(buildToolDefinition(
+            "list_stylized_tunables",
+            "List the adjustable parameters (colours, band count, outline width, rim power, ...) of a stylized shader preset with their current values and ranges.",
+            inputSchema));
+    }
+    {
+        QJsonObject inputSchema;
+        inputSchema["type"] = "object";
+        inputSchema["properties"] = QJsonObject{
+            {"preset", QJsonObject{{"type", "string"}, {"description", "A stylized preset name."}}},
+            {"key", QJsonObject{{"type", "string"}, {"description", "Tunable key from list_stylized_tunables (e.g. 'bands', 'outlineWidth', 'baseColour')."}}},
+            {"value", QJsonObject{{"description", "Number, or for colour tunables a '#rrggbb' string or [r,g,b] array (0..1)."}}}};
+        inputSchema["required"] = QJsonArray{"preset", "key", "value"};
+        tools.append(buildToolDefinition(
+            "set_stylized_tunable",
+            "Set one parameter of a stylized shader preset. The change applies to every mesh that uses the preset and is visible immediately.",
+            inputSchema));
+    }
 
     // apply_material_preset
     {

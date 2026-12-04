@@ -6619,11 +6619,27 @@ int CLIPipeline::cmdMaterial(int argc, char* argv[])
     bool pbrNoNormal = false, pbrNoRoughness = false, pbrNoHeight = false;
     // #405 Real-ESRGAN upscaling (shares --texture as the input).
     int upscaleFactor = 0;
+    // Epic #743: stylized-shader tunables (--tunable key=value, repeatable)
+    // and --list-tunables <preset>.
+    QStringList tunableArgs;
+    QString listTunablesPreset;
 
     for (int i = 1; i < argc; ++i) {
         QString arg(argv[i]);
         if (arg == "material" || arg == "--cli") continue;
         if (arg == "--list-presets") { listPresets = true; continue; }
+        if (arg == "--tunable" || arg == "--list-tunables") {
+            // a trailing option must not be skipped silently (the command would
+            // then default its output to the input and overwrite it)
+            if (i + 1 >= argc || QString(argv[i + 1]).isEmpty()) {
+                err() << "Error: " << arg << " needs a value." << Qt::endl;
+                return 2;
+            }
+            if (arg == "--tunable") tunableArgs << QString(argv[i + 1]);
+            else listTunablesPreset = QString(argv[i + 1]);
+            ++i;
+            continue;
+        }
         if (arg == "--preview-list-presets") { previewList = true; continue; }
         if (arg == "--preview-apply" || arg == "--preview-toggle") {
             // A preview option without a value must not fall through to the ordinary
@@ -6815,6 +6831,48 @@ int CLIPipeline::cmdMaterial(int argc, char* argv[])
         return 0;
     }
 
+    // --list-tunables <preset>: key TAB kind TAB range TAB value TAB label.
+    if (!listTunablesPreset.isEmpty()) {
+        if (!lib->isStylized(listTunablesPreset)) {
+            err() << "Error: '" << listTunablesPreset << "' is not a stylized preset." << Qt::endl;
+            return 2;
+        }
+        if (!initOgreHeadless()) return 1;
+        QString out;
+        for (const QVariant& v : lib->presetTunables(listTunablesPreset)) {
+            const QVariantMap m = v.toMap();
+            const bool colour = m["isColour"].toBool();
+            out += QStringLiteral("%1\t%2\t%3\t%4\t%5\n")
+                       .arg(m["key"].toString(), colour ? QStringLiteral("colour") : QStringLiteral("number"),
+                            colour ? QStringLiteral("#rrggbb")
+                                   : QStringLiteral("%1..%2").arg(m["min"].toDouble()).arg(m["max"].toDouble()),
+                            m["value"].toString(), m["label"].toString());
+        }
+        cliWrite(out);
+        return 0;
+    }
+
+    // Validate --tunable up front (a typo must not cost a model load).
+    QList<QPair<QString, QString>> tunables;
+    if (!tunableArgs.isEmpty()) {
+        if (presetName.isEmpty() || !lib->isStylized(presetName)) {
+            err() << "Error: --tunable needs --preset <stylized preset> "
+                     "(see: qtmesh material --list-presets)." << Qt::endl;
+            return 2;
+        }
+        QStringList validKeys;
+        for (const QVariant& v : lib->presetTunables(presetName)) validKeys << v.toMap()["key"].toString();
+        for (const QString& t : tunableArgs) {
+            const int eq = t.indexOf('=');
+            if (eq <= 0 || !validKeys.contains(t.left(eq))) {
+                err() << "Error: --tunable expects key=value with a key of '" << presetName
+                      << "' (valid: " << validKeys.join(", ") << ")." << Qt::endl;
+                return 2;
+            }
+            tunables.append({t.left(eq), t.mid(eq + 1)});
+        }
+    }
+
     const bool hasHdrMaterialOps = !envName.isEmpty() || hasEnvIntensity || hasEnvTint;
 
     if (inputPath.isEmpty() || (presetName.isEmpty() && !hasHdrMaterialOps)) {
@@ -6907,6 +6965,40 @@ int CLIPipeline::cmdMaterial(int argc, char* argv[])
 
     if (!presetName.isEmpty())
         lib->applyPreset(presetName);
+    for (const auto& kv : tunables) {
+        if (!lib->setPresetTunable(presetName, kv.first, kv.second)) {
+            err() << "Error: invalid value '" << kv.second << "' for tunable '" << kv.first << "'." << Qt::endl;
+            return 2;
+        }
+    }
+
+    // A stylized preset renders through GLSL programs that no model format can
+    // carry, so asking for a .png writes a rendered preview instead of a model.
+    if (!presetName.isEmpty() && lib->isStylized(presetName)
+        && outputPath.endsWith(QLatin1String(".png"), Qt::CaseInsensitive)) {
+        QList<Ogre::Entity*> renderEntities;
+        for (auto* obj : entities)
+            if (obj && obj->getMovableType() == "Entity")
+                renderEntities.append(static_cast<Ogre::Entity*>(obj));
+        TurntableOptions ropts;
+        ropts.width = qBound(64, genWidth, 4096);
+        ropts.height = qBound(64, genHeight, 4096);
+        ropts.frameCount = 1;
+        ropts.studio = true;
+        QList<QImage> frames;
+        QString renderError;
+        const bool rendered = ModelTurntableRenderer::renderToImages(renderEntities, ropts, &frames, &renderError)
+                              && !frames.isEmpty();
+        ModelTurntableRenderer::shutdown();
+        if (!rendered || !frames.first().save(outputPath)) {
+            err() << "Error: " << (renderError.isEmpty() ? QStringLiteral("render failed") : renderError) << Qt::endl;
+            return 1;
+        }
+        SentryReporter::addBreadcrumb("file.export", outputPath);
+        cliWrite(QStringLiteral("Wrote stylized preview PNG: %1 (preset=%2)\n")
+                     .arg(QFileInfo(outputPath).fileName(), presetName));
+        return 0;
+    }
 
     auto* matMgr = Ogre::MaterialManager::getSingletonPtr();
     if (!presetName.isEmpty() && matMgr && (hasEnvIntensity || hasEnvTint)) {
