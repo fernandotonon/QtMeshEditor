@@ -1,6 +1,7 @@
 #include "MaterialPreviewState.h"
 #include "MaterialPreviewPresets.h"
 #include "MaterialEditorQML.h"
+#include "StylizedShaders.h"
 #include "GamificationManager.h"
 #include "HDR/HdrMaterialScript.h"
 #include "MaterialPreviewRenderer.h"
@@ -5684,6 +5685,12 @@ void MaterialEditorQML::importMaterialFile(const QString &filePath)
         QString directory = fileInfo.absolutePath();
         QString fileName = fileInfo.fileName();
         
+        // A stylized-preset script references embedded GLSL programs: register them first.
+        QFile scriptFile(filePath);
+        const bool stylized = scriptFile.open(QIODevice::ReadOnly)
+            && scriptFile.readAll().contains("QtMesh/Stylized/");
+        if (stylized) StylizedShaders::ensurePrograms();
+
         // Add resource location
         Ogre::ResourceGroupManager::getSingleton().addResourceLocation(
             directory.toStdString(), "FileSystem", fileName.toStdString(), true);
@@ -5694,6 +5701,7 @@ void MaterialEditorQML::importMaterialFile(const QString &filePath)
         // Reload materials
         Ogre::MaterialManager::getSingleton().reloadAll(true);
         Ogre::MeshManager::getSingleton().reloadAll(true);
+        if (stylized) StylizedShaders::adoptAllLoadedMaterials();
         
         qDebug() << "Successfully imported material file:" << filePath;
     } catch (const std::exception& e) {

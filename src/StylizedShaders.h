@@ -111,6 +111,8 @@ bool lookOfMaterial(const Ogre::Material* mat, Look* out);
 /// restores the look/source/tunable bindings that scripts cannot carry. False if it
 /// is not a stylized-program material.
 bool adoptLoadedMaterial(Ogre::Material* mat);
+/// adoptLoadedMaterial over every Preset/* material; returns how many were restored.
+int adoptAllLoadedMaterials();
 
 } // namespace StylizedShaders
 

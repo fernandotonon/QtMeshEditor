@@ -938,6 +938,18 @@ bool adoptLoadedMaterial(Ogre::Material* mat)
     return true;
 }
 
+int adoptAllLoadedMaterials()
+{
+    auto* mgr = Ogre::MaterialManager::getSingletonPtr();
+    if (!mgr) return 0;
+    int n = 0;
+    for (auto& kv : mgr->getResourceIterator()) {
+        auto* m = static_cast<Ogre::Material*>(kv.second.get());
+        if (m->getName().rfind("Preset/", 0) == 0 && adoptLoadedMaterial(m)) ++n;
+    }
+    return n;
+}
+
 bool lookOfMaterial(const Ogre::Material* mat, Look* out)
 {
     if (!mat || mat->getNumTechniques() == 0 || mat->getTechnique(0)->getNumPasses() == 0)
