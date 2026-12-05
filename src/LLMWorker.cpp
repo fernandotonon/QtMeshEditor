@@ -571,6 +571,11 @@ LLMWorker::PromptFamily LLMWorker::detectPromptFamily(const QString &t)
     if (t.isEmpty()) return PromptFamily::Unknown;
     // Gemma 4 first: its template also mentions roles a looser check could misread.
     if (t.contains(QLatin1String("<|turn>"))) return PromptFamily::Gemma4;
+    // Qwen 4 is ChatML-shaped but opens every conversation with a system turn
+    // "Reasoning effort is set to <off|low|high|xhigh>." — plain ChatML would
+    // leave the effort at its default (high) and the agent's token budget would
+    // go to thinking.
+    if (t.contains(QLatin1String("Reasoning effort is set to"))) return PromptFamily::Qwen4;
     if (t.contains(QLatin1String("<|im_start|>"))) return PromptFamily::ChatML;
     if (t.contains(QLatin1String("<start_of_turn>"))) return PromptFamily::Gemma;
     if (t.contains(QLatin1String("<|start_header_id|>"))) return PromptFamily::Llama3;
@@ -594,6 +599,16 @@ QString LLMWorker::formatChatPrompt(PromptFamily family, const QString &embedded
         // switch. Instruct-only models (Qwen 2.5, Qwen3 2507) have no <think>.
         if (embeddedTemplate.contains(QLatin1String("enable_thinking")))
             p += QStringLiteral("<think>\n\n</think>\n\n");
+        return p;
+    case PromptFamily::Qwen4:
+        // The template's own "no thinking" rendering: effort off in the leading
+        // system turn, the caller's system prompt as a second system turn, and
+        // an assistant turn that opens with an already-closed think block.
+        p += QStringLiteral("<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n");
+        if (!systemPrompt.isEmpty())
+            p += QStringLiteral("<|im_start|>system\n") + systemPrompt + QStringLiteral("<|im_end|>\n");
+        p += QStringLiteral("<|im_start|>user\n") + userPrompt + QStringLiteral("<|im_end|>\n");
+        p += QStringLiteral("<|im_start|>assistant\n<think></think>");
         return p;
     case PromptFamily::Gemma4:
         // Thinking is off unless <|think|> opens the system turn.
