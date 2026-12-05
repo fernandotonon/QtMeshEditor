@@ -533,8 +533,8 @@ jobs:
       run: |
         cp "${{github.workspace}}/bin/QtMeshEditor.exe" "${{github.workspace}}/bin/QtMeshEditor.debug.exe"
         "D:/a/QtMeshEditor/Qt/Tools/mingw1510_64/bin/strip.exe" --strip-debug "${{github.workspace}}/bin/QtMeshEditor.exe"
-        curl -sL https://sentry.io/get-cli/ | bash
-        /usr/local/bin/sentry-cli debug-files upload --include-sources "${{github.workspace}}/bin/QtMeshEditor.debug.exe"
+        npm install -g @sentry/cli@2  # get-cli now installs the v4 "sentry" binary, not sentry-cli
+        sentry-cli debug-files upload --include-sources "${{github.workspace}}/bin/QtMeshEditor.debug.exe"
         rm -f "${{github.workspace}}/bin/QtMeshEditor.debug.exe"
       shell: bash
 
@@ -1197,7 +1197,7 @@ jobs:
         sudo objcopy --only-keep-debug ./bin/QtMeshEditor ./bin/QtMeshEditor.debug
         sudo strip --strip-debug --strip-unneeded ./bin/QtMeshEditor
         sudo objcopy --add-gnu-debuglink=./bin/QtMeshEditor.debug ./bin/QtMeshEditor
-        curl -sL https://sentry.io/get-cli/ | bash
+        npm install -g @sentry/cli@2  # get-cli now installs the v4 "sentry" binary, not sentry-cli
         sentry-cli debug-files upload --include-sources ./bin/QtMeshEditor.debug
         sudo rm -f ./bin/QtMeshEditor.debug
 
@@ -2734,7 +2734,7 @@ jobs:
         BIN_PATH="${{github.workspace}}/bin/QtMeshEditor.app/Contents/MacOS/QtMeshEditor"
         sudo dsymutil "$BIN_PATH" -o "${{github.workspace}}/bin/QtMeshEditor.dSYM"
         sudo strip "$BIN_PATH"
-        curl -sL https://sentry.io/get-cli/ | bash
+        npm install -g @sentry/cli@2  # get-cli now installs the v4 "sentry" binary, not sentry-cli
         sentry-cli debug-files upload --include-sources "${{github.workspace}}/bin/QtMeshEditor.dSYM"
 
     - name: Copy Qt libs to app folder
@@ -3074,7 +3074,7 @@ jobs:
 
     - name: Install sentry-cli
       run: |
-        curl -sL https://sentry.io/get-cli/ | bash
+        npm install -g @sentry/cli@2  # get-cli now installs the v4 "sentry" binary, not sentry-cli
 
     - name: Create Sentry release and associate commits
       env:
