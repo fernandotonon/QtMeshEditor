@@ -290,7 +290,9 @@ TEST_F(StylizedShadersGl, EveryLookRendersSomethingOnASphere)
         ASSERT_TRUE(ModelTurntableRenderer::renderToImages(entities, options, &frames, &err))
             << n.toStdString() << ": " << err.toStdString();
         ASSERT_EQ(frames.size(), 1);
-        EXPECT_GT(distinctColours(frames.first()), 3) << n.toStdString() << " rendered a flat image";
+        // A stylized look is legitimately sparse (Outline = fill + outline + background = 3 colours);
+        // a render that failed is ONE flat colour, so more than two is the bar.
+        EXPECT_GT(distinctColours(frames.first()), 2) << n.toStdString() << " rendered a flat image";
     }
     ModelTurntableRenderer::shutdown();
 }
@@ -371,7 +373,9 @@ TEST_F(StylizedShadersGl, SkinnedMeshRendersUnderAStylizedPreset)
     sel->clear();
     sel->append(skinned->getParentSceneNode());
     MaterialPresetLibrary::instance()->applyPreset("Toon + Outline");
-    EXPECT_EQ(skinned->getSubEntity(0)->getMaterialName(), "Preset/Toon + Outline");
+    // A preset applied to a textured material is a per-source-material variant
+    // ("Preset/Toon + Outline/<source>") so the original diffuse survives.
+    EXPECT_EQ(skinned->getSubEntity(0)->getMaterialName().rfind("Preset/Toon + Outline", 0), 0u);
     EXPECT_FALSE(skinned->isHardwareAnimationEnabled());   // CPU skinning feeds the shader
 
     TurntableOptions options;
