@@ -381,13 +381,13 @@ QString AIAgentManager::repairMissingImageInput(AIAgent::Step& step, const QStri
 bool AIAgentManager::isRecommendedModelName(const QString& modelName)
 {
     // Models known to hold a multi-step JSON tool protocol together: the
-    // Qwen Instruct line at 4B+ (Qwen3 2507, Qwen 3.5/3.6) and anything
+    // Qwen Instruct line at 4B+ (Qwen3 2507, Qwen 3.5/3.6/3.8, Qwen 4) and anything
     // 7B+/MoE. Substring match on the file/name the user loaded
     // (case-insensitive). Gemma 4 E2B/E4B are deliberately absent: small
     // edge models, not yet measured on the agent's protocol.
     static const QStringList markers = {
         "qwen3-4b-instruct", "qwen3-30b", "qwen2.5-7b", "qwen 2.5 7b", "qwen3 4b", "qwen3 30b",
-        "qwen3.5-4b", "qwen 3.5 4b", "qwen3.5-9b", "qwen 3.5 9b", "qwen3.6", "qwen 3.6",
+        "qwen3.5-4b", "qwen 3.5 4b", "qwen3.5-9b", "qwen 3.5 9b", "qwen3.6", "qwen 3.6", "qwen3.8", "qwen 3.8", "qwen4", "qwen 4",
     };
     const QString n = modelName.toLower();
     for (const QString& m : markers) if (n.contains(m)) return true;
