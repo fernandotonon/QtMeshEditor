@@ -167,6 +167,12 @@ Asset Asset::fromJson(const QJsonObject& o)
     return a;
 }
 
+const StageState* Asset::stage(const QString& id) const
+{
+    for (const StageState& s : stages) if (s.id == id) return &s;
+    return nullptr;
+}
+
 StageState* Asset::stage(const QString& id)
 {
     for (StageState& s : stages) if (s.id == id) return &s;
@@ -328,10 +334,14 @@ QString stageInputHash(const Asset& asset, const QString& stageId)
     h.addData(typeName(asset.type).toUtf8());
     h.addData(stageId.toUtf8());
     // upstream completed stages feed this one: a re-run upstream invalidates it
-    for (const StageState& s : asset.stages) {
-        if (s.id == stageId) break;
-        h.addData(s.inputHash.toUtf8());
-        h.addData(s.runToken.toUtf8());   // a re-run changes the output even when its input did not
+    // walk the PIPELINE order (not the order the records were appended in: a stage added on
+    // a later resume, e.g. a new animation, would otherwise hash stages that run after it)
+    for (const StageDef& d : pipelineFor(asset.type, asset.requirements)) {
+        if (d.id == stageId) break;
+        const StageState* s = asset.stage(d.id);
+        if (!s) continue;
+        h.addData(s->inputHash.toUtf8());
+        h.addData(s->runToken.toUtf8());   // a re-run changes the output even when its input did not
     }
     return QString::fromLatin1(h.result().toHex());
 }
@@ -387,6 +397,7 @@ QJsonObject run(Manifest& m, StageRunner& runner, const RunOptions& opt)
         a.status = QStringLiteral("running");
         a.reviewReasons.clear();
         bool failed = false;
+        bool interrupted = false;
         runner.prepareAsset(a);
         // Resume: the scene was just emptied. Completed scene-changing stages are not
         // re-run, so reload the state the last of them left behind; when that is not
@@ -408,7 +419,7 @@ QJsonObject run(Manifest& m, StageRunner& runner, const RunOptions& opt)
             break;
         }
         for (const StageDef& d : stages) {
-            if (opt.cancelled && opt.cancelled()) { failed = false; break; }
+            if (opt.cancelled && opt.cancelled()) { interrupted = true; break; }
             const QString hash = stageInputHash(a, d.id);
             StageState* st = a.stage(d.id);
             if (!st) { a.stages << StageState{d.id}; st = &a.stages.last(); }
@@ -456,7 +467,8 @@ QJsonObject run(Manifest& m, StageRunner& runner, const RunOptions& opt)
             if (opt.checkpoint) opt.checkpoint(m);
             if (failed) break;
         }
-        finalizeAsset(a, failed);
+        if (interrupted) a.status = QStringLiteral("pending");   // unfinished: a resume continues it
+        else finalizeAsset(a, failed);
         if (opt.checkpoint) opt.checkpoint(m);
     }
     return m.summary();

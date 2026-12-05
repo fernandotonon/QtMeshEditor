@@ -1028,7 +1028,7 @@ qtmesh batch-assets --status <manifest.json> [--json]`}
             examples={[
               'qtmesh batch-assets ./concepts -o ./out --plan --max-triangles 20000',
               'qtmesh batch-assets ./concepts -o ./out --plan --animations idle,walk,run --format glb --json',
-              'qtmesh batch-assets --status ./out/manifest.json',
+              'qtmesh batch-assets --status ./out/batch_manifest.json',
             ]}
           />
 
@@ -1048,7 +1048,7 @@ qtmesh agent-bench --run [--model NAME] [--cases id,id | --category C] [--report
               ['--json', 'Machine-readable output'],
             ]}
             examples={[
-              'qtmesh agent-bench --list --category rigging',
+              'qtmesh agent-bench --list --category rig',
               'qtmesh agent-bench --run --model Qwen3.5-9B-Q4_K_M.gguf --report qwen9b.json',
               'qtmesh agent-bench --compare qwen4b.json qwen9b.json',
             ]}

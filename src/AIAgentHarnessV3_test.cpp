@@ -594,6 +594,34 @@ TEST(AssetBatchTest, ResumeReusesFinishedStagesAndOnlyRerunsWhatChanged)
     EXPECT_TRUE(reimaged.assets[0].stages.isEmpty());
 }
 
+TEST(AssetBatchTest, CancellationLeavesTheAssetUnfinishedNotCompleted)
+{
+    QTemporaryDir src, out;
+    writeFile(src.filePath("props/crate.png"), "BBB");
+    Manifest m = buildManifest(src.path(), out.path(), Requirements{});
+    ScriptedRunner r;
+    RunOptions opt;
+    int checks = 0;
+    opt.cancelled = [&] { return ++checks > 2; };   // interrupted after a couple of stages
+    run(m, r, opt);
+    EXPECT_EQ(m.assets[0].status, "pending");
+    EXPECT_NE(m.assets[0].status, "completed");
+}
+
+TEST(AssetBatchTest, StageHashFollowsPipelineOrderNotRecordOrder)
+{
+    QTemporaryDir src, out;
+    writeFile(src.filePath("props/crate.png"), "BBB");
+    Manifest m = buildManifest(src.path(), out.path(), Requirements{});
+    ScriptedRunner r;
+    run(m, r, RunOptions{});
+    Asset a = m.assets[0];
+    const QString stage = a.stages.at(1).id;
+    const QString before = stageInputHash(a, stage);
+    std::reverse(a.stages.begin(), a.stages.end());   // records appended in another order
+    EXPECT_EQ(stageInputHash(a, stage), before);
+}
+
 TEST(AssetBatchTest, SameStemDifferentExtensionGetsDistinctNames)
 {
     QTemporaryDir src, out;

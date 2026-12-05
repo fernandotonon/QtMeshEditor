@@ -87,6 +87,7 @@ struct Asset {
     QJsonObject toJson() const;
     static Asset fromJson(const QJsonObject& o);
     StageState* stage(const QString& id);
+    const StageState* stage(const QString& id) const;
 };
 
 struct Manifest {

@@ -1124,6 +1124,7 @@ void AIAgentManager::runStep(int idx)
         SentryReporter::addBreadcrumb("ai.agent.step", swapNote);
     }
     const qint64 releaseMs = swapNote.isEmpty() ? 0 : swapTimer.elapsed();
+    m_stats.attemptedTools << s.tool;   // before the call: cancel / a failed restore must still count it
     const QJsonObject result = m_executor->callTool(s.tool, s.arguments);
     setStepProgress(QString(), -1.0);   // the tool returned — no bar between steps
     if (m_lifecycle.released()) {
@@ -1149,7 +1150,6 @@ void AIAgentManager::runStep(int idx)
     setState(State::Observing);
     Observation ob = observationFromToolResult(idx, s.tool, result);
     m_observations << ob;
-    m_stats.attemptedTools << s.tool;
     trace(QStringLiteral("tool %1 %2").arg(s.tool, ob.status), s.signature() + QStringLiteral("\n--- result ---\n") + ob.raw);
     noteTouchedObjects(s, ob);
 

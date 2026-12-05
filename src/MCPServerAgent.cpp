@@ -421,9 +421,9 @@ private:
     }
     void selectOnly()
     {
-        Ogre::Entity* e = resolveEntity({});
-        if (e && e->getParentSceneNode())
-            m_srv->callTool(QStringLiteral("select_entity"), {{"name", QString::fromStdString(e->getParentSceneNode()->getName())}});
+        // the node THIS batch created, never "the first selected / first scene entity" (the user's mesh)
+        if (!m_owned.isEmpty())
+            m_srv->callTool(QStringLiteral("select_entity"), {{"name", m_owned.first()}});
     }
     MCPServer* m_srv;
     QString m_source;
