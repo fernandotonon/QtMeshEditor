@@ -30,6 +30,8 @@ const NAV = [
     { id: 'cmd-decimate', label: 'decimate' },
     { id: 'cmd-atlas', label: 'atlas' },
     { id: 'cmd-optimize', label: 'optimize' },
+    { id: 'cmd-batch-assets', label: 'batch-assets' },
+    { id: 'cmd-agent-bench', label: 'agent-bench' },
     { id: 'cmd-uv', label: 'uv' },
   ]},
   { section: 'Scan Reference', items: [
@@ -1008,6 +1010,49 @@ Mesh Optimization
               plus <Code>inputBytes</Code>/<Code>outputBytes</Code>/<Code>bytesDelta</Code>.
             </p>
           </CmdSection>
+
+          <CmdSection id="cmd-batch-assets" name="batch-assets" description={<>Plan and inspect an <strong>asset-factory batch</strong>: scan a folder of source images, classify each one (character / creature / prop / environment / uncertain), detect duplicates by content hash, and write the resumable <Code>qtmesh-asset-batch-v1</Code> manifest with the per-asset pipeline (generate, simplify, validate, rig, animate, render, visual QA, export). The CLI only <em>plans</em> and reports status. Execution needs the editor scene and AI models, so run it from the GUI or the MCP server with the <Code>batch_assets</Code> tool, which reuses and updates the same manifest (finished stages are skipped on resume).</>}
+            synopsis={`qtmesh batch-assets <source_folder> -o <output_folder> --plan [options]
+qtmesh batch-assets --status <manifest.json> [--json]`}
+            options={[
+              ['-o, --output <dir>', 'Output folder for the manifest and generated assets'],
+              ['--plan', 'Write the manifest with the per-asset pipeline without running it (required on the CLI)'],
+              ['--status <manifest>', 'Summarise a manifest: completed / needs_review / failed counts'],
+              ['--max-triangles N', 'Triangle budget applied to every asset'],
+              ['--animations <list>', 'Animations for characters, comma-separated (e.g. idle,walk,run)'],
+              ['--no-rig', 'Skip rigging and animation stages'],
+              ['--no-visual-qa', 'Skip the vision-model QA stage'],
+              ['--format <fmt>', 'Export format: glb or fbx'],
+              ['--json', 'Machine-readable output'],
+            ]}
+            examples={[
+              'qtmesh batch-assets ./concepts -o ./out --plan --max-triangles 20000',
+              'qtmesh batch-assets ./concepts -o ./out --plan --animations idle,walk,run --format glb --json',
+              'qtmesh batch-assets --status ./out/manifest.json',
+            ]}
+          />
+
+          <CmdSection id="cmd-agent-bench" name="agent-bench" description={<>Benchmark suite for local orchestrator models. Runs the AI agent over a fixed set of tasks (28 cases across scene, materials, rigging, generation, workflows and failure handling) and records completion, steps, invalid tool calls, retries, replans, wall time, model-swap time, verification outcome and whether a confirmation was needed. Cases that need real asset files are reported as <Code>skipped</Code>. Compare two reports to pick a model.</>}
+            synopsis={`qtmesh agent-bench --list [--category C] [--json]
+qtmesh agent-bench --compare report_a.json report_b.json [--json]
+qtmesh agent-bench --run [--model NAME] [--cases id,id | --category C] [--report out.json] [--timeout SEC]`}
+            options={[
+              ['--list', 'List the benchmark cases'],
+              ['--run', 'Run the cases against a local model'],
+              ['--compare <a> <b>', 'Compare two saved reports'],
+              ['--model <name>', 'GGUF model to load (default: last used / first available)'],
+              ['--cases <ids>', 'Run only these case ids (comma-separated)'],
+              ['--category <c>', 'Filter cases by category'],
+              ['--report <file>', 'Write the JSON report to a file'],
+              ['--timeout <sec>', 'Per-case timeout'],
+              ['--json', 'Machine-readable output'],
+            ]}
+            examples={[
+              'qtmesh agent-bench --list --category rigging',
+              'qtmesh agent-bench --run --model Qwen3.5-9B-Q4_K_M.gguf --report qwen9b.json',
+              'qtmesh agent-bench --compare qwen4b.json qwen9b.json',
+            ]}
+          />
 
           <CmdSection id="cmd-uv" name="uv" description={<>Automatic UV unwrap via <a href="https://github.com/jpcy/xatlas" className={s.link}>xatlas</a> — the MIT library Blender and Godot use under the hood. Segments the mesh into <em>charts</em> (groups of connected faces with low distortion), parameterizes each chart to 2D, and packs them into a single rectangular atlas. Useful for lightmap baking (write to UV1), texture baking on photogrammetry / sculpted / procedural meshes that ship without UVs, repairing degenerate authored UVs, and atlasing assets so they can share a single texture binding (combine with <a href="#cmd-atlas" className={s.link}>qtmesh atlas</a>). Skin weights and other vertex attributes survive the seam-split remap.</>}
             synopsis={`qtmesh uv <file> --info [--json]

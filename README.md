@@ -230,6 +230,8 @@ qtmesh anim hero.fbx --constraint ik --owner "bone:*/mixamorig:LeftHand" --targe
 qtmesh anim hero.glb --graph-info --json
 
 # Vertex Animation Textures (OpenVAT) — four modes, one baker
+qtmesh batch-assets ./concepts -o ./out --plan --animations idle,walk   # asset factory: classify images, detect duplicates, write the resumable batch manifest (run it from the editor via the batch_assets MCP tool)
+qtmesh agent-bench --run --model Qwen3.5-9B-Q4_K_M.gguf --report r.json        # benchmark a local model as the AI agent orchestrator (--list, --compare a.json b.json)
 qtmesh vat character.fbx --anim Walk --fps 30 -o walk_vat/            # skeletal: per-vertex positions + normals (Godot/Unity/Unreal shaders in tools/vat-shaders/)
 qtmesh vat pieces.fbx --anim Explode --mode rigid --target godot -o out/  # rigid-body: one quaternion + pivot per submesh chunk (destruction / mechanical), ships openvat_rigid.gdshader
 qtmesh vat cache.abc --mode mesh-anim --anim Cache -o out/              # vertex cache (Alembic / VAT_POSE clip)
