@@ -56,6 +56,7 @@ SceneLightingController.cpp
 ShadowController.cpp
 SceneLightsIO.cpp
 SceneLightsCLI.cpp
+AIAgentCLI.cpp
 SelectionBoxObject.cpp
 ObjectItemModel.cpp
 MaterialComboDelegate.cpp
@@ -70,6 +71,7 @@ LLMSettingsWidget.cpp
 MCPServer.cpp
 MCPServerRig.cpp
 MCPServerSceneOps.cpp
+MCPServerAgent.cpp
 MCPSettingsDialog.cpp
 SentryReporter.cpp
 BoneWeightOverlay.cpp
@@ -359,6 +361,11 @@ MeshValidator.cpp
 MeshWeldOps.cpp
 AIChatManager.cpp
 AIAgentManager.cpp
+AIAgentVerifier.cpp
+AIModelLifecycle.cpp
+AIVisualInspection.cpp
+AIAgentWorkflows.cpp
+AssetBatch.cpp
 AIAgentTypes.cpp
 AICapabilityRegistry.cpp
 AIToolRouter.cpp
@@ -618,6 +625,12 @@ AIChatManager.h
 ClickFocusFilter.h
 NativeMessageBoxGuard.h
 AIAgentManager.h
+AIAgentCLI.h
+AIAgentVerifier.h
+AIModelLifecycle.h
+AIVisualInspection.h
+AIAgentWorkflows.h
+AssetBatch.h
 AIAgentTypes.h
 AICapabilityRegistry.h
 AIToolRouter.h

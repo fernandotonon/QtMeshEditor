@@ -238,7 +238,7 @@ if(ENABLE_LOCAL_LLM)
     FetchContent_Declare(
         llama_cpp
         GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git
-        GIT_TAG b9267
+        GIT_TAG b13000
         GIT_SHALLOW TRUE
     )
 
@@ -295,6 +295,24 @@ if(ENABLE_STABLE_DIFFUSION)
     )
 
     FetchContent_MakeAvailable(stable_diffusion_cpp)
+
+    # sd.cpp (545fac4) shares llama.cpp's ggml and still calls the per-op
+    # precision setters that ggml replaced with ggml_prec_set_acc (llama.cpp
+    # >= ~b12990, needed for Qwen 4). Force-include a header that maps the old
+    # names onto the new call; it is only used when ggml.h no longer declares
+    # them, so an older llama.cpp pin keeps working untouched.
+    # Only meaningful when llama.cpp supplies the shared ggml (ENABLE_LOCAL_LLM);
+    # a stable-diffusion-only build uses sd.cpp's own ggml and needs no shim.
+    set(_qtmesh_has_set_prec 0)
+    if(llama_cpp_SOURCE_DIR AND EXISTS "${llama_cpp_SOURCE_DIR}/ggml/include/ggml.h")
+        file(READ "${llama_cpp_SOURCE_DIR}/ggml/include/ggml.h" _qtmesh_ggml_h)
+        string(FIND "${_qtmesh_ggml_h}" "ggml_mul_mat_set_prec" _qtmesh_has_set_prec)
+    endif()
+    if(_qtmesh_has_set_prec EQUAL -1 AND TARGET stable-diffusion)
+        target_compile_options(stable-diffusion PRIVATE
+            -include "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sd_ggml_compat.h")
+        message(STATUS "stable-diffusion.cpp: ggml precision-setter compat shim enabled")
+    endif()
 
     # Include stable-diffusion.cpp headers
     include_directories(

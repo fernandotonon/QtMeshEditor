@@ -367,11 +367,34 @@ Rectangle {
         }
     }
 
+    // ---- Harness status (#1004 visual QA availability, #1005 memory policy) ----
+    Rectangle {
+        id: capabilityHint
+        anchors { top: modelHint.bottom; left: parent.left; right: parent.right }
+        visible: AIChatManager.agentMode && AIChatManager.modelAvailable
+        height: visible ? capText.implicitHeight + 6 : 0
+        color: "transparent"
+        Connections {
+            target: AIChatManager
+            function onCurrentModelNameChanged() { AIAgentManager.refreshVisualStatus() }
+        }
+        Component.onCompleted: AIAgentManager.refreshVisualStatus()
+        Text {
+            id: capText
+            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 8; rightMargin: 8 }
+            wrapMode: Text.Wrap
+            font.pixelSize: 9
+            opacity: 0.6
+            color: PropertiesPanelController.textColor
+            text: AIAgentManager.visualInspectionStatus + "\n" + AIAgentManager.memoryStatus
+        }
+    }
+
     // ---- Single selectable conversation area ----
     Flickable {
         id: msgFlick
         anchors {
-            top: modelHint.bottom; left: parent.left; right: parent.right
+            top: capabilityHint.bottom; left: parent.left; right: parent.right
             bottom: planCard.top; bottomMargin: 0
         }
         clip: true

@@ -35,6 +35,7 @@ bool isCliSubcommand(const QString& arg)
         QStringLiteral("morph"),
         QStringLiteral("nodeanim"), QStringLiteral("ps1"), QStringLiteral("cloud"),
         QStringLiteral("mocap"), QStringLiteral("lipsync"), QStringLiteral("dna"), QStringLiteral("body"), QStringLiteral("character"),
+        QStringLiteral("agent-bench"), QStringLiteral("batch-assets"),
     };
     return kSubcommands.contains(arg);
 }

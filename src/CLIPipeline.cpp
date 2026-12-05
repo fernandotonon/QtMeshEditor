@@ -19,6 +19,7 @@
 #include <cmath>
 #include "SceneLightsIO.h"
 #include "SceneLightsCLI.h"
+#include "AIAgentCLI.h"
 #include "VertexPaintCLI.h"
 #include "Mocap/MocapCLI.h"
 #include "AudioToFace/LipsyncCLI.h"
@@ -1801,6 +1802,8 @@ int CLIPipeline::run(int argc, char* argv[])
     else if (cmd == "vat") rc = cmdVat(argc, argv);
     else if (cmd == "uv") rc = cmdUv(argc, argv);
     else if (cmd == "hdri") rc = cmdHdri(argc, argv);
+    else if (cmd == "agent-bench") rc = AIAgentCLI::runBench(argc, argv);
+    else if (cmd == "batch-assets") rc = AIAgentCLI::runBatch(argc, argv);
     else if (cmd == "light") rc = SceneLightsCLI::run(argc, argv);
     else if (cmd == "vertex-paint") rc = VertexPaintCLI::runPaint(argc, argv);
     else if (cmd == "vertex-bake") rc = VertexPaintCLI::runBake(argc, argv);

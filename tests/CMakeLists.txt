@@ -69,6 +69,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ShadowController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SceneLightsIO.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SceneLightsCLI.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SelectionBoxObject.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ObjectItemModel.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MaterialComboDelegate.cpp
@@ -81,6 +82,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelDownloader.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelFetch.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelFetch_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentHarnessV3_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SDManager.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SDWorker.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SdCliHelper.cpp
@@ -154,6 +156,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPServer.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPServerRig.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPServerSceneOps.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPServerAgent.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPSettingsDialog.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshInfoOverlay.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CLIPipeline.cpp
@@ -449,6 +452,11 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/NativeMessageBoxGuard.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentManager.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentTypes.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentVerifier.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIModelLifecycle.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIVisualInspection.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentWorkflows.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AssetBatch.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AICapabilityRegistry.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIToolRouter.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIModelCatalog.cpp
