@@ -171,6 +171,8 @@ public:
     double  stepProgress() const { return m_stepProgress; }
     bool trustedMode() const { return m_trustedMode; }
     void setTrustedMode(bool on);
+    /// Runtime-only override (never written to QSettings) — the benchmark CLI.
+    void setTrustedModeTransient(bool on) { m_trustedMode = on; emit trustedModeChanged(); }
     QString recommendedModelName() const;
     /// True while the planner backend still owns an LLM generation — after a
     /// cancel the stop is asynchronous, and the facade must keep ignoring

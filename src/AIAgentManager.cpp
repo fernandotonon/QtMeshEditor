@@ -34,16 +34,19 @@ public:
     {
         auto* llm = LLMManager::instance();
         connect(llm, &LLMManager::generationCompleted, this, [this](const QString& t) {
+            if (consumeStale()) return;
             if (!m_pending) return;
             m_pending = false;
             emit completed(t);
         });
         connect(llm, &LLMManager::generationError, this, [this](const QString& e) {
+            if (consumeStale()) return;
             if (!m_pending) return;
             m_pending = false;
             emit failed(e);
         });
         connect(llm, &LLMManager::generationStopped, this, [this]() {
+            if (consumeStale()) return;
             if (!m_pending) return;
             m_pending = false;
             emit stopped();
@@ -56,7 +59,16 @@ public:
         m_pending = true;
         LLMManager::instance()->generateText(systemPrompt, userPrompt, maxTokens);
     }
-    void stop() override { if (m_pending) LLMManager::instance()->stopGeneration(); }
+    void stop() override
+    {
+        if (!m_pending) return;
+        // The cancelled request still resolves later (stopped/completed/error). Generations are
+        // serial, so that signal arrives BEFORE any newer request's: count it as stale so it
+        // can never be attributed to the next task.
+        m_pending = false;
+        ++m_stale;
+        LLMManager::instance()->stopGeneration();
+    }
     bool pending() const override { return m_pending; }
     int contextTokens() const override
     {
@@ -64,7 +76,14 @@ public:
         return llm->effectiveContextSize() > 0 ? llm->effectiveContextSize() : llm->contextSize();
     }
 private:
+    bool consumeStale()
+    {
+        if (m_stale <= 0) return false;
+        --m_stale;
+        return true;
+    }
     bool m_pending = false;
+    int  m_stale = 0;   ///< cancelled requests whose terminal signal has not arrived yet
 };
 
 /// LLMManager as the lifecycle host: the chat model is the orchestrator.

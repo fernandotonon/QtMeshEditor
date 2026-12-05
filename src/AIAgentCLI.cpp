@@ -6,7 +6,9 @@
 #include "AssetBatch.h"
 #include "CLIPipeline.h"
 #include "LLMManager.h"
+#include "Manager.h"
 #include "MCPServer.h"
+#include "SelectionSet.h"
 #include "SentryReporter.h"
 
 #include <QCoreApplication>
@@ -83,7 +85,10 @@ bool loadModel(const QString& requested, QString* error)
 
 void prepareScene(MCPServer& srv, const AIAgentWorkflows::Case& c)
 {
-    // build the fixture (the benchmark starts from the scene it is given)
+    // every case starts from a clean scene + selection, so results do not depend on case order
+    SelectionSet::getSingleton()->clear();
+    Manager::getSingleton()->destroyAllUserRootNodes();
+    // build the fixture
     if (c.fixture == QLatin1String("primitives")) {
         srv.callTool(QStringLiteral("create_primitive"), {{"type", "sphere"}, {"name", "Sphere"}});
         srv.callTool(QStringLiteral("create_primitive"), {{"type", "cube"}, {"name", "Cube"}});
@@ -110,7 +115,7 @@ int benchRun(const QStringList& args)
     AIAgentManager::kill();
     AIAgentManager* agent = AIAgentManager::instance();
     agent->setExecutor(std::make_shared<McpToolExecutor>(&server));
-    agent->setTrustedMode(true);   // a benchmark cannot answer prompts; confirmations are still counted
+    agent->setTrustedModeTransient(true);   // a benchmark cannot answer prompts; confirmations are still counted; NOT persisted
     agent->refreshVisualStatus();
 
     Report rep;
@@ -139,17 +144,25 @@ int benchRun(const QStringList& args)
             rep.results << m;
             continue;
         }
-        while (!finished && t.elapsed() < timeoutSec * 1000LL) QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        // The deadline is a timer, not a loop condition: a synchronous specialist call pumps events
+        // from inside the tool, so only a timer can cancel it at the deadline.
+        bool timedOut = false;
+        QTimer deadline;
+        deadline.setSingleShot(true);
+        QObject::connect(&deadline, &QTimer::timeout, [&] { timedOut = true; agent->cancel(); });
+        deadline.start(int(timeoutSec * 1000LL));
+        while (!finished) QCoreApplication::processEvents(QEventLoop::AllEvents, 50);   // cancel() finishes the task
+        deadline.stop();
         QObject::disconnect(conn);
-        if (!finished) { agent->cancel(); m.finalState = QStringLiteral("timeout"); }
+        if (timedOut) m.finalState = QStringLiteral("timeout");
         else m.finalState = AIAgent::stateName(agent->state());
         const AIAgent::TaskStats st = agent->stats();
-        m.completed = finished && ok;
+        m.completed = finished && ok && !timedOut;
         m.steps = st.steps; m.invalidCalls = st.invalidCalls; m.retries = st.retries; m.replans = st.replans;
         m.wallMs = t.elapsed(); m.modelSwapMs = st.modelSwapMs; m.verification = st.worstVerdict;
         m.humanIntervention = st.confirmations > 0; m.executedTools = st.executedTools;
         m.success = evaluate(c, m.completed, c.expectFailure ? st.attemptedTools : m.executedTools, &m.visualSkipped, rep.visionAvailable)
-                    && (!c.expectFailure || finished);   // a timeout is not a clean expected failure
+                    && (!c.expectFailure || !timedOut);   // a timeout is not a clean expected failure
         rep.results << m;
         out(QStringLiteral("  %1: %2 (%3 steps, %4 ms)%5\n").arg(c.id, m.success ? "ok" : "FAIL").arg(m.steps).arg(m.wallMs).arg(m.visualSkipped ? " [visual skipped]" : ""));
         SentryReporter::addBreadcrumb("ai.agent.bench", QStringLiteral("%1 %2").arg(c.id, m.success ? "ok" : "fail"));

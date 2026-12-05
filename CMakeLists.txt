@@ -301,8 +301,13 @@ if(ENABLE_STABLE_DIFFUSION)
     # >= ~b12990, needed for Qwen 4). Force-include a header that maps the old
     # names onto the new call; it is only used when ggml.h no longer declares
     # them, so an older llama.cpp pin keeps working untouched.
-    file(READ "${llama_cpp_SOURCE_DIR}/ggml/include/ggml.h" _qtmesh_ggml_h)
-    string(FIND "${_qtmesh_ggml_h}" "ggml_mul_mat_set_prec" _qtmesh_has_set_prec)
+    # Only meaningful when llama.cpp supplies the shared ggml (ENABLE_LOCAL_LLM);
+    # a stable-diffusion-only build uses sd.cpp's own ggml and needs no shim.
+    set(_qtmesh_has_set_prec 0)
+    if(llama_cpp_SOURCE_DIR AND EXISTS "${llama_cpp_SOURCE_DIR}/ggml/include/ggml.h")
+        file(READ "${llama_cpp_SOURCE_DIR}/ggml/include/ggml.h" _qtmesh_ggml_h)
+        string(FIND "${_qtmesh_ggml_h}" "ggml_mul_mat_set_prec" _qtmesh_has_set_prec)
+    endif()
     if(_qtmesh_has_set_prec EQUAL -1 AND TARGET stable-diffusion)
         target_compile_options(stable-diffusion PRIVATE
             -include "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sd_ggml_compat.h")
