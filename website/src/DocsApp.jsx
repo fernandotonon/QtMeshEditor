@@ -19,6 +19,7 @@ const NAV = [
     { id: 'cmd-pose', label: 'pose' },
     { id: 'cmd-turntable', label: 'turntable' },
     { id: 'cmd-isometric', label: 'isometric' },
+    { id: 'cmd-material', label: 'material' },
     { id: 'cmd-vat', label: 'vat' },
     { id: 'cmd-scan', label: 'scan' },
   ]},
@@ -513,6 +514,26 @@ qtmesh turntable <file> -o frame_%02d.png [--frames N] [--axis y|x|z]`}
               'qtmesh isometric character.fbx --animation "Walk" --frames 8 -o iso_walk.png --resolution 256',
               'qtmesh isometric prop.glb -o iso_prop.png --directions 4 --resolution 128 --json',
               'qtmesh isometric character.fbx -o iso_zoom.png --padding 0.9 --camera-distance 3',
+            ]}
+          />
+
+          <CmdSection id="cmd-material" name="material" description={<>Apply a built-in material preset to a model and re-export it, or render a <strong>stylized shader</strong> preview. The stylized family (<Code>Toon</Code>, <Code>Toon + Outline</Code>, <Code>Outline</Code>, <Code>Rim Light</Code>, <Code>Matcap</Code>, <Code>Hologram</Code>, <Code>X-Ray</Code>, <Code>Gooch</Code>, <Code>Flat Shaded</Code>, <Code>Vertex Color</Code>) runs on real GLSL programs compiled into the editor, so no model format can carry it: write a <Code>.png</Code> to get a rendered preview, and use <Code>--tunable</Code> to adjust colours, band count, outline width and more.</>}
+            synopsis={`qtmesh material <file> --preset <name> [--tunable key=value ...] [-o <output>]
+qtmesh material --list-presets
+qtmesh material --list-tunables <stylized preset>`}
+            options={[
+              ['--preset <name>', 'Preset name from --list-presets (e.g. "Metal (Gold)", "Toon + Outline")'],
+              ['--tunable key=value', 'Stylized presets only, repeatable. Numbers, or #rrggbb for colours (keys from --list-tunables)'],
+              ['--list-presets', 'List every preset name'],
+              ['--list-tunables <preset>', 'List a stylized preset\'s tunables (key, kind, range, current value)'],
+              ['-o <output>', 'Output model; for a stylized preset a .png writes a rendered preview'],
+              ['--width W / --height H', 'Preview PNG size (default 512)'],
+            ]}
+            examples={[
+              'qtmesh material model.fbx --preset "Metal (Gold)" -o gold.fbx',
+              'qtmesh material character.fbx --preset "Toon + Outline" -o toon.png',
+              'qtmesh material character.fbx --preset "Rim Light" --tunable rimColour=#ff8040 --tunable rimPower=4 -o rim.png',
+              'qtmesh material --list-tunables Toon',
             ]}
           />
 

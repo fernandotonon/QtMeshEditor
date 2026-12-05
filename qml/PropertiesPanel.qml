@@ -12845,10 +12845,28 @@ Rectangle {
                 { name: "Plastic (HDR)",        label: "Red",    cat: "HDR",   diff: "#d12e28", spec: "#737373", shin: 32,  alpha: 1.0,  wire: false, unlit: false },
                 { name: "Painted Wood (HDR)",   label: "Wood",   cat: "HDR",   diff: "#945c33", spec: "#1f1a14", shin: 8,   alpha: 1.0,  wire: false, unlit: false },
                 { name: "Skin (HDR-friendly)",  label: "Skin",   cat: "HDR",   diff: "#db9e80", spec: "#2e241e", shin: 12,  alpha: 1.0,  wire: false, unlit: false },
-                { name: "Car Paint (HDR)",      label: "Paint",  cat: "HDR",   diff: "#2e148c", spec: "#e6e6f2", shin: 98,  alpha: 1.0,  wire: false, unlit: false }
+                { name: "Car Paint (HDR)",      label: "Paint",  cat: "HDR",   diff: "#2e148c", spec: "#e6e6f2", shin: 98,  alpha: 1.0,  wire: false, unlit: false },
+                // Stylized GLSL shaders (epic #743) — thumbnails are canvas approximations
+                { name: "Toon",           label: "Toon",     cat: "Stylized", look: "toon",    diff: "#d97340", spec: "#7366a0", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "Toon + Outline", label: "Toon+Line",cat: "Stylized", look: "toonline",diff: "#d97340", spec: "#7366a0", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "Outline",        label: "Outline",  cat: "Stylized", look: "outline", diff: "#ebe6d6", spec: "#0a0a0f", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "Rim Light",      label: "Rim",      cat: "Stylized", look: "rim",     diff: "#8c99bf", spec: "#8cd9ff", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "Matcap",         label: "Matcap",   cat: "Stylized", look: "matcap",  diff: "#e0c7b3", spec: "#2e2429", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "Hologram",       label: "Holo",     cat: "Stylized", look: "holo",    diff: "#33e6ff", spec: "#cdffff", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "X-Ray",          label: "X-Ray",    cat: "Stylized", look: "xray",    diff: "#73ccff", spec: "#e6ffff", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "Gooch",          label: "Gooch",    cat: "Stylized", look: "gooch",   diff: "#999900", spec: "#000e8c", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "Flat Shaded",    label: "Flat",     cat: "Stylized", look: "flat",    diff: "#c7c7cc", spec: "#4d4d57", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "Vertex Color",   label: "VColor",   cat: "Stylized", look: "vcolor",  diff: "#e64d4d", spec: "#3366e6", shin: 0, alpha: 1.0, wire: false, unlit: false }
             ]
-            property var categories: ["Plastic", "Metal", "Wood", "Glass", "Other", "PBR", "HDR"]
+            property var categories: ["Plastic", "Metal", "Wood", "Glass", "Other", "PBR", "HDR", "Stylized"]
             property string lastApplied: ""
+            // Tunables of the last applied stylized preset (epic #743).
+            property var tunables: []
+            function refreshTunables() {
+                tunables = MaterialPresetLibrary.isStylized(lastApplied)
+                         ? MaterialPresetLibrary.presetTunables(lastApplied) : []
+            }
+            onLastAppliedChanged: refreshTunables()
 
             // Draw one category group
             Repeater {
@@ -12908,7 +12926,93 @@ Rectangle {
                                             var cx = width / 2, cy = height / 2
                                             var r = Math.min(cx, cy) - 1
 
-                                            if (pd.wire) {
+                                            if (pd.look) {
+                                                // Stylized look approximations (epic #743)
+                                                var sw = pd.look
+                                                ctx.save()
+                                                ctx.beginPath()
+                                                ctx.arc(cx, cy, r, 0, Math.PI * 2)
+                                                ctx.clip()
+                                                var lx = cx - r * 0.35, ly = cy - r * 0.40
+                                                if (sw === "toon" || sw === "toonline" || sw === "outline") {
+                                                    var bands = sw === "outline" ? 1 : 3
+                                                    ctx.fillStyle = Qt.darker(pd.diff, 1.0)
+                                                    ctx.fillRect(0, 0, width, height)
+                                                    if (bands > 1) {
+                                                        // concentric light bands off to the light side
+                                                        for (var bi = 0; bi < bands; ++bi) {
+                                                            var br = r * (1.7 - bi * 0.55)
+                                                            ctx.beginPath()
+                                                            ctx.arc(lx - r * 0.1, ly - r * 0.1, br, 0, Math.PI * 2)
+                                                            ctx.fillStyle = Qt.lighter(pd.diff, 0.55 + bi * 0.35)
+                                                            ctx.fill()
+                                                        }
+                                                        ctx.beginPath()
+                                                        ctx.arc(lx + r * 0.05, ly + r * 0.02, r * 0.14, 0, Math.PI * 2)
+                                                        ctx.fillStyle = "#ffffff"
+                                                        ctx.fill()
+                                                    }
+                                                } else if (sw === "rim") {
+                                                    var rg = ctx.createRadialGradient(cx, cy, r * 0.35, cx, cy, r)
+                                                    rg.addColorStop(0, Qt.darker(pd.diff, 1.5))
+                                                    rg.addColorStop(0.7, pd.diff)
+                                                    rg.addColorStop(1, pd.spec)
+                                                    ctx.fillStyle = rg
+                                                    ctx.fillRect(0, 0, width, height)
+                                                } else if (sw === "matcap") {
+                                                    var mg = ctx.createRadialGradient(lx, ly, 1, cx, cy, r * 1.1)
+                                                    mg.addColorStop(0, "#ffffff")
+                                                    mg.addColorStop(0.12, pd.diff)
+                                                    mg.addColorStop(1, pd.spec)
+                                                    ctx.fillStyle = mg
+                                                    ctx.fillRect(0, 0, width, height)
+                                                } else if (sw === "holo" || sw === "xray") {
+                                                    ctx.fillStyle = "#061014"
+                                                    ctx.fillRect(0, 0, width, height)
+                                                    var hg = ctx.createRadialGradient(cx, cy, r * 0.3, cx, cy, r)
+                                                    hg.addColorStop(0, Qt.rgba(0, 0, 0, 0))
+                                                    hg.addColorStop(1, pd.diff)
+                                                    ctx.fillStyle = hg
+                                                    ctx.fillRect(0, 0, width, height)
+                                                    if (sw === "holo") {
+                                                        ctx.fillStyle = Qt.rgba(0, 0, 0, 0.45)
+                                                        for (var yy = 0; yy < height; yy += 4)
+                                                            ctx.fillRect(0, yy, width, 1.5)
+                                                    }
+                                                } else if (sw === "gooch") {
+                                                    var gg = ctx.createLinearGradient(lx, ly, cx + r * 0.6, cy + r * 0.7)
+                                                    gg.addColorStop(0, pd.diff)
+                                                    gg.addColorStop(1, pd.spec)
+                                                    ctx.fillStyle = gg
+                                                    ctx.fillRect(0, 0, width, height)
+                                                } else if (sw === "flat") {
+                                                    // faceted: three flat wedges
+                                                    var tones = [Qt.lighter(pd.diff, 1.15), pd.diff, pd.spec]
+                                                    for (var wi = 0; wi < 3; ++wi) {
+                                                        ctx.beginPath()
+                                                        ctx.moveTo(cx, cy)
+                                                        ctx.arc(cx, cy, r * 1.2, wi * 2.0944 - 1.0, (wi + 1) * 2.0944 - 1.0)
+                                                        ctx.closePath()
+                                                        ctx.fillStyle = tones[wi]
+                                                        ctx.fill()
+                                                    }
+                                                } else if (sw === "vcolor") {
+                                                    var vg = ctx.createLinearGradient(0, 0, width, height)
+                                                    vg.addColorStop(0, pd.diff)
+                                                    vg.addColorStop(0.5, "#4dd966")
+                                                    vg.addColorStop(1, pd.spec)
+                                                    ctx.fillStyle = vg
+                                                    ctx.fillRect(0, 0, width, height)
+                                                }
+                                                ctx.restore()
+                                                if (sw === "toonline" || sw === "outline") {
+                                                    ctx.beginPath()
+                                                    ctx.arc(cx, cy, r - 0.5, 0, Math.PI * 2)
+                                                    ctx.lineWidth = 2
+                                                    ctx.strokeStyle = "#0a0a10"
+                                                    ctx.stroke()
+                                                }
+                                            } else if (pd.wire) {
                                                 // Wireframe sphere
                                                 ctx.save()
                                                 ctx.beginPath()
@@ -12987,8 +13091,13 @@ Rectangle {
                                         onClicked: {
                                             MaterialPresetLibrary.applyPreset(sphereItem.pdata.name)
                                             presetsRoot.lastApplied = sphereItem.pdata.name
+                                            presetsRoot.refreshTunables()
                                         }
                                     }
+                                    ToolTip.visible: sphereArea.containsMouse && !!sphereItem.pdata.look
+                                    ToolTip.text: sphereItem.pdata.look
+                                                ? MaterialPresetLibrary.presetDescription(sphereItem.pdata.name) : ""
+                                    ToolTip.delay: 500
                                 }
 
                                 // Label
@@ -13000,6 +13109,87 @@ Rectangle {
                                     horizontalAlignment: Text.AlignHCenter
                                     elide: Text.ElideRight
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Stylized shader tunables (epic #743): shown for the last applied
+            // stylized preset; edits apply live to every mesh using the preset.
+            Column {
+                width: presetsRoot.width - 16
+                spacing: 4
+                visible: presetsRoot.tunables.length > 0
+
+                Text {
+                    text: presetsRoot.lastApplied + " settings"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 10; font.bold: true
+                }
+
+                Repeater {
+                    model: presetsRoot.tunables
+
+                    Row {
+                        id: tunRow
+                        property var td: modelData
+                        // live readout: the model entry only refreshes on a preset change
+                        property real shown: td.isColour ? 0 : td.value
+                        spacing: 6
+                        width: parent.width
+
+                        Text {
+                            text: tunRow.td.label
+                            color: PropertiesPanelController.textColor
+                            font.pixelSize: 10
+                            width: 92
+                            elide: Text.ElideRight
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Slider {
+                            visible: !tunRow.td.isColour
+                            width: tunRow.td.isColour ? 0 : parent.width - 92 - 44 - 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            from: tunRow.td.min; to: tunRow.td.max
+                            value: tunRow.td.isColour ? 0 : tunRow.td.value
+                            onMoved: {
+                                if (MaterialPresetLibrary.setPresetTunable(
+                                        presetsRoot.lastApplied, tunRow.td.key, value))
+                                    tunRow.shown = value
+                                else
+                                    value = tunRow.shown
+                            }
+                        }
+                        Text {
+                            visible: !tunRow.td.isColour
+                            text: tunRow.td.isColour ? "" : Number(tunRow.shown).toFixed(2)
+                            color: PropertiesPanelController.textColor
+                            font.pixelSize: 10; width: 44
+                            horizontalAlignment: Text.AlignRight
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Rectangle {
+                            visible: tunRow.td.isColour
+                            width: 20; height: 20; radius: 3
+                            color: tunRow.td.isColour ? tunRow.td.value : "transparent"
+                            border.color: PropertiesPanelController.borderColor
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        TextField {
+                            visible: tunRow.td.isColour
+                            width: tunRow.td.isColour ? parent.width - 92 - 20 - 12 : 0
+                            height: 24
+                            font.pixelSize: 11
+                            text: tunRow.td.isColour ? tunRow.td.value : ""
+                            maximumLength: 9
+                            anchors.verticalCenter: parent.verticalCenter
+                            onEditingFinished: {
+                                if (MaterialPresetLibrary.setPresetTunable(
+                                        presetsRoot.lastApplied, tunRow.td.key, text))
+                                    presetsRoot.refreshTunables()
+                                else
+                                    text = tunRow.td.value   // rejected: restore the accepted colour
                             }
                         }
                     }

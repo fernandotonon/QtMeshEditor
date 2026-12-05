@@ -172,6 +172,13 @@ qtmesh pose model.fbx --animation "Dance" --count 4 -o pose_%02d.stl
 # LOD generation
 qtmesh lod model.fbx --auto
 
+# Material presets, incl. stylized GLSL shaders (toon, outline, rim, matcap, hologram, x-ray, gooch, flat, vertex colour)
+qtmesh material model.fbx --preset "Metal (Gold)" -o gold.fbx
+qtmesh material character.fbx --preset "Toon + Outline" -o toon.png                # stylized presets render to a PNG preview
+qtmesh material character.fbx --preset "Rim Light" --tunable rimColour=#ff8040 -o rim.png
+qtmesh material --list-presets                                                     # all preset names
+qtmesh material --list-tunables Toon                                               # adjustable parameters of a stylized preset
+
 # Bake vertex colors → texture (with UV-seam dilation)
 qtmesh bake-vertex-colors model.fbx -o color_map.png --resolution 1024 --dilation 4
 qtmesh paint-bake model.fbx --target unreal -o out/            # repack the mesh's PBR textures into an engine layout + sidecar JSON

@@ -183,6 +183,8 @@ private:
     QJsonObject toolApplyMaterial(const QJsonObject &args);
     QJsonObject toolListMaterialPresets(const QJsonObject &args);
     QJsonObject toolApplyMaterialPreset(const QJsonObject &args);
+    QJsonObject toolListStylizedTunables(const QJsonObject &args);
+    QJsonObject toolSetStylizedTunable(const QJsonObject &args);
     QJsonObject toolSetHdrEnvironment(const QJsonObject &args);
     QJsonObject toolGetHdrEnvironment(const QJsonObject &args);
     QJsonObject toolSetTonemap(const QJsonObject &args);

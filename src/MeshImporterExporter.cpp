@@ -28,6 +28,7 @@ THE SOFTWARE.
 
 #include "MaterialPreviewState.h"
 #include "MeshImporterExporter.h"
+#include "StylizedShaders.h"
 #include "AlembicImporter.h"
 #include "AlembicExporter.h"
 #include "UsdBridge.h"
@@ -2635,6 +2636,11 @@ static void tryLoadSidecarMaterialScript(const QFileInfo& meshFile)
     if (scriptBytes.isEmpty())
         return;
 
+    // A sidecar written for a stylized-shader preset references the embedded
+    // QtMesh/Stylized/* GLSL programs; register them before the script parses.
+    if (scriptBytes.contains("QtMesh/Stylized/"))
+        StylizedShaders::ensurePrograms();
+
     const Ogre::String group = meshFile.path().toStdString();
     try {
         auto& rgm = Ogre::ResourceGroupManager::getSingleton();
@@ -2676,6 +2682,9 @@ static void tryLoadSidecarMaterialScript(const QFileInfo& meshFile)
             loadMaterialsDeclaredInOgreMaterialScript(scriptBytes, group);
             sweepUnloadedInGroup();
         }
+
+        if (scriptBytes.contains("QtMesh/Stylized/"))
+            StylizedShaders::adoptAllLoadedMaterials();  // scripts cannot carry user bindings
 
         SentryReporter::addBreadcrumb("file.import",
             QStringLiteral("Loaded sidecar material: %1").arg(sidecar));

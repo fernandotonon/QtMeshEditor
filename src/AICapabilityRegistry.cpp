@@ -55,7 +55,7 @@ QHash<QString, QString> buildTaxonomy()
     add("view", {"take_screenshot", "get_camera_info", "camera_control", "toggle_skeleton_debug",
                  "toggle_bone_weights", "toggle_normals", "toggle_mesh_info", "inspect_image"});
     add("materials", {"set_viewport_preview", "apply_preview_preset", "set_preview_state", "get_preview_state", "clear_preview_state", "create_material", "modify_material", "get_material", "list_materials", "apply_material",
-                      "list_material_presets", "apply_material_preset", "describe_material", "list_textures",
+                      "list_material_presets", "apply_material_preset", "list_stylized_tunables", "set_stylized_tunable", "describe_material", "list_textures",
                       "set_texture"});
     add("lighting", {"create_light", "delete_light", "list_lights", "set_light_property", "apply_light_rig",
                      "set_hdr_environment", "get_hdr_environment", "set_tonemap", "set_env_intensity",
