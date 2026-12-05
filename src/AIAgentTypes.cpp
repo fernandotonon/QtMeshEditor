@@ -13,7 +13,8 @@ QJsonObject TaskStats::toJson() const
             {"verifyFailures", verifyFailures}, {"visualChecks", visualChecks}, {"visualSkipped", visualSkipped},
             {"modelSwaps", modelSwaps}, {"modelSwapMs", static_cast<double>(modelSwapMs)},
             {"wallMs", static_cast<double>(wallMs)}, {"worstVerdict", worstVerdict},
-            {"executedTools", QJsonArray::fromStringList(executedTools)}};
+            {"executedTools", QJsonArray::fromStringList(executedTools)},
+            {"attemptedTools", QJsonArray::fromStringList(attemptedTools)}};
 }
 
 QString Step::signature() const

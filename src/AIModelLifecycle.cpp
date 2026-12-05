@@ -25,6 +25,7 @@ qint64 specialistMemoryMB(const QString& tool)
 {
     static const QHash<QString, qint64> table = {
         {"generate_mesh_from_image", 9000},   // FLUX.2 / TRELLIS.2 / TripoSG class
+        {"generate_reference_image", 6000},   // FLUX.2-klein text->image
         {"generate_mesh_texture", 6000},
         {"generate_texture", 6000},
         {"compute_skin_weights", 3500},       // SkinTokens (Qwen3-0.6B + graphs)
@@ -93,8 +94,10 @@ QString Coordinator::begin(const QString& tool)
     if (m_released || !m_host) return {};
     const Decision d = plan(tool);
     if (!d.release) return {};
-    m_releasedName = m_host->orchestratorName();
-    m_host->unloadOrchestrator();
+    const QString name = m_host->orchestratorName();
+    // The host may refuse (another feature is generating): then nothing was released.
+    if (!m_host->unloadOrchestrator()) return {};
+    m_releasedName = name;
     m_released = true;
     ++m_swaps;
     m_lastNote = QStringLiteral("Temporarily releasing the AI chat model to run %1").arg(tool);

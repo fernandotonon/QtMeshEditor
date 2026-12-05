@@ -80,10 +80,12 @@ public:
         const qint64 bytes = QFileInfo(LLMManager::instance()->getModelFilePath(name)).size();
         return bytes > 0 ? bytes * 12 / 10 / (1024 * 1024) : 0;
     }
-    void unloadOrchestrator() override
+    bool unloadOrchestrator() override
     {
         // never pull the model out from under a generation another feature started
-        if (!LLMManager::instance()->isGenerating()) LLMManager::instance()->unloadModel();
+        if (LLMManager::instance()->isGenerating()) return false;
+        LLMManager::instance()->unloadModel();
+        return true;
     }
     bool reloadOrchestrator(const QString& name) override
     {
@@ -1147,6 +1149,7 @@ void AIAgentManager::runStep(int idx)
     setState(State::Observing);
     Observation ob = observationFromToolResult(idx, s.tool, result);
     m_observations << ob;
+    m_stats.attemptedTools << s.tool;
     trace(QStringLiteral("tool %1 %2").arg(s.tool, ob.status), s.signature() + QStringLiteral("\n--- result ---\n") + ob.raw);
     noteTouchedObjects(s, ob);
 
@@ -1203,6 +1206,19 @@ QJsonObject toolJson(const QJsonObject& toolResult)
 // Objective postconditions of a step's output (#1006) and, for images, the
 // optional visual check (#1004). A failing verdict turns the step into a
 // failure so the planner repairs it with the suggested capability.
+namespace {
+// Target the entity the step acted on (not whatever happens to be selected).
+QJsonObject verifyArgsFor(const AIAgent::Step& s, const AIAgentVerify::Policy& pol, const QStringList& cats)
+{
+    QJsonObject a{{"policy", pol.toJson()}, {"categories", QJsonArray::fromStringList(cats)}};
+    for (const char* key : {"entity_name", "mesh", "entity", "name"}) {
+        const QString v = s.arguments.value(QLatin1String(key)).toString();
+        if (!v.isEmpty()) { a["entity_name"] = v; break; }
+    }
+    return a;
+}
+} // namespace
+
 bool AIAgentManager::verifyStep(int idx)
 {
     if (!m_verifyEnabled || !m_executor) return true;
@@ -1212,9 +1228,24 @@ bool AIAgentManager::verifyStep(int idx)
     if (!cats.isEmpty() && m_registry.hasTool(QStringLiteral("verify_asset"))) {
         const AIAgentVerify::Policy pol = AIAgentVerify::effectivePolicy(s.tool, m_policy);
         const QJsonObject res = m_executor->callTool(QStringLiteral("verify_asset"),
-            {{"policy", pol.toJson()}, {"categories", QJsonArray::fromStringList(cats)}});
+            verifyArgsFor(s, pol, cats));
         const QJsonObject json = toolJson(res);
-        if (!res.value("isError").toBool() && json.contains("verdict")) {
+        if (res.value("isError").toBool() || !json.contains("verdict")) {
+            // an objective check that could not run is not a pass
+            ++m_stats.verifyFailures;
+            const QString msg = QStringLiteral("verification failed: verify_asset did not return a verdict (%1)")
+                                    .arg(res.value("isError").toBool() ? QStringLiteral("tool error") : QStringLiteral("malformed result"));
+            sayTool(QStringLiteral("[verify] %1").arg(msg));
+            SentryReporter::addBreadcrumb("ai.agent.verify", QStringLiteral("%1: verify_asset unusable").arg(s.tool), "warning");
+            s.status = Step::Failed;
+            s.error = msg;
+            ob.warnings << msg;
+            emit planChanged();
+            emit stepFinished(idx, false);
+            handleStepFailure(idx, ob);
+            return false;
+        }
+        {
             const AIAgentVerify::Result r = AIAgentVerify::Result::fromJson(json);
             ++m_stats.verifications;
             ob.facts["verification"] = r.toJson();

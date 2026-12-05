@@ -149,6 +149,7 @@ struct TaskStats {
     qint64  wallMs = 0;
     QString worstVerdict;           ///< "" = no verification ran
     QStringList executedTools;      ///< tools that succeeded, in order
+    QStringList attemptedTools;     ///< every tool called, success or not (failure-case scoring)
     QJsonObject toJson() const;
 };
 

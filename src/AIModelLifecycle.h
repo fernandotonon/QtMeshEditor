@@ -49,7 +49,8 @@ public:
     virtual bool    orchestratorLoaded() const = 0;
     virtual QString orchestratorName() const = 0;
     virtual qint64  orchestratorMB() const = 0;
-    virtual void    unloadOrchestrator() = 0;
+    /// Returns false when the host declined (model in use) — nothing was released.
+    virtual bool    unloadOrchestrator() = 0;
     virtual bool    reloadOrchestrator(const QString& name) = 0;
 };
 

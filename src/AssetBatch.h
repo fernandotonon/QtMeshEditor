@@ -65,6 +65,8 @@ struct StageState {
     QJsonObject artifacts;                            ///< name → path
     QString     message;
     int         attempts = 0;
+    QString     runToken;                             ///< changes every time the stage actually runs (downstream cache key)
+    QStringList reviewReasons;                        ///< review reasons this stage raised (replayed when the stage is reused)
     QJsonObject toJson() const;
     static StageState fromJson(const QJsonObject& o);
 };
@@ -127,6 +129,10 @@ class StageRunner {
 public:
     virtual ~StageRunner() = default;
     virtual void prepareAsset(const Asset&) {}                       ///< e.g. clear the scene
+    /// Resume: bring the scene back to the state a completed stage left it in
+    /// (`checkpoint` is the artifact that stage recorded under "checkpoint").
+    /// False = it cannot be restored, so the pipeline re-runs from the start.
+    virtual bool restoreCheckpoint(const Asset&, const QString& checkpoint) { Q_UNUSED(checkpoint); return true; }
     virtual StageResult run(const Asset& asset, const StageDef& stage, const QString& outputFolder) = 0;
 };
 

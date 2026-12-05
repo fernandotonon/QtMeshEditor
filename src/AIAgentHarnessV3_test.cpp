@@ -126,6 +126,24 @@ TEST(AgentVerifier, OnlyTheRequestedCategoriesRun)
     EXPECT_TRUE(categoriesForTool("get_scene_info").isEmpty());
 }
 
+TEST(AgentVerifier, GroupedThousandsAreNotDecimals)
+{
+    EXPECT_EQ(Policy::fromGoal("keep it under 20,000 triangles").maxTriangles, 20000);
+    EXPECT_EQ(Policy::fromGoal("under 5.5k triangles").maxTriangles, 5500);
+    EXPECT_EQ(Policy::fromGoal("max 1,250,000 faces").maxTriangles, 1250000);
+    EXPECT_EQ(Policy::fromGoal("under 5k tris").maxTriangles, 5000);
+}
+
+TEST(AgentVerifier, RequiringSkinWithoutASkeletonFails)
+{
+    Policy p; p.requireSkin = true;   // requireSkeleton deliberately NOT set
+    QJsonObject probe = goodProbe();
+    probe["hasSkeleton"] = false; probe["boneCount"] = 0;
+    const Result r = verifyProbe(probe, p);
+    EXPECT_FALSE(r.ok());
+    EXPECT_TRUE(r.suggestedCapabilities.contains("rigging"));
+}
+
 TEST(AgentVerifier, GoalPolicyAndJsonRoundTrip)
 {
     EXPECT_EQ(Policy::fromGoal("make a low-poly ogre").maxTriangles, 20000);
@@ -154,7 +172,8 @@ struct FakeHost : AIModelLifecycle::Host {
     bool orchestratorLoaded() const override { return loaded; }
     QString orchestratorName() const override { return name; }
     qint64 orchestratorMB() const override { return mb; }
-    void unloadOrchestrator() override { loaded = false; log << "unload"; }
+    bool unloadOrchestrator() override { if (refuse) return false; loaded = false; log << "unload"; return true; }
+    bool refuse = false;
     bool reloadOrchestrator(const QString& n) override { log << "reload:" + n; loaded = reloadOk; return reloadOk; }
 };
 } // namespace
@@ -190,6 +209,26 @@ TEST(ModelLifecycle, LowMemoryReleasesRunsAndRestores)
     EXPECT_EQ(c.swapCount(), 1);
     EXPECT_TRUE(restore.contains("Restored"));
     EXPECT_TRUE(c.end()) << "end() without a release is a safe no-op (cancellation path)";
+}
+
+TEST(ModelLifecycle, ADeclinedUnloadIsNotCountedAsASwap)
+{
+    FakeHost host;
+    host.refuse = true;
+    AIModelLifecycle::Coordinator c;
+    c.setHost(&host);
+    c.setPolicy({12000});
+    EXPECT_TRUE(c.begin("generate_mesh_from_image").isEmpty());
+    EXPECT_FALSE(c.released());
+    EXPECT_EQ(c.swapCount(), 0);
+    EXPECT_TRUE(host.loaded);
+    EXPECT_TRUE(c.end());
+    EXPECT_TRUE(host.log.isEmpty()) << "nothing to reload";
+}
+
+TEST(ModelLifecycle, ReferenceImageGenerationIsBudgeted)
+{
+    EXPECT_GT(AIModelLifecycle::specialistMemoryMB("generate_reference_image"), 0);
 }
 
 TEST(ModelLifecycle, LightweightToolsNeverSwap)
@@ -555,6 +594,105 @@ TEST(AssetBatchTest, ResumeReusesFinishedStagesAndOnlyRerunsWhatChanged)
     EXPECT_TRUE(reimaged.assets[0].stages.isEmpty());
 }
 
+TEST(AssetBatchTest, SameStemDifferentExtensionGetsDistinctNames)
+{
+    QTemporaryDir src, out;
+    writeFile(src.filePath("props/crate.png"), "AAA");
+    writeFile(src.filePath("props/crate.jpg"), "BBB");
+    const Manifest m = buildManifest(src.path(), out.path(), Requirements{});
+    ASSERT_EQ(m.assets.size(), 2);
+    EXPECT_NE(m.assets[0].name, m.assets[1].name);
+}
+
+TEST(AssetBatchTest, DuplicateLinkIsRecomputedFromTheCurrentScan)
+{
+    QTemporaryDir src, out;
+    writeFile(src.filePath("a.png"), "SAME");
+    writeFile(src.filePath("b.png"), "SAME");
+    Manifest first = buildManifest(src.path(), out.path(), Requirements{});
+    ASSERT_EQ(first.assets[1].duplicateOf, "a.png");
+    first.assets[1].status = "skipped";
+    QFile::remove(src.filePath("a.png"));
+    const Manifest second = buildManifest(src.path(), out.path(), Requirements{}, &first);
+    ASSERT_EQ(second.assets.size(), 1);
+    EXPECT_TRUE(second.assets[0].duplicateOf.isEmpty());
+    EXPECT_NE(second.assets[0].status, "skipped");
+}
+
+TEST(AssetBatchTest, RerunningAnUpstreamStageInvalidatesDownstreamCaches)
+{
+    QTemporaryDir src, out;
+    writeFile(src.filePath("props/crate.png"), "BBB");
+    Manifest m = buildManifest(src.path(), out.path(), Requirements{});
+    ScriptedRunner first;
+    run(m, first, RunOptions{});
+    Manifest again = m;
+    again.assets[0].status = "pending";
+    again.assets[0].stage("generate")->status = "pending";   // only generate must redo...
+    ScriptedRunner second;
+    run(again, second, RunOptions{});
+    QStringList stages;
+    for (const QString& c : second.calls) if (c.contains(':') && !c.startsWith("prepare")) stages << c.section(':', 1);
+    EXPECT_TRUE(stages.contains("generate"));
+    EXPECT_TRUE(stages.contains("simplify")) << "...and everything built on its output with it";
+    EXPECT_TRUE(stages.contains("export"));
+}
+
+TEST(AssetBatchTest, ResumeKeepsVisualReviewReasons)
+{
+    QTemporaryDir src, out;
+    writeFile(src.filePath("props/crate.png"), "BBB");
+    Manifest m = buildManifest(src.path(), out.path(), Requirements{});
+    ScriptedRunner first;
+    first.verdict["visual_qa"] = failing("floating artifacts");
+    run(m, first, RunOptions{});
+    ASSERT_EQ(m.assets[0].status, "needs_review");
+    Manifest resumed = buildManifest(src.path(), out.path(), Requirements{}, &m);
+    ScriptedRunner second;
+    run(resumed, second, RunOptions{});
+    EXPECT_EQ(resumed.assets[0].status, "needs_review") << "must not silently become completed";
+    EXPECT_TRUE(resumed.assets[0].reviewReasons.join(" ").contains("floating"));
+}
+
+namespace {
+struct CheckpointRunner : ScriptedRunner {
+    QStringList restored; bool restoreOk = true;
+    StageResult run(const Asset& a, const StageDef& st, const QString& out) override
+    {
+        StageResult r = ScriptedRunner::run(a, st, out);
+        if (r.ok && (st.id == "generate" || st.id == "simplify")) r.artifacts["checkpoint"] = r.artifacts.value(st.id);
+        return r;
+    }
+    bool restoreCheckpoint(const Asset&, const QString& cp) override { restored << cp; return restoreOk; }
+};
+} // namespace
+
+TEST(AssetBatchTest, ResumeReloadsTheSavedMeshBeforeContinuing)
+{
+    QTemporaryDir src, out;
+    writeFile(src.filePath("props/crate.png"), "BBB");
+    Manifest m = buildManifest(src.path(), out.path(), Requirements{});
+    CheckpointRunner first;
+    first.failTimes["validate"] = 99; first.fatal << "validate";
+    run(m, first, RunOptions{});
+    ASSERT_EQ(m.assets[0].status, "failed");
+
+    Manifest resumed = buildManifest(src.path(), out.path(), Requirements{}, &m);
+    CheckpointRunner second;
+    run(resumed, second, RunOptions{});
+    ASSERT_EQ(second.restored.size(), 1);
+    EXPECT_TRUE(second.restored[0].contains("simplify")) << "the LAST checkpoint, not the first";
+    EXPECT_FALSE(second.calls.contains("props_crate:generate"));
+
+    // when the mesh cannot be reloaded the producing stages run again instead of continuing on an empty scene
+    Manifest broken = buildManifest(src.path(), out.path(), Requirements{}, &m);
+    CheckpointRunner third;
+    third.restoreOk = false;
+    run(broken, third, RunOptions{});
+    EXPECT_TRUE(third.calls.contains("props_crate:generate"));
+    EXPECT_TRUE(third.calls.contains("props_crate:simplify"));
+}
+
 TEST(AssetBatchTest, StageRetriesThenFailsWithAReviewReason)
 {
     QTemporaryDir src, out;
@@ -650,7 +788,7 @@ public:
             toolDef("get_scene_info", "Scene info."),
             toolDef("generate_mesh_from_image", "Image or prompt to 3D mesh.", {{"image_path", sprop("img")}, {"prompt", sprop("text")}}),
             toolDef("generate_reference_image", "Generate a reference image from text.", {{"prompt", sprop("text")}}, {"prompt"}),
-            toolDef("decimate_mesh", "Reduce triangles.", {{"target_tris", nprop("n")}}),
+            toolDef("decimate_mesh", "Reduce triangles.", {{"target_tris", nprop("n")}, {"entity_name", sprop("which mesh")}}),
             toolDef("auto_rig", "Rig the selected mesh.", {{"template", sprop("t")}}),
             toolDef("verify_asset", "Verify the asset.", {{"policy", oprop("p")}, {"categories", aprop()}}),
             toolDef("inspect_image", "Visual QA.", {{"image_path", sprop("i")}, {"checks", aprop()}, {"blocking", bprop()}}),
@@ -760,6 +898,37 @@ TEST_F(V3Fixture, FailedPostconditionTurnsASucceededStepIntoARepairableFailure)
     EXPECT_EQ(st.executedTools.size(), 2) << "only the decimate and the first generate succeeded";
     // the policy asked of the tool came from the request text
     EXPECT_EQ(exec->callArgs[2].value("policy").toObject().value("maxTriangles").toInt(), 100);
+}
+
+TEST_F(V3Fixture, AToolErrorFromTheVerifierIsNotAPass)
+{
+    exec->scripted["verify_asset"] << errText("verify blew up") << okText(verdictJson(Result{}));
+    planner->replies << plan({{"generate_mesh_from_image", {{"prompt", "ogre"}}}})
+                     << replan({{"generate_mesh_from_image", {{"prompt", "ogre 2"}}}});
+    ASSERT_TRUE(m->startTask("make an ogre"));
+    ASSERT_TRUE(pump(m));
+    EXPECT_GE(m->stats().verifyFailures, 1);
+    EXPECT_EQ(m->plan().steps[0].status, AIAgent::Step::Repaired);
+}
+
+TEST_F(V3Fixture, VerifyTargetsTheEntityTheStepActedOn)
+{
+    planner->replies << plan({{"decimate_mesh", {{"target_tris", 100}, {"entity_name", "Goblin"}}}});
+    ASSERT_TRUE(m->startTask("decimate the goblin"));
+    ASSERT_TRUE(pump(m));
+    int verifyIdx = exec->calls.indexOf("verify_asset");
+    ASSERT_GE(verifyIdx, 0);
+    EXPECT_EQ(exec->callArgs[verifyIdx].value("entity_name").toString(), "Goblin");
+}
+
+TEST_F(V3Fixture, AFailedAttemptIsStillRecordedAsAttempted)
+{
+    exec->scripted["decimate_mesh"] << errText("Error: not found") << errText("Error: not found");
+    planner->replies << plan({{"decimate_mesh", {{"target_tris", 100}}}}) << replan({});
+    m->startTask("decimate it");
+    pump(m);
+    EXPECT_TRUE(m->stats().attemptedTools.contains("decimate_mesh"));
+    EXPECT_FALSE(m->stats().executedTools.contains("decimate_mesh"));
 }
 
 TEST_F(V3Fixture, WarningsAnnotateTheObservationButNeverFailTheStep)

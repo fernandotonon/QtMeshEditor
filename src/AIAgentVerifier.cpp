@@ -60,10 +60,14 @@ Policy Policy::fromGoal(const QString& goal)
     Policy p;
     const QString g = goal.toLower();
     static const QRegularExpression budget(
-        R"((?:under|below|max(?:imum)?|at most|<=?|up to|less than)\s*(\d+(?:[.,]\d+)?)\s*(k|thousand)?\s*(?:tri(?:s|angles?)?|faces|polys?|polygons?))");
+        R"((?:under|below|max(?:imum)?|at most|<=?|up to|less than)\s*(\d+(?:,\d{3})*(?:[.,]\d+)?)\s*(k|thousand)?\s*(?:tri(?:s|angles?)?|faces|polys?|polygons?))");
     const auto m = budget.match(g);
     if (m.hasMatch()) {
-        double n = m.captured(1).replace(',', '.').toDouble();
+        QString num = m.captured(1);
+        static const QRegularExpression grouped(QStringLiteral(R"(^\d{1,3}(,\d{3})+$)"));
+        if (grouped.match(num).hasMatch()) num.remove(','); // "20,000" is twenty thousand, not 20
+        else num.replace(',', '.');
+        double n = num.toDouble();
         if (!m.captured(2).isEmpty()) n *= 1000.0;
         p.maxTriangles = static_cast<int>(n);
     } else if (g.contains(QLatin1String("low-poly")) || g.contains(QLatin1String("low poly"))
@@ -234,6 +238,11 @@ void rigging(const QJsonObject& p, const Policy& pol, Result& r)
     const int bones = p.value("boneCount").toInt();
     if (pol.requireSkeleton && (!skel || bones <= 0)) {
         r.add(make("skeleton_present", "rigging", Verdict::RetryableFailure, QStringLiteral("no skeleton on the mesh"), {"rigging"}));
+        return;
+    }
+    if (!skel && pol.requireSkin) {
+        r.add(make("skeleton_present", "rigging", Verdict::RetryableFailure,
+                   QStringLiteral("skin weights required but the mesh has no skeleton"), {"rigging"}));
         return;
     }
     if (!skel) return;

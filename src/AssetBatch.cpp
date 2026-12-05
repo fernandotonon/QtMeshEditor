@@ -8,6 +8,8 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
+#include <QUuid>
 #include <algorithm>
 
 namespace AssetBatch {
@@ -125,7 +127,8 @@ QVector<StageDef> pipelineFor(AssetType type, const Requirements& req)
 QJsonObject StageState::toJson() const
 {
     return {{"id", id}, {"status", status}, {"inputHash", inputHash}, {"artifacts", artifacts},
-            {"message", message}, {"attempts", attempts}};
+            {"message", message}, {"attempts", attempts}, {"runToken", runToken},
+            {"reviewReasons", QJsonArray::fromStringList(reviewReasons)}};
 }
 
 StageState StageState::fromJson(const QJsonObject& o)
@@ -134,6 +137,8 @@ StageState StageState::fromJson(const QJsonObject& o)
     s.id = o.value("id").toString(); s.status = o.value("status").toString("pending");
     s.inputHash = o.value("inputHash").toString(); s.artifacts = o.value("artifacts").toObject();
     s.message = o.value("message").toString(); s.attempts = o.value("attempts").toInt();
+    s.runToken = o.value("runToken").toString();
+    for (const QJsonValue& v : o.value("reviewReasons").toArray()) s.reviewReasons << v.toString();
     return s;
 }
 
@@ -272,10 +277,25 @@ Manifest buildManifest(const QString& sourceFolder, const QString& outputFolder,
     m.sourceFolder = sourceFolder;
     m.outputFolder = outputFolder;
     QHash<QString, QString> firstByHash;
+    QSet<QString> usedNames;
+    // names the previous manifest already handed out stay stable across resumes
+    if (previous)
+        for (const Asset& o : previous->assets) usedNames.insert(o.name);
+    const auto uniqueName = [&](const QString& rel) {
+        const Asset* old = previous ? const_cast<Manifest*>(previous)->find(rel) : nullptr;
+        if (old && !old->name.isEmpty()) return old->name;
+        QString base = safeStem(rel);
+        QString n = base;
+        // crate.png and crate.jpg must not share <name>_preview.png / <name>_final.glb
+        if (usedNames.contains(n)) n = base + '_' + QFileInfo(rel).suffix().toLower();
+        for (int i = 2; usedNames.contains(n); ++i) n = QStringLiteral("%1_%2").arg(base).arg(i);
+        usedNames.insert(n);
+        return n;
+    };
     for (const QString& rel : scanImages(sourceFolder)) {
         Asset a;
         a.source = rel;
-        a.name = safeStem(rel);
+        a.name = uniqueName(rel);
         a.contentHash = sha1File(QDir(sourceFolder).filePath(rel));
         a.requirements = defaults;
         const Classification c = classifyPath(rel);
@@ -284,6 +304,11 @@ Manifest buildManifest(const QString& sourceFolder, const QString& outputFolder,
             if (old->contentHash == a.contentHash) {
                 // resume: keep progress, the user's edits to type/requirements and the stage cache
                 a = *old;
+                // duplicate links come from the CURRENT scan only: the twin may be gone or edited
+                if (!a.duplicateOf.isEmpty()) {
+                    a.duplicateOf.clear();
+                    if (a.status == QLatin1String("skipped")) a.status = QStringLiteral("pending");
+                }
             } else {
                 a.warnings << QStringLiteral("source image changed — previous results discarded");
             }
@@ -306,6 +331,7 @@ QString stageInputHash(const Asset& asset, const QString& stageId)
     for (const StageState& s : asset.stages) {
         if (s.id == stageId) break;
         h.addData(s.inputHash.toUtf8());
+        h.addData(s.runToken.toUtf8());   // a re-run changes the output even when its input did not
     }
     return QString::fromLatin1(h.result().toHex());
 }
@@ -362,12 +388,32 @@ QJsonObject run(Manifest& m, StageRunner& runner, const RunOptions& opt)
         a.reviewReasons.clear();
         bool failed = false;
         runner.prepareAsset(a);
+        // Resume: the scene was just emptied. Completed scene-changing stages are not
+        // re-run, so reload the state the last of them left behind; when that is not
+        // possible, redo them from the start instead of running on an empty scene.
+        int firstRun = static_cast<int>(stages.size());
+        for (int i = 0; i < stages.size(); ++i) {
+            const StageState* s = a.stage(stages[i].id);
+            if (!s || !stageReusable(a, *s, stageInputHash(a, stages[i].id))) { firstRun = i; break; }
+        }
+        for (int i = firstRun - 1; i >= 0 && firstRun < stages.size(); --i) {
+            StageState* s = a.stage(stages[i].id);
+            const QString cp = s ? s->artifacts.value("checkpoint").toString() : QString();
+            if (cp.isEmpty()) continue;
+            if (!runner.restoreCheckpoint(a, cp)) {
+                for (int j = 0; j <= i; ++j)
+                    if (StageState* r = a.stage(stages[j].id)) { r->status = QStringLiteral("pending"); r->inputHash.clear(); }
+                a.warnings << QStringLiteral("could not restore the saved mesh after '%1' — re-running from the start").arg(stages[i].id);
+            }
+            break;
+        }
         for (const StageDef& d : stages) {
             if (opt.cancelled && opt.cancelled()) { failed = false; break; }
             const QString hash = stageInputHash(a, d.id);
             StageState* st = a.stage(d.id);
             if (!st) { a.stages << StageState{d.id}; st = &a.stages.last(); }
             if (stageReusable(a, *st, hash)) {
+                for (const QString& r : st->reviewReasons) a.reviewReasons << r;   // the human gate survives a resume
                 if (opt.progress) opt.progress(a.name, d.id, done, total);
                 continue;
             }
@@ -375,6 +421,9 @@ QJsonObject run(Manifest& m, StageRunner& runner, const RunOptions& opt)
             StageResult res;
             st->inputHash = hash;
             st->attempts = 0;
+            st->reviewReasons.clear();
+            st->runToken = QString::fromLatin1(QCryptographicHash::hash(
+                QUuid::createUuid().toByteArray(), QCryptographicHash::Sha1).toHex());
             do {
                 ++st->attempts;
                 res = runner.run(a, d, m.outputFolder);
@@ -386,7 +435,11 @@ QJsonObject run(Manifest& m, StageRunner& runner, const RunOptions& opt)
             if (res.hasVerification && !res.verification.ok() && d.id == QLatin1String("visual_qa")) {
                 // a VLM opinion never fails an asset by itself: it asks a human to look
                 st->status = QStringLiteral("completed");
-                for (const QString& f : res.verification.failures()) a.reviewReasons << QStringLiteral("visual QA: %1").arg(f);
+                for (const QString& f : res.verification.failures()) {
+                    const QString reason = QStringLiteral("visual QA: %1").arg(f);
+                    a.reviewReasons << reason;
+                    st->reviewReasons << reason;
+                }
             } else if (res.hasVerification && !res.verification.ok()) {
                 st->status = QStringLiteral("failed");
                 for (const QString& f : res.verification.failures()) a.reviewReasons << QStringLiteral("%1: %2").arg(d.id, f);

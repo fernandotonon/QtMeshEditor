@@ -272,14 +272,31 @@ class McpStageRunner : public AssetBatch::StageRunner
 public:
     McpStageRunner(MCPServer* s, const QString& sourceFolder) : m_srv(s), m_source(sourceFolder) {}
 
+    // Only ever removes what THIS batch created — the user's own scene is theirs.
     void prepareAsset(const AssetBatch::Asset&) override
     {
         Manager* mgr = Manager::getSingletonPtr();
         if (!mgr) return;
-        QStringList nodes;
-        for (Ogre::Entity* e : mgr->getEntities())
-            if (e->getParentSceneNode()) nodes << QString::fromStdString(e->getParentSceneNode()->getName());
-        for (const QString& n : nodes) m_srv->callTool(QStringLiteral("delete_entity"), {{"name", n}});
+        for (const QString& n : std::as_const(m_owned)) {
+            const std::string nm = n.toStdString();
+            if (mgr->getSceneMgr()->hasSceneNode(nm)) {
+                Ogre::SceneNode* node = mgr->getSceneMgr()->getSceneNode(nm);
+                if (SelectionSet* sel = SelectionSet::getSingleton()) sel->removeOne(node);
+                mgr->destroySceneNode(node);   // no UndoManager::clear(): the user's history stays
+            }
+        }
+        m_owned.clear();
+    }
+
+    bool restoreCheckpoint(const AssetBatch::Asset&, const QString& checkpoint) override
+    {
+        if (!QFileInfo::exists(checkpoint)) return false;
+        const QStringList before = nodeNames();
+        const QJsonObject res = m_srv->callTool(QStringLiteral("load_mesh"), {{"path", checkpoint}});
+        if (res.value("isError").toBool()) return false;
+        adopt(before);
+        selectOnly();
+        return !m_owned.isEmpty();
     }
 
     AssetBatch::StageResult run(const AssetBatch::Asset& a, const AssetBatch::StageDef& st, const QString& outDir) override
@@ -308,12 +325,13 @@ public:
             r.message = ok ? r.verification.toPromptLine() : text;
         };
 
+        const QStringList before = nodeNames();
         if (st.id == QLatin1String("generate")) {
             const QString src = QDir(m_source).filePath(a.source);
             const QString text = call(QStringLiteral("generate_mesh_from_image"), {{"image_path", src}, {"remove_bg", true}}, &ok);
             r.ok = ok; r.message = text.left(200);
             r.artifacts["referenceImage"] = src;
-            if (ok) selectOnly();
+            if (ok) { adopt(before); selectOnly(); }
             r.fatal = !ok && (text.contains("not found") || text.contains("not a supported"));
         } else if (st.id == QLatin1String("simplify")) {
             Ogre::Entity* e = resolveEntity({});
@@ -343,7 +361,7 @@ public:
             else { const QString text = call(QStringLiteral("auto_uv_unwrap"), {}, &ok); r.ok = ok; r.message = text.left(200); }
         } else if (st.id == QLatin1String("render")) {
             const QString png = stem + QStringLiteral("_preview.png");
-            const QString text = call(QStringLiteral("take_screenshot"), {{"output_path", png}}, &ok);
+            const QString text = call(QStringLiteral("take_screenshot"), {{"path", png}}, &ok);
             r.ok = ok && QFileInfo::exists(png); r.message = text.left(200);
             r.artifacts["preview"] = png;
         } else if (st.id == QLatin1String("visual_qa")) {
@@ -371,10 +389,36 @@ public:
         } else {
             r.message = QStringLiteral("unknown stage %1").arg(st.id);
         }
+        // Scene-changing stages leave a mesh checkpoint so a resumed batch can reload it
+        // instead of running the next stage on an empty scene.
+        const bool changesScene = st.id == QLatin1String("generate") || st.id == QLatin1String("simplify")
+                               || st.id == QLatin1String("rig") || st.id == QLatin1String("uv")
+                               || st.id.startsWith(QLatin1String("animate_"));
+        if (r.ok && changesScene) {
+            const QString cp = stem + QStringLiteral("_") + st.id + QStringLiteral(".glb");
+            selectOnly();
+            const QString text = call(QStringLiteral("export_mesh"),
+                                      {{"path", cp}, {"format", QStringLiteral("glTF 2.0 Binary (*.glb)")}}, &ok);
+            if (ok && QFileInfo::exists(cp)) r.artifacts["checkpoint"] = cp;
+            else r.warnings << QStringLiteral("could not save a resume checkpoint after %1: %2").arg(st.id, text.left(100));
+        }
         return r;
     }
 
 private:
+    static QStringList nodeNames()
+    {
+        QStringList out;
+        if (Manager* mgr = Manager::getSingletonPtr())
+            for (Ogre::Entity* e : mgr->getEntities())
+                if (e->getParentSceneNode()) out << QString::fromStdString(e->getParentSceneNode()->getName());
+        return out;
+    }
+    void adopt(const QStringList& before)
+    {
+        for (const QString& n : nodeNames())
+            if (!before.contains(n) && !m_owned.contains(n)) m_owned << n;
+    }
     void selectOnly()
     {
         Ogre::Entity* e = resolveEntity({});
@@ -383,6 +427,7 @@ private:
     }
     MCPServer* m_srv;
     QString m_source;
+    QStringList m_owned;   ///< scene nodes this batch created for the current asset
 };
 
 } // namespace
@@ -417,17 +462,32 @@ QJsonObject MCPServer::toolBatchAssets(const QJsonObject& args)
     opt.progress = [this](const QString& a, const QString& s, int d, int t) {
         emit toolProgress(QStringLiteral("batch_assets"), QStringLiteral("%1: %2").arg(a, s), d, t);
     };
-    opt.checkpoint = [&](const Manifest& mm) { QString e; mm.save(manifestPath, &e); };
+    QString persistError;
+    opt.checkpoint = [&](const Manifest& mm) {
+        QString e;
+        if (!mm.save(manifestPath, &e) && persistError.isEmpty()) persistError = e.isEmpty() ? QStringLiteral("write failed") : e;
+    };
+    if (!opt.dryRun) {   // fail before spending minutes of model time on a run that cannot be resumed
+        QString e;
+        QDir().mkpath(QFileInfo(manifestPath).absolutePath());
+        if (!m.save(manifestPath, &e))
+            return makeErrorResult(QStringLiteral("Error: cannot write the manifest %1: %2").arg(manifestPath, e));
+    }
     m_toolCancelRequested = false;
     McpStageRunner runner(this, src);
     const QJsonObject summary = AssetBatch::run(m, runner, opt);
     QString saveErr;
-    m.save(manifestPath, &saveErr);
+    if (!m.save(manifestPath, &saveErr) && persistError.isEmpty()) persistError = saveErr;
     SentryReporter::addBreadcrumb("ai.agent.batch", QStringLiteral("%1 assets, %2 completed, %3 review")
                                       .arg(summary.value("total").toInt()).arg(summary.value("completed").toInt()).arg(summary.value("needsReview").toInt()));
     QJsonObject result = summary;
     result["manifest"] = manifestPath;
     result["dryRun"] = opt.dryRun;
+    if (!persistError.isEmpty()) {
+        result["manifestError"] = persistError;
+        return makeErrorResult(QStringLiteral("Batch finished but the manifest could not be saved (%1): %2")
+                                   .arg(manifestPath, QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact))));
+    }
     return makeSuccessResult(QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact)));
 }
 

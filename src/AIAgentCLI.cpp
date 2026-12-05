@@ -148,7 +148,7 @@ int benchRun(const QStringList& args)
         m.steps = st.steps; m.invalidCalls = st.invalidCalls; m.retries = st.retries; m.replans = st.replans;
         m.wallMs = t.elapsed(); m.modelSwapMs = st.modelSwapMs; m.verification = st.worstVerdict;
         m.humanIntervention = st.confirmations > 0; m.executedTools = st.executedTools;
-        m.success = evaluate(c, m.completed, m.executedTools, &m.visualSkipped, rep.visionAvailable);
+        m.success = evaluate(c, m.completed, c.expectFailure ? st.attemptedTools : m.executedTools, &m.visualSkipped, rep.visionAvailable);
         rep.results << m;
         out(QStringLiteral("  %1: %2 (%3 steps, %4 ms)%5\n").arg(c.id, m.success ? "ok" : "FAIL").arg(m.steps).arg(m.wallMs).arg(m.visualSkipped ? " [visual skipped]" : ""));
         SentryReporter::addBreadcrumb("ai.agent.bench", QStringLiteral("%1 %2").arg(c.id, m.success ? "ok" : "fail"));
