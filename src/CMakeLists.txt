@@ -420,6 +420,9 @@ VertexPaintOps.cpp
 VertexPalette.cpp
 VertexBake.cpp
 MapBaker.cpp
+ModelingOps.cpp
+ModelingScene.cpp
+ModelingCLI.cpp
 MeshBoolean.cpp
 MeshBooleanOps.cpp
 MeshBooleanCLI.cpp
@@ -621,6 +624,9 @@ VertexPaintOps.h
 VertexPalette.h
 VertexBake.h
 MapBaker.h
+ModelingOps.h
+ModelingScene.h
+ModelingCLI.h
 MeshBoolean.h
 MeshBooleanOps.h
 MeshBooleanCLI.h

@@ -179,6 +179,8 @@
 #include <QStyle>
 #include <QRadioButton>
 #include <QMenu>
+#include <QActionGroup>
+#include <QLineEdit>
 #include <QWidgetAction>
 #include <QButtonGroup>
 #include <QFrame>
@@ -2290,6 +2292,90 @@ void MainWindow::initToolBar()
     });
     QAction* subdivideAction = ui->objectsToolbar->addWidget(subdivideButton);
     subdivideAction->setObjectName("modeEditSubdivideAction");
+
+    // Modeling ergonomics (epic #821 T3): inset / bridge / solidify / symmetrize,
+    // plus the edit-mode symmetry and proportional-editing switches.
+    auto modelingButton = new QToolButton(ui->objectsToolbar);
+    modelingButton->setText(QStringLiteral("\u29C9"));  // ⧉ two joined squares
+    modelingButton->setToolTip(tr("Modeling… (Inset, Bridge, Solidify, Symmetrize, Symmetry, Proportional editing)"));
+    modelingButton->setFont(topoFont);
+    modelingButton->setStyleSheet(topoBtnStyle);
+    modelingButton->setPopupMode(QToolButton::InstantPopup);
+    auto modelingMenu = new QMenu(modelingButton);
+    auto* actInset = modelingMenu->addAction(tr("Inset faces…"));
+    auto* actInsetEach = modelingMenu->addAction(tr("Inset faces individually…"));
+    auto* actBridge = modelingMenu->addAction(tr("Bridge edge loops"));
+    auto* actSolidify = modelingMenu->addAction(tr("Solidify (shell)…"));
+    auto* symMenu = modelingMenu->addMenu(tr("Symmetrize (cut + mirror)"));
+    const char* axisNames[3] = {"X", "Y", "Z"};
+    for (int ax = 0; ax < 3; ++ax) {
+        for (bool pos : {true, false}) {
+            auto* a = symMenu->addAction(tr("%1%2 → %3").arg(pos ? "+" : "−").arg(axisNames[ax]).arg(pos ? "−" : "+"));
+            connect(a, &QAction::triggered, this, [ax, pos]() {
+                SentryReporter::addBreadcrumb("ui.action", "Toolbar: Symmetrize");
+                EditModeController::instance()->symmetrizeMesh(ax, pos);
+            });
+        }
+    }
+    modelingMenu->addSeparator();
+    auto* editSymMenu = modelingMenu->addMenu(tr("Mirror editing"));
+    auto* symGroup = new QActionGroup(editSymMenu);
+    auto* symOff = editSymMenu->addAction(tr("Off")); symOff->setCheckable(true); symOff->setChecked(true); symGroup->addAction(symOff);
+    connect(symOff, &QAction::triggered, this, []() { EditModeController::instance()->setSymmetryAxis(-1); });
+    for (int ax = 0; ax < 3; ++ax) {
+        auto* a = editSymMenu->addAction(tr("Mirror %1").arg(axisNames[ax])); a->setCheckable(true); symGroup->addAction(a);
+        connect(a, &QAction::triggered, this, [ax]() { EditModeController::instance()->setSymmetryAxis(ax); });
+    }
+    auto* actProp = modelingMenu->addAction(tr("Proportional editing"));
+    actProp->setCheckable(true);
+    connect(actProp, &QAction::toggled, this, [](bool on) { EditModeController::instance()->setProportionalEnabled(on); });
+    auto* actPropRadius = modelingMenu->addAction(tr("Proportional radius…"));
+    auto* actMove = modelingMenu->addAction(tr("Move selection by offset…"));
+    modelingButton->setMenu(modelingMenu);
+
+    connect(actInset, &QAction::triggered, this, [this]() {
+        bool ok = false;
+        const double t = QInputDialog::getDouble(this, tr("Inset"), tr("Thickness:"), 0.1, 0.0001, 1e6, 4, &ok);
+        if (!ok) return;
+        SentryReporter::addBreadcrumb("ui.action", "Toolbar: Inset");
+        EditModeController::instance()->insetSelection(t, 0.0, false);
+    });
+    connect(actInsetEach, &QAction::triggered, this, [this]() {
+        bool ok = false;
+        const double t = QInputDialog::getDouble(this, tr("Inset individually"), tr("Thickness:"), 0.1, 0.0001, 1e6, 4, &ok);
+        if (!ok) return;
+        SentryReporter::addBreadcrumb("ui.action", "Toolbar: Inset individual");
+        EditModeController::instance()->insetSelection(t, 0.0, true);
+    });
+    connect(actBridge, &QAction::triggered, this, []() {
+        SentryReporter::addBreadcrumb("ui.action", "Toolbar: Bridge");
+        EditModeController::instance()->bridgeSelectedLoops(1);
+    });
+    connect(actSolidify, &QAction::triggered, this, [this]() {
+        bool ok = false;
+        const double t = QInputDialog::getDouble(this, tr("Solidify"), tr("Wall thickness (0 = auto):"), 0.0, 0.0, 1e6, 4, &ok);
+        if (!ok) return;
+        SentryReporter::addBreadcrumb("ui.action", "Toolbar: Solidify");
+        EditModeController::instance()->solidifyMesh(t);
+    });
+    connect(actPropRadius, &QAction::triggered, this, [this]() {
+        bool ok = false;
+        const double r = QInputDialog::getDouble(this, tr("Proportional editing"), tr("Radius:"),
+                                                 EditModeController::instance()->proportionalRadius(), 0.0001, 1e6, 4, &ok);
+        if (ok) EditModeController::instance()->setProportionalRadius(r);
+    });
+    connect(actMove, &QAction::triggered, this, [this]() {
+        bool ok = false;
+        const QString text = QInputDialog::getText(this, tr("Move selection"), tr("Offset x, y, z (mesh-local):"),
+                                                   QLineEdit::Normal, QStringLiteral("0, 0.5, 0"), &ok);
+        if (!ok) return;
+        const QStringList p = text.split(',');
+        if (p.size() != 3) return;
+        SentryReporter::addBreadcrumb("ui.action", "Toolbar: Move (proportional)");
+        EditModeController::instance()->moveSelectedProportional(p[0].toDouble(), p[1].toDouble(), p[2].toDouble());
+    });
+    QAction* modelingAction = ui->objectsToolbar->addWidget(modelingButton);
+    modelingAction->setObjectName("modeEditModelingAction");
 
     // Fill: vertex mode (3-4+ verts → triangle / fan) or edge mode (closed
     // boundary loop → fan-triangulated cap, useful for capping holes).

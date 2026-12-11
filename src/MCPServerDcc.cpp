@@ -15,6 +15,7 @@ The MIT License
 #include "MapBaker.h"
 #include "MapBakerCLI.h"
 #include "MeshBooleanOps.h"
+#include "ModelingScene.h"
 #include "SceneOps.h"
 #include "SentryReporter.h"
 #include "UndoManager.h"
@@ -103,6 +104,25 @@ QJsonObject MCPServer::toolBakeMaps(const QJsonObject& args)
                                               {"texelsHit", r.texelsHit}, {"cageDistance", double(r.cageDistance)}}));
 }
 
+QJsonObject MCPServer::toolEditMeshOp(const QJsonObject& args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "edit_mesh_op");
+    QString err;
+    Ogre::Entity* e = entityByArg(args, "entity_name", &err);
+    if (!e) return makeErrorResult(err);
+    QJsonObject spec = args;
+    spec.remove("entity_name");
+    const QString op = spec.value("op").toString();
+    SceneOps::Plan plan = ModelingScene::planOp(e, spec);
+    if (!plan.ok) return makeErrorResult(QStringLiteral("Error: ") + plan.error);
+    const std::string name = e->getName();
+    UndoManager::getSingleton()->push(new SubMeshPlanCommand(
+        std::move(plan), QStringLiteral("Mesh op %1").arg(op), QStringLiteral("mesh.modeling")));
+    Ogre::Entity* res = SceneOps::findEntity(name);
+    return makeSuccessResult(json(QJsonObject{{"entity", QString::fromStdString(name)}, {"op", op},
+                                              {"submeshes", res ? int(res->getNumSubEntities()) : 0}}));
+}
+
 void MCPServer::appendDccToolDefs(QJsonArray& tools)
 {
     const auto str = [](const char* d) { return QJsonObject{{"type", "string"}, {"description", d}}; };
@@ -120,6 +140,27 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
         {{"entity_a", str("Mesh that receives the result")}, {"entity_b", str("The other operand (the tool for 'difference')")},
          {"op", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"union", "difference", "intersect"}}, {"description", "Boolean operation"}}}},
         {"entity_a", "entity_b", "op"});
+    add("edit_mesh_op",
+        "Modeling op on one submesh (triangle meshes; the mesh is rebuilt, undoable). op = inset {faces[], thickness, depth, individual} | "
+        "bridge {loop_a[], loop_b[], closed, segments} (equal vertex counts) | solidify {thickness} | "
+        "symmetrize {axis x|y|z, keep positive|negative, offset} (cut at the plane, mirror the half) | "
+        "proportional_move {vertices[], delta[x,y,z], radius, falloff smooth|sphere|linear|sharp, connected_only, mirror_axis} "
+        "(soft selection; mirror_axis moves the counterpart vertices with the reflected delta). Face/vertex indices are local to the submesh.",
+        {{"entity_name", str("Mesh to edit")},
+         {"op", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"inset", "bridge", "solidify", "symmetrize", "proportional_move"}}, {"description", "Operation"}}},
+         {"submesh", integer("Submesh index (default 0)")},
+         {"faces", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "inset: local triangle indices"}}},
+         {"thickness", number("inset distance / solidify wall (0 = auto)")}, {"depth", number("inset: push along the normal")},
+         {"individual", boolean("inset every face on its own")},
+         {"loop_a", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "bridge: first loop's vertices"}}},
+         {"loop_b", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "bridge: second loop's vertices"}}},
+         {"closed", boolean("bridge: loops are closed rings (default true)")}, {"segments", integer("bridge: rows (default 1)")},
+         {"axis", str("symmetrize axis x|y|z")}, {"keep", str("symmetrize side: positive|negative")}, {"offset", number("symmetrize plane position")},
+         {"vertices", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "proportional_move: selected vertices"}}},
+         {"delta", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "proportional_move: [x,y,z]"}}},
+         {"radius", number("proportional_move falloff radius")}, {"falloff", str("smooth|sphere|linear|sharp")},
+         {"connected_only", boolean("measure the falloff along mesh edges")}, {"mirror_axis", str("also move the mirror counterparts (x|y|z)")}},
+        {"entity_name", "op"});
     add("bake_maps",
         "Bake high-poly detail onto a low-poly mesh (which needs UVs): writes one PNG per requested map into output_dir. "
         "Maps: normal, normal_object, ao, position, thickness, height, id, curvature.",

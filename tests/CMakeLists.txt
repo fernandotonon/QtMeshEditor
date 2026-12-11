@@ -84,6 +84,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelFetch_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentHarnessV3_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MapBaker_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingOps_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBoolean_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SDManager.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SDWorker.cpp
@@ -385,6 +386,9 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPalette.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexBake.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MapBaker.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingOps.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingScene.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBoolean.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBooleanOps.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBooleanCLI.cpp

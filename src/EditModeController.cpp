@@ -32,6 +32,7 @@ THE SOFTWARE.
 #include "SelectionSet.h"
 #include "MeshSegmenter.h"
 #include "AutoRig.h"
+#include "ModelingOps.h"
 #include <QCoreApplication>
 #include <QMetaObject>
 #include <QPointer>
@@ -4580,6 +4581,174 @@ int EditModeController::subdivideSelection()
     emit meshDataChanged();
     return static_cast<int>(targetFaces.size());
 }
+
+// ---- Modeling ergonomics (epic #821 T3) --------------------------------------
+
+void EditModeController::setSymmetryAxis(int a)
+{
+    a = (a >= 0 && a <= 2) ? a : -1;
+    if (a == m_symmetryAxis) return;
+    m_symmetryAxis = a;
+    SentryReporter::addBreadcrumb("edit_mode", QString("Symmetry axis %1").arg(a));
+    emit modelingSettingsChanged();
+}
+void EditModeController::setProportionalEnabled(bool on)
+{
+    if (on == m_propEnabled) return;
+    m_propEnabled = on;
+    emit modelingSettingsChanged();
+}
+void EditModeController::setProportionalRadius(double r)
+{
+    r = std::max(1e-6, r);
+    if (r == m_propRadius) return;
+    m_propRadius = r;
+    emit modelingSettingsChanged();
+}
+void EditModeController::setProportionalFalloff(const QString& f)
+{
+    ModelingOps::Falloff tmp;
+    if (!ModelingOps::falloffFromId(f, &tmp) || f == m_propFalloff) return;
+    m_propFalloff = f;
+    emit modelingSettingsChanged();
+}
+void EditModeController::setProportionalConnectedOnly(bool on)
+{
+    if (on == m_propConnected) return;
+    m_propConnected = on;
+    emit modelingSettingsChanged();
+}
+
+int EditModeController::runModelingEdit(const QString& label,
+                                        const std::function<int(std::vector<EditableSubMesh>&)>& fn)
+{
+    if (!m_editModeActive || !m_editableMesh || !m_editEntity) return 0;
+    if (m_bevelSession.active) cancelBevel();
+    if (m_knifeSession.active) cancelKnife();
+
+    auto originalSubMeshes = m_editableMesh->subMeshes();
+    const auto preSelectedVerts = m_selectedVertices;
+    const auto preSelectedEdges = m_selectedEdges;
+    const auto preSelectedFaces = m_selectedFaces;
+
+    const int n = fn(m_editableMesh->subMeshes());
+    if (n <= 0) {
+        m_editableMesh->subMeshes() = std::move(originalSubMeshes); // nothing (or a failed op) must not leak
+        return 0;
+    }
+    if (m_normalsMode == 0) m_editableMesh->recalculateNormals();
+    else                    m_editableMesh->recalculateNormalsFlat();
+    m_editableMesh->resizeEntityBuffers(m_editEntity);
+    rewriteEntityAfterTopologyChange(m_editEntity);
+
+    m_selectedVertices.clear();
+    m_selectedEdges.clear();
+    m_selectedFaces.clear();
+    UndoManager::getSingleton()->push(new EditMeshTopologyCommand(
+        std::move(originalSubMeshes), m_editableMesh->subMeshes(),
+        preSelectedVerts, preSelectedEdges, preSelectedFaces,
+        m_selectedVertices, m_selectedEdges, m_selectedFaces, label));
+    validateMesh();
+    SentryReporter::addBreadcrumb("edit_mode", QString("%1 (%2)").arg(label).arg(n));
+    updateSelectionOverlay();
+    refreshNormalVisualizer();
+    emit editSelectionChanged();
+    emit meshDataChanged();
+    return n;
+}
+
+int EditModeController::insetSelection(double thickness, double depth, bool individual)
+{
+    if (m_selectionMode != FaceMode || m_selectedFaces.empty()) return 0;
+    const std::set<int> faces = m_selectedFaces;
+    return runModelingEdit(QStringLiteral("Inset"), [&](std::vector<EditableSubMesh>& subs) {
+        int total = 0, base = 0;
+        for (EditableSubMesh& sm : subs) {
+            std::vector<uint32_t> local;
+            for (int g : faces) if (g >= base && g < base + int(sm.triangles.size())) local.push_back(uint32_t(g - base));
+            base += int(sm.triangles.size());
+            if (local.empty()) continue;
+            const ModelingOps::Result r = ModelingOps::insetFaces(sm, local, float(thickness), float(depth), individual);
+            if (r.ok) total += std::max(1, r.created);
+        }
+        return total;
+    });
+}
+
+int EditModeController::bridgeSelectedLoops(int segments)
+{
+    if (m_selectionMode != EdgeMode || m_selectedEdges.empty()) return 0;
+    std::vector<std::pair<uint32_t, uint32_t>> edges;
+    size_t sub = SIZE_MAX;
+    for (const auto& [a, b] : m_selectedEdges) {
+        const auto la = globalToLocal(a), lb = globalToLocal(b);
+        if (la.first != lb.first || (sub != SIZE_MAX && sub != la.first)) return 0; // one submesh only
+        sub = la.first;
+        edges.emplace_back(uint32_t(la.second), uint32_t(lb.second));
+    }
+    const auto loops = ModelingOps::edgeLoops(edges);
+    if (loops.size() != 2) return 0;
+    return runModelingEdit(QStringLiteral("Bridge Edge Loops"), [&](std::vector<EditableSubMesh>& subs) {
+        const ModelingOps::Result r = ModelingOps::bridgeLoops(subs[sub], loops[0], loops[1], segments);
+        return r.ok ? r.created : 0;
+    });
+}
+
+int EditModeController::solidifyMesh(double thickness)
+{
+    return runModelingEdit(QStringLiteral("Solidify"), [&](std::vector<EditableSubMesh>& subs) {
+        int total = 0;
+        for (EditableSubMesh& sm : subs) { const auto r = ModelingOps::solidify(sm, float(thickness)); if (r.ok) total += std::max(1, r.created); }
+        return total;
+    });
+}
+
+int EditModeController::symmetrizeMesh(int axis, bool keepPositive)
+{
+    return runModelingEdit(QStringLiteral("Symmetrize"), [&](std::vector<EditableSubMesh>& subs) {
+        int total = 0;
+        for (EditableSubMesh& sm : subs) { const auto r = ModelingOps::symmetrize(sm, axis, keepPositive); if (r.ok) total += r.created; }
+        return total;
+    });
+}
+
+int EditModeController::moveSelectedProportional(double dx, double dy, double dz)
+{
+    if (m_selectedVertices.empty()) return 0;
+    const std::set<int> sel = m_selectedVertices;
+    const Ogre::Vector3 delta{float(dx), float(dy), float(dz)};
+    const ModelingOps::Falloff falloff = [&] { ModelingOps::Falloff f = ModelingOps::Falloff::Smooth; ModelingOps::falloffFromId(m_propFalloff, &f); return f; }();
+    const bool prop = m_propEnabled;
+    const int axis = m_symmetryAxis;
+    return runModelingEdit(QStringLiteral("Move (proportional)"), [&](std::vector<EditableSubMesh>& subs) {
+        int moved = 0;
+        for (size_t si = 0; si < subs.size(); ++si) {
+            EditableSubMesh& sm = subs[si];
+            std::vector<uint32_t> local;
+            for (int g : sel) { const auto l = globalToLocal(g); if (l.first == si) local.push_back(uint32_t(l.second)); }
+            if (local.empty()) continue;
+            std::vector<float> w = prop ? ModelingOps::softWeights(sm, local, float(m_propRadius), falloff, m_propConnected)
+                                        : std::vector<float>(sm.vertices.size(), 0.0f);
+            if (!prop) for (uint32_t v : local) w[v] = 1.0f;
+            std::vector<Ogre::Vector3> mv(sm.vertices.size(), Ogre::Vector3::ZERO);
+            for (size_t i = 0; i < w.size(); ++i) mv[i] = delta * w[i];
+            if (axis >= 0) {
+                const std::vector<int> mm = ModelingOps::mirrorMap(sm, axis);
+                Ogre::Vector3 md = delta; md[size_t(axis)] = -md[size_t(axis)];
+                std::vector<uint32_t> ms;
+                for (uint32_t v : local) if (mm[v] >= 0 && uint32_t(mm[v]) != v) ms.push_back(uint32_t(mm[v]));
+                std::vector<float> w2 = prop ? ModelingOps::softWeights(sm, ms, float(m_propRadius), falloff, m_propConnected)
+                                             : std::vector<float>(sm.vertices.size(), 0.0f);
+                if (!prop) for (uint32_t v : ms) w2[v] = 1.0f;
+                for (size_t i = 0; i < w2.size(); ++i) if (w2[i] > w[i]) mv[i] = md * w2[i];
+            }
+            for (size_t i = 0; i < mv.size(); ++i)
+                if (mv[i].squaredLength() > 0) { sm.vertices[i].position += mv[i]; ++moved; }
+        }
+        return moved;
+    });
+}
+
 
 int EditModeController::loopCutSelection()
 {
