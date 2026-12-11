@@ -422,6 +422,10 @@ VertexBake.cpp
 MapBaker.cpp
 ModelingOps.cpp
 PhysicsSim.cpp
+ClothSim.cpp
+Ragdoll.cpp
+PhysicsScene.cpp
+PhysicsCLI.cpp
 ModelingScene.cpp
 ModelingCLI.cpp
 MeshBoolean.cpp
@@ -627,6 +631,10 @@ VertexBake.h
 MapBaker.h
 ModelingOps.h
 PhysicsSim.h
+ClothSim.h
+Ragdoll.h
+PhysicsScene.h
+PhysicsCLI.h
 ModelingScene.h
 ModelingCLI.h
 MeshBoolean.h

@@ -829,6 +829,7 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("boolean_meshes"), &MCPServer::toolBooleanMeshes},
         {QStringLiteral("bake_maps"), &MCPServer::toolBakeMaps},
         {QStringLiteral("edit_mesh_op"), &MCPServer::toolEditMeshOp},
+        {QStringLiteral("simulate_physics"), &MCPServer::toolSimulatePhysics},
         {QStringLiteral("split_submesh"), &MCPServer::toolSplitSubmesh},
         {QStringLiteral("remove_submesh"), &MCPServer::toolRemoveSubmesh},
         {QStringLiteral("move_entity"), &MCPServer::toolMoveEntity},
@@ -960,6 +961,7 @@ bool MCPServer::isHeavyTool(const QString &name)
 {
     static const QSet<QString> heavyTools = {
         QStringLiteral("bake_maps"),
+        QStringLiteral("simulate_physics"),
         QStringLiteral("load_mesh"),
         QStringLiteral("export_mesh"),
         QStringLiteral("export_pose"),
@@ -1125,7 +1127,7 @@ QJsonObject MCPServer::callTool(const QString &name, const QJsonObject &args)
         QStringLiteral("delete_entity"), QStringLiteral("create_light"), QStringLiteral("delete_light"),
         QStringLiteral("set_light_property"), QStringLiteral("apply_light_rig"), QStringLiteral("duplicate_entity"),
         QStringLiteral("group_nodes"), QStringLiteral("ungroup_node"), QStringLiteral("reparent_node"),
-        QStringLiteral("set_submesh_visible"), QStringLiteral("move_submesh"), QStringLiteral("join_submeshes"), QStringLiteral("boolean_meshes"), QStringLiteral("edit_mesh_op"),
+        QStringLiteral("set_submesh_visible"), QStringLiteral("move_submesh"), QStringLiteral("join_submeshes"), QStringLiteral("boolean_meshes"), QStringLiteral("edit_mesh_op"), QStringLiteral("simulate_physics"),
         QStringLiteral("split_submesh"), QStringLiteral("remove_submesh"), QStringLiteral("move_entity"),
         QStringLiteral("set_face_shading_mode"), QStringLiteral("fill_vertex_color"), QStringLiteral("quantize_to_palette"),
         QStringLiteral("bake_ao_to_vertex"), QStringLiteral("bake_dirt_to_vertex"), QStringLiteral("reset_vertex_alpha"),

@@ -24,6 +24,7 @@
 #include "MapBakerCLI.h"
 #include "MeshBooleanCLI.h"
 #include "ModelingCLI.h"
+#include "PhysicsCLI.h"
 #include "Mocap/MocapCLI.h"
 #include "AudioToFace/LipsyncCLI.h"
 #include "DNA/DnaCLI.h"
@@ -943,6 +944,7 @@ void CLIPipeline::printUsage()
         "  hdri [--list]                     List bundled HDRI catalog + on-disk status.\n"
         "  hdri --download <name>            Download one CC0 HDRI from Poly Haven into AppData/hdri/.\n"
         "  hdri --download-all               Download every downloadable catalog entry.\n"
+        "  sim <file> --mode rigid|ragdoll|cloth [--frames N] [--fps F] ... -o <out>   (physics -> baked animation)\n"
         "  modeling <file> --op inset|bridge|solidify|symmetrize|proportional_move ... -o <out>\n"
         "  boolean --op union|difference|intersect <a> <b> -o <out>\n"
         "  bake --low <low> --high <high> --maps normal,ao,... -o <dir> [--resolution N] [--cage D] [--json]\n"
@@ -1814,6 +1816,7 @@ int CLIPipeline::run(int argc, char* argv[])
     else if (cmd == "bake") rc = MapBakerCLI::run(argc, argv);
     else if (cmd == "boolean") rc = MeshBooleanCLI::run(argc, argv);
     else if (cmd == "modeling") rc = ModelingCLI::run(argc, argv);
+    else if (cmd == "sim") rc = PhysicsCLI::run(argc, argv);
     else if (cmd == "vertex-paint") rc = VertexPaintCLI::runPaint(argc, argv);
     else if (cmd == "vertex-bake") rc = VertexPaintCLI::runBake(argc, argv);
     else if (cmd == "mocap") rc = MocapCLI::run(argc, argv);

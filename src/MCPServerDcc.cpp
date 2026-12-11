@@ -16,6 +16,7 @@ The MIT License
 #include "MapBakerCLI.h"
 #include "MeshBooleanOps.h"
 #include "ModelingScene.h"
+#include "PhysicsScene.h"
 #include "SceneOps.h"
 #include "SentryReporter.h"
 #include "UndoManager.h"
@@ -123,6 +124,14 @@ QJsonObject MCPServer::toolEditMeshOp(const QJsonObject& args)
                                               {"submeshes", res ? int(res->getNumSubEntities()) : 0}}));
 }
 
+QJsonObject MCPServer::toolSimulatePhysics(const QJsonObject& args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "simulate_physics");
+    const PhysicsScene::Outcome r = PhysicsScene::run(args);
+    if (!r.ok) return makeErrorResult(QStringLiteral("Error: ") + r.error);
+    return makeSuccessResult(json(r.info));
+}
+
 void MCPServer::appendDccToolDefs(QJsonArray& tools)
 {
     const auto str = [](const char* d) { return QJsonObject{{"type", "string"}, {"description", d}}; };
@@ -161,6 +170,29 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
          {"radius", number("proportional_move falloff radius")}, {"falloff", str("smooth|sphere|linear|sharp")},
          {"connected_only", boolean("measure the falloff along mesh edges")}, {"mirror_axis", str("also move the mirror counterparts (x|y|z)")}},
         {"entity_name", "op"});
+    add("simulate_physics",
+        "Run a physics simulation and BAKE it into the scene as animation (no runtime physics). mode 'rigid': dynamic/static bodies from the meshes' bounds "
+        "-> a node-animation clip (entities[], static[] name substrings, shape box|sphere|capsule|hull, ground true|height). "
+        "mode 'ragdoll': capsules + joint limits from the entity's skeleton, simulated from its CURRENT pose -> a skeletal clip "
+        "(entity, ground_height, ground_angle degrees about Z, total_mass, limit_scale). "
+        "mode 'cloth': XPBD cloth on a single-submesh mesh -> a vertex-animation clip (entity, pin[] or pin_top, colliders[], ground, wind, stretch_compliance, bend_compliance); "
+        "export it with bake_vat mode mesh-anim. Fixed timestep, deterministic. Common: frames, fps, substeps, gravity [x,y,z], clip.",
+        {{"mode", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"rigid", "ragdoll", "cloth"}}, {"description", "Simulation kind"}}},
+         {"frames", integer("Output frames incl. the start pose (default 60)")}, {"fps", number("Frames per second (default 30)")},
+         {"substeps", integer("Physics steps per frame (default 8)")}, {"clip", str("Name of the clip to create")},
+         {"gravity", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "[x,y,z]"}}},
+         {"entity", str("ragdoll / cloth: the mesh")},
+         {"entities", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}}, {"description", "rigid: name substrings to simulate (default all)"}}},
+         {"static", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}}, {"description", "rigid: name substrings that stay fixed"}}},
+         {"shape", str("rigid: box|sphere|capsule|hull")}, {"ground", QJsonObject{{"description", "rigid/cloth: true or a height adds a floor"}}},
+         {"ground_height", number("ragdoll floor height")}, {"ground_angle", number("ragdoll floor tilt, degrees about Z")},
+         {"total_mass", number("ragdoll total mass in kg")}, {"limit_scale", number("ragdoll joint range multiplier")},
+         {"pin", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "cloth: pinned vertex indices"}}},
+         {"pin_top", number("cloth: pin the top fraction of the mesh")},
+         {"colliders", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "object"}}}, {"description", "cloth: {type:sphere|capsule|plane,...}"}}},
+         {"wind", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "cloth wind acceleration [x,y,z]"}}},
+         {"stretch_compliance", number("cloth stretch softness (0 = rigid)")}, {"bend_compliance", number("cloth bend softness")}},
+        {"mode"});
     add("bake_maps",
         "Bake high-poly detail onto a low-poly mesh (which needs UVs): writes one PNG per requested map into output_dir. "
         "Maps: normal, normal_object, ao, position, thickness, height, id, curvature.",
