@@ -826,6 +826,13 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("set_submesh_visible"), &MCPServer::toolSetSubmeshVisible},
         {QStringLiteral("move_submesh"), &MCPServer::toolMoveSubmesh},
         {QStringLiteral("join_submeshes"), &MCPServer::toolJoinSubmeshes},
+        {QStringLiteral("boolean_meshes"), &MCPServer::toolBooleanMeshes},
+        {QStringLiteral("bake_maps"), &MCPServer::toolBakeMaps},
+        {QStringLiteral("edit_mesh_op"), &MCPServer::toolEditMeshOp},
+        {QStringLiteral("simulate_physics"), &MCPServer::toolSimulatePhysics},
+        {QStringLiteral("create_lathe"), &MCPServer::toolCreateLathe},
+        {QStringLiteral("create_sweep"), &MCPServer::toolCreateSweep},
+        {QStringLiteral("scatter_instances"), &MCPServer::toolScatterInstances},
         {QStringLiteral("split_submesh"), &MCPServer::toolSplitSubmesh},
         {QStringLiteral("remove_submesh"), &MCPServer::toolRemoveSubmesh},
         {QStringLiteral("move_entity"), &MCPServer::toolMoveEntity},
@@ -956,6 +963,8 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
 bool MCPServer::isHeavyTool(const QString &name)
 {
     static const QSet<QString> heavyTools = {
+        QStringLiteral("bake_maps"),
+        QStringLiteral("simulate_physics"),
         QStringLiteral("load_mesh"),
         QStringLiteral("export_mesh"),
         QStringLiteral("export_pose"),
@@ -1121,7 +1130,7 @@ QJsonObject MCPServer::callTool(const QString &name, const QJsonObject &args)
         QStringLiteral("delete_entity"), QStringLiteral("create_light"), QStringLiteral("delete_light"),
         QStringLiteral("set_light_property"), QStringLiteral("apply_light_rig"), QStringLiteral("duplicate_entity"),
         QStringLiteral("group_nodes"), QStringLiteral("ungroup_node"), QStringLiteral("reparent_node"),
-        QStringLiteral("set_submesh_visible"), QStringLiteral("move_submesh"), QStringLiteral("join_submeshes"),
+        QStringLiteral("set_submesh_visible"), QStringLiteral("move_submesh"), QStringLiteral("join_submeshes"), QStringLiteral("boolean_meshes"), QStringLiteral("edit_mesh_op"), QStringLiteral("simulate_physics"), QStringLiteral("create_lathe"), QStringLiteral("create_sweep"), QStringLiteral("scatter_instances"),
         QStringLiteral("split_submesh"), QStringLiteral("remove_submesh"), QStringLiteral("move_entity"),
         QStringLiteral("set_face_shading_mode"), QStringLiteral("fill_vertex_color"), QStringLiteral("quantize_to_palette"),
         QStringLiteral("bake_ao_to_vertex"), QStringLiteral("bake_dirt_to_vertex"), QStringLiteral("reset_vertex_alpha"),
@@ -16603,6 +16612,7 @@ QJsonArray MCPServer::buildToolsList()
 
     appendRigToolDefs(tools);
     appendSceneOpsToolDefs(tools);
+    appendDccToolDefs(tools);
     appendAgentToolDefs(tools);
     appendVertexPaintToolDefs(tools);
 

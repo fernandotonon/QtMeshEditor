@@ -419,6 +419,21 @@ VertexShading.cpp
 VertexPaintOps.cpp
 VertexPalette.cpp
 VertexBake.cpp
+MapBaker.cpp
+ModelingOps.cpp
+ProceduralTools.cpp
+PhysicsSim.cpp
+ClothSim.cpp
+Ragdoll.cpp
+PhysicsScene.cpp
+PhysicsCLI.cpp
+ModelingScene.cpp
+ModelingCLI.cpp
+MeshBoolean.cpp
+MeshBooleanOps.cpp
+MeshBooleanCLI.cpp
+MCPServerDcc.cpp
+MapBakerCLI.cpp
 VertexPaintController.cpp
 commands/VertexPaintCommands.cpp
 VertexPaintCLI.cpp
@@ -614,6 +629,20 @@ VertexShading.h
 VertexPaintOps.h
 VertexPalette.h
 VertexBake.h
+MapBaker.h
+ModelingOps.h
+ProceduralTools.h
+PhysicsSim.h
+ClothSim.h
+Ragdoll.h
+PhysicsScene.h
+PhysicsCLI.h
+ModelingScene.h
+ModelingCLI.h
+MeshBoolean.h
+MeshBooleanOps.h
+MeshBooleanCLI.h
+MapBakerCLI.h
 VertexPaintController.h
 commands/VertexPaintCommands.h
 VertexPaintCLI.h
@@ -1016,6 +1045,12 @@ endif()
 if(ENABLE_ALEMBIC)
     target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_alembic)
 endif()
+if(ENABLE_MANIFOLD)
+    target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_manifold)
+endif()
+if(ENABLE_BULLET)
+    target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_bullet)
+endif()
 if(ENABLE_USD)
     target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_usd)
 endif()
@@ -1301,6 +1336,12 @@ if(BUILD_TESTS)
         target_link_libraries(UnitTests qtmesh_alembic)
     endif()
 
+    if(ENABLE_MANIFOLD)
+        target_link_libraries(UnitTests qtmesh_manifold)
+    endif()
+    if(ENABLE_BULLET)
+        target_link_libraries(UnitTests qtmesh_bullet)
+    endif()
     if(ENABLE_USD)
         target_link_libraries(UnitTests qtmesh_usd)
     endif()

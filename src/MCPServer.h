@@ -557,6 +557,15 @@ private:
     QJsonObject toolSetSubmeshVisible(const QJsonObject &args);
     QJsonObject toolMoveSubmesh(const QJsonObject &args);
     QJsonObject toolJoinSubmeshes(const QJsonObject &args);
+    // DCC parity (#821): MCPServerDcc.cpp
+    QJsonObject toolBooleanMeshes(const QJsonObject &args);
+    QJsonObject toolBakeMaps(const QJsonObject &args);
+    QJsonObject toolEditMeshOp(const QJsonObject &args);
+    QJsonObject toolSimulatePhysics(const QJsonObject &args);
+    QJsonObject toolCreateLathe(const QJsonObject &args);
+    QJsonObject toolCreateSweep(const QJsonObject &args);
+    QJsonObject toolScatterInstances(const QJsonObject &args);
+    void appendDccToolDefs(QJsonArray &tools);
     QJsonObject toolSplitSubmesh(const QJsonObject &args);
     QJsonObject toolRemoveSubmesh(const QJsonObject &args);
     QJsonObject toolMoveEntity(const QJsonObject &args);
