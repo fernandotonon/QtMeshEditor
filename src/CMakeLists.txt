@@ -421,6 +421,7 @@ VertexPalette.cpp
 VertexBake.cpp
 MapBaker.cpp
 ModelingOps.cpp
+PhysicsSim.cpp
 ModelingScene.cpp
 ModelingCLI.cpp
 MeshBoolean.cpp
@@ -625,6 +626,7 @@ VertexPalette.h
 VertexBake.h
 MapBaker.h
 ModelingOps.h
+PhysicsSim.h
 ModelingScene.h
 ModelingCLI.h
 MeshBoolean.h
@@ -1036,6 +1038,9 @@ endif()
 if(ENABLE_MANIFOLD)
     target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_manifold)
 endif()
+if(ENABLE_BULLET)
+    target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_bullet)
+endif()
 if(ENABLE_USD)
     target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_usd)
 endif()
@@ -1323,6 +1328,9 @@ if(BUILD_TESTS)
 
     if(ENABLE_MANIFOLD)
         target_link_libraries(UnitTests qtmesh_manifold)
+    endif()
+    if(ENABLE_BULLET)
+        target_link_libraries(UnitTests qtmesh_bullet)
     endif()
     if(ENABLE_USD)
         target_link_libraries(UnitTests qtmesh_usd)

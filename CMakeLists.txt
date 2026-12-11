@@ -397,6 +397,14 @@ else()
     message(STATUS "Manifold booleans disabled (-DENABLE_MANIFOLD=ON to enable)")
 endif()
 
+option(ENABLE_BULLET "Enable Bullet rigid-body / ragdoll simulation (#821 T4)" ON)
+if(ENABLE_BULLET)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Bullet.cmake)
+    add_definitions(-DENABLE_BULLET)
+else()
+    message(STATUS "Bullet physics disabled (-DENABLE_BULLET=ON to enable)")
+endif()
+
 option(ENABLE_USD "Enable USD (.usd/.usda/.usdc/.usdz) import + export" OFF)
 
 if(ENABLE_USD)
