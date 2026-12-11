@@ -16,5 +16,8 @@ int run(int argc, char* argv[]);
 /// Flatten every submesh of an entity into the baker's mesh, in WORLD space
 /// (the scene node's transform is baked in, so a low and a high mesh imported
 /// into the same scene line up even when one node was auto-scaled).
+/// Import `path` into the headless scene and return the entity it created (null + error on failure).
+Ogre::Entity* loadNewEntity(const QString& path, QString* error);
+
 bool meshFromEntity(Ogre::Entity* entity, MapBaker::Mesh* out, QString* error);
 } // namespace MapBakerCLI

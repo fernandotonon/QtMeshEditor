@@ -50,6 +50,8 @@ void usage()
     err().flush();
 }
 
+} // namespace
+
 Ogre::Entity* loadNewEntity(const QString& path, QString* error)
 {
     const QFileInfo fi(path);
@@ -64,7 +66,6 @@ Ogre::Entity* loadNewEntity(const QString& path, QString* error)
     *error = QStringLiteral("failed to load %1").arg(path);
     return nullptr;
 }
-} // namespace
 
 bool meshFromEntity(Ogre::Entity* entity, MapBaker::Mesh* out, QString* error)
 {

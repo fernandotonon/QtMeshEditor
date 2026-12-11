@@ -22,6 +22,7 @@
 #include "AIAgentCLI.h"
 #include "VertexPaintCLI.h"
 #include "MapBakerCLI.h"
+#include "MeshBooleanCLI.h"
 #include "Mocap/MocapCLI.h"
 #include "AudioToFace/LipsyncCLI.h"
 #include "DNA/DnaCLI.h"
@@ -941,6 +942,7 @@ void CLIPipeline::printUsage()
         "  hdri [--list]                     List bundled HDRI catalog + on-disk status.\n"
         "  hdri --download <name>            Download one CC0 HDRI from Poly Haven into AppData/hdri/.\n"
         "  hdri --download-all               Download every downloadable catalog entry.\n"
+        "  boolean --op union|difference|intersect <a> <b> -o <out>\n"
         "  bake --low <low> --high <high> --maps normal,ao,... -o <dir> [--resolution N] [--cage D] [--json]\n"
         "  vertex-paint <file> --list-shading [--json]\n"
         "  vertex-paint <file> --set-shading <faces> --mode flat|smooth|textured|textured-smooth -o <out>\n"
@@ -1808,6 +1810,7 @@ int CLIPipeline::run(int argc, char* argv[])
     else if (cmd == "batch-assets") rc = AIAgentCLI::runBatch(argc, argv);
     else if (cmd == "light") rc = SceneLightsCLI::run(argc, argv);
     else if (cmd == "bake") rc = MapBakerCLI::run(argc, argv);
+    else if (cmd == "boolean") rc = MeshBooleanCLI::run(argc, argv);
     else if (cmd == "vertex-paint") rc = VertexPaintCLI::runPaint(argc, argv);
     else if (cmd == "vertex-bake") rc = VertexPaintCLI::runBake(argc, argv);
     else if (cmd == "mocap") rc = MocapCLI::run(argc, argv);

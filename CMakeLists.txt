@@ -389,6 +389,14 @@ endif()
 # adds ~40 MB of static code and a ~1 minute cold build. The C++ is
 # #ifdef ENABLE_USD-guarded (src/UsdBridge.*) so a build without it compiles,
 # links, and answers every USD request with "rebuild with -DENABLE_USD=ON".
+option(ENABLE_MANIFOLD "Enable Manifold mesh booleans (#821 T2)" ON)
+if(ENABLE_MANIFOLD)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Manifold.cmake)
+    add_definitions(-DENABLE_MANIFOLD)
+else()
+    message(STATUS "Manifold booleans disabled (-DENABLE_MANIFOLD=ON to enable)")
+endif()
+
 option(ENABLE_USD "Enable USD (.usd/.usda/.usdc/.usdz) import + export" OFF)
 
 if(ENABLE_USD)

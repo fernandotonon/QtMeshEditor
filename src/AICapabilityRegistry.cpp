@@ -46,7 +46,7 @@ QHash<QString, QString> buildTaxonomy()
     };
     add("scene", {"get_scene_info", "get_mesh_info", "select_entity", "create_primitive", "delete_entity", "duplicate_entity",
                   "transform_mesh", "transform_submesh", "group_nodes", "ungroup_node", "reparent_node",
-                  "list_submeshes", "set_submesh_visible", "move_submesh", "join_submeshes",
+                  "list_submeshes", "set_submesh_visible", "move_submesh", "join_submeshes", "boolean_meshes",
                   "split_submesh", "remove_submesh", "move_entity", "undo", "redo",
                   "set_pivot_mode", "get_pivot_mode", "set_snap_settings", "get_snap_settings",
                   "validate_mesh", "get_memory_usage", "analyze_draw_calls", "verify_asset", "agent_status"});
@@ -60,7 +60,7 @@ QHash<QString, QString> buildTaxonomy()
     add("lighting", {"create_light", "delete_light", "list_lights", "set_light_property", "apply_light_rig",
                      "set_hdr_environment", "get_hdr_environment", "set_tonemap", "set_env_intensity",
                      "set_env_tint"});
-    add("textures_ai", {"generate_mesh_texture", "generate_pbr_maps", "upscale_texture", "photo_depth",
+    add("textures_ai", {"bake_maps", "generate_mesh_texture", "generate_pbr_maps", "upscale_texture", "photo_depth",
                         "inpaint_texture", "generate_normal_map", "pack_textures", "pack_atlas", "apply_atlas"});
     add("mesh_optimize", {"generate_lods", "generate_auto_lods", "remove_lods", "get_lod_info",
                           "optimize_vertex_cache", "retopologize", "decimate_mesh", "weld_vertices",
