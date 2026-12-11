@@ -35,6 +35,9 @@ void usage()
         "  --op symmetrize  [--axis x|y|z] [--keep positive|negative] [--offset 0]\n"
         "  --op proportional_move --vertices 3,4 --delta 0,0.5,0 [--radius 1] [--falloff smooth|sphere|linear|sharp]\n"
         "                         [--connected-only] [--mirror-axis x|y|z]\n"
+        "  --op weighted_normals [--weight area|angle|area_angle]      --op auto_smooth [--angle 30] [--weight ...]\n"
+        "  --op sculpt --mode grab|smooth|inflate|pinch|flatten|crease --point x,y,z [--point ...] [--radius R] [--strength S]\n"
+        "              [--falloff F] [--delta x,y,z (grab)] [--mirror-axis x|y|z]\n"
         "  Face / vertex indices are local to the submesh. The mesh must be static (not skinned), except for proportional_move.\n"));
 }
 
@@ -73,6 +76,14 @@ int run(int argc, char* argv[])
             for (const QString& p : v.split(',')) d.append(p.toDouble());
             spec["delta"] = d;
             continue;
+        }
+        if (a == "--mode" && val(&v)) { spec["mode"] = v; continue; }
+        if (a == "--strength" && val(&v)) { spec["strength"] = v.toDouble(); continue; }
+        if (a == "--angle" && val(&v)) { spec["angle"] = v.toDouble(); continue; }
+        if (a == "--weight" && val(&v)) { spec["weight"] = v; continue; }
+        if (a == "--point" && val(&v)) {
+            QJsonArray pt; for (const QString& p : v.split(',')) pt.append(p.toDouble());
+            QJsonArray pts = spec.value("points").toArray(); pts.append(pt); spec["points"] = pts; continue;
         }
         if (a == "--individual") { spec["individual"] = true; continue; }
         if (a == "--open") { spec["closed"] = false; continue; }

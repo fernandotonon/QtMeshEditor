@@ -85,6 +85,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentHarnessV3_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MapBaker_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingOps_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ProceduralTools_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PhysicsSim_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ClothSim_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/Ragdoll_test.cpp
@@ -390,6 +391,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexBake.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MapBaker.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingOps.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ProceduralTools.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PhysicsSim.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ClothSim.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/Ragdoll.cpp

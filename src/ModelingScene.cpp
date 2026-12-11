@@ -25,7 +25,8 @@ namespace ModelingScene {
 QStringList opIds()
 {
     return {QStringLiteral("inset"), QStringLiteral("bridge"), QStringLiteral("solidify"),
-            QStringLiteral("symmetrize"), QStringLiteral("proportional_move")};
+            QStringLiteral("symmetrize"), QStringLiteral("proportional_move"), QStringLiteral("weighted_normals"),
+            QStringLiteral("auto_smooth"), QStringLiteral("sculpt")};
 }
 
 namespace {
@@ -49,6 +50,41 @@ int axisOf(const QJsonValue& v, int fallback)
     if (s == "y") return 1;
     if (s == "z") return 2;
     return v.isUndefined() ? fallback : -1;
+}
+
+float num(const QJsonObject& o, const char* k, float d);
+
+bool normalsOp(const QString& op) { return op == QLatin1String("weighted_normals") || op == QLatin1String("auto_smooth"); }
+
+ModelingOps::Result runSculpt(EditableSubMesh& sm, const QJsonObject& spec)
+{
+    ModelingOps::SculptDab d;
+    if (!ModelingOps::sculptModeFromId(spec.value("mode").toString("inflate"), &d.mode))
+        return ModelingOps::Result::fail(QStringLiteral("'mode' must be grab, smooth, inflate, pinch, flatten or crease"));
+    if (spec.contains("falloff") && !ModelingOps::falloffFromId(spec.value("falloff").toString(), &d.falloff))
+        return ModelingOps::Result::fail(QStringLiteral("'falloff' must be smooth, sphere, linear or sharp"));
+    d.radius = num(spec, "radius", 0.5f);
+    d.strength = num(spec, "strength", 0.5f);
+    const int mirror = axisOf(spec.value("mirror_axis"), -2);
+    if (mirror == -1) return ModelingOps::Result::fail(QStringLiteral("'mirror_axis' must be x, y or z"));
+    d.mirrorAxis = mirror >= 0 ? mirror : -1;
+    if (spec.contains("delta")) {
+        const QJsonArray a = spec.value("delta").toArray();
+        if (a.size() != 3) return ModelingOps::Result::fail(QStringLiteral("'delta' must be [x,y,z]"));
+        d.delta = Ogre::Vector3(float(a[0].toDouble()), float(a[1].toDouble()), float(a[2].toDouble()));
+    }
+    const QJsonArray pts = spec.value("points").toArray();
+    if (pts.isEmpty()) return ModelingOps::Result::fail(QStringLiteral("'points' must list at least one [x,y,z] dab position"));
+    int moved = 0;
+    for (const QJsonValue& pv : pts) {
+        const QJsonArray a = pv.toArray();
+        if (a.size() != 3) return ModelingOps::Result::fail(QStringLiteral("every point must be [x,y,z]"));
+        d.center = Ogre::Vector3(float(a[0].toDouble()), float(a[1].toDouble()), float(a[2].toDouble()));
+        const ModelingOps::Result r = ModelingOps::sculptDab(sm, d);
+        if (!r.ok) return r;
+        moved += r.created;
+    }
+    return ModelingOps::Result::success(moved);
 }
 
 float num(const QJsonObject& o, const char* k, float d) { return o.contains(QLatin1String(k)) ? float(o.value(QLatin1String(k)).toDouble(d)) : d; }
@@ -94,6 +130,15 @@ SceneOps::Plan planOp(Ogre::Entity* entity, const QJsonObject& spec)
         const QString keep = spec.value("keep").toString("positive").toLower();
         if (keep != "positive" && keep != "negative") { p.error = QStringLiteral("'keep' must be positive or negative"); return p; }
         r = ModelingOps::symmetrize(sm, axis, keep == "positive", num(spec, "offset", 0.0f));
+    } else if (op == QLatin1String("weighted_normals") || op == QLatin1String("auto_smooth")) {
+        ModelingOps::NormalWeight w = ModelingOps::NormalWeight::AreaAngle;
+        if (spec.contains("weight") && !ModelingOps::normalWeightFromId(spec.value("weight").toString(), &w)) {
+            p.error = QStringLiteral("'weight' must be area, angle or area_angle"); return p;
+        }
+        r = op == QLatin1String("auto_smooth") ? ModelingOps::autoSmooth(sm, num(spec, "angle", 30.0f), w)
+                                               : ModelingOps::weightedNormals(sm, w);
+    } else if (op == QLatin1String("sculpt")) {
+        r = runSculpt(sm, spec);
     } else { // proportional_move
         std::vector<uint32_t> verts;
         if (!uintList(spec.value("vertices"), &verts) || verts.empty()) { p.error = QStringLiteral("'vertices' must be a non-empty array of vertex indices"); return p; }
@@ -130,7 +175,7 @@ SceneOps::Plan planOp(Ogre::Entity* entity, const QJsonObject& spec)
     const std::string name = "Model_" + entity->getName() + "_" + std::to_string(++counter);
     Ogre::MeshPtr mesh = PartOpsMesh::buildMesh(set.subs, name,
         entity->hasSkeleton() ? QString::fromStdString(entity->getMesh()->getSkeletonName()) : QString(),
-        {}, /*recomputeNormals=*/true);
+        {}, /*recomputeNormals=*/!normalsOp(op));
     if (!mesh) { p.error = QStringLiteral("could not rebuild the mesh"); return p; }
     SceneOps::Swap s;
     s.entityName = entity->getName();
@@ -139,6 +184,31 @@ SceneOps::Plan planOp(Ogre::Entity* entity, const QJsonObject& spec)
     p.swaps.push_back(std::move(s));
     p.ok = true;
     return p;
+}
+
+} // namespace ModelingScene
+
+namespace ModelingScene {
+
+bool morphFromSpec(Ogre::Entity* entity, const QJsonObject& spec, std::map<unsigned int, Ogre::Vector3>* offsets,
+                   unsigned short* handle, QString* error)
+{
+    if (!entity || !entity->getMesh()) { *error = QStringLiteral("no mesh"); return false; }
+    SceneOps::SubMeshSet set;
+    if (!SceneOps::readSet(entity, set) || set.subs.empty()) { *error = QStringLiteral("could not read the mesh"); return false; }
+    const int sub = spec.value("submesh").toInt(0);
+    if (sub < 0 || size_t(sub) >= set.subs.size()) { *error = QStringLiteral("submesh index out of range"); return false; }
+    const EditableSubMesh before = set.subs[size_t(sub)];
+    EditableSubMesh after = before;
+    const QString op = spec.value("op").toString("sculpt");
+    ModelingOps::Result r;
+    if (op == QLatin1String("sculpt")) r = runSculpt(after, spec);
+    else { *error = QStringLiteral("only 'sculpt' can be turned into a morph target"); return false; }
+    if (!r.ok) { *error = r.error; return false; }
+    *offsets = ModelingOps::morphOffsets(before, after);
+    if (offsets->empty()) { *error = QStringLiteral("the stroke did not move any vertex"); return false; }
+    *handle = before.usesSharedVertices ? 0 : static_cast<unsigned short>(sub + 1);
+    return true;
 }
 
 } // namespace ModelingScene

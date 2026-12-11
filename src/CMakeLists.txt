@@ -421,6 +421,7 @@ VertexPalette.cpp
 VertexBake.cpp
 MapBaker.cpp
 ModelingOps.cpp
+ProceduralTools.cpp
 PhysicsSim.cpp
 ClothSim.cpp
 Ragdoll.cpp
@@ -630,6 +631,7 @@ VertexPalette.h
 VertexBake.h
 MapBaker.h
 ModelingOps.h
+ProceduralTools.h
 PhysicsSim.h
 ClothSim.h
 Ragdoll.h

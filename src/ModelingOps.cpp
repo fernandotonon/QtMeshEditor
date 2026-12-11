@@ -22,6 +22,7 @@ The MIT License
 namespace ModelingOps {
 
 using Ogre::Vector3;
+namespace { float shapeFor(Falloff f, float t); }
 
 QString falloffId(Falloff f)
 {
@@ -461,6 +462,7 @@ float shape(Falloff f, float t) // t = distance / radius in [0,1]; returns influ
     return u;
 }
 } // namespace
+namespace { float shapeFor(Falloff f, float t) { return shape(f, t); } }
 
 std::vector<float> softWeights(const EditableSubMesh& sm, const std::vector<uint32_t>& selected, float radius,
                                Falloff falloff, bool connectedOnly)
@@ -523,6 +525,241 @@ void applyWeighted(EditableSubMesh& sm, const std::vector<float>& weights,
         const Vector3 p = sm.vertices[i].position;
         sm.vertices[i].position = p + (transform(p) - p) * weights[i];
     }
+}
+
+
+// ============================================================== 6b normals
+
+QString normalWeightId(NormalWeight w)
+{
+    switch (w) { case NormalWeight::Area: return QStringLiteral("area"); case NormalWeight::Angle: return QStringLiteral("angle");
+                 case NormalWeight::AreaAngle: return QStringLiteral("area_angle"); }
+    return {};
+}
+bool normalWeightFromId(const QString& id, NormalWeight* out)
+{
+    const QString k = id.trimmed().toLower();
+    for (NormalWeight w : {NormalWeight::Area, NormalWeight::Angle, NormalWeight::AreaAngle})
+        if (k == normalWeightId(w)) { if (out) *out = w; return true; }
+    return false;
+}
+
+namespace {
+
+// Weighted contribution of triangle t at its corner k.
+Vector3 cornerNormal(const EditableSubMesh& sm, size_t t, int k, NormalWeight w)
+{
+    const auto& i = sm.triangles[t].indices;
+    const Vector3& p = sm.vertices[i[k]].position;
+    const Vector3& a = sm.vertices[i[(k + 1) % 3]].position;
+    const Vector3& b = sm.vertices[i[(k + 2) % 3]].position;
+    Vector3 n = (a - p).crossProduct(b - p);
+    const float area2 = n.length();
+    if (area2 < 1e-20f) return Vector3::ZERO;
+    n /= area2;
+    float weight = 1.0f;
+    if (w == NormalWeight::Area || w == NormalWeight::AreaAngle) weight *= area2;
+    if (w == NormalWeight::Angle || w == NormalWeight::AreaAngle) {
+        Vector3 e1 = a - p, e2 = b - p;
+        e1.normalise(); e2.normalise();
+        weight *= std::acos(std::clamp(e1.dotProduct(e2), -1.0f, 1.0f));
+    }
+    return n * weight;
+}
+
+void setNormal(EditableVertex& v, Vector3 n)
+{
+    if (n.squaredLength() > 1e-20f) n.normalise(); else n = Vector3(0, 1, 0);
+    v.normal = n; v.hasNormal = true;
+}
+
+} // namespace
+
+Result weightedNormals(EditableSubMesh& sm, NormalWeight weight)
+{
+    if (sm.triangles.empty()) return Result::fail(QStringLiteral("the submesh has no triangles"));
+    const std::vector<int> weld = weldIds(sm);
+    std::vector<Vector3> acc(sm.vertices.size(), Vector3::ZERO);
+    std::map<int, Vector3> byWeld;
+    for (size_t t = 0; t < sm.triangles.size(); ++t)
+        for (int k = 0; k < 3; ++k) byWeld[weld[sm.triangles[t].indices[k]]] += cornerNormal(sm, t, k, weight);
+    for (size_t i = 0; i < sm.vertices.size(); ++i) setNormal(sm.vertices[i], byWeld[weld[i]]);
+    return Result::success(int(sm.vertices.size()));
+}
+
+Result autoSmooth(EditableSubMesh& sm, float angleDeg, NormalWeight weight)
+{
+    if (sm.triangles.empty()) return Result::fail(QStringLiteral("the submesh has no triangles"));
+    if (!(angleDeg >= 0.0f && angleDeg <= 180.0f)) return Result::fail(QStringLiteral("angle must be between 0 and 180 degrees"));
+    const float cosLimit = std::cos(angleDeg * 3.14159265f / 180.0f);
+    const std::vector<int> weld = weldIds(sm);
+    const size_t nTri = sm.triangles.size();
+    std::vector<Vector3> fn(nTri);
+    for (size_t t = 0; t < nTri; ++t) fn[t] = triNormal(sm, t);
+
+    // Triangles per welded vertex, and per welded edge.
+    std::map<int, std::vector<size_t>> around;
+    std::map<std::pair<int, int>, std::vector<size_t>> edgeTris;
+    for (size_t t = 0; t < nTri; ++t)
+        for (int k = 0; k < 3; ++k) {
+            const int a = weld[sm.triangles[t].indices[k]], b = weld[sm.triangles[t].indices[(k + 1) % 3]];
+            around[a].push_back(t);
+            edgeTris[{std::min(a, b), std::max(a, b)}].push_back(t);
+        }
+    // Union-find over (triangle, corner) per welded vertex: neighbours across a SMOOTH edge join.
+    std::vector<int> parent(nTri * 3);
+    for (size_t i = 0; i < parent.size(); ++i) parent[i] = int(i);
+    std::function<int(int)> find = [&](int x) { while (parent[size_t(x)] != x) { parent[size_t(x)] = parent[size_t(parent[size_t(x)])]; x = parent[size_t(x)]; } return x; };
+    auto cornerOf = [&](size_t t, int weldId) { for (int k = 0; k < 3; ++k) if (weld[sm.triangles[t].indices[k]] == weldId) return int(t * 3 + size_t(k)); return int(t * 3); };
+    for (auto& [edge, tris] : edgeTris)
+        for (size_t i = 0; i < tris.size(); ++i)
+            for (size_t j = i + 1; j < tris.size(); ++j)
+                if (fn[tris[i]].dotProduct(fn[tris[j]]) >= cosLimit)
+                    for (int w : {edge.first, edge.second}) {
+                        const int a = find(cornerOf(tris[i], w)), b = find(cornerOf(tris[j], w));
+                        if (a != b) parent[size_t(a)] = b;
+                    }
+    // One vertex per (original index, group).
+    std::map<std::pair<unsigned, int>, unsigned> made;
+    std::map<int, Vector3> groupNormal;
+    for (size_t t = 0; t < nTri; ++t)
+        for (int k = 0; k < 3; ++k) groupNormal[find(int(t * 3) + k)] += cornerNormal(sm, t, k, weight);
+    std::vector<EditableVertex> out;
+    for (size_t t = 0; t < nTri; ++t)
+        for (int k = 0; k < 3; ++k) {
+            const unsigned idx = sm.triangles[t].indices[k];
+            const auto key = std::make_pair(idx, find(int(t * 3) + k));
+            auto it = made.find(key);
+            if (it == made.end()) {
+                EditableVertex v = sm.vertices[idx];
+                setNormal(v, groupNormal[key.second]);
+                out.push_back(v);
+                it = made.emplace(key, unsigned(out.size() - 1)).first;
+            }
+            sm.triangles[t].indices[k] = it->second;
+        }
+    const int added = int(out.size()) - int(sm.vertices.size());
+    sm.vertices = std::move(out);
+    dropStaleMetadata(sm);
+    return Result::success(std::max(0, added));
+}
+
+Result transferNormals(EditableSubMesh& sm, const EditableSubMesh& source)
+{
+    if (source.triangles.empty()) return Result::fail(QStringLiteral("the source has no triangles"));
+    EditableSubMesh src = source;
+    weightedNormals(src, NormalWeight::AreaAngle);
+    // Nearest source VERTEX within a coarse grid is enough for matching-detail meshes; fall back to brute force.
+    for (EditableVertex& v : sm.vertices) {
+        float best = std::numeric_limits<float>::max();
+        const EditableVertex* hit = nullptr;
+        for (const EditableVertex& s : src.vertices) {
+            const float d = (s.position - v.position).squaredLength();
+            if (d < best) { best = d; hit = &s; }
+        }
+        if (hit) { v.normal = hit->normal; v.hasNormal = true; }
+    }
+    return Result::success(int(sm.vertices.size()));
+}
+
+// ============================================================== 6a sculpt
+
+QString sculptModeId(SculptMode m)
+{
+    switch (m) { case SculptMode::Grab: return QStringLiteral("grab"); case SculptMode::Smooth: return QStringLiteral("smooth");
+                 case SculptMode::Inflate: return QStringLiteral("inflate"); case SculptMode::Pinch: return QStringLiteral("pinch");
+                 case SculptMode::Flatten: return QStringLiteral("flatten"); case SculptMode::Crease: return QStringLiteral("crease"); }
+    return {};
+}
+bool sculptModeFromId(const QString& id, SculptMode* out)
+{
+    const QString k = id.trimmed().toLower();
+    for (SculptMode m : {SculptMode::Grab, SculptMode::Smooth, SculptMode::Inflate, SculptMode::Pinch, SculptMode::Flatten, SculptMode::Crease})
+        if (k == sculptModeId(m)) { if (out) *out = m; return true; }
+    return false;
+}
+
+namespace {
+void applyDab(EditableSubMesh& sm, const SculptDab& d, const std::vector<int>& weld,
+              const std::vector<std::vector<int>>& adj, const std::vector<Vector3>& wpos,
+              const std::vector<Vector3>& wnormal, std::vector<Vector3>& moveByWeld)
+{
+    auto weightAt = [&](const Vector3& p) {
+        const float dist = (p - d.center).length();
+        return dist >= d.radius ? 0.0f : shapeFor(d.falloff, dist / d.radius);
+    };
+    // Flatten reference plane.
+    Vector3 planeP = Vector3::ZERO, planeN = Vector3::ZERO;
+    float wsum = 0;
+    if (d.mode == SculptMode::Flatten) {
+        for (size_t g = 0; g < wpos.size(); ++g) { const float w = weightAt(wpos[g]); planeP += wpos[g] * w; planeN += wnormal[g] * w; wsum += w; }
+        if (wsum > 0) { planeP /= wsum; if (planeN.squaredLength() > 1e-20f) planeN.normalise(); }
+    }
+    for (size_t g = 0; g < wpos.size(); ++g) {
+        const float w = weightAt(wpos[g]);
+        if (w <= 0.0f) continue;
+        const Vector3& p = wpos[g];
+        const Vector3& n = wnormal[g];
+        Vector3 m = Vector3::ZERO;
+        switch (d.mode) {
+        case SculptMode::Grab: m = d.delta * w; break;
+        case SculptMode::Inflate: m = n * (d.strength * d.radius * 0.25f * w); break;
+        case SculptMode::Smooth:
+            if (!adj[g].empty()) { Vector3 avg = Vector3::ZERO; for (int a : adj[g]) avg += wpos[size_t(a)]; avg /= float(adj[g].size()); m = (avg - p) * (d.strength * w); }
+            break;
+        case SculptMode::Pinch: { Vector3 to = d.center - p; to -= n * to.dotProduct(n); m = to * (d.strength * w * 0.5f); break; }
+        case SculptMode::Crease: { Vector3 to = d.center - p; to -= n * to.dotProduct(n); m = to * (d.strength * w * 0.4f) - n * (d.strength * d.radius * 0.15f * w); break; }
+        case SculptMode::Flatten: if (wsum > 0) m = -planeN * (planeN.dotProduct(p - planeP) * d.strength * w); break;
+        }
+        moveByWeld[g] += m;
+    }
+    (void)weld;
+}
+} // namespace
+
+Result sculptDab(EditableSubMesh& sm, const SculptDab& dab)
+{
+    if (sm.triangles.empty()) return Result::fail(QStringLiteral("the submesh has no triangles"));
+    if (!(dab.radius > 0.0f)) return Result::fail(QStringLiteral("radius must be positive"));
+    if (dab.strength < 0.0f || dab.strength > 1.0f) return Result::fail(QStringLiteral("strength must be between 0 and 1"));
+    const std::vector<int> weld = weldIds(sm);
+    int groups = 0; for (int g : weld) groups = std::max(groups, g + 1);
+    std::vector<Vector3> wpos(static_cast<size_t>(groups)), wnormal(static_cast<size_t>(groups), Vector3::ZERO);
+    for (size_t i = 0; i < sm.vertices.size(); ++i) wpos[size_t(weld[i])] = sm.vertices[i].position;
+    for (size_t t = 0; t < sm.triangles.size(); ++t)
+        for (int k = 0; k < 3; ++k) wnormal[size_t(weld[sm.triangles[t].indices[k]])] += cornerNormal(sm, t, k, NormalWeight::AreaAngle);
+    for (Vector3& n : wnormal) if (n.squaredLength() > 1e-20f) n.normalise();
+    std::vector<std::vector<int>> adj(static_cast<size_t>(groups));
+    for (const EditableTriangle& t : sm.triangles)
+        for (int k = 0; k < 3; ++k) {
+            const int a = weld[t.indices[k]], b = weld[t.indices[(k + 1) % 3]];
+            if (a != b) { adj[size_t(a)].push_back(b); adj[size_t(b)].push_back(a); }
+        }
+    std::vector<Vector3> move(static_cast<size_t>(groups), Vector3::ZERO);
+    applyDab(sm, dab, weld, adj, wpos, wnormal, move);
+    if (dab.mirrorAxis >= 0 && dab.mirrorAxis <= 2) {
+        SculptDab m = dab;
+        m.center[size_t(dab.mirrorAxis)] = -m.center[size_t(dab.mirrorAxis)];
+        m.delta[size_t(dab.mirrorAxis)] = -m.delta[size_t(dab.mirrorAxis)];
+        applyDab(sm, m, weld, adj, wpos, wnormal, move);
+    }
+    int moved = 0;
+    for (size_t i = 0; i < sm.vertices.size(); ++i) {
+        const Vector3& m = move[size_t(weld[i])];
+        if (m.squaredLength() > 0) { sm.vertices[i].position += m; ++moved; }
+    }
+    return Result::success(moved);
+}
+
+std::map<unsigned int, Vector3> morphOffsets(const EditableSubMesh& before, const EditableSubMesh& after, float epsilon)
+{
+    std::map<unsigned int, Vector3> out;
+    const size_t n = std::min(before.vertices.size(), after.vertices.size());
+    for (size_t i = 0; i < n; ++i) {
+        const Vector3 d = after.vertices[i].position - before.vertices[i].position;
+        if (d.squaredLength() > epsilon * epsilon) out[unsigned(i)] = d;
+    }
+    return out;
 }
 
 } // namespace ModelingOps

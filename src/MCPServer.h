@@ -562,6 +562,9 @@ private:
     QJsonObject toolBakeMaps(const QJsonObject &args);
     QJsonObject toolEditMeshOp(const QJsonObject &args);
     QJsonObject toolSimulatePhysics(const QJsonObject &args);
+    QJsonObject toolCreateLathe(const QJsonObject &args);
+    QJsonObject toolCreateSweep(const QJsonObject &args);
+    QJsonObject toolScatterInstances(const QJsonObject &args);
     void appendDccToolDefs(QJsonArray &tools);
     QJsonObject toolSplitSubmesh(const QJsonObject &args);
     QJsonObject toolRemoveSubmesh(const QJsonObject &args);

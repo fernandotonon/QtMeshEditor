@@ -22,6 +22,7 @@ The MIT License
 
 #include <QString>
 #include <functional>
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -93,6 +94,48 @@ std::vector<float> softWeights(const EditableSubMesh& sm, const std::vector<uint
 /// p' = lerp(p, transform(p), weight[i]) for every vertex with weight > 0.
 void applyWeighted(EditableSubMesh& sm, const std::vector<float>& weights,
                    const std::function<Ogre::Vector3(const Ogre::Vector3&)>& transform);
+
+
+// ---- 6b: custom vertex normals ----------------------------------------------
+
+enum class NormalWeight { Area, Angle, AreaAngle };
+QString normalWeightId(NormalWeight w);
+bool normalWeightFromId(const QString& id, NormalWeight* out);
+
+/// Replace every vertex normal by the face-normal average around its WELDED
+/// position, weighted by face area / corner angle / both ("weighted normals").
+/// Keeps flat faces flat on beveled hard-surface models (Area) and avoids
+/// triangulation bias (Angle). created = vertices rewritten.
+Result weightedNormals(EditableSubMesh& sm, NormalWeight weight = NormalWeight::AreaAngle);
+
+/// Hard/soft edges by angle: every edge sharper than `angleDeg` becomes hard
+/// (the vertices along it are split per smoothing group) and normals are set
+/// from the smooth groups. created = vertices added.
+Result autoSmooth(EditableSubMesh& sm, float angleDeg = 30.0f, NormalWeight weight = NormalWeight::AreaAngle);
+
+/// Transfer normals from `source` by nearest surface point (positions only; same space).
+Result transferNormals(EditableSubMesh& sm, const EditableSubMesh& source);
+
+// ---- 6a: sculpt brushes -------------------------------------------------------
+
+enum class SculptMode { Grab, Smooth, Inflate, Pinch, Flatten, Crease };
+QString sculptModeId(SculptMode m);
+bool sculptModeFromId(const QString& id, SculptMode* out);
+
+struct SculptDab {
+    SculptMode mode = SculptMode::Inflate;
+    Ogre::Vector3 center = Ogre::Vector3::ZERO;
+    float radius = 0.5f;
+    float strength = 0.5f;            ///< 0..1 (Grab ignores it; the delta is the strength)
+    Falloff falloff = Falloff::Smooth;
+    Ogre::Vector3 delta = Ogre::Vector3::ZERO; ///< Grab: how far the centre is dragged
+    int mirrorAxis = -1;              ///< also apply the mirrored dab (X/Y/Z = 0/1/2)
+};
+/// One brush dab. created = vertices moved.
+Result sculptDab(EditableSubMesh& sm, const SculptDab& dab);
+
+/// Per-vertex offsets (current - before) as a sparse map, for "sculpt as new morph target".
+std::map<unsigned int, Ogre::Vector3> morphOffsets(const EditableSubMesh& before, const EditableSubMesh& after, float epsilon = 1e-7f);
 
 } // namespace ModelingOps
 
