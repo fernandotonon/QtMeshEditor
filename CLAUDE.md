@@ -105,6 +105,7 @@ qtmesh vertex-paint model.fbx --quantize-palette "My palette" --metric ciede2000
 qtmesh vertex-paint model.fbx --eyedropper 3 [--point x,y,z [--nearest-corner] | --barycentric a,b,c] [--json]  # flat face -> its colour, smooth face -> blend at the point
 qtmesh vertex-bake model.fbx --ao --target rgb|alpha|both [--samples 16] [--distance 5] [--replace] -o out.fbx  # AO into vertex colour (distance = % of the bounding-box diagonal)
 qtmesh vertex-bake model.fbx --dirt --colour "#2a1a0a" --strength 0.5 --threshold 0.3 -o out.fbx  # cavity-driven dirt mask; --reset-alpha puts alpha back to 1
+qtmesh bake --low low.glb --high high.fbx --maps normal,ao,position,height,id -o out/ --resolution 2048  # #821 T1: high->low map transfer (src/MapBaker.{h,cpp}, in-house BVH, cage-offset rays along the low normal; maps normal|normal_object|ao|position|thickness|height|id|curvature, `all`); LOW needs UVs (`qtmesh uv --unwrap`); --cage D, --padding PX, --ao-samples/--ao-distance, --directx (flip green), --flat-normals, --json; exits 1 when no ray reached the high mesh. Both meshes are read in WORLD space. Not yet: dialog, MCP `bake_maps`, `_low`/`_high` name groups, MikkTSpace (tangent frame is derived from UV0 like the baker's own), EXR output
 qtmesh validate model.fbx                      # validate mesh (exit 1 if errors found)
 qtmesh validate model.fbx --json               # validation results as JSON
 qtmesh lod model.fbx --info                    # show LOD levels

@@ -83,6 +83,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelFetch.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelFetch_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentHarnessV3_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MapBaker_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SDManager.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SDWorker.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SdCliHelper.cpp
@@ -382,6 +383,8 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPaintOps.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPalette.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexBake.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MapBaker.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MapBakerCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPaintController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/VertexPaintCommands.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPaintCLI.cpp

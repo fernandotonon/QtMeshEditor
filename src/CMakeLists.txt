@@ -419,6 +419,8 @@ VertexShading.cpp
 VertexPaintOps.cpp
 VertexPalette.cpp
 VertexBake.cpp
+MapBaker.cpp
+MapBakerCLI.cpp
 VertexPaintController.cpp
 commands/VertexPaintCommands.cpp
 VertexPaintCLI.cpp
@@ -614,6 +616,8 @@ VertexShading.h
 VertexPaintOps.h
 VertexPalette.h
 VertexBake.h
+MapBaker.h
+MapBakerCLI.h
 VertexPaintController.h
 commands/VertexPaintCommands.h
 VertexPaintCLI.h
