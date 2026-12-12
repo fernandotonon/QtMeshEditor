@@ -13,6 +13,8 @@ The MIT License
 #include "EditableMesh.h"
 #include "Manager.h"
 #include "MeshImporterExporter.h"
+#include "SceneOps.h"
+#include "MinimalEXRWriter.h"
 #include "SentryReporter.h"
 
 #include <OgreEntity.h>
@@ -43,7 +45,8 @@ void usage()
 {
     err() << "Usage: qtmesh bake --low <low.fbx> --high <high.fbx> --maps <list> -o <dir>\n"
              "         [--resolution N] [--padding PX] [--cage D] [--ao-samples N] [--ao-distance D]\n"
-             "         [--flat-normals] [--directx] [--prefix NAME] [--json]\n"
+             "         [--flat-normals] [--directx] [--prefix NAME] [--format png|exr] [--json]\n"
+             "       qtmesh bake --scene scene.glb --maps <list> -o <dir>   (bakes every <name>_low / <name>_high pair)\n"
              "       qtmesh bake --list-maps\n"
              "  maps: " << MapBaker::allMapIds().join(',') << " (or 'all')\n"
              "  The LOW mesh needs UVs (run `qtmesh uv --unwrap` first).\n";
@@ -67,7 +70,131 @@ Ogre::Entity* loadNewEntity(const QString& path, QString* error)
     return nullptr;
 }
 
-bool meshFromEntity(Ogre::Entity* entity, MapBaker::Mesh* out, QString* error)
+std::vector<Ogre::Entity*> loadNewEntities(const QString& path, QString* error)
+{
+    std::vector<Ogre::Entity*> out;
+    const QFileInfo fi(path);
+    if (!fi.exists()) { *error = QStringLiteral("file not found: %1").arg(path); return out; }
+    if (!CLIPipeline::initOgreHeadless()) { *error = QStringLiteral("could not initialise the renderer"); return out; }
+    std::set<Ogre::Entity*> before;
+    for (Ogre::Entity* e : Manager::getSingleton()->getEntities())
+        if (e && e->getMovableType() == "Entity") before.insert(e);
+    MeshImporterExporter::importer({fi.absoluteFilePath()});
+    for (Ogre::Entity* e : Manager::getSingleton()->getEntities())
+        if (e && e->getMovableType() == "Entity" && !before.count(e) && e->getMesh()) out.push_back(e);
+    if (out.empty()) *error = QStringLiteral("failed to load %1").arg(path);
+    return out;
+}
+
+bool formatFromId(const QString& id, Format* out)
+{
+    const QString k = id.trimmed().toLower();
+    if (k == QLatin1String("png")) { *out = Format::Png; return true; }
+    if (k == QLatin1String("exr")) { *out = Format::Exr; return true; }
+    return false;
+}
+
+bool writeMaps(const MapBaker::Result& result, const QString& dir, const QString& stem, Format format,
+               QStringList* written, QString* error)
+{
+    if (!QDir().mkpath(dir)) { *error = QStringLiteral("cannot create %1").arg(dir); return false; }
+    for (const auto& kv : result.maps) {
+        const QString ext = format == Format::Exr ? QStringLiteral("exr") : QStringLiteral("png");
+        const QString path = QDir(dir).filePath(QStringLiteral("%1_%2.%3").arg(stem, MapBaker::mapId(kv.first), ext));
+        bool ok;
+        if (format == Format::Exr) {
+            const int n = kv.second.width();
+            std::vector<float> rgba;
+            const auto it = result.floatMaps.find(kv.first);
+            if (it != result.floatMaps.end()) {
+                rgba = it->second;
+            } else {
+                rgba.reserve(size_t(n) * size_t(kv.second.height()) * 4);
+                for (int y = 0; y < kv.second.height(); ++y) {
+                    const uchar* row = kv.second.constScanLine(y);
+                    for (int i = 0; i < n * 4; ++i) rgba.push_back(row[i] / 255.0f);
+                }
+            }
+            ok = MinimalEXR::writeRGBA32F(path, n, kv.second.height(), rgba);
+        } else {
+            ok = kv.second.save(path);
+        }
+        if (!ok) { *error = QStringLiteral("cannot write %1").arg(path); return false; }
+        written->append(path);
+    }
+    return true;
+}
+
+GroupBakeResult bakeGroups(const std::vector<Ogre::Entity*>& entities, const std::vector<MapBaker::MapType>& maps,
+                           const MapBaker::Options& options, const QString& dir, Format format)
+{
+    GroupBakeResult out;
+    // A bakeable object = a whole entity or one submesh of an entity.
+    struct Part { Ogre::Entity* entity; int submesh; };
+    std::vector<Part> parts;
+    MapBaker::NamePairing pairing;
+    auto tryNames = [&](const std::vector<Part>& cand, const std::vector<QString>& names) {
+        if (!pairing.groups.empty()) return;
+        MapBaker::NamePairing p = MapBaker::pairByName(names);
+        if (!p.groups.empty()) { pairing = std::move(p); parts = cand; }
+        else if (pairing.unpaired.isEmpty()) pairing.unpaired = p.unpaired;
+    };
+    {
+        std::vector<Part> cand;
+        std::vector<QString> byEntity, byNode;
+        for (Ogre::Entity* e : entities) {
+            cand.push_back({e, -1});
+            byEntity.push_back(QString::fromStdString(e->getName()));
+            const Ogre::SceneNode* n = e->getParentSceneNode();
+            byNode.push_back(QString::fromStdString(n ? n->getName() : e->getName()));
+        }
+        tryNames(cand, byEntity);
+        tryNames(cand, byNode);
+    }
+    if (pairing.groups.empty()) {
+        std::vector<Part> cand;
+        std::vector<QString> bySub;
+        for (Ogre::Entity* e : entities) {
+            SceneOps::SubMeshSet set;
+            if (!SceneOps::readSet(e, set)) continue;
+            for (size_t i = 0; i < set.names.size(); ++i) { cand.push_back({e, int(i)}); bySub.push_back(set.names[i]); }
+        }
+        tryNames(cand, bySub);
+    }
+    out.unpaired = pairing.unpaired;
+    if (pairing.groups.empty()) {
+        out.error = QStringLiteral("no `<name>_low` / `<name>_high` pair found among %1 object(s) (checked entity, node and submesh names)").arg(entities.size());
+        return out;
+    }
+    MapBaker::Options opt = options;
+    opt.keepFloat = format == Format::Exr;
+    for (const MapBaker::NameGroup& g : pairing.groups) {
+        GroupBake gb;
+        gb.base = g.base;
+        gb.lowObjects = int(g.low.size());
+        gb.highObjects = int(g.high.size());
+        MapBaker::Mesh low, high;
+        QString err;
+        auto gather = [&](const std::vector<int>& idx, MapBaker::Mesh* dst) {
+            for (int i : idx) {
+                MapBaker::Mesh m;
+                if (!meshFromEntity(parts[size_t(i)].entity, &m, &err, parts[size_t(i)].submesh)) return false;
+                MapBaker::appendMesh(*dst, m);
+            }
+            return true;
+        };
+        if (!gather(g.low, &low) || !gather(g.high, &high)) { gb.error = err; out.groups.push_back(gb); continue; }
+        const MapBaker::Result r = MapBaker::bake(low, high, maps, opt);
+        if (!r.ok()) { gb.error = r.error; out.groups.push_back(gb); continue; }
+        gb.texelsCovered = r.texelsCovered;
+        gb.texelsHit = r.texelsHit;
+        if (!writeMaps(r, dir, g.base, format, &gb.written, &err)) gb.error = err;
+        out.groups.push_back(gb);
+    }
+    return out;
+}
+
+bool meshFromEntity(Ogre::Entity* entity, MapBaker::Mesh* out, QString* error, int onlySubmesh)
 {
     EditableMesh em;
     if (!entity || !em.loadFromEntity(entity)) { *error = QStringLiteral("could not read the mesh geometry"); return false; }
@@ -76,7 +203,10 @@ bool meshFromEntity(Ogre::Entity* entity, MapBaker::Mesh* out, QString* error)
     const Ogre::Matrix3 nrm = [&] { Ogre::Matrix3 m; xf.extract3x3Matrix(m); return m.Inverse().Transpose(); }();
 
     std::map<std::string, int> materialIds;
+    if (onlySubmesh >= int(em.subMeshes().size())) { *error = QStringLiteral("submesh index out of range"); return false; }
+    int smIndex = -1;
     for (const EditableSubMesh& sm : em.subMeshes()) {
+        if (onlySubmesh >= 0 && ++smIndex != onlySubmesh) continue;
         const uint32_t base = uint32_t(out->positions.size());
         for (const EditableVertex& v : sm.vertices) {
             out->positions.push_back(xf * v.position);
@@ -100,7 +230,7 @@ bool meshFromEntity(Ogre::Entity* entity, MapBaker::Mesh* out, QString* error)
 
 int run(int argc, char* argv[])
 {
-    QString lowPath, highPath, outDir, mapsArg, prefix;
+    QString lowPath, highPath, outDir, mapsArg, prefix, scenePath, formatArg = QStringLiteral("png");
     MapBaker::Options opt;
     bool json = false;
     for (int i = 1; i < argc; ++i) {
@@ -112,6 +242,8 @@ int run(int argc, char* argv[])
         if (a == "--low") { next(&lowPath); continue; }
         if (a == "--high") { next(&highPath); continue; }
         if (a == "--maps") { next(&mapsArg); continue; }
+        if (a == "--scene") { next(&scenePath); continue; }
+        if (a == "--format") { next(&formatArg); continue; }
         if (a == "-o" || a == "--output") { next(&outDir); continue; }
         if (a == "--prefix") { next(&prefix); continue; }
         if (a == "--resolution" && next(&v)) { opt.resolution = v.toInt(); continue; }
@@ -123,7 +255,10 @@ int run(int argc, char* argv[])
         if (a == "--directx") { opt.flipGreen = true; continue; }
         if (a == "--json") { json = true; continue; }
     }
-    if (lowPath.isEmpty() || highPath.isEmpty() || outDir.isEmpty() || mapsArg.isEmpty()) { usage(); return 2; }
+    const bool grouped = !scenePath.isEmpty();
+    if (outDir.isEmpty() || mapsArg.isEmpty() || (!grouped && (lowPath.isEmpty() || highPath.isEmpty()))) { usage(); return 2; }
+    Format format;
+    if (!formatFromId(formatArg, &format)) { err() << "Unknown --format '" << formatArg << "' (png or exr)\n"; err().flush(); return 2; }
 
     std::vector<MapBaker::MapType> maps;
     if (mapsArg.trimmed().toLower() == QLatin1String("all")) {
@@ -139,6 +274,33 @@ int run(int argc, char* argv[])
     }
 
     QString error;
+    if (grouped) {
+        const std::vector<Ogre::Entity*> ents = loadNewEntities(scenePath, &error);
+        if (ents.empty()) { err() << error << "\n"; err().flush(); return 1; }
+        SentryReporter::addBreadcrumb("mesh.bake.start", QStringLiteral("groups maps=%1 res=%2").arg(maps.size()).arg(opt.resolution));
+        const GroupBakeResult gr = bakeGroups(ents, maps, opt, outDir, format);
+        if (!gr.error.isEmpty()) { err() << gr.error << "\n"; err().flush(); return 1; }
+        int failed = 0, anyHit = 0;
+        QJsonArray groups;
+        for (const GroupBake& g : gr.groups) {
+            if (!g.ok()) ++failed;
+            if (g.texelsHit > 0) ++anyHit;
+            QJsonArray w;
+            for (const QString& p : g.written) w.append(p);
+            groups.append(QJsonObject{{"base", g.base}, {"written", w}, {"texelsCovered", g.texelsCovered},
+                                      {"texelsHit", g.texelsHit}, {"error", g.error}});
+            if (!json)
+                CLIPipeline::writeOutput(g.ok() ? QStringLiteral("%1: %2 map(s), %3/%4 texels reached the high mesh\n")
+                                                      .arg(g.base).arg(g.written.size()).arg(g.texelsHit).arg(g.texelsCovered)
+                                                : QStringLiteral("%1: FAILED - %2\n").arg(g.base, g.error));
+        }
+        for (const QString& u : gr.unpaired) err() << "warning: unpaired " << u << "\n";
+        err().flush();
+        if (json) CLIPipeline::writeOutput(QString::fromUtf8(QJsonDocument(QJsonObject{{"groups", groups},
+                {"unpaired", QJsonArray::fromStringList(gr.unpaired)}}).toJson(QJsonDocument::Indented)));
+        return (failed == 0 && anyHit > 0) ? 0 : 1;
+    }
+    opt.keepFloat = format == Format::Exr;
     Ogre::Entity* lowE = loadNewEntity(lowPath, &error);
     if (!lowE) { err() << error << "\n"; err().flush(); return 1; }
     MapBaker::Mesh low;
@@ -152,14 +314,10 @@ int run(int argc, char* argv[])
     const MapBaker::Result r = MapBaker::bake(low, high, maps, opt);
     if (!r.ok()) { err() << "bake failed: " << r.error << "\n"; err().flush(); return 1; }
 
-    if (!QDir().mkpath(outDir)) { err() << "cannot create " << outDir << "\n"; err().flush(); return 1; }
     const QString stem = prefix.isEmpty() ? QFileInfo(lowPath).completeBaseName() : prefix;
-    QJsonArray written;
-    for (const auto& kv : r.maps) {
-        const QString path = QDir(outDir).filePath(QStringLiteral("%1_%2.png").arg(stem, MapBaker::mapId(kv.first)));
-        if (!kv.second.save(path)) { err() << "cannot write " << path << "\n"; err().flush(); return 1; }
-        written.append(path);
-    }
+    QStringList writtenList;
+    if (!writeMaps(r, outDir, stem, format, &writtenList, &error)) { err() << error << "\n"; err().flush(); return 1; }
+    QJsonArray written = QJsonArray::fromStringList(writtenList);
     SentryReporter::addBreadcrumb("mesh.bake.done", QStringLiteral("written=%1 hit=%2/%3").arg(r.maps.size()).arg(r.texelsHit).arg(r.texelsCovered));
 
     if (json) {

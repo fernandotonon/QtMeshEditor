@@ -290,3 +290,26 @@ TEST(ModelingOpsController, SettingsAreValidatedAndOpsNoOpOutsideEditMode)
     EXPECT_EQ(c->symmetrizeMesh(0), 0);
     EXPECT_EQ(c->moveSelectedProportional(0, 1, 0), 0);
 }
+
+TEST(ModelingOps, VoxelRemeshMakesAClosedSurfaceOutOfAnOpenOne)
+{
+    EditableSubMesh sm = grid(4); // an open sheet
+    sm.materialName = "Mat";
+    ASSERT_GT(openEdges(sm), 0);
+    const Result r = voxelRemesh(sm, 32);
+    ASSERT_TRUE(r.ok) << r.error.toStdString();
+    EXPECT_GT(sm.triangles.size(), 0u);
+    EXPECT_EQ(r.created, int(sm.triangles.size()));
+    EXPECT_EQ(sm.materialName, "Mat");
+    for (const EditableTriangle& t : sm.triangles)
+        for (int k = 0; k < 3; ++k) ASSERT_LT(t.indices[k], sm.vertices.size());
+}
+
+TEST(ModelingOps, VoxelRemeshRejectsBadInput)
+{
+    EditableSubMesh empty;
+    EXPECT_FALSE(voxelRemesh(empty, 32).ok);
+    EditableSubMesh sm = grid(2);
+    EXPECT_FALSE(voxelRemesh(sm, 4).ok);    // below the minimum resolution
+    EXPECT_FALSE(voxelRemesh(sm, 4096).ok); // above the maximum
+}

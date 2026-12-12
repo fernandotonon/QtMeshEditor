@@ -70,6 +70,15 @@ Result bridgeLoops(EditableSubMesh& sm, const EdgeLoop& a, const EdgeLoop& b, in
 /// Shell: give the submesh wall thickness (wraps SubMeshOps::solidify). created = wall quads.
 Result solidify(EditableSubMesh& sm, float thickness = 0.0f);
 
+/// Voxel remesh (epic #821 T6): rebuild the submesh as ONE closed, manifold
+/// surface by voxelising it and re-extracting (QuadRemesh::voxelRemesh).
+/// `resolution` = cells along the longest bounding-box axis (16..512). Good for
+/// merging intersecting parts, closing holes and getting even topology before
+/// sculpting; the surface lands up to ~a voxel off the original and UVs, colours
+/// and normal metadata are NOT carried over (re-unwrap afterwards). created =
+/// triangles in the result.
+Result voxelRemesh(EditableSubMesh& sm, int resolution = 96);
+
 // ---- A: symmetry ------------------------------------------------------------
 
 /// For every vertex the index of its mirror counterpart across the plane

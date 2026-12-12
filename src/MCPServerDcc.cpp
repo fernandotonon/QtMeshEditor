@@ -12,6 +12,7 @@ The MIT License
 
 #include "MCPServer.h"
 
+#include "CameraObjects.h"
 #include "MapBaker.h"
 #include "MapBakerCLI.h"
 #include "MeshBooleanOps.h"
@@ -75,12 +76,12 @@ QJsonObject MCPServer::toolBakeMaps(const QJsonObject& args)
 {
     SentryReporter::addBreadcrumb("ai.tool_call", "bake_maps");
     QString err;
-    Ogre::Entity* low = entityByArg(args, "low", &err);
-    if (!low) return makeErrorResult(err);
-    Ogre::Entity* high = entityByArg(args, "high", &err);
-    if (!high) return makeErrorResult(err);
+    const bool groups = args.value("groups").toBool();
     const QString dir = args.value("output_dir").toString();
     if (dir.isEmpty()) return makeErrorResult("Error: 'output_dir' is required");
+    MapBakerCLI::Format format = MapBakerCLI::Format::Png;
+    if (args.contains("format") && !MapBakerCLI::formatFromId(args.value("format").toString(), &format))
+        return makeErrorResult("Error: 'format' must be png or exr");
     std::vector<MapBaker::MapType> maps;
     for (const QJsonValue& v : args.value("maps").toArray()) {
         MapBaker::MapType t;
@@ -96,20 +97,34 @@ QJsonObject MCPServer::toolBakeMaps(const QJsonObject& args)
     if (args.contains("ao_samples")) opt.aoSamples = args.value("ao_samples").toInt(opt.aoSamples);
     if (args.value("directx").toBool()) opt.flipGreen = true;
 
+    if (groups) {
+        // "<name>_low" / "<name>_high" pairs among the scene's entities.
+        std::vector<Ogre::Entity*> ents;
+        for (Ogre::MovableObject* o : Manager::getSingleton()->getEntities())
+            if (o && o->getMovableType() == "Entity") ents.push_back(static_cast<Ogre::Entity*>(o));
+        const MapBakerCLI::GroupBakeResult gr = MapBakerCLI::bakeGroups(ents, maps, opt, dir, format);
+        if (!gr.error.isEmpty()) return makeErrorResult("Error: " + gr.error);
+        QJsonArray arr;
+        for (const MapBakerCLI::GroupBake& g : gr.groups)
+            arr.append(QJsonObject{{"base", g.base}, {"written", QJsonArray::fromStringList(g.written)},
+                                   {"texelsCovered", g.texelsCovered}, {"texelsHit", g.texelsHit}, {"error", g.error}});
+        return makeSuccessResult(json(QJsonObject{{"groups", arr}, {"unpaired", QJsonArray::fromStringList(gr.unpaired)}}));
+    }
+
+    Ogre::Entity* low = entityByArg(args, "low", &err);
+    if (!low) return makeErrorResult(err);
+    Ogre::Entity* high = entityByArg(args, "high", &err);
+    if (!high) return makeErrorResult(err);
+    opt.keepFloat = format == MapBakerCLI::Format::Exr;
     MapBaker::Mesh lm, hm;
     if (!MapBakerCLI::meshFromEntity(low, &lm, &err)) return makeErrorResult("Error: low: " + err);
     if (!MapBakerCLI::meshFromEntity(high, &hm, &err)) return makeErrorResult("Error: high: " + err);
     const MapBaker::Result r = MapBaker::bake(lm, hm, maps, opt);
     if (!r.ok()) return makeErrorResult("Error: " + r.error);
-    if (!QDir().mkpath(dir)) return makeErrorResult("Error: cannot create " + dir);
-    QJsonArray written;
-    const QString stem = QString::fromStdString(low->getName());
-    for (const auto& kv : r.maps) {
-        const QString path = QDir(dir).filePath(QStringLiteral("%1_%2.png").arg(stem, MapBaker::mapId(kv.first)));
-        if (!kv.second.save(path)) return makeErrorResult("Error: cannot write " + path);
-        written.append(path);
-    }
-    return makeSuccessResult(json(QJsonObject{{"written", written}, {"texelsCovered", r.texelsCovered},
+    QStringList written;
+    if (!MapBakerCLI::writeMaps(r, dir, QString::fromStdString(low->getName()), format, &written, &err))
+        return makeErrorResult("Error: " + err);
+    return makeSuccessResult(json(QJsonObject{{"written", QJsonArray::fromStringList(written)}, {"texelsCovered", r.texelsCovered},
                                               {"texelsHit", r.texelsHit}, {"cageDistance", double(r.cageDistance)}}));
 }
 
@@ -294,6 +309,117 @@ QJsonObject MCPServer::toolScatterInstances(const QJsonObject& args)
     return makeSuccessResult(json(QJsonObject{{"instances", int(cmd->names().size())}, {"seed", int(o.seed)}}));
 }
 
+namespace {
+bool vec3Arg(const QJsonValue& v, Ogre::Vector3* out)
+{
+    const QJsonArray a = v.toArray();
+    if (a.size() != 3) return false;
+    for (const QJsonValue& e : a) if (!e.isDouble()) return false;
+    *out = Ogre::Vector3(float(a[0].toDouble()), float(a[1].toDouble()), float(a[2].toDouble()));
+    return true;
+}
+CameraObjects::Lens lensFromArgs(const QJsonObject& args, CameraObjects::Lens l = {})
+{
+    if (args.contains("fov")) l.fovYDeg = float(args.value("fov").toDouble(l.fovYDeg));
+    if (args.contains("near")) l.nearClip = float(args.value("near").toDouble(l.nearClip));
+    if (args.contains("far")) l.farClip = float(args.value("far").toDouble(l.farClip));
+    return l;
+}
+} // namespace
+
+QJsonObject MCPServer::toolCreateCamera(const QJsonObject& args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "create_camera");
+    const QString name = args.value("name").toString();
+    Ogre::Vector3 pos, target(0, 0, 0);
+    if (!vec3Arg(args.value("position"), &pos)) return makeErrorResult("Error: 'position' must be [x,y,z]");
+    if (args.contains("target") && !vec3Arg(args.value("target"), &target)) return makeErrorResult("Error: 'target' must be [x,y,z]");
+    const CameraObjects::Lens lens = lensFromArgs(args);
+    QString err;
+    if (!CameraObjects::validateLens(lens, &err)) return makeErrorResult("Error: " + err);
+    if (name.isEmpty()) return makeErrorResult("Error: 'name' is required");
+    if (Manager::getSingleton()->hasSceneNode(name)) return makeErrorResult(QStringLiteral("Error: a node named '%1' already exists").arg(name));
+    auto* cmd = new BuildNodesCommand(QStringLiteral("Create camera %1").arg(name), [name, pos, target, lens]() {
+        QString e;
+        return CameraObjects::createCamera(name, pos, target, lens, &e) ? QStringList{name} : QStringList();
+    });
+    UndoManager::getSingleton()->push(cmd);
+    if (cmd->names().isEmpty()) return makeErrorResult("Error: could not create the camera");
+    return makeSuccessResult(json(QJsonObject{{"camera", name}, {"fov", double(lens.fovYDeg)},
+        {"hint", "animate it with set_node_keyframe (translate + rotation [w,x,y,z]) on the node of the same name, then render_camera_sequence"}}));
+}
+
+QJsonObject MCPServer::toolListCameras(const QJsonObject&)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "list_cameras");
+    QJsonArray arr;
+    for (const QString& n : CameraObjects::cameraNames()) {
+        Ogre::SceneNode* node = Manager::getSingleton()->getSceneMgr()->getSceneNode(n.toStdString());
+        CameraObjects::Lens l;
+        CameraObjects::lensOf(node, &l);
+        const Ogre::Vector3 p = node->_getDerivedPosition();
+        arr.append(QJsonObject{{"name", n}, {"position", QJsonArray{p.x, p.y, p.z}}, {"fov", double(l.fovYDeg)},
+                               {"near", double(l.nearClip)}, {"far", double(l.farClip)}});
+    }
+    return makeSuccessResult(json(QJsonObject{{"cameras", arr}}));
+}
+
+QJsonObject MCPServer::toolRenderCameraSequence(const QJsonObject& args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "render_camera_sequence");
+    const QString dir = args.value("output_dir").toString();
+    if (dir.isEmpty()) return makeErrorResult("Error: 'output_dir' is required");
+    CameraObjects::SequenceOptions so;
+    so.width = args.value("width").toInt(so.width);
+    so.height = args.value("height").toInt(so.height);
+    so.fps = float(args.value("fps").toDouble(so.fps));
+    so.start = float(args.value("start").toDouble(so.start));
+    so.end = float(args.value("end").toDouble(so.end));
+    so.studio = args.value("studio").toBool();
+    so.nodeClip = args.value("node_clip").toString();
+    so.animation = args.value("animation").toString();
+    if (so.width < 16 || so.height < 16 || so.width > 8192 || so.height > 8192) return makeErrorResult("Error: width/height must be 16..8192");
+
+    QString err;
+    std::function<bool(float, CameraObjects::Shot*)> shotAt;
+    CameraObjects::Path path;
+    const QString camName = args.value("camera").toString();
+    if (!camName.isEmpty()) {
+        Manager* m = Manager::getSingleton();
+        if (!m->hasSceneNode(camName)) return makeErrorResult(QStringLiteral("Error: no camera named '%1'").arg(camName));
+        Ogre::SceneNode* node = m->getSceneMgr()->getSceneNode(camName.toStdString());
+        if (!CameraObjects::isCamera(node)) return makeErrorResult(QStringLiteral("Error: '%1' is not a camera object (create_camera)").arg(camName));
+        shotAt = [node](float, CameraObjects::Shot* s) { *s = CameraObjects::shotOf(node); return true; };
+    } else if (args.contains("path")) {
+        if (!CameraObjects::parsePath(args.value("path").toString(), &path, &err)) return makeErrorResult("Error: " + err);
+        const CameraObjects::Lens lens = lensFromArgs(args);
+        if (!CameraObjects::validateLens(lens, &err)) return makeErrorResult("Error: " + err);
+        if (so.end < 0.0f && path.keys.back().time > 0.0f) so.end = path.keys.back().time;
+        shotAt = [path, lens](float t, CameraObjects::Shot* s) {
+            Ogre::Vector3 p, tg;
+            CameraObjects::evaluate(path, t, &p, &tg);
+            s->position = p; s->orientation = CameraObjects::lookAt(p, tg); s->lens = lens;
+            return true;
+        };
+    } else {
+        return makeErrorResult("Error: give 'camera' (a camera object) or 'path' (\"t:px,py,pz>tx,ty,tz;...\")");
+    }
+
+    QList<Ogre::Entity*> ents;
+    for (Ogre::MovableObject* o : Manager::getSingleton()->getEntities())
+        if (o && o->getMovableType() == "Entity") ents.append(static_cast<Ogre::Entity*>(o));
+    QList<QImage> frames;
+    if (!CameraObjects::renderSequence(ents, shotAt, so, &frames, &err)) return makeErrorResult("Error: " + err);
+    if (!QDir().mkpath(dir)) return makeErrorResult("Error: cannot create " + dir);
+    QJsonArray files;
+    for (int i = 0; i < frames.size(); ++i) {
+        const QString f = QDir(dir).filePath(QStringLiteral("frame_%1.png").arg(i, 4, 10, QLatin1Char('0')));
+        if (!frames[i].save(f)) return makeErrorResult("Error: cannot write " + f);
+        files.append(f);
+    }
+    return makeSuccessResult(json(QJsonObject{{"frames", int(frames.size())}, {"fps", double(so.fps)}, {"files", files}}));
+}
+
 void MCPServer::appendDccToolDefs(QJsonArray& tools)
 {
     const auto str = [](const char* d) { return QJsonObject{{"type", "string"}, {"description", d}}; };
@@ -318,10 +444,11 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
         "proportional_move {vertices[], delta[x,y,z], radius, falloff smooth|sphere|linear|sharp, connected_only, mirror_axis} "
         "(soft selection; mirror_axis moves the counterpart vertices with the reflected delta) | "
         "weighted_normals {weight area|angle|area_angle} | auto_smooth {angle, weight} (hard edges past the angle, split per smoothing group) | "
-        "sculpt {mode grab|smooth|inflate|pinch|flatten|crease, points[[x,y,z]], radius, strength, falloff, delta (grab), mirror_axis}. "
+        "sculpt {mode grab|smooth|inflate|pinch|flatten|crease, points[[x,y,z]], radius, strength, falloff, delta (grab), mirror_axis} | "
+        "voxel_remesh {resolution 16..512, default 96} (one closed manifold surface; UVs are dropped - re-unwrap). "
         "Add as_morph:'Name' to a sculpt to store the stroke as a NEW MORPH TARGET instead of changing the mesh. Face/vertex indices are local to the submesh.",
         {{"entity_name", str("Mesh to edit")},
-         {"op", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"inset", "bridge", "solidify", "symmetrize", "proportional_move", "weighted_normals", "auto_smooth", "sculpt"}}, {"description", "Operation"}}},
+         {"op", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"inset", "bridge", "solidify", "symmetrize", "proportional_move", "weighted_normals", "auto_smooth", "sculpt", "voxel_remesh"}}, {"description", "Operation"}}},
          {"submesh", integer("Submesh index (default 0)")},
          {"faces", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "inset: local triangle indices"}}},
          {"thickness", number("inset distance / solidify wall (0 = auto)")}, {"depth", number("inset: push along the normal")},
@@ -387,13 +514,36 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
          {"faces", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "Restrict to these triangles"}}},
          {"submesh", integer("Surface submesh (default 0)")}},
         {"surface", "source"});
+    add("create_camera",
+        "Create a camera object (a node tagged as a camera) at position looking at target, with a lens. Animate it with set_node_keyframe (translate + rotation [w,x,y,z]) on the node of the same name "
+        "(position/rotation keys), then render_camera_sequence. Undoable.",
+        {{"name", str("Camera / node name (unique)")},
+         {"position", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "[x,y,z]"}}},
+         {"target", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "Look-at point [x,y,z] (default origin)"}}},
+         {"fov", number("Vertical field of view in degrees (default 45)")}, {"near", number("Near clip (default 0.05)")}, {"far", number("Far clip (default 10000)")}},
+        {"name", "position"});
+    add("list_cameras", "List the camera objects in the scene with their position and lens.", {}, {});
+    add("render_camera_sequence",
+        "Render the scene through a camera over time, one PNG per frame into output_dir. The camera is a camera object (animated by its node clips) or an inline path "
+        "'time:px,py,pz>tx,ty,tz;...'. Every node animation clip plays (or only node_clip); animation plays a skeletal clip on the meshes. end defaults to the longest clip / last path key.",
+        {{"camera", str("Camera object name")}, {"path", str("Inline camera path instead of an object")},
+         {"output_dir", str("Directory for frame_0000.png ...")}, {"fps", number("Frames per second (default 24)")},
+         {"start", number("Start time in seconds (default 0)")}, {"end", number("End time in seconds")},
+         {"width", integer("Pixels (default 640)")}, {"height", integer("Pixels (default 360)")},
+         {"node_clip", str("Only drive this node animation clip")}, {"animation", str("Skeletal animation to play on the meshes")},
+         {"studio", boolean("Three-point studio lighting")},
+         {"fov", number("Lens fov for an inline path")}, {"near", number("Near clip for an inline path")}, {"far", number("Far clip for an inline path")}},
+        {"output_dir"});
     add("bake_maps",
-        "Bake high-poly detail onto a low-poly mesh (which needs UVs): writes one PNG per requested map into output_dir. "
-        "Maps: normal, normal_object, ao, position, thickness, height, id, curvature.",
-        {{"low", str("Low-poly entity (needs UVs)")}, {"high", str("High-poly entity")},
+        "Bake high-poly detail onto a low-poly mesh (which needs UVs): writes one PNG (or EXR) per requested map into output_dir. "
+        "Maps: normal, normal_object, ao, position, thickness, height, id, curvature. "
+        "Pass low+high entity names, or groups:true to bake every '<name>_low' / '<name>_high' pair in the scene.",
+        {{"low", str("Low-poly entity (needs UVs); omit with groups:true")}, {"high", str("High-poly entity; omit with groups:true")},
+         {"groups", boolean("Bake every <name>_low/<name>_high pair found in the scene")},
+         {"format", str("png (default) or exr (32-bit float, keeps full precision)")},
          {"maps", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}}, {"description", "Maps to bake"}}},
          {"output_dir", str("Directory for the PNGs")}, {"resolution", integer("Square size in pixels (default 1024)")},
          {"padding", integer("Edge dilation in pixels (default 8)")}, {"cage", number("Ray start offset (default 2% of the high bounds)")},
          {"ao_samples", integer("AO rays per texel (default 32)")}, {"directx", boolean("Flip the normal map green channel")}},
-        {"low", "high", "maps", "output_dir"});
+        {"maps", "output_dir"});
 }
