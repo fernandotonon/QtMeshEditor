@@ -33,6 +33,7 @@
 #include "BoneDragRelease.h"
 #include "EditModeController.h"
 #include "SkinWeightController.h"
+#include "SculptController.h"
 #include "LatticeController.h"
 #include "AnimGeneratorManager.h"
 #include "AutoRigController.h"
@@ -720,7 +721,8 @@ void TransformOperator::updateGizmo()
                 (EditModeController::instance()->isEditModeActive()
                  && EditModeController::instance()->vertexPaintEnabled())
                 || TexturePaintController::instance()->texturePaintEnabled()
-                || LatticeController::instance()->sessionActive();
+                || LatticeController::instance()->sessionActive()
+                || SculptController::instance()->enabled();
             m_pActiveWidget->setCursor(paintOn ? Qt::CrossCursor : Qt::ArrowCursor);
         } else {
             m_pActiveWidget->setCursor(Qt::ArrowCursor);
@@ -1405,6 +1407,11 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
         }
 
         if (mTransformState == TS_SELECT) {
+            if (auto* sculpt = SculptController::instance(); sculpt && sculpt->enabled()
+                && sculpt->beginStroke(m_pActiveWidget, e->pos())) {
+                mSculptDragActive = sculpt->strokeActive();
+                return; // armed: the brush owns the click (a miss must not change the selection)
+            }
             if (auto* swc = SkinWeightController::instance();
                 swc && swc->weightPaintEnabled()) {
                 if (swc->beginStroke(m_pActiveWidget, e->pos())) {
@@ -1694,6 +1701,11 @@ void TransformOperator::mouseMoveEvent(QMouseEvent *e)
             return;
         }
         lat->updateHover(m_pActiveWidget, e->pos());
+    }
+
+    if (mSculptDragActive && (e->buttons() & Qt::LeftButton) && m_pActiveWidget) {
+        SculptController::instance()->updateStroke(m_pActiveWidget, e->pos());
+        return;
     }
 
     // Skel Slice D (#558): weight-paint drag / hover readout. Deliberately NOT
@@ -2288,6 +2300,11 @@ void TransformOperator::mouseReleaseEvent(QMouseEvent *e)
                 lat->selectPointsInRect(m_pActiveWidget, box, additive);
             }
         }
+        return;
+    }
+    if (mSculptDragActive && e->button() == Qt::LeftButton) {
+        SculptController::instance()->endStroke();
+        mSculptDragActive = false;
         return;
     }
     if (mWeightPaintDragActive && e->button() == Qt::LeftButton) {

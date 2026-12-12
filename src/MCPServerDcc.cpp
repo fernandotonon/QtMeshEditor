@@ -23,6 +23,9 @@ The MIT License
 #include "EditableMesh.h"
 #include "Manager.h"
 #include "ProceduralTools.h"
+#include "OgreWidget.h"
+#include "SculptController.h"
+#include "TransformOperator.h"
 #include "commands/MorphCommands.h"
 
 #include <OgreSceneNode.h>
@@ -547,6 +550,50 @@ QJsonObject MCPServer::toolListCurves(const QJsonObject&)
     return makeSuccessResult(json(QJsonObject{{"curves", arr}}));
 }
 
+QJsonObject MCPServer::toolSculptSetBrush(const QJsonObject& args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "sculpt_set_brush");
+    SculptController* sc = SculptController::instance();
+    if (args.contains("mode") && !sc->setMode(args.value("mode").toString()))
+        return makeErrorResult("Error: 'mode' must be grab, smooth, inflate, pinch, flatten or crease");
+    if (args.contains("falloff") && !sc->setFalloff(args.value("falloff").toString()))
+        return makeErrorResult("Error: 'falloff' must be smooth, sphere, linear or sharp");
+    if (args.contains("mirror_axis") && !sc->setMirrorAxis(args.value("mirror_axis").toString()))
+        return makeErrorResult("Error: 'mirror_axis' must be off, x, y or z");
+    if (args.contains("radius")) sc->setRadius(args.value("radius").toDouble());
+    if (args.contains("strength")) sc->setStrength(args.value("strength").toDouble());
+    if (args.contains("enabled") && !sc->setEnabled(args.value("enabled").toBool()))
+        return makeErrorResult("Error: " + sc->status());
+    return makeSuccessResult(json(QJsonObject{{"enabled", sc->enabled()}, {"mode", sc->mode()}, {"radius", sc->radius()},
+                                              {"strength", sc->strength()}, {"falloff", sc->falloff()}, {"mirror_axis", sc->mirrorAxis()},
+                                              {"can_sculpt", sc->canSculpt()}}));
+}
+
+QJsonObject MCPServer::toolSculptStroke(const QJsonObject& args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "sculpt_stroke");
+    auto* top = TransformOperator::getSingleton();
+    OgreWidget* widget = top ? top->getActiveWidget() : nullptr;
+    if (!widget && m_mainWindow) widget = m_mainWindow->findChild<OgreWidget*>();
+    if (!widget) return makeErrorResult("Error: no active viewport (the sculpt stroke needs the GUI)");
+    std::vector<QPoint> screen;
+    std::vector<Ogre::Vector3> world;
+    for (const QJsonValue& v : args.value("points").toArray()) {
+        const QJsonArray a = v.toArray();
+        if (a.size() != 2) return makeErrorResult("Error: every 'points' entry must be [x,y] in viewport pixels");
+        screen.emplace_back(int(a[0].toDouble()), int(a[1].toDouble()));
+    }
+    for (const QJsonValue& v : args.value("world_points").toArray()) {
+        const QJsonArray a = v.toArray();
+        if (a.size() != 3) return makeErrorResult("Error: every 'world_points' entry must be [x,y,z]");
+        world.emplace_back(float(a[0].toDouble()), float(a[1].toDouble()), float(a[2].toDouble()));
+    }
+    QString err;
+    const int dabs = SculptController::instance()->strokePoints(widget, screen, world, &err);
+    if (dabs < 0) return makeErrorResult("Error: " + err);
+    return makeSuccessResult(json(QJsonObject{{"dabs", dabs}}));
+}
+
 void MCPServer::appendDccToolDefs(QJsonArray& tools)
 {
     const auto str = [](const char* d) { return QJsonObject{{"type", "string"}, {"description", d}}; };
@@ -685,6 +732,18 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
          {"closed", boolean("Close the loop")}, {"smooth", boolean("Catmull-Rom (true) or straight segments (false)")},
          {"samples_per_span", integer("Samples per segment, 1..64")}},
         {"name"});
+    add("sculpt_set_brush",
+        "Configure and arm/disarm the viewport sculpt brush (left-drag over the single selected static mesh sculpts it live; one undo step per stroke). "
+        "radius is a fraction of the mesh's bounding-box diagonal.",
+        {{"enabled", boolean("Arm (true) or disarm (false) the brush; arming needs exactly one selected static mesh outside Edit Mode")},
+         {"mode", str("grab, smooth, inflate, pinch, flatten or crease")}, {"radius", number("0.005..0.8 of the bbox diagonal (default 0.08)")},
+         {"strength", number("0..1 (default 0.5)")}, {"falloff", str("smooth, sphere, linear or sharp")},
+         {"mirror_axis", str("off, x, y or z (mesh-local)")}}, {});
+    add("sculpt_stroke",
+        "Run one sculpt stroke through the same path as a mouse drag: 'points' are viewport pixels (like a mouse position) or 'world_points' are projected through the active "
+        "camera. The brush must be armed (sculpt_set_brush {enabled:true}). One undo step.",
+        {{"points", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "array"}}}, {"description", "[[px,py], ...] in viewport pixels"}}},
+         {"world_points", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "array"}}}, {"description", "[[x,y,z], ...] world positions"}}}}, {});
     add("list_curves", "List the curve objects with their control points.", {}, {});
     add("bake_maps",
         "Bake high-poly detail onto a low-poly mesh (which needs UVs): writes one PNG (or EXR) per requested map into output_dir. "

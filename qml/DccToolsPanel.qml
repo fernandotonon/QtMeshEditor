@@ -14,7 +14,7 @@ Column {
     width: parent ? parent.width : 300
     spacing: 6
 
-    readonly property var tools: ["Boolean", "Bake maps", "Physics", "Camera", "Curve / sweep", "3D text", "Remesh"]
+    readonly property var tools: ["Boolean", "Bake maps", "Physics", "Camera", "Curve / sweep", "3D text", "Remesh", "Sculpt"]
     readonly property var selected: DccToolsController.selectedEntities
     readonly property string firstSel: selected.length > 0 ? selected[0] : ""
     readonly property string secondSel: selected.length > 1 ? selected[1] : ""
@@ -253,6 +253,54 @@ Column {
                 onClicked: DccToolsController.run("edit_mesh_op", {"entity_name": dcc.firstSel, "op": "solidify"})
             }
         }
+    }
+
+    // ------------------------------------------------------------------ Sculpt
+    Column {
+        visible: toolBox.currentIndex === 7
+        width: parent.width; spacing: 4
+        Hint { text: "Arm the brush, then left-drag over the selected mesh (static meshes only, Object mode). One drag = one undo step. Grab drags the surface along the screen." }
+        Lbl { text: "Mesh: " + (dcc.firstSel || "- (select one)") }
+        Btn {
+            label: SculptController.enabled ? "Brush ARMED - click to disarm" : "Arm sculpt brush"
+            accent: SculptController.enabled
+            enabled: SculptController.enabled || SculptController.canSculpt
+            onClicked: SculptController.enabled = !SculptController.enabled
+        }
+        Row2 {
+            label: "Brush"
+            ComboBox {
+                id: sculptMode; anchors.fill: parent; font.pixelSize: 11
+                model: ["inflate", "grab", "smooth", "pinch", "flatten", "crease"]
+                currentIndex: Math.max(0, model.indexOf(SculptController.mode))
+                onActivated: SculptController.mode = currentText
+            }
+        }
+        Row2 {
+            label: "Radius"
+            Slider { anchors.fill: parent; from: 0.01; to: 0.4; value: SculptController.radius; onMoved: SculptController.radius = value }
+        }
+        Row2 {
+            label: "Strength"
+            Slider { anchors.fill: parent; from: 0.05; to: 1; value: SculptController.strength; onMoved: SculptController.strength = value }
+        }
+        Row2 {
+            label: "Falloff"
+            ComboBox {
+                anchors.fill: parent; font.pixelSize: 11; model: ["smooth", "sphere", "linear", "sharp"]
+                currentIndex: Math.max(0, model.indexOf(SculptController.falloff))
+                onActivated: SculptController.falloff = currentText
+            }
+        }
+        Row2 {
+            label: "Mirror"
+            ComboBox {
+                anchors.fill: parent; font.pixelSize: 11; model: ["off", "x", "y", "z"]
+                currentIndex: Math.max(0, model.indexOf(SculptController.mirrorAxis))
+                onActivated: SculptController.mirrorAxis = currentText
+            }
+        }
+        Hint { visible: SculptController.status !== ""; text: SculptController.status }
     }
 
     // ------------------------------------------------------------------ Status

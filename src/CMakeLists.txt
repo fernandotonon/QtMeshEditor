@@ -380,6 +380,7 @@ QtMeshIdPanel.cpp
 ScanConfig.cpp
 ScanEngine.cpp
 ScanBake.cpp
+SculptController.cpp
 PlatformProfile.cpp
 QtMeshCloudClient.cpp
 CloudCredentialStore.cpp
@@ -687,6 +688,7 @@ AppBranding.h
 ScanConfig.h
 ScanEngine.h
 ScanBake.h
+SculptController.h
 PlatformProfile.h
 QtMeshCloudClient.h
 CloudCredentialStore.h
