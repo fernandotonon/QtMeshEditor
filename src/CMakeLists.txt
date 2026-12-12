@@ -430,6 +430,9 @@ PhysicsCLI.cpp
 ModelingScene.cpp
 ModelingCLI.cpp
 CameraObjects.cpp
+CurveObjects.cpp
+TextMesh.cpp
+TextCLI.cpp
 SequenceCLI.cpp
 MeshBoolean.cpp
 MeshBooleanOps.cpp
@@ -642,6 +645,9 @@ PhysicsCLI.h
 ModelingScene.h
 ModelingCLI.h
 CameraObjects.h
+CurveObjects.h
+TextMesh.h
+TextCLI.h
 SequenceCLI.h
 MeshBoolean.h
 MeshBooleanOps.h

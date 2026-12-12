@@ -566,6 +566,10 @@ private:
     QJsonObject toolCreateSweep(const QJsonObject &args);
     QJsonObject toolScatterInstances(const QJsonObject &args);
     QJsonObject toolCreateCamera(const QJsonObject &args);
+    QJsonObject toolCreateText(const QJsonObject &args);
+    QJsonObject toolCreateCurve(const QJsonObject &args);
+    QJsonObject toolSetCurvePoints(const QJsonObject &args);
+    QJsonObject toolListCurves(const QJsonObject &args);
     QJsonObject toolListCameras(const QJsonObject &args);
     QJsonObject toolRenderCameraSequence(const QJsonObject &args);
     void appendDccToolDefs(QJsonArray &tools);
