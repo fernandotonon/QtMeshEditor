@@ -121,6 +121,7 @@
 #include "PartOpsController.h"
 #include "VertexPaintController.h"
 #include "LatticeController.h"
+#include "DccToolsController.h"
 #include "MeshValidator.h"
 #include "AssetScanController.h"
 #include "UvUnwrapController.h"
@@ -790,6 +791,9 @@ MainWindow::MainWindow(QWidget *parent) :
         m_mcpServer = new MCPServer(this);
         m_mcpServer->setMainWindow(this);
         AIChatManager::instance()->setMcpServer(m_mcpServer);
+        DccToolsController::instance()->setServer(m_mcpServer);
+        connect(SelectionSet::getSingleton(), &SelectionSet::selectionChanged,
+                DccToolsController::instance(), &DccToolsController::notifySelectionChanged);
     }
     // Auto-start MCP HTTP server if enabled in settings
     QSettings mcpSettings;
@@ -1130,6 +1134,11 @@ void MainWindow::initToolBar()
             "PropertiesPanel", 1, 0, "VertexPaintController",
             [](QQmlEngine* engine, QJSEngine*) -> QObject* {
                 return VertexPaintController::qmlInstance(engine, nullptr);
+            });
+        qmlRegisterSingletonType<DccToolsController>(
+            "PropertiesPanel", 1, 0, "DccToolsController",
+            [](QQmlEngine* engine, QJSEngine*) -> QObject* {
+                return DccToolsController::qmlInstance(engine, nullptr);
             });
         qmlRegisterSingletonType<LatticeController>(
             "PropertiesPanel", 1, 0, "LatticeController",
@@ -7151,6 +7160,7 @@ bool MainWindow::startMCPServer(int port)
         m_mcpServer = new MCPServer(this);
         m_mcpServer->setMainWindow(this);
         AIChatManager::instance()->setMcpServer(m_mcpServer);
+        DccToolsController::instance()->setServer(m_mcpServer);
     }
 
     bool ok = m_mcpServer->startHttp(port);
@@ -7180,6 +7190,7 @@ void MainWindow::setMCPServer(MCPServer* server)
     }
     m_mcpServer = server;
     AIChatManager::instance()->setMcpServer(m_mcpServer);
+        DccToolsController::instance()->setServer(m_mcpServer);
 }
 
 void MainWindow::addToRecentFiles(const QString& filePath)

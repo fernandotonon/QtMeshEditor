@@ -86,6 +86,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MapBaker_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingOps_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CameraObjects_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/DccToolsController_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/TextMesh_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CurveObjects_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ProceduralTools_test.cpp
@@ -403,6 +404,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingScene.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CameraObjects.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/DccToolsController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CurveObjects.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/TextMesh.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/TextCLI.cpp
