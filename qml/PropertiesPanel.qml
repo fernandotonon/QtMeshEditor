@@ -1038,6 +1038,15 @@ Rectangle {
                 Component.onCompleted: content = partOpsSplitComponent
             }
 
+            // ---- DCC Tools (epic #821: boolean, bake maps, physics, cameras, curves, text, remesh) ----
+            CollapsibleSection {
+                title: "DCC Tools"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, true)
+                expanded: false
+
+                Component.onCompleted: content = dccToolsComponent
+            }
+
             // ---- Lattice Deform (free-form deformation, Object mode) ----
             // Stays visible while a session is open even if the selection
             // changes, so Apply/Cancel are always reachable.
@@ -13624,6 +13633,16 @@ Rectangle {
         Loader {
             width: parent ? parent.width : 300
             source: "qrc:/AnimationControl/NodeAnimationPanel.qml"
+        }
+    }
+
+    // ---- DCC Tools content (epic #821) ----
+    Component {
+        id: dccToolsComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolsPanel.qml"
         }
     }
 

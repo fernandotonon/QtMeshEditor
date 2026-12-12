@@ -430,6 +430,7 @@ PhysicsCLI.cpp
 ModelingScene.cpp
 ModelingCLI.cpp
 CameraObjects.cpp
+DccToolsController.cpp
 CurveObjects.cpp
 TextMesh.cpp
 TextCLI.cpp
@@ -645,6 +646,7 @@ PhysicsCLI.h
 ModelingScene.h
 ModelingCLI.h
 CameraObjects.h
+DccToolsController.h
 CurveObjects.h
 TextMesh.h
 TextCLI.h
