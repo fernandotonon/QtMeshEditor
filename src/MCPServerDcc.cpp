@@ -13,6 +13,8 @@ The MIT License
 #include "MCPServer.h"
 
 #include "CameraObjects.h"
+#include "CurveObjects.h"
+#include "TextMesh.h"
 #include "MapBaker.h"
 #include "MapBakerCLI.h"
 #include "MeshBooleanOps.h"
@@ -180,8 +182,12 @@ public:
     void undo() override
     {
         if (Manager* m = Manager::getSingletonPtr())
-            for (const QString& n : mNames)
-                if (m->hasSceneNode(n)) m->destroySceneNode(m->getSceneMgr()->getSceneNode(n.toStdString()));
+            for (const QString& n : mNames) {
+                if (!m->hasSceneNode(n)) continue;
+                Ogre::SceneNode* node = m->getSceneMgr()->getSceneNode(n.toStdString());
+                if (CurveObjects::isCurve(node)) CurveObjects::remove(n); // also drops the overlay objects
+                else m->destroySceneNode(node);
+            }
         mNames.clear();
     }
     QStringList names() const { return mNames; }
@@ -209,7 +215,7 @@ bool vec3List(const QJsonValue& v, std::vector<Ogre::Vector3>* out)
     return out->size() >= 2;
 }
 
-QJsonObject createFromSubMesh(MCPServer* self, EditableSubMesh sm, const QString& baseName, const QString& material)
+QJsonObject createFromSubMesh(MCPServer* self, EditableSubMesh sm, const QString& baseName, const QString& material, bool recomputeNormals = true)
 {
     Manager* mgr = Manager::getSingletonPtr();
     if (!mgr) return MCPServer::makeErrorResultPublic("Error: no scene");
@@ -218,7 +224,7 @@ QJsonObject createFromSubMesh(MCPServer* self, EditableSubMesh sm, const QString
     em.subMeshes().push_back(std::move(sm));
     static int counter = 0;
     const QString unique = QStringLiteral("%1_%2").arg(baseName).arg(++counter);
-    Ogre::MeshPtr mesh = em.createNewMesh(unique.toStdString(), true);
+    Ogre::MeshPtr mesh = em.createNewMesh(unique.toStdString(), recomputeNormals);
     if (!mesh) return MCPServer::makeErrorResultPublic("Error: could not build the mesh");
     auto* cmd = new BuildNodesCommand(QStringLiteral("Create %1").arg(baseName), [mesh, unique]() {
         Manager* m = Manager::getSingleton();
@@ -250,10 +256,24 @@ QJsonObject MCPServer::toolCreateSweep(const QJsonObject& args)
     std::vector<Ogre::Vector2> profile;
     std::vector<Ogre::Vector3> path;
     if (!vec2List(args.value("profile"), &profile)) return makeErrorResult("Error: 'profile' must be an array of at least 2 [x, y] pairs");
-    if (!vec3List(args.value("path"), &path)) return makeErrorResult("Error: 'path' must be an array of at least 2 [x, y, z] points");
-    if (args.value("smooth").toBool(false)) path = ProceduralTools::sampleCurve(path, args.value("samples_per_span").toInt(8), args.value("closed_path").toBool(false));
+    bool closedPath = args.value("closed_path").toBool(false);
+    if (args.contains("path_curve")) {
+        // a curve object is the path: its sampled points in world space (already smooth)
+        const QString cn = args.value("path_curve").toString();
+        Manager* m = Manager::getSingleton();
+        if (!m->hasSceneNode(cn) || !CurveObjects::isCurve(m->getSceneMgr()->getSceneNode(cn.toStdString())))
+            return makeErrorResult(QStringLiteral("Error: no curve object named '%1' (create_curve)").arg(cn));
+        Ogre::SceneNode* cnode = m->getSceneMgr()->getSceneNode(cn.toStdString());
+        path = CurveObjects::sampleWorld(cnode);
+        CurveObjects::Curve cv;
+        CurveObjects::get(cnode, &cv);
+        if (!args.contains("closed_path")) closedPath = cv.closed; // a closed curve sweeps into a loop
+    } else {
+        if (!vec3List(args.value("path"), &path)) return makeErrorResult("Error: 'path' (or 'path_curve') must give at least 2 [x, y, z] points");
+        if (args.value("smooth").toBool(false)) path = ProceduralTools::sampleCurve(path, args.value("samples_per_span").toInt(8), closedPath);
+    }
     const ProceduralTools::MeshResult r = ProceduralTools::sweep(profile, path, args.value("closed_profile").toBool(true),
-        args.value("closed_path").toBool(false), float(args.value("start_scale").toDouble(1.0)), float(args.value("end_scale").toDouble(1.0)));
+        closedPath, float(args.value("start_scale").toDouble(1.0)), float(args.value("end_scale").toDouble(1.0)));
     if (!r.ok()) return makeErrorResult("Error: " + r.error);
     return createFromSubMesh(this, r.mesh, args.value("name").toString("Sweep"), args.value("material").toString());
 }
@@ -420,6 +440,106 @@ QJsonObject MCPServer::toolRenderCameraSequence(const QJsonObject& args)
     return makeSuccessResult(json(QJsonObject{{"frames", int(frames.size())}, {"fps", double(so.fps)}, {"files", files}}));
 }
 
+QJsonObject MCPServer::toolCreateText(const QJsonObject& args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "create_text");
+    const QString text = args.value("text").toString();
+    if (text.trimmed().isEmpty()) return makeErrorResult("Error: 'text' is required");
+    TextMesh::ExtrudeOptions eo;
+    eo.depth = float(args.value("depth").toDouble(0.2));
+    eo.center = args.value("center").toBool(true);
+    const TextMesh::MeshResult r = TextMesh::textToMesh(text, args.value("font").toString(), float(args.value("size").toDouble(1.0)), eo);
+    if (!r.ok()) return makeErrorResult("Error: " + r.error);
+    return createFromSubMesh(this, r.mesh, args.value("name").toString("Text"), args.value("material").toString(), /*recomputeNormals=*/false);
+}
+
+namespace {
+bool curveFromArgs(const QJsonObject& args, CurveObjects::Curve* c, QString* err)
+{
+    if (args.contains("points")) {
+        std::vector<Ogre::Vector3> pts;
+        if (!vec3List(args.value("points"), &pts)) { *err = QStringLiteral("'points' must be an array of at least 2 [x, y, z] points"); return false; }
+        c->points = std::move(pts);
+    }
+    if (args.contains("closed")) c->closed = args.value("closed").toBool();
+    if (args.contains("smooth")) c->smooth = args.value("smooth").toBool();
+    if (args.contains("samples_per_span")) c->samplesPerSpan = args.value("samples_per_span").toInt();
+    return CurveObjects::validate(*c, err);
+}
+
+class SetCurveCommand : public QUndoCommand
+{
+public:
+    SetCurveCommand(const QString& name, CurveObjects::Curve before, CurveObjects::Curve after)
+        : QUndoCommand(QStringLiteral("Edit curve %1").arg(name)), mName(name), mBefore(std::move(before)), mAfter(std::move(after)) {}
+    void redo() override { apply(mAfter); }
+    void undo() override { apply(mBefore); }
+private:
+    void apply(const CurveObjects::Curve& c)
+    {
+        Manager* m = Manager::getSingletonPtr();
+        if (!m || !m->hasSceneNode(mName)) return;
+        QString e;
+        CurveObjects::set(m->getSceneMgr()->getSceneNode(mName.toStdString()), c, &e);
+    }
+    QString mName;
+    CurveObjects::Curve mBefore, mAfter;
+};
+} // namespace
+
+QJsonObject MCPServer::toolCreateCurve(const QJsonObject& args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "create_curve");
+    const QString name = args.value("name").toString();
+    if (name.isEmpty()) return makeErrorResult("Error: 'name' is required");
+    CurveObjects::Curve c;
+    QString err;
+    if (!args.contains("points")) return makeErrorResult("Error: 'points' is required");
+    if (!curveFromArgs(args, &c, &err)) return makeErrorResult("Error: " + err);
+    Ogre::Vector3 pos(0, 0, 0);
+    if (args.contains("position") && !vec3Arg(args.value("position"), &pos)) return makeErrorResult("Error: 'position' must be [x,y,z]");
+    if (Manager::getSingleton()->hasSceneNode(name)) return makeErrorResult(QStringLiteral("Error: a node named '%1' already exists").arg(name));
+    auto* cmd = new BuildNodesCommand(QStringLiteral("Create curve %1").arg(name), [name, pos, c]() {
+        QString e;
+        return CurveObjects::create(name, pos, c, &e) ? QStringList{name} : QStringList();
+    });
+    UndoManager::getSingleton()->push(cmd);
+    if (cmd->names().isEmpty()) return makeErrorResult("Error: could not create the curve");
+    return makeSuccessResult(json(QJsonObject{{"curve", name}, {"points", int(c.points.size())},
+        {"hint", "use it as a sweep path: create_sweep {path_curve:'<name>', profile:[...]}"}}));
+}
+
+QJsonObject MCPServer::toolSetCurvePoints(const QJsonObject& args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "set_curve_points");
+    const QString name = args.value("name").toString();
+    Manager* m = Manager::getSingleton();
+    if (!m->hasSceneNode(name)) return makeErrorResult(QStringLiteral("Error: no curve named '%1'").arg(name));
+    Ogre::SceneNode* node = m->getSceneMgr()->getSceneNode(name.toStdString());
+    CurveObjects::Curve before, after;
+    if (!CurveObjects::get(node, &before)) return makeErrorResult(QStringLiteral("Error: '%1' is not a curve object").arg(name));
+    after = before;
+    QString err;
+    if (!curveFromArgs(args, &after, &err)) return makeErrorResult("Error: " + err);
+    UndoManager::getSingleton()->push(new SetCurveCommand(name, before, after));
+    return makeSuccessResult(json(QJsonObject{{"curve", name}, {"points", int(after.points.size())}, {"closed", after.closed}}));
+}
+
+QJsonObject MCPServer::toolListCurves(const QJsonObject&)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "list_curves");
+    QJsonArray arr;
+    Manager* m = Manager::getSingleton();
+    for (const QString& n : CurveObjects::names()) {
+        CurveObjects::Curve c;
+        CurveObjects::get(m->getSceneMgr()->getSceneNode(n.toStdString()), &c);
+        QJsonArray pts;
+        for (const Ogre::Vector3& p : c.points) pts.append(QJsonArray{p.x, p.y, p.z});
+        arr.append(QJsonObject{{"name", n}, {"points", pts}, {"closed", c.closed}, {"smooth", c.smooth}, {"samples_per_span", c.samplesPerSpan}});
+    }
+    return makeSuccessResult(json(QJsonObject{{"curves", arr}}));
+}
+
 void MCPServer::appendDccToolDefs(QJsonArray& tools)
 {
     const auto str = [](const char* d) { return QJsonObject{{"type", "string"}, {"description", d}}; };
@@ -497,13 +617,15 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
         {"profile"});
     add("create_sweep",
         "Create a new mesh by extruding a 2D profile along a 3D path (parallel-transport frames, no twist). closed_profile joins the profile ends (a tube), "
-        "closed_path loops the path (a torus), smooth resamples the path through a Catmull-Rom curve, start_scale/end_scale taper it. Undoable.",
+        "closed_path loops the path (a torus), smooth resamples the path through a Catmull-Rom curve, start_scale/end_scale taper it. "
+        "Instead of 'path' pass path_curve = the name of a curve object (create_curve): its sampled points in world space are the path and a closed curve sweeps into a loop. Undoable.",
         {{"profile", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "array"}}}, {"description", "[[x, y], ...]"}}},
-         {"path", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "array"}}}, {"description", "[[x, y, z], ...]"}}},
+         {"path", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "array"}}}, {"description", "[[x, y, z], ...] (or use path_curve)"}}},
+         {"path_curve", str("Name of a curve object to use as the path")},
          {"closed_profile", boolean("default true")}, {"closed_path", boolean("default false")}, {"smooth", boolean("Catmull-Rom the path")},
          {"samples_per_span", integer("Samples per span when smooth (default 8)")}, {"start_scale", number("Profile scale at the path start")},
          {"end_scale", number("Profile scale at the path end")}, {"name", str("Name for the new node")}, {"material", str("Material name")}},
-        {"profile", "path"});
+        {"profile"});
     add("scatter_instances",
         "Scatter copies of 'source' over the surface of 'surface' (area-weighted random points, deterministic per seed). Each copy is a node duplicate sharing the source mesh. "
         "faces restricts it to triangles (e.g. a segmentation part). Undoable as one step.",
@@ -534,6 +656,29 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
          {"studio", boolean("Three-point studio lighting")},
          {"fov", number("Lens fov for an inline path")}, {"near", number("Near clip for an inline path")}, {"far", number("Far clip for an inline path")}},
         {"output_dir"});
+    add("create_text",
+        "Create 3D text: the glyph outlines of 'text' in a system font, triangulated (holes in O, B, 8 ... handled) and extruded into a closed solid facing +Z. "
+        "'\\n' starts a new line. Undoable.",
+        {{"text", str("The text (max 2000 characters)")}, {"font", str("Font family (default: the system sans-serif)")},
+         {"size", number("Height of one em in scene units (default 1)")}, {"depth", number("Extrusion thickness (default 0.2)")},
+         {"center", boolean("Centre the text on the origin (default true)")}, {"name", str("Node name (default Text)")}, {"material", str("Material name")}},
+        {"text"});
+    add("create_curve",
+        "Create an editable curve object (Catmull-Rom through the points, drawn in the viewport). It can be moved like any node and is a path for create_sweep {path_curve}. Undoable.",
+        {{"name", str("Curve / node name (unique)")},
+         {"points", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "array"}}}, {"description", "[[x,y,z], ...] (at least 2), local to the curve node"}}},
+         {"closed", boolean("Close the loop (needs 3+ points)")}, {"smooth", boolean("Catmull-Rom through the points (default true; false = straight segments)")},
+         {"samples_per_span", integer("Samples per segment, 1..64 (default 8)")},
+         {"position", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "Node position [x,y,z] (default origin)"}}}},
+        {"name", "points"});
+    add("set_curve_points",
+        "Replace a curve object's control points and/or closed / smooth / samples_per_span. Undoable.",
+        {{"name", str("Curve name")},
+         {"points", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "array"}}}, {"description", "New [[x,y,z], ...]"}}},
+         {"closed", boolean("Close the loop")}, {"smooth", boolean("Catmull-Rom (true) or straight segments (false)")},
+         {"samples_per_span", integer("Samples per segment, 1..64")}},
+        {"name"});
+    add("list_curves", "List the curve objects with their control points.", {}, {});
     add("bake_maps",
         "Bake high-poly detail onto a low-poly mesh (which needs UVs): writes one PNG (or EXR) per requested map into output_dir. "
         "Maps: normal, normal_object, ao, position, thickness, height, id, curvature. "

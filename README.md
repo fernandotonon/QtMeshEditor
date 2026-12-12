@@ -196,6 +196,7 @@ qtmesh boolean --op difference a.obj b.obj -o out.glb                           
 qtmesh modeling model.obj --op inset --faces 0,1 --thickness 0.1 -o out.glb                    # also bridge, solidify, symmetrize, proportional_move, sculpt, voxel_remesh ...
 qtmesh sim rig.fbx --mode ragdoll --frames 90 -o out.glb                                       # rigid | ragdoll | cloth, baked to an animation clip
 qtmesh sequence model.glb --camera "0:0,2,6>0,1,0;2:6,2,0>0,1,0" --fps 24 -o frames/           # render a camera path over time (PNG per frame)
+qtmesh text "Hello" --font Helvetica --depth 0.2 -o hello.glb                                  # 3D text from any installed font (holes in B, 8, @ handled)
 
 # Auto UV unwrap (xatlas — same library Blender/Godot use)
 qtmesh uv model.fbx --unwrap -o unwrapped.glb               # overwrite UV0

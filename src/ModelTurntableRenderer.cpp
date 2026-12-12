@@ -1,5 +1,6 @@
 #include "ModelTurntableRenderer.h"
 
+#include "CurveObjects.h"
 #include "GlobalDefinitions.h"
 #include "Manager.h"
 #include "MeshImporterExporter.h"
@@ -808,10 +809,11 @@ bool ModelTurntableRenderer::renderShots(const QList<Ogre::Entity *> &entities, 
         }
       }
     }
-    ~GridGuard() { if (node) node->setVisible(wasVisible); }
+    ~GridGuard() { if (node) node->setVisible(wasVisible); CurveObjects::setOverlaysVisible(true); }
     GridGuard(const GridGuard &) = delete;
     GridGuard &operator=(const GridGuard &) = delete;
   } gridGuard;
+  CurveObjects::setOverlaysVisible(false); // curve overlays are editing aids, not part of the picture
 
   outFrames->reserve(frameCount);
   try {
