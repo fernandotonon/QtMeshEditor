@@ -557,6 +557,18 @@ endif()
 message(STATUS "xatlas enabled (auto UV unwrap)")
 
 ##############################################################
+#  MikkTSpace (zlib) — the reference tangent-space generator Blender,
+#  Substance, Unity and glTF viewers share, so a baked tangent-space normal
+#  map decodes correctly there (#821 follow-up). Two stand-alone C files,
+#  vendored UNMODIFIED in src/dependencies/mikktspace/.
+##############################################################
+if(NOT TARGET qtmesh_mikktspace)
+    add_library(qtmesh_mikktspace STATIC ${CMAKE_CURRENT_SOURCE_DIR}/src/dependencies/mikktspace/mikktspace.c)
+    target_include_directories(qtmesh_mikktspace PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/dependencies/mikktspace)
+    set_target_properties(qtmesh_mikktspace PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
+
+##############################################################
 #  QuadriFlow — field-aligned quad remeshing (BSD-3). Built as
 #  the out-of-process helper `qtmesh_quadriflow` (see
 #  cmake/QuadriFlow.cmake). Consumer: QuadRemesh / `qtmesh

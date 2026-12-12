@@ -23,6 +23,10 @@ The MIT License
 #include "EditableMesh.h"
 #include "Manager.h"
 #include "ProceduralTools.h"
+#include "OgreWidget.h"
+#include "EditModeController.h"
+#include "SculptController.h"
+#include "TransformOperator.h"
 #include "commands/MorphCommands.h"
 
 #include <OgreSceneNode.h>
@@ -98,6 +102,12 @@ QJsonObject MCPServer::toolBakeMaps(const QJsonObject& args)
     if (args.contains("cage")) opt.cageDistance = float(args.value("cage").toDouble());
     if (args.contains("ao_samples")) opt.aoSamples = args.value("ao_samples").toInt(opt.aoSamples);
     if (args.value("directx").toBool()) opt.flipGreen = true;
+    if (args.contains("tangents")) {
+        const QString k = args.value("tangents").toString().toLower();
+        if (k == "uv") opt.tangents = MapBaker::TangentBasis::Uv;
+        else if (k == "mikk" || k == "mikktspace") opt.tangents = MapBaker::TangentBasis::Mikk;
+        else return makeErrorResult("Error: tangents must be 'mikk' or 'uv'");
+    }
 
     if (groups) {
         // "<name>_low" / "<name>_high" pairs among the scene's entities.
@@ -127,7 +137,8 @@ QJsonObject MCPServer::toolBakeMaps(const QJsonObject& args)
     if (!MapBakerCLI::writeMaps(r, dir, QString::fromStdString(low->getName()), format, &written, &err))
         return makeErrorResult("Error: " + err);
     return makeSuccessResult(json(QJsonObject{{"written", QJsonArray::fromStringList(written)}, {"texelsCovered", r.texelsCovered},
-                                              {"texelsHit", r.texelsHit}, {"cageDistance", double(r.cageDistance)}}));
+                                              {"texelsHit", r.texelsHit}, {"cageDistance", double(r.cageDistance)},
+                                              {"tangents", r.tangentsUsed == MapBaker::TangentBasis::Mikk ? "mikktspace" : "uv"}}));
 }
 
 QJsonObject MCPServer::toolEditMeshOp(const QJsonObject& args)
@@ -540,6 +551,95 @@ QJsonObject MCPServer::toolListCurves(const QJsonObject&)
     return makeSuccessResult(json(QJsonObject{{"curves", arr}}));
 }
 
+QJsonObject MCPServer::toolSculptSetBrush(const QJsonObject& args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "sculpt_set_brush");
+    SculptController* sc = SculptController::instance();
+    if (args.contains("mode") && !sc->setMode(args.value("mode").toString()))
+        return makeErrorResult("Error: 'mode' must be grab, smooth, inflate, pinch, flatten or crease");
+    if (args.contains("falloff") && !sc->setFalloff(args.value("falloff").toString()))
+        return makeErrorResult("Error: 'falloff' must be smooth, sphere, linear or sharp");
+    if (args.contains("mirror_axis") && !sc->setMirrorAxis(args.value("mirror_axis").toString()))
+        return makeErrorResult("Error: 'mirror_axis' must be off, x, y or z");
+    if (args.contains("radius")) sc->setRadius(args.value("radius").toDouble());
+    if (args.contains("strength")) sc->setStrength(args.value("strength").toDouble());
+    if (args.contains("enabled") && !sc->setEnabled(args.value("enabled").toBool()))
+        return makeErrorResult("Error: " + sc->status());
+    return makeSuccessResult(json(QJsonObject{{"enabled", sc->enabled()}, {"mode", sc->mode()}, {"radius", sc->radius()},
+                                              {"strength", sc->strength()}, {"falloff", sc->falloff()}, {"mirror_axis", sc->mirrorAxis()},
+                                              {"can_sculpt", sc->canSculpt()}}));
+}
+
+QJsonObject MCPServer::toolSculptStroke(const QJsonObject& args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "sculpt_stroke");
+    auto* top = TransformOperator::getSingleton();
+    OgreWidget* widget = top ? top->getActiveWidget() : nullptr;
+    if (!widget && m_mainWindow) widget = m_mainWindow->findChild<OgreWidget*>();
+    if (!widget) return makeErrorResult("Error: no active viewport (the sculpt stroke needs the GUI)");
+    std::vector<QPoint> screen;
+    std::vector<Ogre::Vector3> world;
+    for (const QJsonValue& v : args.value("points").toArray()) {
+        const QJsonArray a = v.toArray();
+        if (a.size() != 2) return makeErrorResult("Error: every 'points' entry must be [x,y] in viewport pixels");
+        screen.emplace_back(int(a[0].toDouble()), int(a[1].toDouble()));
+    }
+    for (const QJsonValue& v : args.value("world_points").toArray()) {
+        const QJsonArray a = v.toArray();
+        if (a.size() != 3) return makeErrorResult("Error: every 'world_points' entry must be [x,y,z]");
+        world.emplace_back(float(a[0].toDouble()), float(a[1].toDouble()), float(a[2].toDouble()));
+    }
+    QString err;
+    const int dabs = SculptController::instance()->strokePoints(widget, screen, world, &err);
+    if (dabs < 0) return makeErrorResult("Error: " + err);
+    return makeSuccessResult(json(QJsonObject{{"dabs", dabs}}));
+}
+
+QJsonObject MCPServer::toolEditModeSet(const QJsonObject& args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "edit_mode_set");
+    EditModeController* em = EditModeController::instance();
+    if (args.contains("enabled")) {
+        const bool want = args.value("enabled").toBool();
+        if (want && !em->isEditModeActive() && !em->enterEditMode()) return makeErrorResult("Error: select a mesh first (select_entity), then enter Edit Mode");
+        if (!want && em->isEditModeActive()) em->exitEditMode(true);
+    }
+    if (args.contains("symmetry_axis")) {
+        const QString a = args.value("symmetry_axis").toString().toLower();
+        if (a != "off" && a != "x" && a != "y" && a != "z") return makeErrorResult("Error: symmetry_axis must be off, x, y or z");
+        em->setSymmetryAxis(a == "x" ? 0 : a == "y" ? 1 : a == "z" ? 2 : -1);
+    }
+    if (args.contains("proportional")) em->setProportionalEnabled(args.value("proportional").toBool());
+    if (args.contains("radius")) em->setProportionalRadius(args.value("radius").toDouble());
+    if (args.contains("connected_only")) em->setProportionalConnectedOnly(args.value("connected_only").toBool());
+    if (args.contains("falloff") && (em->setProportionalFalloff(args.value("falloff").toString()), em->proportionalFalloff() != args.value("falloff").toString().toLower()))
+        return makeErrorResult("Error: falloff must be smooth, sphere, linear or sharp");
+    if (args.contains("vertices")) {
+        if (!em->isEditModeActive()) return makeErrorResult("Error: not in Edit Mode (edit_mode_set {enabled:true})");
+        em->setSelectionMode(EditModeController::VertexMode);
+        em->deselectAll();
+        const int n = em->totalVertexCountForEdit();
+        bool first = true;
+        for (const QJsonValue& v : args.value("vertices").toArray()) {
+            const int gi = v.toInt(-1);
+            if (gi < 0 || gi >= n) return makeErrorResult(QStringLiteral("Error: vertex index %1 out of range (0..%2)").arg(gi).arg(n - 1));
+            em->selectVertex(gi, !first);
+            first = false;
+        }
+    }
+    QJsonObject o{{"edit_mode", em->isEditModeActive()}, {"selected_vertices", int(em->selectedVertices().size())},
+                  {"proportional", em->proportionalEnabled()}, {"radius", em->proportionalRadius()}, {"falloff", em->proportionalFalloff()},
+                  {"connected_only", em->proportionalConnectedOnly()}, {"symmetry_axis", em->symmetryAxis()},
+                  {"vertex_count", em->totalVertexCountForEdit()}};
+    QJsonArray pos;
+    for (const QJsonValue& v : args.value("report").toArray()) {
+        Ogre::Vector3 p;
+        if (em->vertexPositionAt(v.toInt(-1), &p)) pos.append(QJsonObject{{"index", v.toInt()}, {"position", QJsonArray{p.x, p.y, p.z}}});
+    }
+    if (!pos.isEmpty()) o["positions"] = pos;
+    return makeSuccessResult(json(o));
+}
+
 void MCPServer::appendDccToolDefs(QJsonArray& tools)
 {
     const auto str = [](const char* d) { return QJsonObject{{"type", "string"}, {"description", d}}; };
@@ -678,6 +778,27 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
          {"closed", boolean("Close the loop")}, {"smooth", boolean("Catmull-Rom (true) or straight segments (false)")},
          {"samples_per_span", integer("Samples per segment, 1..64")}},
         {"name"});
+    add("edit_mode_set",
+        "Enter/leave Edit Mode on the selected mesh, select vertices by global index (replaces the selection), and set the proportional-editing / symmetry options the live gizmo drag uses "
+        "(the mouse wheel resizes the radius during a drag). 'report' lists vertex indices whose mesh-local positions to return.",
+        {{"enabled", boolean("Enter (true) or leave (false) Edit Mode")},
+         {"vertices", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "Global vertex indices to select"}}},
+         {"report", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "Vertex indices to report positions for"}}},
+         {"proportional", boolean("Proportional editing on/off")}, {"radius", number("Falloff radius in mesh-local units")},
+         {"falloff", str("smooth, sphere, linear or sharp")}, {"connected_only", boolean("Geodesic (follow the surface) instead of straight distance")},
+         {"symmetry_axis", str("off, x, y or z")}}, {});
+    add("sculpt_set_brush",
+        "Configure and arm/disarm the viewport sculpt brush (left-drag over the single selected static mesh sculpts it live; one undo step per stroke). "
+        "radius is a fraction of the mesh's bounding-box diagonal.",
+        {{"enabled", boolean("Arm (true) or disarm (false) the brush; arming needs exactly one selected static mesh outside Edit Mode")},
+         {"mode", str("grab, smooth, inflate, pinch, flatten or crease")}, {"radius", number("0.005..0.8 of the bbox diagonal (default 0.08)")},
+         {"strength", number("0..1 (default 0.5)")}, {"falloff", str("smooth, sphere, linear or sharp")},
+         {"mirror_axis", str("off, x, y or z (mesh-local)")}}, {});
+    add("sculpt_stroke",
+        "Run one sculpt stroke through the same path as a mouse drag: 'points' are viewport pixels (like a mouse position) or 'world_points' are projected through the active "
+        "camera. The brush must be armed (sculpt_set_brush {enabled:true}). One undo step.",
+        {{"points", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "array"}}}, {"description", "[[px,py], ...] in viewport pixels"}}},
+         {"world_points", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "array"}}}, {"description", "[[x,y,z], ...] world positions"}}}}, {});
     add("list_curves", "List the curve objects with their control points.", {}, {});
     add("bake_maps",
         "Bake high-poly detail onto a low-poly mesh (which needs UVs): writes one PNG (or EXR) per requested map into output_dir. "
@@ -689,6 +810,7 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
          {"maps", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}}, {"description", "Maps to bake"}}},
          {"output_dir", str("Directory for the PNGs")}, {"resolution", integer("Square size in pixels (default 1024)")},
          {"padding", integer("Edge dilation in pixels (default 8)")}, {"cage", number("Ray start offset (default 2% of the high bounds)")},
-         {"ao_samples", integer("AO rays per texel (default 32)")}, {"directx", boolean("Flip the normal map green channel")}},
+         {"ao_samples", integer("AO rays per texel (default 32)")}, {"directx", boolean("Flip the normal map green channel")},
+         {"tangents", str("Tangent basis: mikk (default, MikkTSpace = Blender/Unity/glTF) or uv (per-triangle UV frame)")}},
         {"maps", "output_dir"});
 }

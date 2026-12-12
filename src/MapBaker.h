@@ -55,7 +55,14 @@ QString mapId(MapType t);
 bool mapFromId(const QString& id, MapType* out);
 QStringList allMapIds();
 
+/// How each texel's tangent frame is derived for the tangent-space normal map.
+enum class TangentBasis {
+    Mikk, ///< MikkTSpace (Blender/Substance/Unity/glTF standard): decodes correctly in those tools
+    Uv    ///< per-triangle frame from the UV parametrisation (the pre-MikkTSpace behaviour)
+};
+
 struct Options {
+    TangentBasis tangents = TangentBasis::Mikk; ///< falls back to Uv (reported in Result) if MikkTSpace fails
     int resolution = 1024;
     int paddingPixels = 8;      ///< dilation past the UV islands (kills edge bleed)
     float cageDistance = 0.0f;  ///< ray start offset; <= 0 -> auto (2 % of the high bounds diagonal)
@@ -72,6 +79,7 @@ struct Result {
     int texelsCovered = 0;          ///< texels inside a UV island
     int texelsHit = 0;              ///< ... whose ray reached the high mesh
     float cageDistance = 0.0f;      ///< the value actually used
+    TangentBasis tangentsUsed = TangentBasis::Uv; ///< what the normal map was really encoded against
     QString error;
     bool ok() const { return error.isEmpty(); }
 };

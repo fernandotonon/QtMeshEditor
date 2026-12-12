@@ -379,6 +379,8 @@ QtMeshId.cpp
 QtMeshIdPanel.cpp
 ScanConfig.cpp
 ScanEngine.cpp
+ScanBake.cpp
+SculptController.cpp
 PlatformProfile.cpp
 QtMeshCloudClient.cpp
 CloudCredentialStore.cpp
@@ -685,6 +687,8 @@ QtMeshIdPanel.h
 AppBranding.h
 ScanConfig.h
 ScanEngine.h
+ScanBake.h
+SculptController.h
 PlatformProfile.h
 QtMeshCloudClient.h
 CloudCredentialStore.h
@@ -994,6 +998,7 @@ Qt::QuickWidgets
 Qt::QuickControls2
 meshoptimizer
 xatlas
+qtmesh_mikktspace
 qtmesh_webp
 qtmesh_sodium
 )
@@ -1307,7 +1312,7 @@ if(BUILD_TESTS)
     ${OGRE_LIBRARIES}
     ${ASSIMP_LIBRARIES}
     Qt::Widgets Qt::Core Qt::Gui Qt::Test Qt::Network Qt::Qml Qt::Quick Qt::QuickWidgets Qt::QuickControls2
-    meshoptimizer xatlas qtmesh_webp qtmesh_sodium qtmesh_updater)
+    meshoptimizer xatlas qtmesh_mikktspace qtmesh_webp qtmesh_sodium qtmesh_updater)
 
     if(stb_SOURCE_DIR)
         target_include_directories(UnitTests PRIVATE ${stb_SOURCE_DIR})

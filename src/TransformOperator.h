@@ -239,6 +239,7 @@ private:
     /// Skel Slice D (#558): a weight-paint stroke owns the drag. Separate
     /// from the vertex-paint flag so the two brushes cannot both claim it.
     bool                                    mWeightPaintDragActive = false;
+    bool mSculptDragActive = false;
     /// Lattice deformer: a control-point drag owns the mouse (LatticeController).
     bool                                    mLatticeDragActive = false;
     bool                                    mGeneratorPathDragActive = false;

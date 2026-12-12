@@ -45,7 +45,7 @@ void usage()
 {
     err() << "Usage: qtmesh bake --low <low.fbx> --high <high.fbx> --maps <list> -o <dir>\n"
              "         [--resolution N] [--padding PX] [--cage D] [--ao-samples N] [--ao-distance D]\n"
-             "         [--flat-normals] [--directx] [--prefix NAME] [--format png|exr] [--json]\n"
+             "         [--flat-normals] [--directx] [--tangents mikk|uv] [--prefix NAME] [--format png|exr] [--json]\n"
              "       qtmesh bake --scene scene.glb --maps <list> -o <dir>   (bakes every <name>_low / <name>_high pair)\n"
              "       qtmesh bake --list-maps\n"
              "  maps: " << MapBaker::allMapIds().join(',') << " (or 'all')\n"
@@ -253,6 +253,13 @@ int run(int argc, char* argv[])
         if (a == "--ao-distance" && next(&v)) { opt.aoDistance = v.toFloat(); continue; }
         if (a == "--flat-normals") { opt.averageNormals = false; continue; }
         if (a == "--directx") { opt.flipGreen = true; continue; }
+        if (a == "--tangents" && next(&v)) {
+            const QString k = v.trimmed().toLower();
+            if (k == "mikk" || k == "mikktspace") opt.tangents = MapBaker::TangentBasis::Mikk;
+            else if (k == "uv") opt.tangents = MapBaker::TangentBasis::Uv;
+            else { err() << "Error: --tangents must be mikk or uv\n"; return 2; }
+            continue;
+        }
         if (a == "--json") { json = true; continue; }
     }
     const bool grouped = !scenePath.isEmpty();
@@ -327,6 +334,7 @@ int run(int argc, char* argv[])
         o["texelsCovered"] = r.texelsCovered;
         o["texelsHit"] = r.texelsHit;
         o["cageDistance"] = double(r.cageDistance);
+        o["tangents"] = r.tangentsUsed == MapBaker::TangentBasis::Mikk ? "mikktspace" : "uv";
         CLIPipeline::writeOutput(QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Indented)));
     } else {
         CLIPipeline::writeOutput(QStringLiteral("Baked %1 map(s) into %2 (%3/%4 texels reached the high mesh, cage %5)\n")

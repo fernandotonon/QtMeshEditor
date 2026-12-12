@@ -121,6 +121,7 @@
 #include "PartOpsController.h"
 #include "VertexPaintController.h"
 #include "LatticeController.h"
+#include "SculptController.h"
 #include "DccToolsController.h"
 #include "MeshValidator.h"
 #include "AssetScanController.h"
@@ -1139,6 +1140,11 @@ void MainWindow::initToolBar()
             "PropertiesPanel", 1, 0, "DccToolsController",
             [](QQmlEngine* engine, QJSEngine*) -> QObject* {
                 return DccToolsController::qmlInstance(engine, nullptr);
+            });
+        qmlRegisterSingletonType<SculptController>(
+            "PropertiesPanel", 1, 0, "SculptController",
+            [](QQmlEngine* engine, QJSEngine*) -> QObject* {
+                return SculptController::qmlInstance(engine, nullptr);
             });
         qmlRegisterSingletonType<LatticeController>(
             "PropertiesPanel", 1, 0, "LatticeController",

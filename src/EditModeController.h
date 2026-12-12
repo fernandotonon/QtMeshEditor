@@ -574,6 +574,18 @@ public:
     /// Translate the selected vertices by (dx,dy,dz) in mesh-local space, honouring the
     /// proportional-editing and symmetry settings. One undo step. Returns vertices moved.
     Q_INVOKABLE int moveSelectedProportional(double dx, double dy, double dz);
+    /// Apply `delta` to the selected vertices with the proportional / symmetry settings (shared by the numeric
+    /// move and the live gizmo drag). Returns vertices moved.
+    int applyProportionalDelta(std::vector<EditableSubMesh>& subs, const Ogre::Vector3& delta) const;
+    /// The viewport sets this while a gizmo translate drag is running: the mouse wheel then resizes the
+    /// proportional / soft-selection radius (the radius sphere follows) instead of zooming the camera.
+    void setLiveDragActive(bool on);
+    bool liveDragActive() const { return m_liveDrag; }
+    /// Edit-mesh position (mesh-local) of a global vertex index; false when out of range / not editing.
+    bool vertexPositionAt(int globalIndex, Ogre::Vector3* out) const;
+    int totalVertexCountForEdit() const;
+    /// Scale the active falloff radius by `factor` during a live drag; false when nothing falls off.
+    bool adjustFalloffRadius(double factor);
     /// @}
 
     /**
@@ -1302,6 +1314,7 @@ public:
     int m_symmetryAxis = -1;
     bool m_propEnabled = false;
     double m_propRadius = 1.0;
+    bool m_liveDrag = false;
     QString m_propFalloff = QStringLiteral("smooth");
     bool m_propConnected = false;
 
