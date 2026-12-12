@@ -15,6 +15,10 @@ The MIT License
 #include <algorithm>
 #include <cmath>
 
+extern "C" {
+#include "mikktspace.h"
+}
+
 namespace MapBaker {
 
 using Ogre::Vector2;
@@ -215,6 +219,77 @@ void basisAround(const Vector3& n, Vector3* t, Vector3* b)
     *b = n.crossProduct(*t);
 }
 
+
+// ---------------------------------------------------------------- MikkTSpace
+
+/// Per triangle-corner tangent + handedness from the reference MikkTSpace generator
+/// (bitangent = sign * cross(normal, tangent), V up: same convention as the UV frame).
+struct CornerTangents {
+    std::vector<Vector3> t;  ///< 3 per triangle
+    std::vector<float> sign; ///< 3 per triangle
+    bool ok = false;
+};
+
+struct MikkCtx {
+    const Mesh* mesh;
+    bool smooth;
+    CornerTangents* out;
+};
+
+Vector3 cornerNormal(const Mesh& m, int tri, int k, bool smooth)
+{
+    const uint32_t i0 = m.indices[size_t(tri) * 3], i1 = m.indices[size_t(tri) * 3 + 1],
+                   i2 = m.indices[size_t(tri) * 3 + 2];
+    if (smooth && m.normals.size() == m.positions.size()) {
+        const Vector3 n = m.normals[k == 0 ? i0 : k == 1 ? i1 : i2];
+        if (n.squaredLength() > 1e-20f) return n.normalisedCopy();
+    }
+    Vector3 n = (m.positions[i1] - m.positions[i0]).crossProduct(m.positions[i2] - m.positions[i0]);
+    if (n.squaredLength() > 1e-30f) n.normalise();
+    return n;
+}
+
+CornerTangents mikkTangents(const Mesh& m, bool smooth)
+{
+    CornerTangents r;
+    if (m.uvs.size() != m.positions.size() || m.indices.size() < 3) return r;
+    const size_t corners = m.indices.size() / 3 * 3;
+    r.t.assign(corners, Vector3::ZERO);
+    r.sign.assign(corners, 1.0f);
+    MikkCtx ctx{&m, smooth, &r};
+
+    SMikkTSpaceInterface itf{};
+    itf.m_getNumFaces = [](const SMikkTSpaceContext* c) {
+        return int(static_cast<const MikkCtx*>(c->m_pUserData)->mesh->indices.size() / 3);
+    };
+    itf.m_getNumVerticesOfFace = [](const SMikkTSpaceContext*, const int) { return 3; };
+    itf.m_getPosition = [](const SMikkTSpaceContext* c, float out[], const int f, const int v) {
+        const MikkCtx* x = static_cast<const MikkCtx*>(c->m_pUserData);
+        const Vector3& p = x->mesh->positions[x->mesh->indices[size_t(f) * 3 + size_t(v)]];
+        out[0] = p.x; out[1] = p.y; out[2] = p.z;
+    };
+    itf.m_getNormal = [](const SMikkTSpaceContext* c, float out[], const int f, const int v) {
+        const MikkCtx* x = static_cast<const MikkCtx*>(c->m_pUserData);
+        const Vector3 n = cornerNormal(*x->mesh, f, v, x->smooth);
+        out[0] = n.x; out[1] = n.y; out[2] = n.z;
+    };
+    itf.m_getTexCoord = [](const SMikkTSpaceContext* c, float out[], const int f, const int v) {
+        const MikkCtx* x = static_cast<const MikkCtx*>(c->m_pUserData);
+        const Vector2& uv = x->mesh->uvs[x->mesh->indices[size_t(f) * 3 + size_t(v)]];
+        out[0] = uv.x; out[1] = uv.y;
+    };
+    itf.m_setTSpaceBasic = [](const SMikkTSpaceContext* c, const float t[], const float sign, const int f, const int v) {
+        CornerTangents* o = static_cast<const MikkCtx*>(c->m_pUserData)->out;
+        o->t[size_t(f) * 3 + size_t(v)] = Vector3(t[0], t[1], t[2]);
+        o->sign[size_t(f) * 3 + size_t(v)] = sign;
+    };
+    SMikkTSpaceContext sc{};
+    sc.m_pInterface = &itf;
+    sc.m_pUserData = &ctx;
+    r.ok = genTangSpaceDefault(&sc) != 0;
+    return r;
+}
+
 float aoAt(const Bvh& bvh, const Vector3& p, const Vector3& n, int samples, float dist, float eps)
 {
     Vector3 t, b;
@@ -392,6 +467,9 @@ Result bake(const Mesh& low, const Mesh& high, const std::vector<MapType>& maps,
     std::vector<uint8_t> hitPix(size_t(N) * size_t(N), 0);
 
     const int nTri = int(low.indices.size() / 3);
+    CornerTangents mikk;
+    if (opt.tangents == TangentBasis::Mikk) mikk = mikkTangents(low, opt.averageNormals);
+    r.tangentsUsed = mikk.ok ? TangentBasis::Mikk : TangentBasis::Uv;
     for (int tri = 0; tri < nTri; ++tri) {
         const uint32_t ia = low.indices[size_t(tri) * 3], ib = low.indices[size_t(tri) * 3 + 1],
                        ic = low.indices[size_t(tri) * 3 + 2];
@@ -430,13 +508,27 @@ Result bake(const Mesh& low, const Mesh& high, const std::vector<MapType>& maps,
                 TexelSurface s;
                 s.pos = A * w0 + B * w1 + C * w2;
                 s.n = normalAt(low, tri, w1, w2, opt.averageNormals);
-                Vector3 t = faceT - s.n * s.n.dotProduct(faceT);
-                if (t.squaredLength() < 1e-20f) basisAround(s.n, &t, &s.b);
-                t.normalise();
-                s.t = t;
-                Vector3 b = s.n.crossProduct(t);
-                if (b.dotProduct(faceB) < 0.0f) b = -b; // keep the UV handedness
-                s.b = b;
+                if (mikk.ok) {
+                    const size_t k0 = size_t(tri) * 3;
+                    Vector3 mt = mikk.t[k0] * w0 + mikk.t[k0 + 1] * w1 + mikk.t[k0 + 2] * w2;
+                    const float sg = mikk.sign[k0] * w0 + mikk.sign[k0 + 1] * w1 + mikk.sign[k0 + 2] * w2;
+                    mt -= s.n * s.n.dotProduct(mt);
+                    if (mt.squaredLength() < 1e-20f) {
+                        basisAround(s.n, &mt, &s.b);
+                    } else {
+                        mt.normalise();
+                        s.b = s.n.crossProduct(mt) * (sg < 0.0f ? -1.0f : 1.0f);
+                    }
+                    s.t = mt;
+                } else {
+                    Vector3 t = faceT - s.n * s.n.dotProduct(faceT);
+                    if (t.squaredLength() < 1e-20f) basisAround(s.n, &t, &s.b);
+                    t.normalise();
+                    s.t = t;
+                    Vector3 b = s.n.crossProduct(t);
+                    if (b.dotProduct(faceB) < 0.0f) b = -b; // keep the UV handedness
+                    s.b = b;
+                }
 
                 Hit hit;
                 const bool got = bvh.closest(s.pos + s.n * c.cage, -s.n, 2.0f * c.cage, &hit);

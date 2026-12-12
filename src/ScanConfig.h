@@ -166,6 +166,14 @@ struct ScanConfig {
     QString convertToFormat;
     QString outputDir;
 
+    // bake section (#821): `<name>_low` / `<name>_high` file pairs -> baked maps. Off while bakeMaps is empty.
+    QStringList bakeMaps;             // MapBaker ids or `all`
+    QString bakeDir;                  // empty = beside the low-poly file
+    int bakeResolution = 1024;
+    QString bakeFormat = "png";       // png | exr
+    QString bakeTangents = "mikk";    // mikk | uv
+    bool bakeRun = false;             // true = bake the stale pairs (else only report them)
+
     // report section
     QString reportFormat = "text";    // text, json, both
     QString reportOutput;

@@ -84,6 +84,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelFetch_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentHarnessV3_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MapBaker_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ScanBake_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingOps_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CameraObjects_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/DccToolsController_test.cpp
@@ -503,6 +504,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SubEntityHighlight.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ScanConfig.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ScanEngine.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ScanBake.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PlatformProfile.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AssetBrowserController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AssetScanController.cpp
@@ -825,6 +827,7 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
         Qt::QuickControls2
         meshoptimizer
         xatlas
+        qtmesh_mikktspace
         qtmesh_webp
         qtmesh_sodium
         qtmesh_updater

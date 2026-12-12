@@ -226,3 +226,62 @@ TEST(MapBaker, AppendMeshRebasesIndicesAndKeepsMaterials)
     appendMesh(a, c);
     EXPECT_TRUE(a.normals.empty());
 }
+
+// ---- MikkTSpace tangent basis -------------------------------------------------
+
+TEST(MapBaker, MikkTSpaceIsTheDefaultAndMatchesTheUvFrameOnAnAlignedQuad)
+{
+    Mesh high = quad(0.0f);
+    high.normals.assign(4, Vector3(-0.2f, 0.3f, 1.0f).normalisedCopy());
+    Options mk = small();
+    Options uvo = small();
+    uvo.tangents = TangentBasis::Uv;
+    ASSERT_EQ(mk.tangents, TangentBasis::Mikk);
+    Result a = bake(quad(), high, {MapType::NormalTangent}, mk);
+    Result b = bake(quad(), high, {MapType::NormalTangent}, uvo);
+    ASSERT_TRUE(a.ok());
+    ASSERT_TRUE(b.ok());
+    EXPECT_EQ(a.tangentsUsed, TangentBasis::Mikk);
+    EXPECT_EQ(b.tangentsUsed, TangentBasis::Uv);
+    const QRgb pa = px(a, MapType::NormalTangent, 16, 16), pb = px(b, MapType::NormalTangent, 16, 16);
+    EXPECT_NEAR(qRed(pa), qRed(pb), 2);
+    EXPECT_NEAR(qGreen(pa), qGreen(pb), 2);
+    EXPECT_NEAR(qBlue(pa), qBlue(pb), 2);
+    EXPECT_LT(qRed(pa), 120);   // leans toward -X
+    EXPECT_GT(qGreen(pa), 136); // leans toward +Y (V up)
+}
+
+TEST(MapBaker, MikkTSpaceHandlesMirroredUvs)
+{
+    // U flipped: the tangent (dP/du) now points along -X and the handedness flips.
+    // A world lean toward -X therefore reads as +tangent, a +Y lean is still +bitangent.
+    Mesh low = quad();
+    low.uvs = {{1, 0}, {0, 0}, {0, 1}, {1, 1}};
+    Mesh high = quad(0.0f);
+    high.normals.assign(4, Vector3(-0.3f, 0.3f, 1.0f).normalisedCopy());
+    for (TangentBasis tb : {TangentBasis::Mikk, TangentBasis::Uv}) {
+        Options o = small();
+        o.tangents = tb;
+        Result r = bake(low, high, {MapType::NormalTangent}, o);
+        ASSERT_TRUE(r.ok());
+        const QRgb n = px(r, MapType::NormalTangent, 16, 16);
+        EXPECT_GT(qRed(n), 136) << int(tb);
+        EXPECT_GT(qGreen(n), 136) << int(tb);
+    }
+}
+
+TEST(MapBaker, MikkTSpaceFrameIsOrthonormalOnACurvedLowMesh)
+{
+    // Two triangles folded along the diagonal with smooth normals: a decoded flat high plane must
+    // never produce a non-unit or NaN texel.
+    Mesh low = quad();
+    low.positions[2].z = 0.2f;
+    low.normals = {{0, 0, 1}, {0.1f, 0, 1}, {0.2f, 0.2f, 1}, {0, 0.1f, 1}};
+    for (auto& n : low.normals) n.normalise();
+    Result r = bake(low, quad(0.0f), {MapType::NormalTangent}, small());
+    ASSERT_TRUE(r.ok());
+    EXPECT_EQ(r.tangentsUsed, TangentBasis::Mikk);
+    const QRgb n = px(r, MapType::NormalTangent, 16, 16);
+    const float x = qRed(n) / 127.5f - 1, y = qGreen(n) / 127.5f - 1, z = qBlue(n) / 127.5f - 1;
+    EXPECT_NEAR(x * x + y * y + z * z, 1.0f, 0.05f);
+}

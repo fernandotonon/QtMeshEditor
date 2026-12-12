@@ -98,6 +98,12 @@ QJsonObject MCPServer::toolBakeMaps(const QJsonObject& args)
     if (args.contains("cage")) opt.cageDistance = float(args.value("cage").toDouble());
     if (args.contains("ao_samples")) opt.aoSamples = args.value("ao_samples").toInt(opt.aoSamples);
     if (args.value("directx").toBool()) opt.flipGreen = true;
+    if (args.contains("tangents")) {
+        const QString k = args.value("tangents").toString().toLower();
+        if (k == "uv") opt.tangents = MapBaker::TangentBasis::Uv;
+        else if (k == "mikk" || k == "mikktspace") opt.tangents = MapBaker::TangentBasis::Mikk;
+        else return makeErrorResult("Error: tangents must be 'mikk' or 'uv'");
+    }
 
     if (groups) {
         // "<name>_low" / "<name>_high" pairs among the scene's entities.
@@ -127,7 +133,8 @@ QJsonObject MCPServer::toolBakeMaps(const QJsonObject& args)
     if (!MapBakerCLI::writeMaps(r, dir, QString::fromStdString(low->getName()), format, &written, &err))
         return makeErrorResult("Error: " + err);
     return makeSuccessResult(json(QJsonObject{{"written", QJsonArray::fromStringList(written)}, {"texelsCovered", r.texelsCovered},
-                                              {"texelsHit", r.texelsHit}, {"cageDistance", double(r.cageDistance)}}));
+                                              {"texelsHit", r.texelsHit}, {"cageDistance", double(r.cageDistance)},
+                                              {"tangents", r.tangentsUsed == MapBaker::TangentBasis::Mikk ? "mikktspace" : "uv"}}));
 }
 
 QJsonObject MCPServer::toolEditMeshOp(const QJsonObject& args)
@@ -689,6 +696,7 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
          {"maps", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}}, {"description", "Maps to bake"}}},
          {"output_dir", str("Directory for the PNGs")}, {"resolution", integer("Square size in pixels (default 1024)")},
          {"padding", integer("Edge dilation in pixels (default 8)")}, {"cage", number("Ray start offset (default 2% of the high bounds)")},
-         {"ao_samples", integer("AO rays per texel (default 32)")}, {"directx", boolean("Flip the normal map green channel")}},
+         {"ao_samples", integer("AO rays per texel (default 32)")}, {"directx", boolean("Flip the normal map green channel")},
+         {"tangents", str("Tangent basis: mikk (default, MikkTSpace = Blender/Unity/glTF) or uv (per-triangle UV frame)")}},
         {"maps", "output_dir"});
 }

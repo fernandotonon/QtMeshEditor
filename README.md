@@ -141,6 +141,7 @@ Same commands locally, in Docker, or in CI:
 # Scan a directory for asset issues
 qtmesh scan ./assets --fail-on warning
 qtmesh scan ./assets --json --report report.json
+qtmesh scan ./assets --bake normal,ao --bake-resolution 2048   # bake every <name>_low / <name>_high FILE pair whose maps are missing or older (without --bake: reported only)
 
 # Inspect a mesh
 qtmesh info model.fbx --json
@@ -190,7 +191,7 @@ qtmesh paint model.fbx --bake --engine unity -o out/           # alias of paint-
 qtmesh paint model.fbx --apply-stencil decal.png --camera "0,1,4,0,1,0" -o out.mesh  # project an image through an explicit camera
 
 # DCC-parity tools (epic #821): high->low map baking, booleans, modeling, physics baking, camera sequences
-qtmesh bake --low low.glb --high high.fbx --maps normal,ao,height -o maps/ --resolution 2048   # tangent normal / AO / position / thickness / height / id / curvature
+qtmesh bake --low low.glb --high high.fbx --maps normal,ao,height -o maps/ --resolution 2048   # tangent normal (MikkTSpace frame; --tangents uv for the old UV frame) / AO / position / thickness / height / id / curvature
 qtmesh bake --scene props.glb --maps normal,ao -o maps/ --format exr                           # bakes every <name>_low / <name>_high pair in one file (32-bit float EXR)
 qtmesh boolean --op difference a.obj b.obj -o out.glb                                          # union | difference | intersect (Manifold)
 qtmesh modeling model.obj --op inset --faces 0,1 --thickness 0.1 -o out.glb                    # also bridge, solidify, symmetrize, proportional_move, sculpt, voxel_remesh ...

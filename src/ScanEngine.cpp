@@ -48,6 +48,8 @@
 #include <algorithm>
 #include <atomic>
 #include <climits>
+#include "ScanBake.h"
+
 #include <cmath>
 #include <numeric>
 #include <set>
@@ -2812,6 +2814,71 @@ void ScanEngine::applyFixes(const ScanConfig& config, const QString& scanRoot, A
 // Main scan pipeline
 // ---------------------------------------------------------------------------
 
+// `<name>_low` / `<name>_high` file pairs (epic #821): report the stale ones, or bake them with --bake.
+// Runs BEFORE the per-file loop so the findings join their asset's own findings (exact pass/warn tallies).
+static QHash<QString, QList<Finding>> bakePassFindings(const ScanConfig& config, const QString& scanRoot,
+                                                       const QStringList& files)
+{
+    QHash<QString, QList<Finding>> out;
+    ScanBake::Settings s;
+    s.maps = config.bakeMaps;
+    s.outputDir = config.bakeDir;
+    s.resolution = config.bakeResolution;
+    s.format = config.bakeFormat;
+    s.tangents = config.bakeTangents;
+    s.run = config.bakeRun;
+    s.dryRun = config.dryRun;
+    if (!s.enabled() || !ScanBake::validate(s).isEmpty()) return out;
+
+    const ScanBake::Plan plan = ScanBake::planPairs(files, s);
+    for (const ScanBake::Pair& p : plan.pairs) {
+        if (p.stale.isEmpty()) continue;
+        Finding f;
+        f.file = QDir(scanRoot).relativeFilePath(p.lowFiles.value(0));
+        f.rule = QStringLiteral("unbaked_pair");
+        f.fixable = true;
+        const QString what = QStringLiteral("%1: _low/_high pair with %2 map(s) missing or older than the sources (%3)")
+                                 .arg(p.base).arg(p.stale.size()).arg(p.stale.join(QLatin1Char(',')));
+        if (!s.run || s.dryRun) {
+            f.severity = Severity::Warning;
+            f.message = s.dryRun ? what + QStringLiteral(" - would bake") : what + QStringLiteral(" - run with --bake");
+        } else {
+            const ScanBake::Outcome r = ScanBake::bakePair(p, s, [] { clearOgreSceneForScanImport(); });
+            if (r.ok()) {
+                f.severity = Severity::Info;
+                f.fixed = true;
+                f.message = QStringLiteral("%1: baked %2 map(s) into %3 (%4/%5 texels reached the high mesh)")
+                                .arg(p.base).arg(r.written.size()).arg(p.outDir).arg(r.texelsHit).arg(r.texelsCovered);
+            } else {
+                f.severity = Severity::Error;
+                f.fixable = false;
+                f.message = QStringLiteral("%1: bake failed - %2").arg(p.base, r.error);
+            }
+        }
+        out[f.file].append(f);
+    }
+    for (const QString& u : plan.unpaired) {
+        Finding f;
+        const QString path = u.left(u.lastIndexOf(QLatin1Char('/')));
+        const QString name = u.mid(u.lastIndexOf(QLatin1Char('/')) + 1);
+        // Attribute to the first scanned file of that directory + base name.
+        const QString base = name.left(name.indexOf(QLatin1String(" (")));
+        for (const QString& file : files) {
+            const QFileInfo fi(file);
+            if (fi.absolutePath() == path && fi.completeBaseName().startsWith(base, Qt::CaseInsensitive)) {
+                f.file = QDir(scanRoot).relativeFilePath(file);
+                break;
+            }
+        }
+        if (f.file.isEmpty()) continue;
+        f.rule = QStringLiteral("unpaired_bake_source");
+        f.severity = Severity::Info;
+        f.message = QStringLiteral("%1: nothing to bake against").arg(name);
+        out[f.file].append(f);
+    }
+    return out;
+}
+
 ScanResult ScanEngine::run(const ScanConfig& config, const QString& rootOverride,
                            const AssetProcessedCallback& onAssetProcessed)
 {
@@ -2855,12 +2922,14 @@ ScanResult ScanEngine::run(const ScanConfig& config, const QString& rootOverride
         SentryReporter::addBreadcrumb("file.import",
             QString("Scan start: %1").arg(scanRoot));
 
+        const QHash<QString, QList<Finding>> bakeFindings = bakePassFindings(config, scanRoot, files);
         for (const auto& filePath : files) {
             AssetInfo asset = inspectAsset(filePath, scanRoot, inspectOpts);
             if (asset.loadError)
                 SentryReporter::addBreadcrumb("file.import",
                     QString("Load error: %1 — %2").arg(asset.relativePath, asset.errorMessage));
             QList<Finding> findings = evaluateRules(asset, config);
+            findings.append(bakeFindings.value(asset.relativePath));
 
             // Apply fixes where possible
             applyFixes(config, scanRoot, asset, findings, sharedGltfBuffers);

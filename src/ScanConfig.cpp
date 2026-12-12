@@ -578,6 +578,17 @@ void ScanConfig::applyProjectConfig(ScanConfig& config, const QVariantMap& root)
         config.outputDir        = fix.value("output_dir",        config.outputDir).toString();
     }
 
+    // bake section
+    QVariantMap bake = root.value("bake").toMap();
+    if (!bake.isEmpty()) {
+        if (bake.contains("maps")) config.bakeMaps = bake.value("maps").toStringList();
+        config.bakeDir        = bake.value("output_dir", config.bakeDir).toString();
+        config.bakeResolution = bake.value("resolution", config.bakeResolution).toInt();
+        config.bakeFormat     = bake.value("format",     config.bakeFormat).toString();
+        config.bakeTangents   = bake.value("tangents",   config.bakeTangents).toString();
+        config.bakeRun        = bake.value("run",        config.bakeRun).toBool();
+    }
+
     // report section
     QVariantMap report = root.value("report").toMap();
     if (!report.isEmpty()) {
