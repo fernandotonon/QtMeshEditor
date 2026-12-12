@@ -570,6 +570,7 @@ private:
     QJsonObject toolCreateCurve(const QJsonObject &args);
     QJsonObject toolSetCurvePoints(const QJsonObject &args);
     QJsonObject toolListCurves(const QJsonObject &args);
+    QJsonObject toolEditModeSet(const QJsonObject &args);
     QJsonObject toolSculptSetBrush(const QJsonObject &args);
     QJsonObject toolSculptStroke(const QJsonObject &args);
     QJsonObject toolListCameras(const QJsonObject &args);

@@ -838,6 +838,7 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("create_curve"), &MCPServer::toolCreateCurve},
         {QStringLiteral("set_curve_points"), &MCPServer::toolSetCurvePoints},
         {QStringLiteral("list_curves"), &MCPServer::toolListCurves},
+        {QStringLiteral("edit_mode_set"), &MCPServer::toolEditModeSet},
         {QStringLiteral("sculpt_set_brush"), &MCPServer::toolSculptSetBrush},
         {QStringLiteral("sculpt_stroke"), &MCPServer::toolSculptStroke},
         {QStringLiteral("list_cameras"), &MCPServer::toolListCameras},

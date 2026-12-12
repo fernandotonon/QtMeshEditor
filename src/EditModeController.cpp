@@ -4597,6 +4597,7 @@ void EditModeController::setProportionalEnabled(bool on)
     if (on == m_propEnabled) return;
     m_propEnabled = on;
     emit modelingSettingsChanged();
+    updateSelectionOverlay();
 }
 void EditModeController::setProportionalRadius(double r)
 {
@@ -4604,6 +4605,7 @@ void EditModeController::setProportionalRadius(double r)
     if (r == m_propRadius) return;
     m_propRadius = r;
     emit modelingSettingsChanged();
+    updateSelectionOverlay();
 }
 void EditModeController::setProportionalFalloff(const QString& f)
 {
@@ -4712,41 +4714,74 @@ int EditModeController::symmetrizeMesh(int axis, bool keepPositive)
     });
 }
 
-int EditModeController::moveSelectedProportional(double dx, double dy, double dz)
+int EditModeController::applyProportionalDelta(std::vector<EditableSubMesh>& subs, const Ogre::Vector3& delta) const
 {
-    if (m_selectedVertices.empty()) return 0;
-    const std::set<int> sel = m_selectedVertices;
-    const Ogre::Vector3 delta{float(dx), float(dy), float(dz)};
+    const std::set<int>& sel = m_selectedVertices;
     const ModelingOps::Falloff falloff = [&] { ModelingOps::Falloff f = ModelingOps::Falloff::Smooth; ModelingOps::falloffFromId(m_propFalloff, &f); return f; }();
     const bool prop = m_propEnabled;
     const int axis = m_symmetryAxis;
-    return runModelingEdit(QStringLiteral("Move (proportional)"), [&](std::vector<EditableSubMesh>& subs) {
-        int moved = 0;
-        for (size_t si = 0; si < subs.size(); ++si) {
-            EditableSubMesh& sm = subs[si];
-            std::vector<uint32_t> local;
-            for (int g : sel) { const auto l = globalToLocal(g); if (l.first == si) local.push_back(uint32_t(l.second)); }
-            if (local.empty()) continue;
-            std::vector<float> w = prop ? ModelingOps::softWeights(sm, local, float(m_propRadius), falloff, m_propConnected)
-                                        : std::vector<float>(sm.vertices.size(), 0.0f);
-            if (!prop) for (uint32_t v : local) w[v] = 1.0f;
-            std::vector<Ogre::Vector3> mv(sm.vertices.size(), Ogre::Vector3::ZERO);
-            for (size_t i = 0; i < w.size(); ++i) mv[i] = delta * w[i];
-            if (axis >= 0) {
-                const std::vector<int> mm = ModelingOps::mirrorMap(sm, axis);
-                Ogre::Vector3 md = delta; md[size_t(axis)] = -md[size_t(axis)];
-                std::vector<uint32_t> ms;
-                for (uint32_t v : local) if (mm[v] >= 0 && uint32_t(mm[v]) != v) ms.push_back(uint32_t(mm[v]));
-                std::vector<float> w2 = prop ? ModelingOps::softWeights(sm, ms, float(m_propRadius), falloff, m_propConnected)
-                                             : std::vector<float>(sm.vertices.size(), 0.0f);
-                if (!prop) for (uint32_t v : ms) w2[v] = 1.0f;
-                for (size_t i = 0; i < w2.size(); ++i) if (w2[i] > w[i]) mv[i] = md * w2[i];
-            }
-            for (size_t i = 0; i < mv.size(); ++i)
-                if (mv[i].squaredLength() > 0) { sm.vertices[i].position += mv[i]; ++moved; }
+    int moved = 0;
+    for (size_t si = 0; si < subs.size(); ++si) {
+        EditableSubMesh& sm = subs[si];
+        std::vector<uint32_t> local;
+        for (int g : sel) { const auto l = globalToLocal(g); if (l.first == si) local.push_back(uint32_t(l.second)); }
+        if (local.empty()) continue;
+        std::vector<float> w = prop ? ModelingOps::softWeights(sm, local, float(m_propRadius), falloff, m_propConnected)
+                                    : std::vector<float>(sm.vertices.size(), 0.0f);
+        if (!prop) for (uint32_t v : local) w[v] = 1.0f;
+        std::vector<Ogre::Vector3> mv(sm.vertices.size(), Ogre::Vector3::ZERO);
+        for (size_t i = 0; i < w.size(); ++i) mv[i] = delta * w[i];
+        if (axis >= 0) {
+            const std::vector<int> mm = ModelingOps::mirrorMap(sm, axis);
+            Ogre::Vector3 md = delta; md[size_t(axis)] = -md[size_t(axis)];
+            std::vector<uint32_t> ms;
+            for (uint32_t v : local) if (mm[v] >= 0 && uint32_t(mm[v]) != v) ms.push_back(uint32_t(mm[v]));
+            std::vector<float> w2 = prop ? ModelingOps::softWeights(sm, ms, float(m_propRadius), falloff, m_propConnected)
+                                         : std::vector<float>(sm.vertices.size(), 0.0f);
+            if (!prop) for (uint32_t v : ms) w2[v] = 1.0f;
+            for (size_t i = 0; i < w2.size(); ++i) if (w2[i] > w[i]) mv[i] = md * w2[i];
         }
-        return moved;
+        for (size_t i = 0; i < mv.size(); ++i)
+            if (mv[i].squaredLength() > 0) { sm.vertices[i].position += mv[i]; ++moved; }
+    }
+    return moved;
+}
+
+int EditModeController::moveSelectedProportional(double dx, double dy, double dz)
+{
+    if (m_selectedVertices.empty()) return 0;
+    const Ogre::Vector3 delta{float(dx), float(dy), float(dz)};
+    return runModelingEdit(QStringLiteral("Move (proportional)"), [&](std::vector<EditableSubMesh>& subs) {
+        return applyProportionalDelta(subs, delta);
     });
+}
+
+bool EditModeController::vertexPositionAt(int gi, Ogre::Vector3* out) const
+{
+    if (!m_editableMesh || gi < 0 || gi >= int(m_editableMesh->totalVertexCount())) return false;
+    const auto [si, li] = globalToLocal(gi);
+    if (si >= m_editableMesh->subMeshes().size() || li >= m_editableMesh->subMeshes()[si].vertices.size()) return false;
+    *out = m_editableMesh->subMeshes()[si].vertices[li].position;
+    return true;
+}
+
+int EditModeController::totalVertexCountForEdit() const { return m_editableMesh ? int(m_editableMesh->totalVertexCount()) : 0; }
+
+void EditModeController::setLiveDragActive(bool on)
+{
+    if (m_liveDrag == on) return;
+    m_liveDrag = on;
+    updateSelectionOverlay();
+}
+
+bool EditModeController::adjustFalloffRadius(double factor)
+{
+    if (!m_liveDrag || factor <= 0.0) return false;
+    if (m_propEnabled) setProportionalRadius(m_propRadius * factor);
+    else if (m_softSelectionEnabled) setSoftSelectionRadius(m_softSelectionRadius * factor);
+    else return false;
+    updateSelectionOverlay();
+    return true;
 }
 
 
@@ -5514,16 +5549,20 @@ void EditModeController::translateSelectedVertices(const Ogre::Vector3& delta)
     if (!m_editableMesh || m_selectedVertices.empty())
         return;
 
-    auto weights = getSoftSelectionWeights();
-
-    for (const auto& [gi, weight] : weights) {
-        auto [subIdx, localIdx] = globalToLocal(gi);
-        if (subIdx < m_editableMesh->subMeshes().size() &&
-            localIdx < m_editableMesh->subMeshes()[subIdx].vertices.size())
-        {
-            Ogre::Vector3 pos = m_editableMesh->getVertexPosition(subIdx, localIdx);
-            pos += delta * weight;
-            m_editableMesh->setVertexPosition(subIdx, localIdx, pos);
+    if (m_propEnabled || m_symmetryAxis >= 0) {
+        // The modeling-pack proportional move (geodesic option, falloff ids, mirror) drives the live drag too.
+        applyProportionalDelta(m_editableMesh->subMeshes(), delta);
+    } else {
+        auto weights = getSoftSelectionWeights();
+        for (const auto& [gi, weight] : weights) {
+            auto [subIdx, localIdx] = globalToLocal(gi);
+            if (subIdx < m_editableMesh->subMeshes().size() &&
+                localIdx < m_editableMesh->subMeshes()[subIdx].vertices.size())
+            {
+                Ogre::Vector3 pos = m_editableMesh->getVertexPosition(subIdx, localIdx);
+                pos += delta * weight;
+                m_editableMesh->setVertexPosition(subIdx, localIdx, pos);
+            }
         }
     }
 
@@ -5990,7 +6029,7 @@ void EditModeController::updateSelectionOverlay()
     updateBoundaryEdgeOverlay();
 
     // -- Soft selection radius sphere --
-    if (m_softSelectionEnabled && !m_selectedVertices.empty()) {
+    if ((m_softSelectionEnabled || m_propEnabled) && !m_selectedVertices.empty()) {
         Ogre::Vector3 centroid = getSelectedVerticesCentroid();
 
         // Create sphere entity on first use
@@ -6027,7 +6066,7 @@ void EditModeController::updateSelectionOverlay()
         }
 
         m_softSelSphereNode->setPosition(centroid);
-        float r = static_cast<float>(m_softSelectionRadius);
+        float r = static_cast<float>(m_propEnabled ? m_propRadius : m_softSelectionRadius);
         m_softSelSphereNode->setScale(r, r, r);
         m_softSelSphereNode->setVisible(true);
     } else if (m_softSelSphereNode) {

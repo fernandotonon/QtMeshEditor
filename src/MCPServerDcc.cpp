@@ -24,6 +24,7 @@ The MIT License
 #include "Manager.h"
 #include "ProceduralTools.h"
 #include "OgreWidget.h"
+#include "EditModeController.h"
 #include "SculptController.h"
 #include "TransformOperator.h"
 #include "commands/MorphCommands.h"
@@ -594,6 +595,51 @@ QJsonObject MCPServer::toolSculptStroke(const QJsonObject& args)
     return makeSuccessResult(json(QJsonObject{{"dabs", dabs}}));
 }
 
+QJsonObject MCPServer::toolEditModeSet(const QJsonObject& args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "edit_mode_set");
+    EditModeController* em = EditModeController::instance();
+    if (args.contains("enabled")) {
+        const bool want = args.value("enabled").toBool();
+        if (want && !em->isEditModeActive() && !em->enterEditMode()) return makeErrorResult("Error: select a mesh first (select_entity), then enter Edit Mode");
+        if (!want && em->isEditModeActive()) em->exitEditMode(true);
+    }
+    if (args.contains("symmetry_axis")) {
+        const QString a = args.value("symmetry_axis").toString().toLower();
+        if (a != "off" && a != "x" && a != "y" && a != "z") return makeErrorResult("Error: symmetry_axis must be off, x, y or z");
+        em->setSymmetryAxis(a == "x" ? 0 : a == "y" ? 1 : a == "z" ? 2 : -1);
+    }
+    if (args.contains("proportional")) em->setProportionalEnabled(args.value("proportional").toBool());
+    if (args.contains("radius")) em->setProportionalRadius(args.value("radius").toDouble());
+    if (args.contains("connected_only")) em->setProportionalConnectedOnly(args.value("connected_only").toBool());
+    if (args.contains("falloff") && (em->setProportionalFalloff(args.value("falloff").toString()), em->proportionalFalloff() != args.value("falloff").toString().toLower()))
+        return makeErrorResult("Error: falloff must be smooth, sphere, linear or sharp");
+    if (args.contains("vertices")) {
+        if (!em->isEditModeActive()) return makeErrorResult("Error: not in Edit Mode (edit_mode_set {enabled:true})");
+        em->setSelectionMode(EditModeController::VertexMode);
+        em->deselectAll();
+        const int n = em->totalVertexCountForEdit();
+        bool first = true;
+        for (const QJsonValue& v : args.value("vertices").toArray()) {
+            const int gi = v.toInt(-1);
+            if (gi < 0 || gi >= n) return makeErrorResult(QStringLiteral("Error: vertex index %1 out of range (0..%2)").arg(gi).arg(n - 1));
+            em->selectVertex(gi, !first);
+            first = false;
+        }
+    }
+    QJsonObject o{{"edit_mode", em->isEditModeActive()}, {"selected_vertices", int(em->selectedVertices().size())},
+                  {"proportional", em->proportionalEnabled()}, {"radius", em->proportionalRadius()}, {"falloff", em->proportionalFalloff()},
+                  {"connected_only", em->proportionalConnectedOnly()}, {"symmetry_axis", em->symmetryAxis()},
+                  {"vertex_count", em->totalVertexCountForEdit()}};
+    QJsonArray pos;
+    for (const QJsonValue& v : args.value("report").toArray()) {
+        Ogre::Vector3 p;
+        if (em->vertexPositionAt(v.toInt(-1), &p)) pos.append(QJsonObject{{"index", v.toInt()}, {"position", QJsonArray{p.x, p.y, p.z}}});
+    }
+    if (!pos.isEmpty()) o["positions"] = pos;
+    return makeSuccessResult(json(o));
+}
+
 void MCPServer::appendDccToolDefs(QJsonArray& tools)
 {
     const auto str = [](const char* d) { return QJsonObject{{"type", "string"}, {"description", d}}; };
@@ -732,6 +778,15 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
          {"closed", boolean("Close the loop")}, {"smooth", boolean("Catmull-Rom (true) or straight segments (false)")},
          {"samples_per_span", integer("Samples per segment, 1..64")}},
         {"name"});
+    add("edit_mode_set",
+        "Enter/leave Edit Mode on the selected mesh, select vertices by global index (replaces the selection), and set the proportional-editing / symmetry options the live gizmo drag uses "
+        "(the mouse wheel resizes the radius during a drag). 'report' lists vertex indices whose mesh-local positions to return.",
+        {{"enabled", boolean("Enter (true) or leave (false) Edit Mode")},
+         {"vertices", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "Global vertex indices to select"}}},
+         {"report", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "Vertex indices to report positions for"}}},
+         {"proportional", boolean("Proportional editing on/off")}, {"radius", number("Falloff radius in mesh-local units")},
+         {"falloff", str("smooth, sphere, linear or sharp")}, {"connected_only", boolean("Geodesic (follow the surface) instead of straight distance")},
+         {"symmetry_axis", str("off, x, y or z")}}, {});
     add("sculpt_set_brush",
         "Configure and arm/disarm the viewport sculpt brush (left-drag over the single selected static mesh sculpts it live; one undo step per stroke). "
         "radius is a fraction of the mesh's bounding-box diagonal.",

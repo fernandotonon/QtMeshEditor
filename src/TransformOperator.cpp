@@ -1467,6 +1467,7 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
             mEditModeStartPositions = editCtrl->snapshotVertexPositions();
             mEditModeUndoSnapshot = mEditModeStartPositions; // immutable copy for undo
             mEditModeTransformActive = true;
+            if (mTransformState == TS_TRANSLATE) editCtrl->setLiveDragActive(true);
 
             // Reset snap accumulators
             mSnapTranslationAccum = Ogre::Vector3::ZERO;
@@ -2493,6 +2494,7 @@ void TransformOperator::mouseReleaseEvent(QMouseEvent *e)
         }
 
         mEditModeTransformActive = false;
+        EditModeController::instance()->setLiveDragActive(false);
         mEditModeStartPositions.clear();
         mEditModeUndoSnapshot.clear();
         mStartPoint = Ogre::Vector3::ZERO;
