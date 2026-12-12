@@ -429,6 +429,8 @@ PhysicsScene.cpp
 PhysicsCLI.cpp
 ModelingScene.cpp
 ModelingCLI.cpp
+CameraObjects.cpp
+SequenceCLI.cpp
 MeshBoolean.cpp
 MeshBooleanOps.cpp
 MeshBooleanCLI.cpp
@@ -639,6 +641,8 @@ PhysicsScene.h
 PhysicsCLI.h
 ModelingScene.h
 ModelingCLI.h
+CameraObjects.h
+SequenceCLI.h
 MeshBoolean.h
 MeshBooleanOps.h
 MeshBooleanCLI.h

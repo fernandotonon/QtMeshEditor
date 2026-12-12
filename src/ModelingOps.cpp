@@ -10,6 +10,7 @@ The MIT License
 #include "ModelingOps.h"
 
 #include "SubMeshOps.h"
+#include "QuadRemesh/QuadRemeshCore.h"
 
 #include <algorithm>
 #include <cmath>
@@ -335,6 +336,34 @@ Result solidify(EditableSubMesh& sm, float thickness)
     const int walls = SubMeshOps::solidify(sm, thickness);
     dropStaleMetadata(sm);
     return Result::success(walls);
+}
+
+Result voxelRemesh(EditableSubMesh& sm, int resolution)
+{
+    if (sm.triangles.empty()) return Result::fail(QStringLiteral("the submesh has no triangles"));
+    if (resolution < 16 || resolution > 512) return Result::fail(QStringLiteral("resolution must be between 16 and 512"));
+    std::vector<float> pos;
+    std::vector<uint32_t> idx;
+    pos.reserve(sm.vertices.size() * 3);
+    for (const EditableVertex& v : sm.vertices) { pos.push_back(v.position.x); pos.push_back(v.position.y); pos.push_back(v.position.z); }
+    for (const EditableTriangle& t : sm.triangles) for (int k = 0; k < 3; ++k) idx.push_back(t.indices[k]);
+    std::vector<float> outPos;
+    std::vector<uint32_t> outIdx;
+    QString err;
+    if (!QuadRemesh::voxelRemesh(pos, idx, resolution, outPos, outIdx, &err))
+        return Result::fail(err.isEmpty() ? QStringLiteral("voxel remesh failed") : err);
+    if (outIdx.size() < 3) return Result::fail(QStringLiteral("the voxel remesh produced no surface (is the mesh empty or flat?)"));
+
+    EditableSubMesh out;
+    out.materialName = sm.materialName;
+    out.vertices.resize(outPos.size() / 3);
+    for (size_t i = 0; i < out.vertices.size(); ++i)
+        out.vertices[i].position = Ogre::Vector3(outPos[i * 3], outPos[i * 3 + 1], outPos[i * 3 + 2]);
+    out.triangles.resize(outIdx.size() / 3);
+    for (size_t i = 0; i < out.triangles.size(); ++i)
+        for (int k = 0; k < 3; ++k) out.triangles[i].indices[k] = outIdx[i * 3 + size_t(k)];
+    sm = std::move(out);
+    return Result::success(int(sm.triangles.size()));
 }
 
 // ============================================================== symmetry

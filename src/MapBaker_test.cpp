@@ -172,4 +172,57 @@ TEST(MapBakerCLI, ArgumentGates)
     EXPECT_EQ(runCli({"qtmesh", "bake", "--low", "a.fbx", "--high", "b.fbx", "--maps", "normal"}), 2); // no -o
     EXPECT_EQ(runCli({"qtmesh", "bake", "--low", "a.fbx", "--high", "b.fbx", "--maps", "bogus", "-o", "/tmp/x"}), 1);
     EXPECT_EQ(runCli({"qtmesh", "bake", "--list-maps"}), 0);
+    EXPECT_EQ(runCli({"qtmesh", "bake", "--low", "a.fbx", "--high", "b.fbx", "--maps", "normal", "-o", "/tmp/x", "--format", "tga"}), 2);
+    EXPECT_EQ(runCli({"qtmesh", "bake", "--scene", "s.glb", "--maps", "normal"}), 2); // no -o
+}
+
+TEST(MapBaker, KeepFloatReturnsUnquantisedMapsMatchingThe8BitImage)
+{
+    Options o = small();
+    o.keepFloat = true;
+    const Result r = bake(quad(0.0f), quad(0.05f), {MapType::Height, MapType::Position}, o);
+    ASSERT_TRUE(r.ok()) << r.error.toStdString();
+    ASSERT_EQ(r.floatMaps.size(), 2u);
+    const std::vector<float>& h = r.floatMaps.at(MapType::Height);
+    ASSERT_EQ(h.size(), size_t(32) * 32 * 4);
+    const size_t centre = (size_t(16) * 32 + 16) * 4;
+    EXPECT_NEAR(h[centre] * 255.0f, float(qRed(px(r, MapType::Height, 16, 16))), 0.51f); // same value, just not rounded
+    EXPECT_FLOAT_EQ(h[centre + 3], 1.0f);
+    // keepFloat off -> nothing extra is kept
+    EXPECT_TRUE(bake(quad(0.0f), quad(0.05f), {MapType::Height}, small()).floatMaps.empty());
+}
+
+TEST(MapBaker, PairsLowAndHighByName)
+{
+    const std::vector<QString> names = {"Rock_low", "Rock_high", "tree LP", "tree.HP.001", "Barrel_low", "Lamp_high",
+                                        "Crate", "wall-low", "WALL-high", "Rock_low.001"};
+    const NamePairing p = pairByName(names);
+    ASSERT_EQ(p.groups.size(), 3u); // Rock, tree, wall
+    EXPECT_EQ(p.groups[0].base, "Rock");
+    EXPECT_EQ(p.groups[0].low.size(), 2u);   // Rock_low + Rock_low.001 form one group
+    EXPECT_EQ(p.groups[0].high.size(), 1u);
+    EXPECT_EQ(p.groups[1].base.toLower(), "tree");
+    EXPECT_EQ(p.groups[2].base.toLower(), "wall");
+    ASSERT_EQ(p.unpaired.size(), 2u);        // Barrel (no high), Lamp (no low); "Crate" has no marker at all
+    EXPECT_TRUE(p.unpaired.join(',').contains("Barrel (no high)"));
+    EXPECT_TRUE(p.unpaired.join(',').contains("Lamp (no low)"));
+    EXPECT_TRUE(pairByName({"low", "high", "highway"}).groups.empty()); // a bare marker has no base name
+}
+
+TEST(MapBaker, AppendMeshRebasesIndicesAndKeepsMaterials)
+{
+    Mesh a = quad(0.0f), b = quad(1.0f);
+    b.triMaterial = {3, 3};
+    appendMesh(a, b);
+    EXPECT_EQ(a.positions.size(), 8u);
+    EXPECT_EQ(a.indices.size(), 12u);
+    EXPECT_EQ(a.indices[6], 4u);
+    EXPECT_EQ(a.triMaterial.size(), 4u);
+    EXPECT_EQ(a.triMaterial[3], 3);
+    EXPECT_EQ(a.uvs.size(), 8u);
+    EXPECT_EQ(a.normals.size(), 8u);
+    Mesh c = quad(2.0f);
+    c.normals.clear(); // mixed normals -> face normals everywhere
+    appendMesh(a, c);
+    EXPECT_TRUE(a.normals.empty());
 }

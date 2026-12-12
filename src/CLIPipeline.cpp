@@ -24,6 +24,7 @@
 #include "MapBakerCLI.h"
 #include "MeshBooleanCLI.h"
 #include "ModelingCLI.h"
+#include "SequenceCLI.h"
 #include "PhysicsCLI.h"
 #include "Mocap/MocapCLI.h"
 #include "AudioToFace/LipsyncCLI.h"
@@ -945,9 +946,10 @@ void CLIPipeline::printUsage()
         "  hdri --download <name>            Download one CC0 HDRI from Poly Haven into AppData/hdri/.\n"
         "  hdri --download-all               Download every downloadable catalog entry.\n"
         "  sim <file> --mode rigid|ragdoll|cloth [--frames N] [--fps F] ... -o <out>   (physics -> baked animation)\n"
-        "  modeling <file> --op inset|bridge|solidify|symmetrize|proportional_move ... -o <out>\n"
+        "  sequence <file> --camera \"t:px,py,pz>tx,ty,tz;...\" -o <dir>   render a camera path over time\n"
+        "  modeling <file> --op inset|bridge|solidify|symmetrize|proportional_move|voxel_remesh|... -o <out>\n"
         "  boolean --op union|difference|intersect <a> <b> -o <out>\n"
-        "  bake --low <low> --high <high> --maps normal,ao,... -o <dir> [--resolution N] [--cage D] [--json]\n"
+        "  bake --low <low> --high <high> | --scene <file> (_low/_high pairs) --maps normal,ao,... -o <dir> [--format png|exr] [--resolution N] [--json]\n"
         "  vertex-paint <file> --list-shading [--json]\n"
         "  vertex-paint <file> --set-shading <faces> --mode flat|smooth|textured|textured-smooth -o <out>\n"
         "  vertex-paint <file> --fill <faces> --colour \"#rrggbb\" | --quantize-palette <name> | --quantize-ps1 ... -o <out>\n"
@@ -1816,6 +1818,7 @@ int CLIPipeline::run(int argc, char* argv[])
     else if (cmd == "bake") rc = MapBakerCLI::run(argc, argv);
     else if (cmd == "boolean") rc = MeshBooleanCLI::run(argc, argv);
     else if (cmd == "modeling") rc = ModelingCLI::run(argc, argv);
+    else if (cmd == "sequence") rc = SequenceCLI::run(argc, argv);
     else if (cmd == "sim") rc = PhysicsCLI::run(argc, argv);
     else if (cmd == "vertex-paint") rc = VertexPaintCLI::runPaint(argc, argv);
     else if (cmd == "vertex-bake") rc = VertexPaintCLI::runBake(argc, argv);

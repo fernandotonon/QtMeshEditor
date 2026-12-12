@@ -26,7 +26,7 @@ QStringList opIds()
 {
     return {QStringLiteral("inset"), QStringLiteral("bridge"), QStringLiteral("solidify"),
             QStringLiteral("symmetrize"), QStringLiteral("proportional_move"), QStringLiteral("weighted_normals"),
-            QStringLiteral("auto_smooth"), QStringLiteral("sculpt")};
+            QStringLiteral("auto_smooth"), QStringLiteral("sculpt"), QStringLiteral("voxel_remesh")};
 }
 
 namespace {
@@ -124,6 +124,8 @@ SceneOps::Plan planOp(Ogre::Entity* entity, const QJsonObject& spec)
         r = ModelingOps::bridgeLoops(sm, a, b, spec.value("segments").toInt(1));
     } else if (op == QLatin1String("solidify")) {
         r = ModelingOps::solidify(sm, num(spec, "thickness", 0.0f));
+    } else if (op == QLatin1String("voxel_remesh")) {
+        r = ModelingOps::voxelRemesh(sm, spec.value("resolution").toInt(96));
     } else if (op == QLatin1String("symmetrize")) {
         const int axis = axisOf(spec.value("axis"), 0);
         if (axis < 0) { p.error = QStringLiteral("'axis' must be x, y or z"); return p; }

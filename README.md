@@ -189,6 +189,14 @@ qtmesh paint model.fbx --layer list --json                     # paint layers (l
 qtmesh paint model.fbx --bake --engine unity -o out/           # alias of paint-bake --target
 qtmesh paint model.fbx --apply-stencil decal.png --camera "0,1,4,0,1,0" -o out.mesh  # project an image through an explicit camera
 
+# DCC-parity tools (epic #821): high->low map baking, booleans, modeling, physics baking, camera sequences
+qtmesh bake --low low.glb --high high.fbx --maps normal,ao,height -o maps/ --resolution 2048   # tangent normal / AO / position / thickness / height / id / curvature
+qtmesh bake --scene props.glb --maps normal,ao -o maps/ --format exr                           # bakes every <name>_low / <name>_high pair in one file (32-bit float EXR)
+qtmesh boolean --op difference a.obj b.obj -o out.glb                                          # union | difference | intersect (Manifold)
+qtmesh modeling model.obj --op inset --faces 0,1 --thickness 0.1 -o out.glb                    # also bridge, solidify, symmetrize, proportional_move, sculpt, voxel_remesh ...
+qtmesh sim rig.fbx --mode ragdoll --frames 90 -o out.glb                                       # rigid | ragdoll | cloth, baked to an animation clip
+qtmesh sequence model.glb --camera "0:0,2,6>0,1,0;2:6,2,0>0,1,0" --fps 24 -o frames/           # render a camera path over time (PNG per frame)
+
 # Auto UV unwrap (xatlas — same library Blender/Godot use)
 qtmesh uv model.fbx --unwrap -o unwrapped.glb               # overwrite UV0
 qtmesh uv model.fbx --unwrap --channel 1 -o lightmap.glb    # keep UV0, write UV1 (lightmap workflow)

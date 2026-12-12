@@ -85,6 +85,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentHarnessV3_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MapBaker_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingOps_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CameraObjects_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ProceduralTools_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PhysicsSim_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ClothSim_test.cpp
@@ -399,6 +400,8 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PhysicsCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingScene.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingCLI.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CameraObjects.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/SequenceCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBoolean.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBooleanOps.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBooleanCLI.cpp

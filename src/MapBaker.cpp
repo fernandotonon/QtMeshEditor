@@ -9,6 +9,9 @@ The MIT License
 */
 #include "MapBaker.h"
 
+#include <array>
+#include <QRegularExpression>
+
 #include <algorithm>
 #include <cmath>
 
@@ -242,27 +245,30 @@ float triCurvature(const Mesh& m, int tri)
     return k / 3.0f; // ~ 1/R for a sphere: positive = convex
 }
 
-QRgb pack(float r, float g, float b, int a = 255)
+// Texels are kept as float RGBA all the way through (dilation included) and only
+// quantised to 8 bit at the end, so an EXR / float result keeps full precision.
+using Texel = std::array<float, 4>;
+
+Texel pack(float r, float g, float b, float a = 1.0f)
 {
-    auto q = [](float v) { return int(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
-    return qRgba(q(r), q(g), q(b), a);
+    return {std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f), a};
 }
 
-QRgb hashColour(int id)
+Texel hashColour(int id)
 {
     uint32_t h = uint32_t(id) * 2654435761u;
-    return qRgba(int(64 + (h & 0x7F) * 1), int(64 + ((h >> 8) & 0x7F)), int(64 + ((h >> 16) & 0x7F)), 255);
+    return pack((64 + (h & 0x7F)) / 255.0f, (64 + ((h >> 8) & 0x7F)) / 255.0f, (64 + ((h >> 16) & 0x7F)) / 255.0f);
 }
 
-QRgb defaultFor(MapType t)
+Texel defaultFor(MapType t)
 {
     switch (t) {
-    case MapType::NormalTangent: return qRgba(128, 128, 255, 255);
-    case MapType::NormalObject:  return qRgba(128, 128, 128, 255);
-    case MapType::AO:            return qRgba(255, 255, 255, 255);
+    case MapType::NormalTangent: return pack(128 / 255.f, 128 / 255.f, 1.0f);
+    case MapType::NormalObject:  return pack(128 / 255.f, 128 / 255.f, 128 / 255.f);
+    case MapType::AO:            return pack(1.0f, 1.0f, 1.0f);
     case MapType::Height:
-    case MapType::Curvature:     return qRgba(128, 128, 128, 255);
-    default:                     return qRgba(0, 0, 0, 255);
+    case MapType::Curvature:     return pack(128 / 255.f, 128 / 255.f, 128 / 255.f);
+    default:                     return pack(0.0f, 0.0f, 0.0f);
     }
 }
 
@@ -277,7 +283,7 @@ struct Ctx {
     Vector3 hmin, hext;
 };
 
-QRgb shade(const Ctx& c, MapType type, const TexelSurface& s, const Hit& hit, const Vector3& hp)
+Texel shade(const Ctx& c, MapType type, const TexelSurface& s, const Hit& hit, const Vector3& hp)
 {
     const Vector3 nh = normalAt(c.high, hit.tri, hit.u, hit.v, true);
     switch (type) {
@@ -318,10 +324,10 @@ QRgb shade(const Ctx& c, MapType type, const TexelSurface& s, const Hit& hit, co
         return pack(v, v, v);
     }
     }
-    return qRgba(0, 0, 0, 255);
+    return pack(0.0f, 0.0f, 0.0f);
 }
 
-void dilate(std::vector<QImage*>& imgs, std::vector<uint8_t>& cov, int w, int h, int iterations)
+void dilate(std::vector<std::vector<float>*>& bufs, std::vector<uint8_t>& cov, int w, int h, int iterations)
 {
     for (int it = 0; it < iterations; ++it) {
         std::vector<uint8_t> next = cov;
@@ -333,7 +339,9 @@ void dilate(std::vector<QImage*>& imgs, std::vector<uint8_t>& cov, int w, int h,
                         const int nx = x + dx, ny = y + dy;
                         if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
                         if (!cov[size_t(ny) * size_t(w) + size_t(nx)]) continue;
-                        for (QImage* im : imgs) im->setPixel(x, y, im->pixel(nx, ny));
+                        for (std::vector<float>* b : bufs)
+                            std::copy_n(b->begin() + (size_t(ny) * size_t(w) + size_t(nx)) * 4, 4,
+                                        b->begin() + (size_t(y) * size_t(w) + size_t(x)) * 4);
                         next[size_t(y) * size_t(w) + size_t(x)] = 1;
                         goto filled;
                     }
@@ -378,11 +386,8 @@ Result bake(const Mesh& low, const Mesh& high, const std::vector<MapType>& maps,
     const int N = opt.resolution;
     std::vector<MapType> uniq;
     for (MapType m : maps) if (std::find(uniq.begin(), uniq.end(), m) == uniq.end()) uniq.push_back(m);
-    for (MapType m : uniq) {
-        QImage im(N, N, QImage::Format_RGBA8888);
-        im.fill(Qt::transparent);
-        r.maps[m] = im;
-    }
+    std::map<MapType, std::vector<float>> buf; // RGBA float, row 0 at the top
+    for (MapType m : uniq) buf[m].assign(size_t(N) * size_t(N) * 4, 0.0f);
     std::vector<uint8_t> cov(size_t(N) * size_t(N), 0);
     std::vector<uint8_t> hitPix(size_t(N) * size_t(N), 0);
 
@@ -445,15 +450,82 @@ Result bake(const Mesh& low, const Mesh& high, const std::vector<MapType>& maps,
                 cov[pix] = 1;
                 if (got) hitPix[pix] = 1;
                 const Vector3 hp = s.pos + s.n * c.cage - s.n * hit.t;
-                for (auto& kv : r.maps)
-                    kv.second.setPixel(x, y, got ? shade(c, kv.first, s, hit, hp) : defaultFor(kv.first));
+                for (auto& kv : buf) {
+                    const Texel t = got ? shade(c, kv.first, s, hit, hp) : defaultFor(kv.first);
+                    std::copy(t.begin(), t.end(), kv.second.begin() + pix * 4);
+                }
             }
     }
 
-    std::vector<QImage*> imgs;
-    for (auto& kv : r.maps) imgs.push_back(&kv.second);
-    dilate(imgs, cov, N, N, std::max(0, opt.paddingPixels));
+    std::vector<std::vector<float>*> bufs;
+    for (auto& kv : buf) bufs.push_back(&kv.second);
+    dilate(bufs, cov, N, N, std::max(0, opt.paddingPixels));
+
+    for (auto& kv : buf) {
+        QImage im(N, N, QImage::Format_RGBA8888);
+        im.fill(Qt::transparent);
+        for (int y = 0; y < N; ++y) {
+            uchar* row = im.scanLine(y);
+            for (int x = 0; x < N; ++x)
+                for (int k = 0; k < 4; ++k)
+                    row[x * 4 + k] = uchar(std::lround(kv.second[(size_t(y) * size_t(N) + size_t(x)) * 4 + size_t(k)] * 255.0f));
+        }
+        r.maps[kv.first] = im;
+        if (opt.keepFloat) r.floatMaps[kv.first] = std::move(kv.second);
+    }
     return r;
+}
+
+namespace {
+// Splits "Rock_low.001" into ("Rock", low). side: 0 none, 1 low, 2 high.
+int sideOfName(const QString& name, QString* base)
+{
+    static const QRegularExpression re(
+        QStringLiteral("^(.*?)[ _.\\-](low|lp|lowpoly|high|hp|highpoly)(?:[ _.\\-]?\\d+)?$"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch m = re.match(name.trimmed());
+    if (!m.hasMatch() || m.captured(1).isEmpty()) return 0;
+    *base = m.captured(1);
+    const QString tag = m.captured(2).toLower();
+    return tag.startsWith(QLatin1Char('l')) ? 1 : 2;
+}
+} // namespace
+
+NamePairing pairByName(const std::vector<QString>& names)
+{
+    std::map<QString, NameGroup> byBase; // keyed lower-case so Rock_low pairs with rock_HIGH
+    std::map<QString, QString> display;
+    for (size_t i = 0; i < names.size(); ++i) {
+        QString base;
+        const int side = sideOfName(names[i], &base);
+        if (!side) continue;
+        const QString key = base.toLower();
+        NameGroup& g = byBase[key];
+        if (!display.count(key)) display[key] = base;
+        (side == 1 ? g.low : g.high).push_back(int(i));
+    }
+    NamePairing out;
+    for (auto& kv : byBase) {
+        NameGroup g = kv.second;
+        g.base = display[kv.first];
+        if (!g.low.empty() && !g.high.empty()) out.groups.push_back(g);
+        else out.unpaired << QStringLiteral("%1 (no %2)").arg(g.base, g.low.empty() ? QStringLiteral("low") : QStringLiteral("high"));
+    }
+    return out;
+}
+
+void appendMesh(Mesh& dst, const Mesh& src)
+{
+    const uint32_t base = uint32_t(dst.positions.size());
+    const bool hadNormals = !dst.normals.empty() || dst.positions.empty();
+    dst.positions.insert(dst.positions.end(), src.positions.begin(), src.positions.end());
+    if (hadNormals && !src.normals.empty() && src.normals.size() == src.positions.size())
+        dst.normals.insert(dst.normals.end(), src.normals.begin(), src.normals.end());
+    else dst.normals.clear(); // mixed: fall back to face normals everywhere
+    if (src.uvs.size() == src.positions.size()) dst.uvs.insert(dst.uvs.end(), src.uvs.begin(), src.uvs.end());
+    else dst.uvs.resize(dst.positions.size(), Vector2::ZERO);
+    for (uint32_t i : src.indices) dst.indices.push_back(base + i);
+    dst.triMaterial.insert(dst.triMaterial.end(), src.triMaterial.begin(), src.triMaterial.end());
 }
 
 } // namespace MapBaker

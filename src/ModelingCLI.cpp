@@ -38,6 +38,7 @@ void usage()
         "  --op weighted_normals [--weight area|angle|area_angle]      --op auto_smooth [--angle 30] [--weight ...]\n"
         "  --op sculpt --mode grab|smooth|inflate|pinch|flatten|crease --point x,y,z [--point ...] [--radius R] [--strength S]\n"
         "              [--falloff F] [--delta x,y,z (grab)] [--mirror-axis x|y|z]\n"
+        "  --op voxel_remesh [--resolution 96]   (one closed manifold surface; drops UVs - re-run `qtmesh uv --unwrap`)\n"
         "  Face / vertex indices are local to the submesh. The mesh must be static (not skinned), except for proportional_move.\n"));
 }
 
@@ -67,6 +68,7 @@ int run(int argc, char* argv[])
         if (a == "--radius" && val(&v)) { spec["radius"] = v.toDouble(); continue; }
         if (a == "--offset" && val(&v)) { spec["offset"] = v.toDouble(); continue; }
         if (a == "--segments" && val(&v)) { spec["segments"] = v.toInt(); continue; }
+        if (a == "--resolution" && val(&v)) { spec["resolution"] = v.toInt(); continue; }
         if (a == "--axis" && val(&v)) { spec["axis"] = v; continue; }
         if (a == "--keep" && val(&v)) { spec["keep"] = v; continue; }
         if (a == "--falloff" && val(&v)) { spec["falloff"] = v; continue; }

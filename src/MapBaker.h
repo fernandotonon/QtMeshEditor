@@ -63,10 +63,12 @@ struct Options {
     float aoDistance = 0.0f;    ///< <= 0 -> auto (10 % of the high bounds diagonal)
     bool averageNormals = true; ///< interpolate low vertex normals (anti-skew); false = face normal
     bool flipGreen = false;     ///< DirectX (+Y down) normal maps
+    bool keepFloat = false;     ///< also return the un-quantised float RGBA (Result::floatMaps), for EXR output
 };
 
 struct Result {
     std::map<MapType, QImage> maps; ///< RGBA8888, resolution^2
+    std::map<MapType, std::vector<float>> floatMaps; ///< RGBA32F, resolution^2*4, row 0 = top (only with Options::keepFloat)
     int texelsCovered = 0;          ///< texels inside a UV island
     int texelsHit = 0;              ///< ... whose ray reached the high mesh
     float cageDistance = 0.0f;      ///< the value actually used
@@ -77,6 +79,27 @@ struct Result {
 /// Bake `maps` of `high` onto `low`. Never throws; sets Result::error on bad input.
 Result bake(const Mesh& low, const Mesh& high, const std::vector<MapType>& maps,
             const Options& options);
+
+// ---- `_low` / `_high` name groups (epic #821 T1) -------------------------------
+
+/// Objects whose names differ only by a low/high marker bake together:
+/// `Rock_low` + `Rock_high` (or `_lp`/`_hp`, `.low`/`.high`, `-low`/`-high`,
+/// ` low`/` high`, case-insensitive; a trailing `.001`-style copy suffix is
+/// ignored). Several lows or highs of one base form ONE group (a prop made of
+/// parts). A base with only one side is reported in `unpaired`.
+struct NameGroup {
+    QString base;
+    std::vector<int> low;   ///< indices into the input name list
+    std::vector<int> high;
+};
+struct NamePairing {
+    std::vector<NameGroup> groups;  ///< bases that have both sides, sorted by base
+    QStringList unpaired;           ///< "Base (no high)" / "Base (no low)"
+};
+NamePairing pairByName(const std::vector<QString>& names);
+
+/// Append `src` to `dst` (indices re-based, material ids kept).
+void appendMesh(Mesh& dst, const Mesh& src);
 
 // ---- exposed for tests -------------------------------------------------------
 
