@@ -1,5 +1,6 @@
 <RCC>
   <qresource prefix="/MaterialEditorQML">
+    <file alias="WorkflowCanvas.qml">../qml/WorkflowCanvas.qml</file>
     <file alias="MaterialEditorWindow.qml">../qml/MaterialEditorWindow.qml</file>
     <file alias="MaterialListModal.qml">../qml/MaterialListModal.qml</file>
     <file alias="PassPropertiesPanel.qml">../qml/PassPropertiesPanel.qml</file>
@@ -95,5 +96,11 @@
   <qresource prefix="/CloudProjects">
     <file alias="CloudProjectsDialog.qml">../qml/CloudProjects/CloudProjectsDialog.qml</file>
     <file alias="qmldir">../qml/CloudProjects/qmldir</file>
+  </qresource>
+  <qresource prefix="/workflows">
+    <file alias="Game character.qmcanvas">../resources/workflows/Game character.qmcanvas</file>
+    <file alias="Animation baking.qmcanvas">../resources/workflows/Animation baking.qmcanvas</file>
+    <file alias="Prop from image.qmcanvas">../resources/workflows/Prop from image.qmcanvas</file>
+    <file alias="Asset factory.qmcanvas">../resources/workflows/Asset factory.qmcanvas</file>
   </qresource>
 </RCC>

@@ -728,6 +728,7 @@ QVariantList LLMManager::getRecommendedModelsInfo() const
 void LLMManager::onWorkerModelLoaded(const QString &modelPath)
 {
     qDebug() << "LLMManager: Model loaded:" << modelPath;
+    m_currentModelPath = modelPath;
     m_isLoading = false;
     emit isLoadingChanged();
     emit modelLoadCompleted(m_currentModelName);
@@ -750,6 +751,7 @@ void LLMManager::onWorkerContextReady(int nCtx)
 void LLMManager::onWorkerModelLoadError(const QString &error)
 {
     qWarning() << "LLMManager: Model load error:" << error;
+    m_currentModelPath.clear();
     m_isLoading = false;
     emit isLoadingChanged();
     m_currentModelName.clear();
@@ -765,6 +767,7 @@ void LLMManager::onWorkerModelUnloaded()
         emit effectiveContextSizeChanged();
     }
     qDebug() << "LLMManager: Model unloaded";
+    m_currentModelPath.clear();
     // Don't clear the model name if we're loading a new model (switching models)
     if (!m_isLoading) {
         m_currentModelName.clear();

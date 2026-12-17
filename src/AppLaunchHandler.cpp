@@ -30,7 +30,7 @@ bool isCliSubcommand(const QString& arg)
         QStringLiteral("retopo"),
         QStringLiteral("skin"), QStringLiteral("rig"), QStringLiteral("facerig"),
         QStringLiteral("segment"), QStringLiteral("lattice"),
-        QStringLiteral("generate3d"),
+        QStringLiteral("generate3d"), QStringLiteral("generate-image"), QStringLiteral("canvas-plan"), QStringLiteral("canvas-pbr"),
         QStringLiteral("morph"),
         QStringLiteral("nodeanim"), QStringLiteral("ps1"), QStringLiteral("cloud"),
         QStringLiteral("mocap"), QStringLiteral("lipsync"), QStringLiteral("dna"), QStringLiteral("body"), QStringLiteral("character"),

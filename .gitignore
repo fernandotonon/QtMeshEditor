@@ -91,6 +91,7 @@ Twist Dance.fbx.skeleton
 website/dist/
 website/node_modules/
 docs/*
+!docs/agentic-canvas.md
 !docs/AUTO_UPDATER_DESIGN.md
 !docs/AI_MODELS.md
 !docs/KIMODO.md

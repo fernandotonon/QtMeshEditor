@@ -253,7 +253,7 @@ bool ViewCubeController::eventFilter(QObject* obj, QEvent* event)
             updateWidgetVisibility();
             return QObject::eventFilter(obj, event);
         }
-        if (type == QEvent::Show) {
+        if (type == QEvent::Show || type == QEvent::Hide) {
             updateWidgetVisibility();
             return QObject::eventFilter(obj, event);
         }

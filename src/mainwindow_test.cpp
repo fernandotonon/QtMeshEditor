@@ -19,6 +19,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
+#include <QTest>
 #include <QToolButton>
 
 // NOTE: These access-specifier redefinitions are a pragmatic test-only workaround
@@ -39,6 +40,7 @@
 #include "EditorModeController.h"
 #include "MeshInfoOverlay.h"
 #include "MeshValidator.h"
+#include "CanvasWorkflow.h"
 #include "CloudCredentialStore.h"
 #include "AppSettingsKeys.h"
 #include "TestHelpers.h"
@@ -254,6 +256,87 @@ TEST_F(MainWindowTest, RebuildAllOgreViewportsDoesNotCrash)
     auto* ow = window->mDockWidgetList.first()->getOgreWidget();
     ASSERT_NE(ow, nullptr);
     EXPECT_NO_THROW(ow->fsaaSamples());
+}
+
+TEST_F(MainWindowTest, WorkspaceSwitchKeepsCanvasAndEditorInOneWindow)
+{
+    window->show();
+    app->processEvents();
+    auto* bar = window->m_workspaceBar;
+    ASSERT_NE(bar, nullptr);
+    EXPECT_EQ(window->toolBarArea(bar), Qt::TopToolBarArea);
+    auto* editor = qobject_cast<QToolButton*>(bar->widgetForAction(window->m_editorAction));
+    auto* canvas = qobject_cast<QToolButton*>(bar->widgetForAction(window->m_canvasAction));
+    ASSERT_NE(editor, nullptr);
+    ASSERT_NE(canvas, nullptr);
+    ASSERT_TRUE(editor->isVisible());
+    ASSERT_TRUE(canvas->isVisible());
+    EXPECT_TRUE(editor->isChecked());
+    EXPECT_FALSE(canvas->isChecked());
+    EXPECT_EQ(window->findChild<CanvasWorkflow*>(), nullptr);
+    auto* viewport = window->mDockWidgetList.first();
+    ASSERT_TRUE(viewport->isVisible());
+    // Let the startup selection of the Context tab finish first.
+    app->processEvents();
+    window->m_consoleDock->raise();
+    app->processEvents();
+    EXPECT_TRUE(window->m_consoleDock->geometry().intersects(window->rect()));
+    const auto switchPosition = canvas->mapTo(window, QPoint());
+    const int rightMargin = window->width() - switchPosition.x() - canvas->width();
+    EXPECT_GE(rightMargin, 0);
+    EXPECT_LT(rightMargin, 20);
+    window->ui->objectsToolbar->hide();
+    window->setTransformState(TransformOperator::TS_SELECT);
+
+    canvas->click();
+    app->processEvents();
+    ASSERT_TRUE(window->isVisible());
+    EXPECT_TRUE(editor->isVisible());
+    EXPECT_TRUE(canvas->isChecked());
+    EXPECT_FALSE(editor->isChecked());
+    EXPECT_FALSE(viewport->isVisible());
+    EXPECT_FALSE(window->m_modeBarShell->isVisible());
+    auto* view = qobject_cast<QQuickWidget*>(window->centralWidget());
+    ASSERT_NE(view, nullptr);
+    ASSERT_TRUE(view->isVisible());
+    EXPECT_EQ(view->window(), window);
+    auto* workspaceMenu = qobject_cast<QMenu*>(window->m_editorAction->parent());
+    ASSERT_NE(workspaceMenu, nullptr);
+    EXPECT_TRUE(workspaceMenu->menuAction()->isVisible());
+    EXPECT_EQ(view->status(), QQuickWidget::Ready);
+    auto* workflow = view->findChild<CanvasWorkflow*>();
+    ASSERT_NE(workflow, nullptr);
+    const auto id = workflow->add("Import mesh", 20, 20);
+    ASSERT_FALSE(id.isEmpty());
+    app->processEvents();
+    EXPECT_EQ(canvas->mapTo(window, QPoint()), switchPosition);
+
+    QSignalSpy undoScene(window->ui->actionUndo, &QAction::triggered);
+    QTest::keyClick(view, Qt::Key_Z, Qt::ControlModifier);
+    QTest::keyClick(view, Qt::Key_W);
+    EXPECT_TRUE(undoScene.isEmpty());
+    EXPECT_TRUE(window->ui->actionSelect_Object->isChecked());
+
+    editor->click();
+    app->processEvents();
+    EXPECT_TRUE(editor->isChecked());
+    EXPECT_FALSE(view->isVisible());
+    EXPECT_TRUE(viewport->isVisible());
+    EXPECT_TRUE(window->m_modeBarShell->isVisible());
+    EXPECT_TRUE(window->ui->objectsToolbar->isHidden());
+    EXPECT_GT(viewport->width(), window->width() / 2);
+    EXPECT_TRUE(window->m_consoleDock->geometry().intersects(window->rect()));
+
+    window->m_canvasAction->trigger();
+    window->resize(960, 720);
+    app->processEvents();
+    EXPECT_TRUE(canvas->isChecked());
+    EXPECT_TRUE(view->isVisible());
+    EXPECT_TRUE(editor->isVisible());
+    EXPECT_EQ(view->width(), window->width());
+    EXPECT_EQ(window->width() - canvas->mapTo(window, QPoint()).x() - canvas->width(), rightMargin);
+    EXPECT_EQ(workflow->nodes().size(), 1);
+    EXPECT_EQ(workflow->nodes().first().toMap()["id"].toString(), id);
 }
 
 TEST_F(MainWindowTest, ModeBarLoadsAndModeChangeUpdatesStatusIndicator)

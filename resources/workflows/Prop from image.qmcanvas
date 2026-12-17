@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "node-0",
+      "op": "Import image",
+      "x": 0,
+      "y": 30,
+      "value": ""
+    },
+    {
+      "id": "node-1",
+      "op": "Generate mesh",
+      "x": 290,
+      "y": 30,
+      "value": "auto",
+      "parent": "node-0",
+      "edge": "edge-1"
+    },
+    {
+      "id": "node-2",
+      "op": "Retopology",
+      "x": 580,
+      "y": 30,
+      "value": "",
+      "parent": "node-1",
+      "edge": "edge-2"
+    },
+    {
+      "id": "node-3",
+      "op": "Unwrap UV",
+      "x": 870,
+      "y": 30,
+      "value": "",
+      "parent": "node-2",
+      "edge": "edge-3"
+    },
+    {
+      "id": "node-4",
+      "op": "Export GLB",
+      "x": 1160,
+      "y": 30,
+      "value": "",
+      "parent": "node-3",
+      "edge": "edge-4"
+    }
+  ]
+}

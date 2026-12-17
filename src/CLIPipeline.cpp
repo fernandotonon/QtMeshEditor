@@ -1,4 +1,5 @@
 #include "CLIPipeline.h"
+#include "LLMWorker.h"
 #include "RigOps.h"
 #include "AIMotion/AIMotionCLI.h"
 #include "EmbeddedTextureCache.h"
@@ -1805,6 +1806,74 @@ int CLIPipeline::run(int argc, char* argv[])
     else if (cmd == "facerig") rc = cmdFaceRig(argc, argv);
     else if (cmd == "segment") rc = cmdSegment(argc, argv);
     else if (cmd == "lattice") rc = cmdLattice(argc, argv);
+    else if (cmd == "canvas-plan") {
+        // Isolate model lifetime and GPU allocations from the editor chat session.
+        QFile request;
+        request.open(stdin,QIODevice::ReadOnly);
+        const auto msg=QJsonDocument::fromJson(request.read(1024*1024)).object();
+        if(argc!=3 || msg["user"].toString().isEmpty()) rc=2;
+        else {
+            LLMWorker worker;
+            const auto parameters = msg["settings"].toObject();
+            LLMSettings config;
+            config.contextSize = parameters["contextSize"].toInt(config.contextSize);
+            config.maxTokens = parameters["maxTokens"].toInt(config.maxTokens);
+            config.temperature = parameters["temperature"].toDouble(config.temperature);
+            config.gpuLayers = parameters["gpuLayers"].toInt(config.gpuLayers);
+            config.threads = parameters["threads"].toInt(config.threads);
+            config.topP = parameters["topP"].toDouble(config.topP);
+            config.topK = parameters["topK"].toInt(config.topK);
+            config.repeatPenalty = parameters["repeatPenalty"].toDouble(config.repeatPenalty);
+            worker.setSettings(config);
+            worker.initBackend();
+            rc=1;
+            QObject::connect(&worker,&LLMWorker::generationCompleted,[&](const QString &proposal){cliWrite(LLMWorker::stripReasoning(proposal));rc=0;});
+            QObject::connect(&worker,&LLMWorker::generationError,[&](const QString &message){err()<<message<<Qt::endl;});
+            QObject::connect(&worker,&LLMWorker::modelLoadError,[&](const QString &message){err()<<message<<Qt::endl;});
+            if(worker.loadModel(QString::fromLocal8Bit(argv[2]))) worker.generate(msg["system"].toString(),msg["user"].toString());
+        }
+    }
+    else if (cmd == "canvas-pbr") {
+#ifndef ENABLE_ONNX
+        err()<<"PBR synthesis requires an ONNX-enabled build."<<Qt::endl;
+        rc=1;
+#else
+        rc=2;
+        if(argc==5 && QString::fromLocal8Bit(argv[3])=="-o") {
+            const QFileInfo input(QString::fromLocal8Bit(argv[2])), output(QString::fromLocal8Bit(argv[4]));
+            const auto staged=output.dir().filePath("albedo."+input.suffix());
+            if(!QFile::copy(input.absoluteFilePath(),staged)) err()<<"Cannot stage the albedo for PBR synthesis."<<Qt::endl;
+            else {
+                const auto maps=AIAssistManager::instance()->synthesizePbrMaps(staged,{});
+                if(!maps.ok){rc=1;err()<<maps.error<<Qt::endl;}
+                else {
+                    QJsonObject files{{"albedo",QFileInfo(staged).fileName()},{"normal",QFileInfo(maps.normalPath).fileName()},
+                                      {"roughness",QFileInfo(maps.roughnessPath).fileName()},{"height",QFileInfo(maps.heightPath).fileName()}};
+                    QFile manifest(output.absoluteFilePath());
+                    const auto bytes=QJsonDocument(files).toJson();
+                    rc=manifest.open(QIODevice::WriteOnly) && manifest.write(bytes)==bytes.size()?0:1;
+                }
+            }
+        }
+
+#endif
+    }
+    else if (cmd == "generate-image") {
+        QString prompt, output, reference;
+        for (int i=2;i<argc;++i) {
+            const QString option=QString::fromLocal8Bit(argv[i]);
+            if(i+1>=argc) break;
+            const QString value=QString::fromLocal8Bit(argv[++i]);
+            if(option=="--prompt") prompt=value;
+            else if(option=="--reference") reference=value;
+            else if(option=="-o") output=value;
+            else break;
+        }
+        if(prompt.isEmpty() || output.isEmpty()) {
+            err()<<"Usage: qtmesh generate-image --prompt <text> [--reference <image>] -o <output.png>"<<Qt::endl;
+            rc=2;
+        } else rc=generateSourceImageFromPrompt(prompt,{},output,reference);
+    }
     else if (cmd == "generate3d") rc = cmdGenerate3d(argc, argv);
     else if (cmd == "morph") rc = cmdMorph(argc, argv);
     else if (cmd == "nodeanim") rc = cmdNodeAnim(argc, argv);
@@ -14669,9 +14738,34 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
             opts.trellis2SourceKeepBaseName = QFileInfo(outputPath).completeBaseName();
         }
     }
+    MeshGenPredictor::ProgressFn progress;
+    if (qEnvironmentVariableIsSet("QTMESH_CANVAS_PROGRESS")) {
+        const QString cancelFile = qEnvironmentVariable("QTMESH_CANVAS_CANCEL_FILE");
+        progress = [cancelFile](MeshGenPredictor::Stage stage, int done, int total) {
+            // Some samplers poll this callback per texel. Limit filesystem probes per worker.
+            thread_local QElapsedTimer poll;
+            if (!cancelFile.isEmpty() && (!poll.isValid() || poll.elapsed() >= 100)) {
+                poll.start();
+                if (QFileInfo::exists(cancelFile)) return false;
+            }
+            if (total > 0) {
+                const char *label = "";
+                switch (stage) {
+                case MeshGenPredictor::Stage::Encode: label = "Encode"; break;
+                case MeshGenPredictor::Stage::Denoise: label = "Denoise"; break;
+                case MeshGenPredictor::Stage::Decode: label = "Decode"; break;
+                case MeshGenPredictor::Stage::Refine: label = "Refine"; break;
+                case MeshGenPredictor::Stage::Bake: label = "Bake"; break;
+                case MeshGenPredictor::Stage::Color: label = "Color"; break;
+                }
+                cliWrite(QStringLiteral("canvas-progress %1 %2 %3\n").arg(QString::fromLatin1(label)).arg(done).arg(total));
+            }
+            return true;
+        };
+    }
     MeshGenPredictor::Result res = MeshGenPredictor::predict(
         image, MeshGenPredictor::encoderModelPath(quality),
-        MeshGenPredictor::decoderModelPath(), opts);
+        MeshGenPredictor::decoderModelPath(), opts, progress);
     if (!res.ok) {
         err() << "Error: image-to-3D failed: " << res.error << Qt::endl;
         return 1;

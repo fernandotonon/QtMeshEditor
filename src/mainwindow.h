@@ -25,6 +25,7 @@ class EditorModeController;
 class WelcomeScreenController;
 class AssetBrowserController;
 class QQuickWidget;
+class CanvasWorkspace;
 class QVBoxLayout;
 class QQmlApplicationEngine;
 class QPlainTextEdit;
@@ -175,6 +176,14 @@ public:
     Q_INVOKABLE void revealBottomTool(const QString& toolId);
 
 private:
+    void createWorkspaceSwitch();
+    CanvasWorkspace* createCanvasWorkspace();
+    void setCanvasMode(bool active);
+    bool inCanvasMode() const;
+    CanvasWorkspace* m_canvas = nullptr;
+    QToolBar* m_workspaceBar = nullptr;
+    QAction* m_editorAction = nullptr;
+    QAction* m_canvasAction = nullptr;
     Ui::MainWindow *ui;
 
     Ogre::Root*                 m_pRoot = nullptr;

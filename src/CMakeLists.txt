@@ -15,6 +15,9 @@ Manager.cpp
 material.cpp
 MaterialEditorQML.cpp
 mainwindow.cpp
+CanvasWorkflow.cpp
+CanvasWorkspace.cpp
+CanvasPlanner.cpp
 MeshTransform.cpp
 OgreWidget.cpp
 QtInputManager.cpp
@@ -1201,6 +1204,10 @@ if(BUILD_TESTS)
     ${VAT_SHADER_RESOURCE_SRCS}
     ${CMAKE_CURRENT_SOURCE_DIR}/test_main.cpp
     )
+    # The Canvas integration test executes the production CLI in isolated child processes.
+    add_dependencies(UnitTests ${CMAKE_PROJECT_NAME})
+    set_property(SOURCE CanvasWorkflow_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        QTMESH_CANVAS_EDITOR_PATH="$<TARGET_FILE:${CMAKE_PROJECT_NAME}>")
     target_compile_definitions(UnitTests PRIVATE BATCH_EXPORTER_TEST_SEAM QTMESH_UNIT_TESTS
         "QTMESH_UT_SOURCE_ROOT=\"${CMAKE_SOURCE_DIR}\"")
     # QuadRemesh tests drive the real QuadriFlow helper (same bin/ dir).

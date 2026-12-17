@@ -626,6 +626,7 @@ MainWindow::MainWindow(QWidget *parent) :
     }
 
     initToolBar();
+    createWorkspaceSwitch();
 
     FeedbackReportHelper::setOpenFeedbackHandler([this](const FeedbackPrefill& prefill) {
         showSendFeedbackDialog(prefill);
@@ -700,7 +701,7 @@ MainWindow::MainWindow(QWidget *parent) :
     ///// Workaround, when using mRoot->startRendering() there's a flickering effect on the grid
     m_pTimer = new QTimer(this);
     connect(m_pTimer, &QTimer::timeout, this, [this](){
-        if(m_pRoot && m_pRoot->getRenderSystem())
+        if (!inCanvasMode() && m_pRoot && m_pRoot->getRenderSystem())
         {
             // A transient render exception must NOT kill the render loop for
             // the rest of the session (a permanently frozen viewport looks
@@ -4721,7 +4722,7 @@ void MainWindow::createModeSurfaces()
         resizeDocks({m_bottomContextDock}, {kBottomToolHeight}, Qt::Vertical);
         m_bottomContextDock->hide();
         connect(m_bottomContextDock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
-            if (!visible)
+            if (!visible || inCanvasMode())
                 return;
 
             QTimer::singleShot(0, this, [this]() {
@@ -5180,6 +5181,10 @@ void MainWindow::ungroupSelected()
 
 void MainWindow::keyPressEvent(QKeyEvent *event)
 {
+    if (inCanvasMode()) {
+        QMainWindow::keyPressEvent(event);
+        return;
+    }
     QtInputManager::getInstance().keyPressEvent(event);
 
     // Edit mode shortcuts take priority when edit mode is active
@@ -5540,6 +5545,10 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *event)
 {
+    if (inCanvasMode()) {
+        event->ignore();
+        return;
+    }
     event->acceptProposedAction();
 }
 
@@ -5588,6 +5597,7 @@ void MainWindow::openLaunchFiles(const QStringList& paths)
     if (paths.isEmpty())
         return;
 
+    setCanvasMode(false);
     show();
     raise();
     activateWindow();
