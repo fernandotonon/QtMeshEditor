@@ -70,6 +70,20 @@ HDREnvironmentManager::HDREnvironmentManager(QObject* parent)
 HDREnvironmentManager::~HDREnvironmentManager()
 {
     shutdownWorkerThread();
+    releaseRenderResources();
+}
+
+void HDREnvironmentManager::releaseRenderResources()
+{
+    // A queued completion can arrive after a new Root exists but before its
+    // first viewport is ready. Never upload a previous scene's bake into it.
+    ++m_precomputeGeneration;
+    m_currentPath.clear();
+    m_cacheKey.clear();
+    m_iblReady = false;
+    m_skyBoxInstalled = false;
+    m_faceSize = 0;
+    m_prefilterMaxLodLevel = 0.f;
     removeTextureIfExists(m_cubemap);
     removeTextureIfExists(m_irradiance);
     removeTextureIfExists(m_prefiltered);

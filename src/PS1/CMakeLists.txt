@@ -48,7 +48,6 @@ ${CMAKE_CURRENT_SOURCE_DIR}/runtime/MeshReconstructorTexKeys.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/PS1GeometryInspectorPanel.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/PS1RipMeshBuilder.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/PS1RipGamepadBridge.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/runtime/PS1RipInputSettingsDialog.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/PS1RipLegalityDialog.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/PS1RipManager.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/PS1RipSessionWindow.cpp
@@ -66,7 +65,6 @@ ${CMAKE_CURRENT_SOURCE_DIR}/runtime/MeshReconstructorTexKeys.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/RipperHooks.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/TextureDecoder.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/VramSnapshot.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/runtime/VramViewerWidget.cpp
     )
     list(APPEND HEADER_FILES
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/CaptureBuffer.h
@@ -99,7 +97,6 @@ ${CMAKE_CURRENT_SOURCE_DIR}/runtime/MeshReconstructorTexKeys.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/EmuViewport.h
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/IEmuCorePlugin.h
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/PS1RipGamepadBridge.h
-        ${CMAKE_CURRENT_SOURCE_DIR}/runtime/PS1RipInputSettingsDialog.h
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/PS1RipLegalityDialog.h
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/PS1RipManager.h
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/PS1RipSessionWindow.h
@@ -120,7 +117,6 @@ ${CMAKE_CURRENT_SOURCE_DIR}/runtime/MeshReconstructorTexKeys.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/PsxVramColor.h
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/TextureDecoder.h
         ${CMAKE_CURRENT_SOURCE_DIR}/runtime/VramSnapshot.h
-        ${CMAKE_CURRENT_SOURCE_DIR}/runtime/VramViewerWidget.h
     )
 endif()
 

@@ -2,24 +2,14 @@
 #include "CanvasWorkflow.h"
 #include "AIChatManager.h"
 #include "LLMManager.h"
-#include "LLMSettingsWidget.h"
-#include <QCheckBox>
-#include <QComboBox>
+#include "EditorDialogs.h"
+#include <QAction>
 #include <QCoreApplication>
-#include <QDialog>
 #include <QFileInfo>
 #include <QProcess>
-#include <QFormLayout>
-#include <QHBoxLayout>
 #include <QJsonDocument>
-#include <QLabel>
-#include <QLineEdit>
-#include <QMessageBox>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
-#include <QPlainTextEdit>
-#include <QPushButton>
-#include <QVBoxLayout>
 #include <functional>
 
 namespace {
@@ -59,155 +49,78 @@ QString proposalContent(const QJsonObject &message) {
 }
 } // namespace
 
-void showCanvasPlanner(QWidget *parent, CanvasWorkflow *workflow, CanvasPlannerSession *session) {
+void showCanvasPlanner(QQuickView *parent, CanvasWorkflow *workflow, CanvasPlannerSession *session) {
     CanvasPlannerSession temporarySession;
     if (!session)
         session = &temporarySession;
     QString conversationKey;
     QString pendingPrompt;
-    QDialog dialog(parent);
-    dialog.setWindowTitle(QObject::tr("Workflow planner"));
-    dialog.resize(630, 650);
-    QVBoxLayout layout(&dialog);
-    QFormLayout settings;
+    QAction send, validate, apply, execute, reset;
     auto *llm = LLMManager::instance();
-    QComboBox localModel;
-    localModel.setObjectName("canvasLocalModel");
-    QPushButton modelSettings("AI Model Settings…");
-    auto *modelRow = new QHBoxLayout;
-    modelRow->addWidget(&localModel, 1);
-    modelRow->addWidget(&modelSettings);
-    settings.addRow("Chat model", modelRow);
-    QCheckBox remote("Use a custom endpoint");
-    remote.setObjectName("canvasCustomEndpoint");
-    remote.setChecked(session->customEndpoint);
-    settings.addRow(&remote);
-    QLineEdit endpoint(session->endpoint.isEmpty()
-                           ? qEnvironmentVariable("QTMESH_CANVAS_ENDPOINT", "http://127.0.0.1:11434/v1/chat/completions")
-                           : session->endpoint);
-    QLineEdit model(session->model.isEmpty() ? qEnvironmentVariable("QTMESH_CANVAS_MODEL") : session->model);
-    QLineEdit key;
-    model.setObjectName("canvasModel");
-    endpoint.setObjectName("canvasEndpoint");
-    key.setEchoMode(QLineEdit::Password);
-    settings.addRow("Chat completions URL", &endpoint);
-    settings.addRow("Endpoint model", &model);
-    settings.addRow("API key (optional)", &key);
-    QCheckBox tools("Use structured tool calls");
-    tools.setChecked(session->structured);
-    settings.addRow(&tools);
-    QPushButton reset("Clear conversation");
-    settings.addRow(&reset);
-
+    std::unique_ptr<QQuickWindow> dialog(EditorDialogs::window(parent, "CanvasPlanner", {
+        {"remote", session->customEndpoint}, {"structured", session->structured},
+        {"endpoint", session->endpoint.isEmpty()
+            ? qEnvironmentVariable("QTMESH_CANVAS_ENDPOINT", "http://127.0.0.1:11434/v1/chat/completions")
+            : session->endpoint},
+        {"modelName", session->model.isEmpty() ? qEnvironmentVariable("QTMESH_CANVAS_MODEL") : session->model},
+        {"sendCommand", QVariant::fromValue(&send)}, {"validateCommand", QVariant::fromValue(&validate)},
+        {"applyCommand", QVariant::fromValue(&apply)}, {"runCommand", QVariant::fromValue(&execute)},
+        {"resetCommand", QVariant::fromValue(&reset)}
+    }));
+    if (!dialog) return;
+    auto text = [&](const char* name) { return dialog->property(name).toString(); };
+    auto note = [&](const QString& status) { dialog->setProperty("status", status); };
     auto refreshModels = [&] {
-        const auto previous = localModel.currentData().toString();
+        const auto previous = text("modelPath");
         const auto available = llm->availableModels();
-        localModel.clear();
-        const auto loadedPath = llm->currentModelPath();
-        if (!loadedPath.isEmpty() && QFileInfo(loadedPath).isFile())
-            localModel.addItem(llm->currentModelName(), loadedPath);
-        for (const auto &name : available) {
-            const auto path = llm->getModelFilePath(name);
-            if (!path.isEmpty() && localModel.findData(path) < 0)
-                localModel.addItem(name, path);
-        }
+        QVariantList models;
+        QStringList paths;
+        auto add = [&](const QString& name, const QString& path) {
+            if (path.isEmpty() || paths.contains(path)) return;
+            paths << path;
+            models.append(QVariantMap{{"name", name}, {"path", path}});
+        };
+        const auto loaded = llm->currentModelPath();
+        if (QFileInfo(loaded).isFile()) add(llm->currentModelName(), loaded);
+        for (const auto& name : available) add(name, llm->getModelFilePath(name));
         auto preferred = previous.isEmpty() ? session->localModel : previous;
-        if (preferred.isEmpty() && !loadedPath.isEmpty())
-            preferred = loadedPath;
+        if (preferred.isEmpty()) preferred = loaded;
         if (preferred.isEmpty())
             preferred = llm->getModelFilePath(AIChatManager::pickAutoLoadModel(available, llm->lastModelName()));
-        const int index = localModel.findData(preferred);
-        if (index >= 0)
-            localModel.setCurrentIndex(index);
-        if (localModel.count() == 0)
-            localModel.addItem("No AI model downloaded");
+        dialog->setProperty("models", models);
+        dialog->setProperty("modelIndex", paths.isEmpty() ? -1 : qMax(0, int(paths.indexOf(preferred))));
     };
-    QObject::connect(llm, &LLMManager::availableModelsChanged, &dialog, refreshModels);
-    QObject::connect(llm, &LLMManager::modelLoadedChanged, &dialog, refreshModels);
-    QObject::connect(&modelSettings, &QPushButton::clicked, &dialog, [&] {
-        LLMSettingsWidget modelDialog(&dialog);
-        modelDialog.exec();
-        refreshModels();
-    });
+    QObject::connect(llm, &LLMManager::availableModelsChanged, dialog.get(), refreshModels);
+    QObject::connect(llm, &LLMManager::modelLoadedChanged, dialog.get(), refreshModels);
     refreshModels();
-    layout.addLayout(&settings);
-    QPlainTextEdit prompt, plan;
-    prompt.setObjectName("canvasRequest");
-    plan.setObjectName("canvasProposal");
-    prompt.setPlaceholderText("Describe the workflow or a change to the current graph.");
-    layout.addWidget(&prompt);
-    QPushButton send("Send request to endpoint");
-    send.setObjectName("canvasSend");
-    layout.addWidget(&send);
-    const QString disclosure = "Sends your request, recent conversation, operation schemas and graph connections. "
-                               "Review the proposed edits before applying.";
-    QLabel note(disclosure);
-    QObject::connect(&reset, &QPushButton::clicked, &dialog, [&] {
-        session->conversations.clear();
-        plan.clear();
-        note.setText(disclosure);
+    QObject::connect(&reset, &QAction::triggered, dialog.get(), [&] { session->conversations.clear(); });
+    QObject::connect(&validate, &QAction::triggered, dialog.get(), [&] {
+        const auto error = workflow->applyPlan(text("proposal").toUtf8(), false);
+        note(error.isEmpty() ? "Proposal validated. Review before applying." : error);
     });
-    note.setWordWrap(true);
-    layout.addWidget(&note);
-    plan.setPlaceholderText("Editable JSON proposal");
-    layout.addWidget(&plan);
-    QPushButton validate("Validate proposal");
-    layout.addWidget(&validate);
-    QObject::connect(&validate, &QPushButton::clicked, &dialog, [&] {
-        const auto error = workflow->applyPlan(plan.toPlainText().toUtf8(), false);
-        note.setText(error.isEmpty() ? "Proposal validated. Review before applying." : error);
-    });
-    QPushButton apply("Validate and apply edits");
-    apply.setObjectName("canvasApply");
-    layout.addWidget(&apply);
-    QPushButton execute("Approve edits and run workflow");
-    layout.addWidget(&execute);
-    QObject::connect(&execute, &QPushButton::clicked, &dialog, [&] {
-        const auto error = workflow->applyPlan(plan.toPlainText().toUtf8(), true);
+    QObject::connect(&execute, &QAction::triggered, dialog.get(), [&] {
+        const auto error = workflow->applyPlan(text("proposal").toUtf8(), true);
         if (!error.isEmpty()) {
-            note.setText(error);
+            note(error);
             return;
         }
         const auto issues = workflow->validate();
         if (!issues.isEmpty()) {
-            QMessageBox::information(&dialog, QObject::tr("Workflow edits applied"),
-                                     QObject::tr("Resolve this issue before running the workflow. %1")
-                                         .arg(issues.first().toMap().value("message").toString()));
+            EditorDialogs::notify(parent, QObject::tr("Workflow edits applied"),
+                QObject::tr("Resolve this issue before running the workflow. %1")
+                    .arg(issues.first().toMap().value("message").toString()));
         } else {
             workflow->run({}, false);
         }
-        dialog.accept();
+        dialog->close();
     });
-    auto setWaiting = [&](bool waiting) {
-        send.setEnabled(!waiting);
-        validate.setEnabled(!waiting);
-        apply.setEnabled(!waiting);
-        execute.setEnabled(!waiting);
-        reset.setEnabled(!waiting);
-        remote.setEnabled(!waiting);
-        localModel.setEnabled(!waiting && !remote.isChecked());
-        modelSettings.setEnabled(!waiting && !remote.isChecked());
-    };
+    auto setWaiting = [&](bool waiting) { dialog->setProperty("waiting", waiting); };
     QProcess localWorker;
-    auto updateProvider = [&] {
-        const bool custom = remote.isChecked();
-        for (auto *field : {&endpoint, &model, &key}) {
-            field->setVisible(custom);
-            settings.labelForField(field)->setVisible(custom);
-        }
-        tools.setVisible(custom);
-        localModel.setEnabled(!custom);
-        modelSettings.setEnabled(!custom);
-        send.setText(custom ? "Send request to endpoint" : "Generate proposal");
-        note.setText(custom ? disclosure : "Uses your chat model. Review the proposed edits before applying.");
-    };
-    QObject::connect(&remote, &QCheckBox::toggled, &dialog, updateProvider);
-    updateProvider();
     auto display = [&](QString content) {
         content = content.trimmed();
         if (content.startsWith("```") && content.endsWith("```"))
             content = content.mid(content.indexOf('\n') + 1).chopped(3).trimmed();
-        plan.setPlainText(content);
+        dialog->setProperty("proposal", content);
         const auto error = workflow->applyPlan(content.toUtf8(), false);
         if (error.isEmpty()) {
             auto &history = session->conversations[conversationKey];
@@ -216,28 +129,28 @@ void showCanvasPlanner(QWidget *parent, CanvasWorkflow *workflow, CanvasPlannerS
             while (history.size() > 8)
                 history.removeFirst();
         }
-        note.setText(error.isEmpty() ? "Proposal validated. Review before applying." : error);
+        note(error.isEmpty() ? "Proposal validated. Review before applying." : error);
     };
-    QObject::connect(&localWorker, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), &dialog,
+    QObject::connect(&localWorker, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), dialog.get(),
                      [&](int code, QProcess::ExitStatus status) {
                          setWaiting(false);
                          if (code == 0 && status == QProcess::NormalExit)
                              display(QString::fromUtf8(localWorker.readAllStandardOutput()));
                          else
-                             note.setText("Local provider failed: " +
+                             note("Local provider failed: " +
                                           QString::fromUtf8(localWorker.readAllStandardError()).right(500));
                      });
-    QObject::connect(&localWorker, &QProcess::errorOccurred, &dialog, [&](QProcess::ProcessError e) {
+    QObject::connect(&localWorker, &QProcess::errorOccurred, dialog.get(), [&](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart) {
             setWaiting(false);
-            note.setText(localWorker.errorString());
+            note(localWorker.errorString());
         }
     });
     QNetworkAccessManager network;
     std::function<void(const QNetworkRequest &, QJsonObject, QJsonObject, int)> requestProposal;
     requestProposal = [&](const QNetworkRequest &req, QJsonObject payload, QJsonObject context, int remaining) {
         auto *reply = network.post(req, QJsonDocument(payload).toJson());
-        QObject::connect(reply, &QNetworkReply::finished, &dialog,
+        QObject::connect(reply, &QNetworkReply::finished, dialog.get(),
                          [&, reply, req, payload, context, remaining]() mutable {
             const auto choices = QJsonDocument::fromJson(reply->readAll()).object()["choices"].toArray();
             const auto error = reply->error();
@@ -245,7 +158,7 @@ void showCanvasPlanner(QWidget *parent, CanvasWorkflow *workflow, CanvasPlannerS
             reply->deleteLater();
             if (error != QNetworkReply::NoError || choices.isEmpty()) {
                 setWaiting(false);
-                note.setText(error == QNetworkReply::NoError ? "Provider returned no proposal." :
+                note(error == QNetworkReply::NoError ? "Provider returned no proposal." :
                                                               "Provider failed: " + errorText);
                 return;
             }
@@ -262,7 +175,7 @@ void showCanvasPlanner(QWidget *parent, CanvasWorkflow *workflow, CanvasPlannerS
             if (remaining == 0 || !payload.contains("tools") || calls.size() != 1 ||
                 call["id"].toString().isEmpty()) {
                 setWaiting(false);
-                note.setText("Provider did not return a proposal within the supported tool calls.");
+                note("Provider did not return a proposal within the supported tool calls.");
                 return;
             }
             QJsonObject result;
@@ -275,7 +188,7 @@ void showCanvasPlanner(QWidget *parent, CanvasWorkflow *workflow, CanvasPlannerS
                 result = {{"valid", problem.isEmpty()}, {"message", problem}};
             } else {
                 setWaiting(false);
-                note.setText("Provider requested an unknown tool.");
+                note("Provider requested an unknown tool.");
                 return;
             }
             auto messages = payload["messages"].toArray();
@@ -286,27 +199,27 @@ void showCanvasPlanner(QWidget *parent, CanvasWorkflow *workflow, CanvasPlannerS
             requestProposal(req, payload, context, remaining - 1);
         });
     };
-    QObject::connect(&send, &QPushButton::clicked, &dialog, [&] {
-        const bool custom = remote.isChecked();
-        const auto modelPath = localModel.currentData().toString();
-        const QUrl url(endpoint.text());
+    QObject::connect(&send, &QAction::triggered, dialog.get(), [&] {
+        const bool custom = dialog->property("remote").toBool();
+        const auto modelPath = text("modelPath");
+        const QUrl url(text("endpoint"));
         const bool local = url.host() == "localhost" || url.host() == "127.0.0.1" || url.host() == "::1";
-        pendingPrompt = prompt.toPlainText();
+        pendingPrompt = text("request");
         if (pendingPrompt.trimmed().isEmpty()) {
-            note.setText("Describe the workflow or the change you want.");
+            note("Describe the workflow or the change you want.");
             return;
         }
         if (custom && (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty() ||
                        (url.scheme() != "https" && !(local && url.scheme() == "http")) ||
-                       model.text().trimmed().isEmpty())) {
-            note.setText("Enter a model and an HTTPS or local HTTP endpoint.");
+                       text("modelName").trimmed().isEmpty())) {
+            note("Enter a model and an HTTPS or local HTTP endpoint.");
             return;
         }
         if (!custom && (modelPath.isEmpty() || !QFileInfo(modelPath).isFile())) {
-            note.setText("Choose or download a chat model in AI Model Settings.");
+            note("Choose or download a chat model in AI Model Settings.");
             return;
         }
-        conversationKey = custom ? "http:" + url.toString() + '\n' + model.text() : "local:" + modelPath;
+        conversationKey = custom ? "http:" + url.toString() + '\n' + text("modelName") : "local:" + modelPath;
         const auto history = session->conversations.value(conversationKey);
         QJsonArray nodes;
         for (auto v : workflow->nodes()) {
@@ -333,7 +246,7 @@ void showCanvasPlanner(QWidget *parent, CanvasWorkflow *workflow, CanvasPlannerS
         messages.append(QJsonObject{{"role", "user"}, {"content", pendingPrompt}});
         if (!custom) {
             setWaiting(true);
-            note.setText("Generating a proposal with the selected local model…");
+            note("Generating a proposal with the selected local model…");
             localWorker.start(QCoreApplication::applicationFilePath(), {"canvas-plan", modelPath});
             auto localSystem = system;
             if (!history.isEmpty())
@@ -353,10 +266,10 @@ void showCanvasPlanner(QWidget *parent, CanvasWorkflow *workflow, CanvasPlannerS
         req.setTransferTimeout(120000);
         req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
         req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-        if (!key.text().isEmpty())
-            req.setRawHeader("Authorization", "Bearer " + key.text().toUtf8());
-        QJsonObject payload{{"model", model.text()}, {"messages", messages}, {"stream", false}};
-        if (tools.isChecked()) {
+        if (!text("apiKey").isEmpty())
+            req.setRawHeader("Authorization", "Bearer " + text("apiKey").toUtf8());
+        QJsonObject payload{{"model", text("modelName")}, {"messages", messages}, {"stream", false}};
+        if (dialog->property("structured").toBool()) {
             payload["tools"] = QJsonArray{
                 inspectionTool("discover_operations", "List registered operations and their typed parameters."),
                 inspectionTool("inspect_workflow", "Read graph connections and artifact availability."),
@@ -365,22 +278,22 @@ void showCanvasPlanner(QWidget *parent, CanvasWorkflow *workflow, CanvasPlannerS
             payload["parallel_tool_calls"] = false;
         }
         setWaiting(true);
-        note.setText("Waiting for proposal…");
+        note("Waiting for proposal…");
         requestProposal(req, payload, context, 3);
     });
-    QObject::connect(&apply, &QPushButton::clicked, &dialog, [&] {
-        auto error = workflow->applyPlan(plan.toPlainText().toUtf8(), true);
+    QObject::connect(&apply, &QAction::triggered, dialog.get(), [&] {
+        auto error = workflow->applyPlan(text("proposal").toUtf8(), true);
         if (error.isEmpty())
-            dialog.accept();
+            dialog->close();
         else
-            note.setText(error);
+            note(error);
     });
-    dialog.exec();
-    session->customEndpoint = remote.isChecked();
-    session->endpoint = endpoint.text();
-    session->structured = tools.isChecked();
-    session->localModel = localModel.currentData().toString();
-    session->model = model.text();
+    EditorDialogs::exec(dialog.get());
+    session->customEndpoint = dialog->property("remote").toBool();
+    session->endpoint = text("endpoint");
+    session->structured = dialog->property("structured").toBool();
+    session->localModel = text("modelPath");
+    session->model = text("modelName");
     if (localWorker.state() != QProcess::NotRunning) {
         localWorker.kill();
         localWorker.waitForFinished();

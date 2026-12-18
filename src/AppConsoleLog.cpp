@@ -2,7 +2,7 @@
 #include "ConsoleLogSanitize.h"
 #include "mainwindow.h"
 
-#include <QApplication>
+#include <QGuiApplication>
 #include <QList>
 #include <QMetaObject>
 #include <QMutex>

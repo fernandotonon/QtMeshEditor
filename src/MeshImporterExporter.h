@@ -62,7 +62,7 @@ public:
     // crashes the GL context when a modal QFileDialog is opened with
     // `parent=nullptr` from inside an active Ogre render loop —
     // passing the MainWindow keeps the modal cycle deterministic.
-    static QString exporter(const Ogre::SceneNode *_sn, QWidget* parent = nullptr);
+    static QString exporter(const Ogre::SceneNode *_sn, QObject* parent = nullptr);
     static int exporter(const Ogre::SceneNode *_sn, const QString &_uri, const QString &_format,
                         bool stripAnimations = false);
     static QString formatFileURI(const QString &_uri, const QString &_format);

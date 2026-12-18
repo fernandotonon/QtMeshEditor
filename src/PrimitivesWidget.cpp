@@ -53,7 +53,7 @@ void promptAndCreatePrimitive(const QString& dialogTitle,
 {
     bool ok = false;
     QString name = QInputDialog::getText(
-        Manager::getSingleton()->getMainWindow(),
+        nullptr,
         dialogTitle,
         fieldLabel,
         QLineEdit::Normal,

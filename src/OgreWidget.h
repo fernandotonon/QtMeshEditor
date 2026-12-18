@@ -30,7 +30,7 @@ THE SOFTWARE.
 #define __OGREWIDGET_H__
 
 #include <Ogre.h>
-#include <QtWidgets>
+#include <QtGui>
 #include <OgreFrameListener.h>
 
 class SpaceCamera;
@@ -42,14 +42,15 @@ namespace Ogre
     class SceneManager;
 }
 
-class OgreWidget : public QWidget, public Ogre::FrameListener, public Ogre::RenderTargetListener
+class OgreWidget : public QWindow, public Ogre::FrameListener, public Ogre::RenderTargetListener
 {
   Q_OBJECT
 
  public:
-  explicit OgreWidget( QWidget* parent = nullptr );
+  explicit OgreWidget( int index, QWindow* parent = nullptr );
   ~OgreWidget() override;
 
+  bool hasFocus() const { return QGuiApplication::focusWindow() == this; }
   int getIndex()    const;
   QColor getBackgroundColor() const;
   const Ogre::Viewport* getViewport() const;
@@ -70,7 +71,7 @@ protected:
   /*virtual*/ void initOgreWindow(void);
   void teardownOgreWindow();
 
-  QPaintEngine* paintEngine() const override;
+
   void resizeEvent(QResizeEvent *e) override;
   void moveEvent(QMoveEvent *e) override;
 
@@ -93,7 +94,7 @@ protected:
   void preRenderTargetUpdate(const Ogre::RenderTargetEvent& evt) override;
   void postRenderTargetUpdate(const Ogre::RenderTargetEvent& evt) override;
 
-public: //keyboard entries are driven by the dockwidget because of focus issue
+public:
   void keyPressEvent(QKeyEvent *e) override;
   void keyReleaseEvent(QKeyEvent *e) override;
 
@@ -101,6 +102,7 @@ signals:
     void focusOnWidget(OgreWidget* ogreWidget);
 
 private:
+  const int m_index;
   Ogre::Root*           mOgreRoot = nullptr;
   Ogre::RenderWindow*   mOgreWindow = nullptr;
   Ogre::Viewport*       mViewport = nullptr;

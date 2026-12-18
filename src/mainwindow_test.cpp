@@ -1,18 +1,15 @@
 #include <gtest/gtest.h>
 #include <QAction>
-#include <QApplication>
+#include <QGuiApplication>
+#include "EditorDialogs.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QKeyEvent>
-#include <QLabel>
-#include <QMenu>
-#include <QMenuBar>
 #include <QMetaObject>
 #include <QMimeData>
-#include <QMessageBox>
 #include <QQuickItem>
-#include <QQuickWidget>
+#include <QQuickView>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QDateTime>
@@ -20,7 +17,8 @@
 #include <QThread>
 #include <QTimer>
 #include <QTest>
-#include <QToolButton>
+#include <QTextDocument>
+#include "CloudUploadProgress.h"
 
 // NOTE: These access-specifier redefinitions are a pragmatic test-only workaround
 // to cover MainWindow internals. Prefer dedicated test APIs or friend tests when feasible.
@@ -46,19 +44,46 @@
 #include "TestHelpers.h"
 #include "EditorViewport.h"
 #include "ViewportSettingsKeys.h"
-#include "ViewportTitleBar.h"
 #include "OgreWidget.h"
-#include "ui_mainwindow.h"
+#include "EditorCommands.h"
+#include "UndoManager.h"
+#include "PrimitiveObject.h"
+#include "PropertiesPanelController.h"
+#include "ThemeManager.h"
+#include <QUndoStack>
+#include <QPalette>
+#include <QScopeGuard>
+#include <cmath>
+
+namespace {
+QQuickItem* editorItem(QQuickItem* parent, const QString& name)
+{
+    if (!parent || parent->objectName() == name)
+        return parent;
+    for (auto* child : parent->childItems())
+        if (auto* item = editorItem(child, name))
+            return item;
+    return nullptr;
+}
+
+void clickEditorItem(QQuickView* view, QQuickItem* item)
+{
+    ASSERT_NE(item, nullptr);
+    ASSERT_TRUE(item->isVisible());
+    QTest::mouseClick(view, Qt::LeftButton, {}, item->mapToScene(item->boundingRect().center()).toPoint());
+}
+}
 
 class MainWindowTest : public ::testing::Test {
 protected:
-    QApplication* app = nullptr;
+    QGuiApplication* app = nullptr;
     MainWindow* window = nullptr;
     QTemporaryDir tempDir;
     QString previousOrganizationName;
     QString previousApplicationName;
 
     void SetUp() override {
+        PropertiesPanelController::kill();
         TransformOperator::kill();
         SelectionSet::kill();
         Manager::kill();
@@ -71,7 +96,7 @@ protected:
         QSettings().clear();
         QSettings().setValue(QStringLiteral("HdrEnvironment/defaultsAppliedV1"), true);
 
-        app = qobject_cast<QApplication*>(QCoreApplication::instance());
+        app = qobject_cast<QGuiApplication*>(QCoreApplication::instance());
         ASSERT_NE(app, nullptr);
 
         ASSERT_TRUE(tryInitOgre()) << "Ogre init failed (Xvfb/GL required in CI)";
@@ -98,7 +123,7 @@ protected:
         settings.remove(AppSettingsKeys::cloudUserEmail());
         // Tests below switch the editor mode (Animation/Material/etc). Reset
         // the singleton so subsequent test cases see a fresh ObjectMode
-        // controller — otherwise stale state leaks into m_editModeLabel and
+        // controller — otherwise stale state leaks into the status bar and
         // any test that implicitly assumes the default mode.
         EditorModeController::kill();
         QSettings().clear();
@@ -136,9 +161,10 @@ protected:
     void closeAnyOpenMessageBoxesSoon() const
     {
         QTimer::singleShot(0, [] {
-            for (QWidget* widget : QApplication::topLevelWidgets()) {
-                if (auto* messageBox = qobject_cast<QMessageBox*>(widget)) {
-                    messageBox->accept();
+            for (auto* prompt : QGuiApplication::topLevelWindows()) {
+                if (prompt->objectName() == "editorPrompt") {
+                    prompt->setProperty("choice", 0);
+                    prompt->close();
                 }
             }
         });
@@ -164,12 +190,12 @@ TEST_F(MainWindowTest, ViewMenuConsoleToggleUpdatesDockVisibilityAndSettings)
 
     con->setChecked(false);
     app->processEvents();
-    EXPECT_TRUE(window->m_consoleDock->isHidden());
+    EXPECT_TRUE(!editorItem(window->rootObject(), "consoleText")->isVisible());
     EXPECT_FALSE(QSettings().value(QStringLiteral("View/showConsole"), true).toBool());
 
     con->setChecked(true);
     app->processEvents();
-    EXPECT_FALSE(window->m_consoleDock->isHidden());
+    EXPECT_FALSE(!editorItem(window->rootObject(), "consoleText")->isVisible());
     EXPECT_TRUE(QSettings().value(QStringLiteral("View/showConsole"), false).toBool());
 }
 
@@ -177,12 +203,19 @@ TEST_F(MainWindowTest, ConsoleWidgetReceivesQtLogLine)
 {
     const QString marker = QStringLiteral("QtMeshEditor_TestLogMarker_%1")
                                .arg(QDateTime::currentMSecsSinceEpoch());
-    qWarning().noquote() << marker;
+    // Release builds compile out the qWarning() macro.
+    QMessageLogger().warning("%s", qPrintable(marker));
     app->processEvents();
 
-    ASSERT_NE(window->m_consoleEdit, nullptr);
-    EXPECT_TRUE(window->m_consoleEdit->toPlainText().contains(marker))
-        << window->m_consoleEdit->toPlainText().toStdString();
+    ASSERT_NE(window->m_consoleDocument, nullptr);
+    EXPECT_TRUE(window->m_consoleDocument->toPlainText().contains(marker))
+        << window->m_consoleDocument->toPlainText().toStdString();
+    EXPECT_EQ(window->m_consoleDocument->maximumBlockCount(), 5000);
+    window->revealBottomTool("console");
+    auto* clear = editorItem(window->rootObject(), "clearConsole");
+    ASSERT_NE(clear, nullptr);
+    ASSERT_TRUE(QMetaObject::invokeMethod(clear, "click"));
+    EXPECT_TRUE(window->m_consoleDocument->isEmpty());
 }
 
 // ---- setTransformState ----
@@ -248,12 +281,12 @@ TEST_F(MainWindowTest, SetPlayingFalse) {
 
 TEST_F(MainWindowTest, RebuildAllOgreViewportsDoesNotCrash)
 {
-    ASSERT_FALSE(window->mDockWidgetList.isEmpty());
+    ASSERT_FALSE(window->m_viewports.isEmpty());
     QSettings settings;
     settings.setValue(ViewportSettingsKeys::fsaaSamples(), 4);
     EXPECT_NO_THROW(window->rebuildAllOgreViewports());
     app->processEvents();
-    auto* ow = window->mDockWidgetList.first()->getOgreWidget();
+    auto* ow = window->m_viewports.first()->getOgreWidget();
     ASSERT_NE(ow, nullptr);
     EXPECT_NO_THROW(ow->fsaaSamples());
 }
@@ -261,101 +294,154 @@ TEST_F(MainWindowTest, RebuildAllOgreViewportsDoesNotCrash)
 TEST_F(MainWindowTest, WorkspaceSwitchKeepsCanvasAndEditorInOneWindow)
 {
     window->show();
-    app->processEvents();
-    auto* bar = window->m_workspaceBar;
-    ASSERT_NE(bar, nullptr);
-    EXPECT_EQ(window->toolBarArea(bar), Qt::TopToolBarArea);
-    auto* editor = qobject_cast<QToolButton*>(bar->widgetForAction(window->m_editorAction));
-    auto* canvas = qobject_cast<QToolButton*>(bar->widgetForAction(window->m_canvasAction));
-    ASSERT_NE(editor, nullptr);
+    QTest::qWait(300);
+    auto* root = window->rootObject();
+    auto* canvas = editorItem(root, "workspaceCanvas");
+    auto* editor = editorItem(root, "workspaceEditor");
     ASSERT_NE(canvas, nullptr);
-    ASSERT_TRUE(editor->isVisible());
-    ASSERT_TRUE(canvas->isVisible());
-    EXPECT_TRUE(editor->isChecked());
-    EXPECT_FALSE(canvas->isChecked());
-    EXPECT_EQ(window->findChild<CanvasWorkflow*>(), nullptr);
-    auto* viewport = window->mDockWidgetList.first();
-    ASSERT_TRUE(viewport->isVisible());
-    // Let the startup selection of the Context tab finish first.
+    ASSERT_NE(editor, nullptr);
+    EXPECT_GT(editor->mapToScene(QPointF()).x(), window->width() * 0.7);
+    auto* surface = window->editorViewports().first()->surface();
+    ASSERT_TRUE(surface->isVisible());
+    ASSERT_NE(editorItem(root, "inspector")->property("item").value<QObject*>(), nullptr);
+    window->revealBottomTool("console");
+    window->ui->actionObjects_Toolbar->setChecked(false);
+    clickEditorItem(window, canvas);
+    QTest::qWait(200);
+    ASSERT_TRUE(window->inCanvasMode());
+    EXPECT_FALSE(surface->isVisible());
+    EXPECT_FALSE(editorItem(root, "editorModes")->isVisible());
+    auto* loader = editorItem(root, "canvasWorkspace");
+    ASSERT_NE(loader, nullptr);
+    auto* graph = loader->property("item").value<QObject*>();
+    ASSERT_NE(graph, nullptr);
+    clickEditorItem(window, editor);
+    QTest::qWait(120);
+    ASSERT_FALSE(window->inCanvasMode());
+    EXPECT_TRUE(surface->isVisible());
+    EXPECT_FALSE(editorItem(root, "toolRail")->isVisible());
+    EXPECT_EQ(root->property("activeTool").toString(), "console");
+    clickEditorItem(window, canvas);
     app->processEvents();
-    window->m_consoleDock->raise();
-    app->processEvents();
-    EXPECT_TRUE(window->m_consoleDock->geometry().intersects(window->rect()));
-    const auto switchPosition = canvas->mapTo(window, QPoint());
-    const int rightMargin = window->width() - switchPosition.x() - canvas->width();
-    EXPECT_GE(rightMargin, 0);
-    EXPECT_LT(rightMargin, 20);
-    window->ui->objectsToolbar->hide();
-    window->setTransformState(TransformOperator::TS_SELECT);
+    EXPECT_EQ(loader->property("item").value<QObject*>(), graph);
+}
 
-    canvas->click();
-    app->processEvents();
-    ASSERT_TRUE(window->isVisible());
-    EXPECT_TRUE(editor->isVisible());
-    EXPECT_TRUE(canvas->isChecked());
-    EXPECT_FALSE(editor->isChecked());
-    EXPECT_FALSE(viewport->isVisible());
-    EXPECT_FALSE(window->m_modeBarShell->isVisible());
-    auto* view = qobject_cast<QQuickWidget*>(window->centralWidget());
-    ASSERT_NE(view, nullptr);
-    ASSERT_TRUE(view->isVisible());
-    EXPECT_EQ(view->window(), window);
-    auto* workspaceMenu = qobject_cast<QMenu*>(window->m_editorAction->parent());
-    ASSERT_NE(workspaceMenu, nullptr);
-    EXPECT_TRUE(workspaceMenu->menuAction()->isVisible());
-    EXPECT_EQ(view->status(), QQuickWidget::Ready);
-    auto* workflow = view->findChild<CanvasWorkflow*>();
-    ASSERT_NE(workflow, nullptr);
-    const auto id = workflow->add("Import mesh", 20, 20);
-    ASSERT_FALSE(id.isEmpty());
-    app->processEvents();
-    EXPECT_EQ(canvas->mapTo(window, QPoint()), switchPosition);
+TEST_F(MainWindowTest, QuickPickersLoadAndExposeTheSelectedFormat)
+{
+    const auto parent = QVariant::fromValue(static_cast<QWindow*>(window));
+    const QStringList filters{"Ogre Mesh (*.mesh)", "OBJ (*.obj)"};
+    QQmlComponent file(window->engine(), QUrl("qrc:/ModeBar/EditorFile.qml"));
+    std::unique_ptr<QObject> picker(file.createWithInitialProperties({
+        {"parentWindow", parent}, {"saving", true}, {"multiple", false}, {"nameFilters", filters},
+        {"preferredFilter", 1}
+    }));
+    ASSERT_TRUE(picker) << file.errorString().toStdString();
+    QObject* format = picker->property("selectedNameFilter").value<QObject*>();
+    ASSERT_NE(format, nullptr);
+    EXPECT_EQ(picker->property("filterIndex").toInt(), 1);
+    ASSERT_TRUE(format->setProperty("index", 0));
+    EXPECT_EQ(picker->property("filterIndex").toInt(), 0);
+    EXPECT_EQ(picker->property("parentWindow"), parent);
 
-    QSignalSpy undoScene(window->ui->actionUndo, &QAction::triggered);
-    QTest::keyClick(view, Qt::Key_Z, Qt::ControlModifier);
-    QTest::keyClick(view, Qt::Key_W);
-    EXPECT_TRUE(undoScene.isEmpty());
-    EXPECT_TRUE(window->ui->actionSelect_Object->isChecked());
+    QQmlComponent folder(window->engine(), QUrl("qrc:/ModeBar/EditorFolder.qml"));
+    std::unique_ptr<QObject> directory(folder.createWithInitialProperties({{"parentWindow", parent}}));
+    ASSERT_TRUE(directory) << folder.errorString().toStdString();
 
-    editor->click();
-    app->processEvents();
-    EXPECT_TRUE(editor->isChecked());
-    EXPECT_FALSE(view->isVisible());
-    EXPECT_TRUE(viewport->isVisible());
-    EXPECT_TRUE(window->m_modeBarShell->isVisible());
-    EXPECT_TRUE(window->ui->objectsToolbar->isHidden());
-    EXPECT_GT(viewport->width(), window->width() / 2);
-    EXPECT_TRUE(window->m_consoleDock->geometry().intersects(window->rect()));
+    QQmlComponent color(window->engine(), QUrl("qrc:/ModeBar/EditorColor.qml"));
+    const QColor initial(85, 112, 90, 152);
+    std::unique_ptr<QObject> palette(color.createWithInitialProperties({
+        {"parentWindow", parent}, {"alpha", true}, {"selectedColor", initial}
+    }));
+    ASSERT_TRUE(palette) << color.errorString().toStdString();
+    EXPECT_EQ(palette->property("selectedColor").value<QColor>(), initial);
+}
 
-    window->m_canvasAction->trigger();
-    window->resize(960, 720);
-    app->processEvents();
-    EXPECT_TRUE(canvas->isChecked());
-    EXPECT_TRUE(view->isVisible());
-    EXPECT_TRUE(editor->isVisible());
-    EXPECT_EQ(view->width(), window->width());
-    EXPECT_EQ(window->width() - canvas->mapTo(window, QPoint()).x() - canvas->width(), rightMargin);
-    EXPECT_EQ(workflow->nodes().size(), 1);
-    EXPECT_EQ(workflow->nodes().first().toMap()["id"].toString(), id);
+TEST_F(MainWindowTest, QuickDialogsShareTheEditorAndCloseWithoutSubmitting)
+{
+    QAction copy, open;
+    const QList<QPair<QString, QVariantMap>> dialogs{
+        {"EditorSignIn", {{"userCode", "TEST"}, {"copyAction", QVariant::fromValue(&copy)},
+                           {"openAction", QVariant::fromValue(&open)}}},
+        {"EditorAchievements", {{"achievements", QVariantList{QVariantMap{{"title", "Test"}, {"xp", 5}}}}}},
+        {"EditorUpload", {{"account", "Test"}, {"asset", "model.mesh"},
+                          {"projects", QStringList{"Test"}}, {"files", QVariantList{}}}},
+        {"EditorFeedback", {{"anonymous", false}, {"initialType", "bug"}, {"initialMessage", ""},
+                            {"initialDiagnostics", false}, {"initialContact", false}, {"website", QUrl()}}},
+        {"EditorAbout", {{"version", "1"}, {"description", "Test"}}},
+        {"EditorMcp", {{"port", 9090}, {"running", false}}},
+        {"CanvasAssets", {{"entries", QVariantList{}}}}
+    };
+    for (const auto& [source, properties] : dialogs) {
+        SCOPED_TRACE(source.toStdString());
+        std::unique_ptr<QQuickWindow> dialog(EditorDialogs::window(nullptr, source, properties));
+        ASSERT_TRUE(dialog);
+        EXPECT_EQ(dialog->transientParent(), window);
+        EXPECT_FALSE(dialog->isVisible());
+        if (dialog->property("choice").isValid())
+            EXPECT_EQ(dialog->property("choice").toInt(), -1);
+    }
+    closeAnyOpenMessageBoxesSoon();
+    EXPECT_TRUE(EditorDialogs::confirm(window, "Test", "Confirm"));
+}
+
+TEST_F(MainWindowTest, MenuLayoutFitsLongLabelsAndShortcuts)
+{
+    window->show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(window));
+    auto* file = editorItem(window->rootObject(), "menuFile");
+    ASSERT_NE(file, nullptr);
+    auto* popup = file->findChild<QObject*>("menuFilePopup");
+    ASSERT_NE(popup, nullptr);
+    auto* action = window->ui->actionOpen_Scene;
+    action->setText("Open a previously saved scene");
+    clickEditorItem(window, file);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return popup->property("opened").toBool(); }));
+    auto* contents = popup->property("contentItem").value<QQuickItem*>();
+    auto* row = editorItem(contents, "actionOpen_SceneMenuItem");
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(row->property("text").toString(), action->text());
+    EXPECT_EQ(row->property("shortcutText").toString(), action->shortcut().toString(QKeySequence::PortableText));
+    EXPECT_GE(row->width(), row->implicitWidth());
+    popup->setProperty("currentIndex", 0);
+    EXPECT_TRUE(row->property("highlighted").toBool());
+    QMetaObject::invokeMethod(popup, "close");
+}
+
+TEST_F(MainWindowTest, QmlMenusAndBrushSettingsOpen)
+{
+    window->show();
+    QTest::qWait(130);
+    auto* root = window->rootObject();
+    auto* file = editorItem(root, "menuFile");
+    ASSERT_NE(file, nullptr);
+    clickEditorItem(window, file);
+    QTest::qWait(120);
+    auto* popup = file->findChild<QObject*>("menuFilePopup");
+    ASSERT_NE(popup, nullptr);
+    EXPECT_TRUE(popup->property("visible").toBool());
+    EXPECT_GT(popup->property("count").toInt(), 4);
+    QMetaObject::invokeMethod(popup, "close");
+    EditorModeController::instance()->requestMode(EditorModeController::MaterialMode);
+    QTest::qWait(140);
+    auto* brush = editorItem(root, "brushSettings");
+    ASSERT_NE(brush, nullptr);
+    clickEditorItem(window, brush);
+    QTest::qWait(150);
+    bool visible = false;
+    for (auto* w : QGuiApplication::topLevelWindows())
+        if (w->objectName() == "brushSettingsWindow") visible = w->isVisible();
+    EXPECT_TRUE(visible);
 }
 
 TEST_F(MainWindowTest, ModeBarLoadsAndModeChangeUpdatesStatusIndicator)
 {
-    ASSERT_NE(window->m_modeBarShell, nullptr);
-    ASSERT_NE(window->m_modeBar, nullptr);
-    ASSERT_NE(window->m_modeBar->rootObject(), nullptr);
-    ASSERT_EQ(window->m_modeBar->status(), QQuickWidget::Ready);
-    EXPECT_GE(window->m_modeBar->minimumWidth(), 560);
-    EXPECT_EQ(window->toolBarArea(window->m_modeBarShell), Qt::TopToolBarArea);
-    // QToolBar::isHidden() reflects effective visibility, which is only
-    // meaningful once the parent window has been shown. The fixture constructs
-    // MainWindow without show()ing it, so under Xvfb this assertion was flaky
-    // (the shell reports hidden until the window is mapped). Show the window and
-    // drain events so the toolbar's visibility is realized before asserting.
+
+    ASSERT_EQ(window->status(), QQuickView::Ready);
     window->show();
     app->processEvents();
-    EXPECT_FALSE(window->m_modeBarShell->isHidden());
-    ASSERT_NE(window->m_editModeLabel, nullptr);
+    EXPECT_TRUE(editorItem(window->rootObject(), "editorHeader")->property("showTools").toBool());
+    auto* mode = editorItem(window->rootObject(), "editorStatusMode");
+    ASSERT_NE(mode, nullptr);
 
     auto* modeController = EditorModeController::instance();
 
@@ -363,13 +449,13 @@ TEST_F(MainWindowTest, ModeBarLoadsAndModeChangeUpdatesStatusIndicator)
     app->processEvents();
     EXPECT_EQ(modeController->currentMode(), EditorModeController::AnimationMode);
     EXPECT_EQ(modeController->statusText(), QStringLiteral("Animation mode"));
-    EXPECT_EQ(window->m_editModeLabel->text(), QStringLiteral("Animation mode"));
+    EXPECT_EQ(mode->property("text").toString(), QStringLiteral("Animation mode"));
 
     modeController->requestMode(EditorModeController::MaterialMode);
     app->processEvents();
     EXPECT_EQ(modeController->currentMode(), EditorModeController::MaterialMode);
     EXPECT_EQ(modeController->statusText(), QStringLiteral("Material mode"));
-    EXPECT_EQ(window->m_editModeLabel->text(), QStringLiteral("Material mode"));
+    EXPECT_EQ(mode->property("text").toString(), QStringLiteral("Material mode"));
 }
 
 TEST_F(MainWindowTest, ContextualToolRailSwitchesActionsByMode)
@@ -424,7 +510,7 @@ TEST_F(MainWindowTest, ContextualToolRailAiChatPrecedesAddPrimitive)
     ASSERT_NE(aiChat, nullptr);
     ASSERT_NE(primitive, nullptr);
 
-    const QList<QAction*> actions = window->ui->objectsToolbar->actions();
+    const QList<QAction*> actions = window->m_railActions;
     const int aiIdx = actions.indexOf(aiChat);
     const int primIdx = actions.indexOf(primitive);
     EXPECT_GE(aiIdx, 0);
@@ -432,89 +518,31 @@ TEST_F(MainWindowTest, ContextualToolRailAiChatPrecedesAddPrimitive)
     EXPECT_LT(aiIdx, primIdx) << "Open AI Chat should appear before Add Primitive on the rail";
 }
 
-TEST_F(MainWindowTest, CloudAccountControlLivesAtBottomOfObjectsToolbar)
+TEST_F(MainWindowTest, CloudAccountControlLivesAtBottomOfToolRail)
 {
-    QAction* stretch = findActionByObjectName(QStringLiteral("modeAnyObjectsToolbarStretch"));
-    QAction* cloud = findActionByObjectName(QStringLiteral("modeAnyCloudAccountAction"));
-    ASSERT_NE(stretch, nullptr);
-    ASSERT_NE(cloud, nullptr);
-
-    const QList<QAction*> actions = window->ui->objectsToolbar->actions();
-    const int stretchIdx = actions.indexOf(stretch);
-    const int cloudIdx = actions.indexOf(cloud);
-    EXPECT_GE(stretchIdx, 0);
-    EXPECT_GE(cloudIdx, 0);
-    EXPECT_LT(stretchIdx, cloudIdx);
-    EXPECT_EQ(cloudIdx, actions.size() - 1) << "Cloud account should be the last rail item";
-
-    auto* cloudWidget = window->ui->objectsToolbar->widgetForAction(cloud);
-    ASSERT_NE(cloudWidget, nullptr);
-    auto* cloudButton = cloudWidget->findChild<QToolButton*>(QStringLiteral("cloudAccountButton"));
-    ASSERT_NE(cloudButton, nullptr);
-    ASSERT_NE(window->findChild<QMenu*>(QStringLiteral("menuCloud")), nullptr);
-}
-
-TEST_F(MainWindowTest, CloudAccountMenuShowsSignedInHeader)
-{
-    CloudSession session;
-    session.token = QStringLiteral("test-token");
-    session.email = QStringLiteral("dev@example.com");
-    ASSERT_TRUE(CloudCredentialStore::saveSession(session));
-    QSettings().setValue(AppSettingsKeys::cloudUserName(), QStringLiteral("Dev User"));
-
-    window->updateCloudAuthActions();
-    app->processEvents();
-
-    auto* headerName = window->findChild<QLabel*>(QStringLiteral("cloudAccountMenuHeaderName"));
-    QAction* signIn = findActionByObjectName(QStringLiteral("actionQtMeshCloudSignIn"));
-    QAction* signOut = findActionByObjectName(QStringLiteral("actionQtMeshCloudSignOut"));
-    ASSERT_NE(headerName, nullptr);
-    ASSERT_NE(signIn, nullptr);
-    ASSERT_NE(signOut, nullptr);
-    EXPECT_EQ(headerName->text(), QStringLiteral("Dev User"));
-    auto* headerSubtitle = window->findChild<QLabel*>(QStringLiteral("cloudAccountMenuHeaderSubtitle"));
-    ASSERT_NE(headerSubtitle, nullptr);
-    EXPECT_EQ(headerSubtitle->text(), QStringLiteral("Signed in to QtMesh Cloud"));
-    EXPECT_FALSE(signIn->isVisible());
-    EXPECT_TRUE(signOut->isVisible());
-
-    CloudCredentialStore::clearSession();
-    QSettings().remove(AppSettingsKeys::cloudUserName());
-    window->updateCloudAuthActions();
-    app->processEvents();
-    EXPECT_TRUE(signIn->isVisible());
-    EXPECT_FALSE(signOut->isVisible());
+    auto* rail = editorItem(window->rootObject(), "toolRail");
+    auto* button = editorItem(rail, "cloudAccountButton");
+    ASSERT_NE(button, nullptr);
+    EXPECT_NEAR(button->y() + button->height(), rail->height() - 6, 1);
+    EXPECT_FALSE(button->property("hint").toString().isEmpty());
 }
 
 TEST_F(MainWindowTest, CloudAccountControlVisibleInEveryEditorMode)
 {
-    QAction* cloud = findActionByObjectName(QStringLiteral("modeAnyCloudAccountAction"));
-    ASSERT_NE(cloud, nullptr);
-    auto* modeController = EditorModeController::instance();
-    const QList<int> modes = {
-        EditorModeController::ObjectMode,
-        EditorModeController::EditMode,
-        EditorModeController::AnimationMode,
-        EditorModeController::MaterialMode,
-        EditorModeController::ValidationMode,
-    };
-    for (int mode : modes) {
-        modeController->requestMode(mode);
+    auto* button = editorItem(window->rootObject(), "cloudAccountButton");
+    ASSERT_NE(button, nullptr);
+    for (auto mode : {EditorModeController::ObjectMode, EditorModeController::AnimationMode,
+                      EditorModeController::MaterialMode, EditorModeController::ValidationMode}) {
+        EditorModeController::instance()->requestMode(mode);
         app->processEvents();
-        EXPECT_TRUE(cloud->isVisible()) << "mode index " << mode;
+        EXPECT_TRUE(button->isVisible());
     }
 }
 
 TEST_F(MainWindowTest, CloudMenuIsNotOnMenuBar)
 {
-    bool cloudTopLevel = false;
-    for (QAction* action : window->menuBar()->actions()) {
-        if (action->menu() && action->menu()->objectName() == QStringLiteral("menuCloud")) {
-            cloudTopLevel = true;
-            break;
-        }
-    }
-    EXPECT_FALSE(cloudTopLevel);
+    for (auto* action : window->ui->menuBar->actions())
+        EXPECT_FALSE(action->text().contains("Cloud"));
 }
 
 TEST_F(MainWindowTest, ContextualToolRailKeepsSharedMenuActionsReachable)
@@ -528,40 +556,37 @@ TEST_F(MainWindowTest, ContextualToolRailKeepsSharedMenuActionsReachable)
 
     // Material Editor and Merge Animations are no longer on the top Tools bar;
     // menu actions remain for discoverability.
-    EXPECT_EQ(window->ui->toolToolbar->widgetForAction(window->ui->actionMaterial_Editor),
-              nullptr);
-    EXPECT_EQ(window->ui->toolToolbar->widgetForAction(window->ui->actionMerge_Animations),
-              nullptr);
+    auto* header = editorItem(window->rootObject(), "editorHeader");
+    EXPECT_EQ(editorItem(header, "actionMaterial_Editor"), nullptr);
+    EXPECT_EQ(editorItem(header, "actionMerge_Animations"), nullptr);
 }
 
 TEST_F(MainWindowTest, ContextualToolRailButtonsTriggerExistingBottomTools)
 {
     QAction* dopeAction = findActionByObjectName("modeAnimationDopeSheetAction");
     ASSERT_NE(dopeAction, nullptr);
-    auto* dopeButton = qobject_cast<QToolButton*>(window->ui->objectsToolbar->widgetForAction(dopeAction));
+    window->show();
+    app->processEvents();
+    auto* dopeButton = editorItem(window->rootObject(), dopeAction->objectName());
     ASSERT_NE(dopeButton, nullptr);
-    ASSERT_NE(window->m_dopeSheetDock, nullptr);
-
-    window->m_dopeSheetDock->hide();
+    window->m_panels["dopeSheet"]->setChecked(false);
     EditorModeController::instance()->requestMode(EditorModeController::AnimationMode);
     app->processEvents();
 
-    dopeButton->click();
+    QTest::qWait(100);
+    clickEditorItem(window, dopeButton);
     app->processEvents();
-    EXPECT_FALSE(window->m_dopeSheetDock->isHidden());
-    EXPECT_EQ(window->dockWidgetArea(window->m_dopeSheetDock), Qt::BottomDockWidgetArea);
+    EXPECT_EQ(window->rootObject()->property("activeTool").toString(), "dopeSheet");
+    EXPECT_TRUE(editorItem(window->rootObject(), "dopeSheetPanel")->isVisible());
 }
 
 TEST_F(MainWindowTest, BottomContextPanelLoadsAndTracksCurrentMode)
 {
-    ASSERT_NE(window->m_bottomContextDock, nullptr);
-    window->showBottomToolDock(window->m_bottomContextDock);
+    window->revealBottomTool("context");
     app->processEvents();
-    EXPECT_FALSE(window->m_bottomContextDock->isHidden());
-    auto* quickWidget = qobject_cast<QQuickWidget*>(window->m_bottomContextDock->widget());
-    ASSERT_NE(quickWidget, nullptr);
-    ASSERT_EQ(quickWidget->status(), QQuickWidget::Ready);
-    QObject* root = quickWidget->rootObject();
+    auto* loader = editorItem(window->rootObject(), "contextPanel");
+    ASSERT_NE(loader, nullptr);
+    auto* root = loader->property("item").value<QObject*>();
     ASSERT_NE(root, nullptr);
 
     EXPECT_EQ(root->property("currentSummaryObjectName").toString(),
@@ -585,14 +610,11 @@ TEST_F(MainWindowTest, BottomContextPanelLoadsAndTracksCurrentMode)
 
 TEST_F(MainWindowTest, BottomContextValidationFindingsCountsErrorsAndWarningsOnly)
 {
-    ASSERT_NE(window->m_bottomContextDock, nullptr);
-    window->showBottomToolDock(window->m_bottomContextDock);
+    window->revealBottomTool("context");
     app->processEvents();
-
-    auto* quickWidget = qobject_cast<QQuickWidget*>(window->m_bottomContextDock->widget());
-    ASSERT_NE(quickWidget, nullptr);
-    ASSERT_EQ(quickWidget->status(), QQuickWidget::Ready);
-    QObject* qmlRoot = quickWidget->rootObject();
+    auto* loader = editorItem(window->rootObject(), "contextPanel");
+    ASSERT_NE(loader, nullptr);
+    auto* qmlRoot = loader->property("item").value<QObject*>();
     ASSERT_NE(qmlRoot, nullptr);
 
     EditorModeController::instance()->requestMode(EditorModeController::ValidationMode);
@@ -623,99 +645,195 @@ TEST_F(MainWindowTest, BottomContextValidationFindingsCountsErrorsAndWarningsOnl
         << "Clean validation should not count the informational ok row as a finding.";
 }
 
-TEST_F(MainWindowTest, BottomToolRevealTabsContextWithOtherBottomTools)
+TEST_F(MainWindowTest, BottomToolRevealSwitchesPanelsAndPreservesLoadedState)
 {
-    ASSERT_NE(window->m_bottomContextDock, nullptr);
-    ASSERT_NE(window->m_assetBrowserDock, nullptr);
-    ASSERT_NE(window->m_dopeSheetDock, nullptr);
-    ASSERT_NE(window->m_curveEditorDock, nullptr);
-    ASSERT_NE(window->m_consoleDock, nullptr);
-
-    window->show();
-    app->processEvents();
-
-    window->revealBottomTool(QStringLiteral("dopeSheet"));
-    window->revealBottomTool(QStringLiteral("curveEditor"));
-    window->revealBottomTool(QStringLiteral("assetBrowser"));
-    window->revealBottomTool(QStringLiteral("console"));
-    window->revealBottomTool(QStringLiteral("context"));
-    app->processEvents();
-
-    EXPECT_FALSE(window->m_bottomContextDock->isHidden());
-    EXPECT_FALSE(window->m_assetBrowserDock->isHidden());
-    EXPECT_FALSE(window->m_dopeSheetDock->isHidden());
-    EXPECT_FALSE(window->m_curveEditorDock->isHidden());
-    EXPECT_FALSE(window->m_consoleDock->isHidden());
-
-    EXPECT_EQ(window->dockWidgetArea(window->m_bottomContextDock), Qt::BottomDockWidgetArea);
-    EXPECT_EQ(window->dockWidgetArea(window->m_assetBrowserDock), Qt::BottomDockWidgetArea);
-    EXPECT_EQ(window->dockWidgetArea(window->m_dopeSheetDock), Qt::BottomDockWidgetArea);
-    EXPECT_EQ(window->dockWidgetArea(window->m_curveEditorDock), Qt::BottomDockWidgetArea);
-    EXPECT_EQ(window->dockWidgetArea(window->m_consoleDock), Qt::BottomDockWidgetArea);
-
-    const auto areTabified = [this](QDockWidget* first, QDockWidget* second) {
-        return window->tabifiedDockWidgets(first).contains(second)
-            || window->tabifiedDockWidgets(second).contains(first);
-    };
-
-    EXPECT_TRUE(areTabified(window->m_bottomContextDock, window->m_assetBrowserDock));
-    EXPECT_TRUE(areTabified(window->m_bottomContextDock, window->m_dopeSheetDock));
-    EXPECT_TRUE(areTabified(window->m_bottomContextDock, window->m_curveEditorDock));
-    EXPECT_TRUE(areTabified(window->m_bottomContextDock, window->m_consoleDock));
+    for (const auto& id : {"context", "assetBrowser", "dopeSheet", "curveEditor", "console"}) {
+        window->revealBottomTool(id);
+        app->processEvents();
+        EXPECT_EQ(window->rootObject()->property("activeTool").toString(), id);
+        EXPECT_TRUE(window->m_panels[id]->isChecked());
+        auto* tab = editorItem(window->rootObject(), QString(id) + "Tab");
+        ASSERT_NE(tab, nullptr);
+        EXPECT_TRUE(tab->property("active").toBool());
+        if (QString(id) != "console") {
+            auto* loader = editorItem(window->rootObject(), QString(id) + "Panel");
+            ASSERT_NE(loader, nullptr);
+            EXPECT_NE(loader->property("item").value<QObject*>(), nullptr);
+        }
+    }
 }
 
-TEST_F(MainWindowTest, BottomToolContextConsoleAndDopeShareTabGroupAfterTabify)
+TEST_F(MainWindowTest, EditorModesStayCenteredWhenResized)
 {
-    ASSERT_NE(window->m_bottomContextDock, nullptr);
-    ASSERT_NE(window->m_consoleDock, nullptr);
-    ASSERT_NE(window->m_dopeSheetDock, nullptr);
-
     window->show();
-    app->processEvents();
-
-    // Reveal in an order that used to strand docks; tabify must still collapse
-    // into one group. Use pairwise tabifiedDockWidgets checks (same as
-    // BottomToolRevealTabsContextWithOtherBottomTools) — tab list APIs omit the
-    // queried dock on some Qt versions.
-    window->revealBottomTool(QStringLiteral("console"));
-    window->revealBottomTool(QStringLiteral("dopeSheet"));
-    window->revealBottomTool(QStringLiteral("context"));
-    app->processEvents();
-
-    window->tabifyBottomToolDocks();
-    app->processEvents();
-
-    const auto areTabified = [this](QDockWidget* first, QDockWidget* second) {
-        return window->tabifiedDockWidgets(first).contains(second)
-            || window->tabifiedDockWidgets(second).contains(first);
-    };
-    EXPECT_TRUE(areTabified(window->m_bottomContextDock, window->m_consoleDock));
-    EXPECT_TRUE(areTabified(window->m_bottomContextDock, window->m_dopeSheetDock));
-
-    window->m_bottomContextDock->raise();
-    app->processEvents();
-    EXPECT_FALSE(window->m_bottomContextDock->isHidden());
+    auto* modes = editorItem(window->rootObject(), "editorModes");
+    auto* workspace = editorItem(window->rootObject(), "workspaceEditor");
+    ASSERT_NE(modes, nullptr);
+    ASSERT_NE(workspace, nullptr);
+    for (int width : {1200, 800}) {
+        window->resize(width, 660);
+        QTest::qWait(60);
+        EXPECT_NEAR(modes->mapToScene(modes->boundingRect().center()).x(), window->width() / 2.0, 1);
+        EXPECT_LT(modes->mapToScene(modes->boundingRect().topRight()).x(), workspace->mapToScene(QPointF()).x());
+    }
 }
 
-TEST_F(MainWindowTest, BottomToolRevealReturnsDetachedContextDockToBottomArea)
+TEST_F(MainWindowTest, ObjectToolsAndBottomPanelsRemainIndependent)
 {
-    ASSERT_NE(window->m_bottomContextDock, nullptr);
+    // Only exercise Qt Quick input here. The test fixture creates Ogre with
+    // a separate offscreen context before MainWindow builds its viewport.
+    window->m_pTimer->stop();
     window->show();
-    app->processEvents();
+    auto* root = window->rootObject();
+    auto* bottom = editorItem(root, "bottomTools");
+    auto* tools = editorItem(root, "inspector");
+    auto* modes = EditorModeController::instance();
+    modes->requestMode(EditorModeController::ObjectMode);
+    SelectionSet::getSingleton()->selectOne(PrimitiveObject::createCube("ObjectToolsTest"));
+    QTest::qWait(100);
+    for (const auto& name : {"transformTools", "primitiveTools", "snapTools"}) {
+        auto* section = editorItem(tools, name);
+        ASSERT_NE(section, nullptr) << name;
+        EXPECT_TRUE(section->isVisible()) << name;
+    }
 
-    window->m_bottomContextDock->setFloating(true);
+    clickEditorItem(window, editorItem(bottom, "sceneTab"));
+    QTest::qWait(60);
+    auto* scene = editorItem(bottom, "scenePanel");
+    ASSERT_NE(scene, nullptr);
+    ASSERT_NE(scene->property("item").value<QObject*>(), nullptr);
+    modes->requestMode(EditorModeController::AnimationMode);
     app->processEvents();
-    ASSERT_TRUE(window->m_bottomContextDock->isFloating());
+    EXPECT_TRUE(scene->isVisible());
+    EXPECT_FALSE(editorItem(tools, "snapTools")->isVisible());
 
-    window->m_bottomContextDock->hide();
+    auto* stack = UndoManager::getSingleton()->stack();
+    stack->clear();
+    stack->push(new QUndoCommand("First"));
+    stack->push(new QUndoCommand("Second"));
+    clickEditorItem(window, editorItem(bottom, "historyTab"));
+    QTest::qWait(80);
+    clickEditorItem(window, editorItem(bottom, "historyEntry_1"));
+    EXPECT_EQ(stack->index(), 1);
+    modes->requestMode(EditorModeController::ObjectMode);
     app->processEvents();
+    EXPECT_EQ(root->property("activeTool").toString(), "history");
+    EXPECT_TRUE(editorItem(tools, "snapTools")->isVisible());
+    window->m_panels.value("history")->trigger();
+    EXPECT_NE(root->property("activeTool").toString(), "history");
+    window->m_panels.value("history")->trigger();
+    EXPECT_EQ(root->property("activeTool").toString(), "history");
+}
 
-    window->revealBottomTool(QStringLiteral("context"));
+TEST_F(MainWindowTest, ModelPickerKeepsSelectionWhileNavigating)
+{
+    window->show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(window));
+    window->showAIModelSettings();
+    auto* picker = window->rootObject()->findChild<QQuickItem*>("languageModelPicker");
+    ASSERT_NE(picker, nullptr);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return picker->window() && picker->window()->isExposed(); }));
+    // Populate only the UI, leaving the user's models and model manager untouched.
+    picker->setProperty("model", QStringList{"First.gguf", "Second.gguf", "Third.gguf"});
+    picker->setEnabled(true);
+    picker->setProperty("currentIndex", 0);
+    auto* popup = picker->property("popup").value<QObject*>();
+    ASSERT_NE(popup, nullptr);
+    picker->forceActiveFocus();
+    ASSERT_TRUE(QMetaObject::invokeMethod(popup, "open"));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return popup->property("opened").toBool(); }));
+    QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+    app->sendEvent(picker, &down);
+    EXPECT_EQ(picker->property("highlightedIndex").toInt(), 1);
+    EXPECT_EQ(picker->property("currentIndex").toInt(), 0);
+    QMetaObject::invokeMethod(popup, "close");
+    QMetaObject::invokeMethod(window->rootObject()->findChild<QObject*>("aiModelSettings"), "close");
+}
+
+TEST_F(MainWindowTest, ModelSettingsTextContrastInBothThemes)
+{
+    window->show();
+    const auto original = app->palette();
+    const auto restore = qScopeGuard([&] { app->setPalette(original); });
+    window->showAIModelSettings();
+    auto* dialog = window->rootObject()->findChild<QObject*>("aiModelSettings");
+    ASSERT_NE(dialog, nullptr);
+    auto luminance = [dialog](const char* role) {
+        auto linear = [](double channel) {
+            return channel <= 0.04045 ? channel / 12.92 : std::pow((channel + 0.055) / 1.055, 2.4);
+        };
+        const QColor color = dialog->property(role).value<QColor>();
+        EXPECT_TRUE(color.isValid()) << role;
+        return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) + 0.0722 * linear(color.blueF());
+    };
+    auto checkContrast = [&](const char* text, const char* background) {
+        const double a = luminance(text), b = luminance(background);
+        EXPECT_GE((std::max(a, b) + 0.05) / (std::min(a, b) + 0.05), 4.5) << text << " on " << background;
+    };
+    for (bool dark : {false, true}) {
+        ThemeManager::applyThemePreference(dark ? "dark" : "light");
+        app->processEvents();
+        EXPECT_EQ(dialog->property("darkTheme").toBool(), dark);
+        checkContrast("readyText", "readyFill");
+        checkContrast("pendingText", "pendingFill");
+        checkContrast("errorText", "panelColor");
+        checkContrast("accentColor", "selectedFill");
+        for (auto background : {"backgroundColor", "panelColor", "selectedFill"}) {
+            checkContrast("textColor", background);
+            checkContrast("secondaryText", background);
+        }
+    }
+    QMetaObject::invokeMethod(dialog, "close");
+}
+
+TEST_F(MainWindowTest, BottomToolsCollapseWhenLastTabCloses)
+{
+    for (auto* action : window->m_panels) action->setChecked(false);
     app->processEvents();
+    auto* panel = editorItem(window->rootObject(), "bottomTools");
+    ASSERT_NE(panel, nullptr);
+    EXPECT_FALSE(panel->isVisible());
+    window->revealBottomTool("console");
+    app->processEvents();
+    EXPECT_TRUE(panel->isVisible());
+    EXPECT_EQ(panel->property("activeTool").toString(), "console");
+}
 
-    EXPECT_FALSE(window->m_bottomContextDock->isFloating());
-    EXPECT_FALSE(window->m_bottomContextDock->isHidden());
-    EXPECT_EQ(window->dockWidgetArea(window->m_bottomContextDock), Qt::BottomDockWidgetArea);
+TEST_F(MainWindowTest, CanQuitImmediatelyAfterClosingViewports)
+{
+    window->ui->action2x2_Grid->trigger();
+    ASSERT_EQ(window->editorViewports().size(), 4);
+    QPointer<QWindow> lastSurface(window->editorViewports().last()->surface());
+    window->ui->actionSingle->trigger();
+    // The closed surfaces are still waiting for their deferred deletes.
+    // Destroying the editor must release them before destroying Ogre.
+    delete window;
+    window = nullptr;
+    EXPECT_TRUE(lastSurface.isNull());
+    app->processEvents();
+}
+
+TEST_F(MainWindowTest, ViewportLayoutsResizeOgreWindows)
+{
+    window->show();
+    QTest::qWait(120);
+    auto* first = window->editorViewports().first()->surface();
+    const auto size = first->size();
+    window->ui->action1x1_Side_by_Side->trigger();
+    QTest::qWait(120);
+    ASSERT_EQ(window->editorViewports().size(), 2);
+    EXPECT_LT(first->width(), size.width());
+    window->ui->action1x1_Upper_and_Lower->trigger();
+    QTest::qWait(120);
+    EXPECT_LT(first->height(), size.height());
+    window->ui->action2x2_Grid->trigger();
+    QTest::qWait(120);
+    ASSERT_EQ(window->editorViewports().size(), 4);
+    for (auto* viewport : window->editorViewports()) EXPECT_TRUE(viewport->surface()->isVisible());
+    window->ui->actionSingle->trigger();
+    QTest::qWait(120);
+    ASSERT_EQ(window->editorViewports().size(), 1);
+    EXPECT_EQ(first->size(), size);
 }
 
 TEST_F(MainWindowTest, LightIconsAreOffByDefaultAndTheActionTogglesThem)
@@ -753,52 +871,22 @@ TEST_F(MainWindowTest, ViewportDisplayActionsLiveInViewMenuNotToolbar)
 
 TEST_F(MainWindowTest, ViewportTitleBarHostsViewportActions)
 {
-    // The viewport display menu is now embedded in each EditorViewport's
-    // custom title bar instead of a free-floating QQuickWidget. Verify the
-    // title bar exists, exposes G/N/I/C toolbuttons, and that triggering one
-    // propagates to the underlying QAction (and therefore the matching
-    // display state in MainWindow).
-    ASSERT_FALSE(window->mDockWidgetList.isEmpty());
-    EditorViewport* viewport = window->mDockWidgetList.first();
-    ASSERT_NE(viewport, nullptr);
-
-    ViewportTitleBar* titleBar = viewport->titleBarWidgetCustom();
-    ASSERT_NE(titleBar, nullptr);
-    EXPECT_EQ(viewport->titleBarWidget(), titleBar);
-
-    ASSERT_NE(titleBar->gridButton(), nullptr);
-    ASSERT_NE(titleBar->normalsButton(), nullptr);
-    ASSERT_NE(titleBar->meshInfoButton(), nullptr);
-    ASSERT_NE(titleBar->viewCubeButton(), nullptr);
-    ASSERT_NE(titleBar->floatButton(), nullptr);
-    ASSERT_NE(titleBar->closeButton(), nullptr);
-
-    EXPECT_EQ(titleBar->viewCubeButton()->text(), QStringLiteral("C"));
-
-    // Buttons should mirror the QAction's checked state immediately.
-    EXPECT_EQ(titleBar->gridButton()->isChecked(),
-              window->ui->actionShow_Grid->isChecked());
-    EXPECT_EQ(titleBar->viewCubeButton()->isChecked(),
-              window->ui->actionShow_View_Cube->isChecked());
-
-    // The viewport action buttons and recreated dock chrome buttons should
-    // share a visible bordered style so they read as one title-bar group.
-    EXPECT_TRUE(titleBar->gridButton()->styleSheet().contains(QStringLiteral("border: 1px")));
-    EXPECT_TRUE(titleBar->viewCubeButton()->styleSheet().contains(QStringLiteral("border: 1px")));
-    EXPECT_TRUE(titleBar->floatButton()->styleSheet().contains(QStringLiteral("border: 1px")));
-    EXPECT_TRUE(titleBar->closeButton()->styleSheet().contains(QStringLiteral("border: 1px")));
-
-    window->ui->actionShow_Mesh_Info->setChecked(false);
-    titleBar->meshInfoButton()->click();
+    window->show();
     app->processEvents();
-
-    EXPECT_TRUE(window->ui->actionShow_Mesh_Info->isChecked());
-    ASSERT_NE(window->m_meshInfoOverlay, nullptr);
-    EXPECT_TRUE(window->m_meshInfoOverlay->isVisible());
-    EXPECT_TRUE(titleBar->meshInfoButton()->isChecked());
+    auto* bar = editorItem(window->rootObject(), "viewportBar");
+    ASSERT_NE(bar, nullptr);
+    for (const auto& name : {"viewportGrid", "viewportNormals", "viewportInfo", "viewportCube", "viewportLights"}) {
+        auto* control = editorItem(bar, name);
+        ASSERT_NE(control, nullptr);
+        auto* action = control->property("command").value<QAction*>();
+        ASSERT_NE(action, nullptr);
+        const bool initial = action->isChecked();
+        clickEditorItem(window, control);
+        EXPECT_EQ(action->isChecked(), !initial);
+        EXPECT_EQ(control->property("active").toBool(), !initial);
+        action->setChecked(initial);
+    }
 }
-
-// ---- Cycle all transform states via keyboard ----
 
 TEST_F(MainWindowTest, CycleAllStatesViaKeyboard) {
     QKeyEvent selectEvent(QEvent::KeyPress, Qt::Key_Q, Qt::NoModifier);
@@ -957,15 +1045,6 @@ TEST_F(MainWindowTest, OpenRecentFileRemovesMissingPathFromSettings) {
     ASSERT_NE(action, nullptr);
     ASSERT_EQ(action->data().toString(), missingPath);
 
-    // Auto-close the warning QMessageBox shown by openRecentFile().
-    QTimer::singleShot(0, []() {
-        for (QWidget* w : QApplication::topLevelWidgets()) {
-            if (auto* box = qobject_cast<QMessageBox*>(w)) {
-                box->accept();
-            }
-        }
-    });
-
     action->trigger();
 
     const QStringList files = QSettings().value("RecentFiles/files").toStringList();
@@ -973,21 +1052,15 @@ TEST_F(MainWindowTest, OpenRecentFileRemovesMissingPathFromSettings) {
     EXPECT_FALSE(window->mUriList.contains(missingPath));
 }
 
-TEST_F(MainWindowTest, ToolbarTogglesUpdateWidgetVisibility) {
-    window->on_actionObjects_Toolbar_toggled(false);
-    EXPECT_TRUE(window->ui->objectsToolbar->isHidden());
-    window->on_actionObjects_Toolbar_toggled(true);
-    EXPECT_FALSE(window->ui->objectsToolbar->isHidden());
-
-    window->on_actionTools_Toolbar_toggled(false);
-    EXPECT_TRUE(window->ui->toolToolbar->isHidden());
-    window->on_actionTools_Toolbar_toggled(true);
-    EXPECT_FALSE(window->ui->toolToolbar->isHidden());
-
-    window->on_actionMeshEditor_toggled(false);
-    EXPECT_TRUE(window->ui->meshEditorWidget->isHidden());
-    window->on_actionMeshEditor_toggled(true);
-    EXPECT_FALSE(window->ui->meshEditorWidget->isHidden());
+TEST_F(MainWindowTest, ToolbarTogglesUpdateQmlVisibility) {
+    for (bool show : {false, true}) {
+        window->ui->actionObjects_Toolbar->setChecked(show);
+        window->ui->actionTools_Toolbar->setChecked(show);
+        window->ui->actionMeshEditor->setChecked(show);
+        EXPECT_EQ(editorItem(window->rootObject(), "toolRail")->isVisible(), show);
+        EXPECT_EQ(editorItem(window->rootObject(), "editorHeader")->property("showTools").toBool(), show);
+        EXPECT_EQ(editorItem(window->rootObject(), "inspector")->isVisible(), show);
+    }
 }
 
 TEST_F(MainWindowTest, LightPaletteToggleUpdatesSettingsAndActions) {
@@ -1026,10 +1099,17 @@ TEST_F(MainWindowTest, PaletteActionsCannotAllBecomeUnchecked) {
     EXPECT_TRUE(window->ui->actionDark->isChecked());
 }
 
-TEST_F(MainWindowTest, DarkPaletteReturnsExpectedWindowColor) {
-    const QPalette& palette = window->darkPalette();
-    EXPECT_EQ(palette.color(QPalette::Window), QColor(37, 37, 37));
-    EXPECT_EQ(palette.color(QPalette::Highlight), QColor(38, 79, 120));
+TEST_F(MainWindowTest, ThemeMenuAndStartupUseTheSameColors) {
+    const auto original = app->palette();
+    const auto restore = qScopeGuard([&] { app->setPalette(original); });
+    window->ui->actionLight->setChecked(true);
+    EXPECT_EQ(app->palette().color(QPalette::Window), QColor("#f4f6f9"));
+    window->ui->actionDark->setChecked(true);
+    const auto dark = app->palette();
+    EXPECT_EQ(dark.color(QPalette::Window), QColor("#24272d"));
+    ThemeManager::applyThemePreference("light");
+    ThemeManager::applySavedThemeFromSettings();
+    EXPECT_EQ(app->palette(), dark);
 }
 
 TEST_F(MainWindowTest, SetTransformStateUpdatesActionsAndOperator) {
@@ -1342,8 +1422,8 @@ TEST_F(MainWindowTest, TriggeringDynamicHelpAndPreferencesActionsCreatesDialogs)
     app->processEvents();
 
     bool foundShortcutsDialog = false;
-    for (QWidget* w : QApplication::topLevelWidgets()) {
-        if (auto* quick = qobject_cast<QQuickWidget*>(w);
+    for (QWindow* w : QGuiApplication::topLevelWindows()) {
+        if (auto* quick = qobject_cast<QQuickView*>(w);
             quick && quick->source().toString().contains("ShortcutReference.qml")) {
             foundShortcutsDialog = true;
             quick->close();
@@ -1355,8 +1435,8 @@ TEST_F(MainWindowTest, TriggeringDynamicHelpAndPreferencesActionsCreatesDialogs)
     app->processEvents();
 
     bool foundPreferencesDialog = false;
-    for (QWidget* w : QApplication::topLevelWidgets()) {
-        if (auto* quick = qobject_cast<QQuickWidget*>(w);
+    for (QWindow* w : QGuiApplication::topLevelWindows()) {
+        if (auto* quick = qobject_cast<QQuickView*>(w);
             quick && quick->source().toString().contains("PreferencesDialog.qml")) {
             foundPreferencesDialog = true;
             quick->close();
@@ -1365,89 +1445,47 @@ TEST_F(MainWindowTest, TriggeringDynamicHelpAndPreferencesActionsCreatesDialogs)
     EXPECT_TRUE(foundPreferencesDialog);
 }
 
-TEST_F(MainWindowTest, AiChatToolbarButtonAndMenuActionRevealDock)
+TEST_F(MainWindowTest, AiChatToolbarButtonAndMenuActionRevealPanel)
 {
-    ASSERT_NE(window->m_chatDock, nullptr);
-
     window->show();
     app->processEvents();
-
-    window->m_chatDock->hide();
-    app->processEvents();
-    EXPECT_TRUE(window->m_chatDock->isHidden());
-
-    QAction* aiChatAction = findActionByObjectName("actionAIChatDock");
-    ASSERT_NE(aiChatAction, nullptr);
-    aiChatAction->trigger();
-    app->processEvents();
-    EXPECT_FALSE(window->m_chatDock->isHidden());
-
-    window->m_chatDock->hide();
-    app->processEvents();
-    EXPECT_TRUE(window->m_chatDock->isHidden());
-
-    QToolButton* aiButton = window->findChild<QToolButton*>("aiChatToolbarButton");
-    ASSERT_NE(aiButton, nullptr);
-    aiButton->click();
-    app->processEvents();
-    EXPECT_FALSE(window->m_chatDock->isHidden());
+    auto* panel = editorItem(window->rootObject(), "chatPanel");
+    ASSERT_NE(panel, nullptr);
+    EXPECT_FALSE(panel->isVisible());
+    auto* action = findActionByObjectName("actionAIChatDock");
+    ASSERT_NE(action, nullptr);
+    action->trigger();
+    EXPECT_TRUE(panel->isVisible());
+    window->rootObject()->setProperty("chatOpen", false);
+    QTest::qWait(120);
+    clickEditorItem(window, editorItem(window->rootObject(), "modeAnyAiChatAction"));
+    EXPECT_TRUE(panel->isVisible());
 }
 
-TEST_F(MainWindowTest, AssetBrowserMenuActionTracksDockVisibility)
+TEST_F(MainWindowTest, AssetBrowserMenuActionTracksPanelVisibility)
 {
-    ASSERT_NE(window->m_assetBrowserDock, nullptr);
-
-    window->show();
-    app->processEvents();
-
-    window->m_assetBrowserDock->hide();
-    app->processEvents();
-    EXPECT_TRUE(window->m_assetBrowserDock->isHidden());
-
-    window->ui->actionAsset_Browser->setChecked(true);
-    app->processEvents();
-    EXPECT_TRUE(window->ui->actionAsset_Browser->isChecked());
-    EXPECT_FALSE(window->m_assetBrowserDock->isHidden());
-
-    window->ui->actionAsset_Browser->setChecked(false);
-    app->processEvents();
-    EXPECT_FALSE(window->ui->actionAsset_Browser->isChecked());
-    EXPECT_TRUE(window->m_assetBrowserDock->isHidden());
+    auto* action = window->ui->actionAsset_Browser;
+    action->trigger();
+    auto* panel = editorItem(window->rootObject(), "assetBrowserPanel");
+    ASSERT_NE(panel, nullptr);
+    EXPECT_TRUE(panel->isVisible());
+    action->trigger();
+    EXPECT_FALSE(panel->isVisible());
 }
 
-TEST_F(MainWindowTest, BottomToolDockRedocksAndUsesDefaultDockedHeight)
+TEST_F(MainWindowTest, BottomToolDividerResizesViewport)
 {
-    ASSERT_NE(window->m_assetBrowserDock, nullptr);
-    ASSERT_NE(window->m_assetBrowserDock->widget(), nullptr);
-
     window->show();
-    app->processEvents();
-
-    window->showBottomToolDock(window->m_assetBrowserDock);
-    app->processEvents();
-
-    EXPECT_FALSE(window->m_assetBrowserDock->isFloating());
-    EXPECT_EQ(window->dockWidgetArea(window->m_assetBrowserDock), Qt::BottomDockWidgetArea);
-    EXPECT_FALSE(window->m_assetBrowserDock->isHidden());
-    EXPECT_EQ(window->m_assetBrowserDock->widget()->maximumHeight(),
-              MainWindow::kDefaultDockedHeight);
-
-    window->m_assetBrowserDock->setFloating(true);
-    app->processEvents();
-    EXPECT_TRUE(window->m_assetBrowserDock->isFloating());
-
-    window->m_assetBrowserDock->hide();
-    app->processEvents();
-
-    window->showBottomToolDock(window->m_assetBrowserDock);
-    app->processEvents();
-
-    EXPECT_FALSE(window->m_assetBrowserDock->isFloating());
-    EXPECT_EQ(window->dockWidgetArea(window->m_assetBrowserDock), Qt::BottomDockWidgetArea);
-    EXPECT_FALSE(window->m_assetBrowserDock->isHidden());
-    EXPECT_LT(window->m_assetBrowserDock->maximumHeight(), QWIDGETSIZE_MAX);
-    EXPECT_EQ(window->m_assetBrowserDock->widget()->maximumHeight(),
-              MainWindow::kDefaultDockedHeight);
+    QTest::qWait(100);
+    auto* panel = editorItem(window->rootObject(), "bottomTools");
+    ASSERT_NE(panel, nullptr);
+    const auto height = panel->height();
+    const QPoint handle = panel->mapToScene(QPointF(80, -3)).toPoint();
+    QTest::mousePress(window, Qt::LeftButton, {}, handle);
+    QTest::mouseMove(window, handle - QPoint(0, 50), 30);
+    QTest::mouseRelease(window, Qt::LeftButton, {}, handle - QPoint(0, 50));
+    QTest::qWait(100);
+    EXPECT_GT(panel->height(), height);
 }
 
 TEST_F(MainWindowTest, LoadFileQueuesNonSceneFileAndTracksRecentFiles)
@@ -1500,20 +1538,20 @@ TEST_F(MainWindowTest, FrameEndedStatusMessageCoversSelectionKindsAndTransformSp
     TransformOperator::getSingleton()->setTransformSpace(TransformOperator::SPACE_WORLD);
     SelectionSet::getSingleton()->selectOne(node);
     EXPECT_TRUE(window->frameEnded(evt));
-    EXPECT_TRUE(window->ui->statusBar->currentMessage().startsWith("World | Nodes: 1"));
+    EXPECT_TRUE(window->rootObject()->property("selection").toString().startsWith("World | Nodes: 1"));
 
     SelectionSet::getSingleton()->selectOne(entity);
     EXPECT_TRUE(window->frameEnded(evt));
-    EXPECT_TRUE(window->ui->statusBar->currentMessage().startsWith("World | Entities: 1"));
+    EXPECT_TRUE(window->rootObject()->property("selection").toString().startsWith("World | Entities: 1"));
 
     SelectionSet::getSingleton()->selectOne(entity->getSubEntity(0));
     EXPECT_TRUE(window->frameEnded(evt));
-    EXPECT_TRUE(window->ui->statusBar->currentMessage().startsWith("World | Submeshes: 1"));
+    EXPECT_TRUE(window->rootObject()->property("selection").toString().startsWith("World | Submeshes: 1"));
 
     TransformOperator::getSingleton()->setTransformSpace(TransformOperator::SPACE_LOCAL);
     SelectionSet::getSingleton()->clear();
     EXPECT_TRUE(window->frameEnded(evt));
-    EXPECT_TRUE(window->ui->statusBar->currentMessage().startsWith("Local | No selection"));
+    EXPECT_TRUE(window->rootObject()->property("selection").toString().startsWith("Local | No selection"));
 }
 
 TEST_F(MainWindowTest, FrameRenderingQueuedAdvancesEnabledAnimationWhenPlaying)
@@ -1576,9 +1614,9 @@ TEST_F(MainWindowTest, DuplicateSelectedReplacesSelectionWithClonedNodes)
 
 // NOTE: a former ConstructorAppliesCustomPaletteFromSettings test was removed
 // here. It reconstructed a full MainWindow with palette="custom" persisted,
-// which made the constructor call QApplication::setPalette() — a global,
+// which made the constructor call QGuiApplication::setPalette() — a global,
 // synchronous palette repaint of the freshly-built widget tree (incl. the QML
-// QQuickWidgets) that consistently wedged the headless xcb/Xvfb CI runner
+// QQuickViews) that consistently wedged the headless xcb/Xvfb CI runner
 // (killed ~60s in, before the per-suite timeout — OOM/deadlock). The custom
 // palette path (custom_Palette_Color_Selected) is // LCOV_EXCL-marked (not a
 // coverage target), and the light/dark menu-action behaviour is already

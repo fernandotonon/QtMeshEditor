@@ -8,6 +8,7 @@ import CloudProjects 1.0
 // Issue #691: paginated My Cloud Projects list with per-file open.
 Window {
     id: dialog
+    EditorPalette { id: projectColors }
     title: CloudProjectsController.viewingProjectFiles
            ? ("Project files — " + CloudProjectsController.activeProjectName)
            : "My Cloud Projects"
@@ -219,13 +220,13 @@ Window {
                                 InspectorLabel {
                                     text: CloudProjectsController.formatProjectSubtitle(
                                               projectRow.modelData)
-                                    color: "#9a9a9a"
+                                    color: projectColors.placeholderText
                                     Layout.fillWidth: true
                                 }
                                 InspectorLabel {
                                     visible: !!(projectRow.modelData.mainFile)
                                     text: projectRow.modelData.mainFile
-                                    color: "#9a9a9a"
+                                    color: projectColors.placeholderText
                                     font.pixelSize: 10
                                     Layout.fillWidth: true
                                     elide: Text.ElideMiddle
@@ -283,7 +284,7 @@ Window {
 
                 InspectorLabel {
                     text: "Choose a file to open in the editor. Textures and materials are downloaded automatically when needed."
-                    color: "#9a9a9a"
+                    color: projectColors.placeholderText
                     Layout.fillWidth: true
                 }
 
@@ -333,7 +334,7 @@ Window {
                                 InspectorLabel {
                                     text: CloudProjectsController.formatFileSubtitle(
                                               fileRow.modelData)
-                                    color: "#9a9a9a"
+                                    color: projectColors.placeholderText
                                     Layout.fillWidth: true
                                 }
                             }
@@ -395,7 +396,7 @@ Window {
                          && !!CloudProjectsController.listError
                          && CloudProjectsController.projects.length === 0
                 text: CloudProjectsController.listError
-                color: "#e07070"
+                color: projectColors.errorText
                 horizontalAlignment: Text.AlignHCenter
             }
 
@@ -407,7 +408,7 @@ Window {
                          && !CloudProjectsController.loadingProjectFiles
                          && CloudProjectsController.projectFiles.length === 0
                 text: "This project has no uploaded files yet."
-                color: "#9a9a9a"
+                color: projectColors.placeholderText
                 horizontalAlignment: Text.AlignHCenter
             }
         }
@@ -416,7 +417,7 @@ Window {
             Layout.fillWidth: true
             visible: dialog.statusMessage.length > 0
             text: dialog.statusMessage
-            color: dialog.statusIsError ? "#e07070" : PropertiesPanelController.textColor
+            color: dialog.statusIsError ? projectColors.errorText : PropertiesPanelController.textColor
         }
 
         RowLayout {

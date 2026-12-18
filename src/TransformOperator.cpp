@@ -1,6 +1,6 @@
 #include <QtDebug>
 #include <QSettings>
-#include <QApplication>
+#include <QGuiApplication>
 #include <QJsonObject>
 #include <cmath>
 #include <limits>
@@ -708,7 +708,6 @@ void TransformOperator::updateGizmo()
         m_pScaleGizmo->setVisible(false);
     }
     if(m_pActiveWidget) {
-        m_pActiveWidget->setMouseTracking(mTrackingEnable);
         // Crosshair cursor while any paint mode is on so the user
         // gets clear feedback that clicks will paint, not select.
         // Only override the cursor in TS_SELECT — in Translate/Rotate/
@@ -956,14 +955,12 @@ void TransformOperator::onSelectionChanged()
 void TransformOperator::setActiveWidget(OgreWidget* ogreWidget)
 {
     if(m_pActiveWidget) {
-        m_pActiveWidget->setMouseTracking(false);
         disconnect(m_pActiveWidget, &QObject::destroyed, this, nullptr);
     }
 
     m_pActiveWidget = ogreWidget;
 
     if(m_pActiveWidget) {
-        m_pActiveWidget->setMouseTracking(mTrackingEnable);
         connect(m_pActiveWidget, &QObject::destroyed, this, [this]() {
             m_pActiveWidget = nullptr;
         });

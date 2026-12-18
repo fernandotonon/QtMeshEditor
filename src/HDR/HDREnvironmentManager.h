@@ -25,6 +25,9 @@ public:
     static HDREnvironmentManager* getSingletonPtr();
     static void kill();
 
+    /// Invalidate queued jobs and release textures before Ogre shuts down.
+    void releaseRenderResources();
+
     /// Load an environment from an absolute path or a bundled name under
     /// `media/hdri/`. Returns false and leaves the previous environment
     /// unchanged on failure. IBL precompute continues asynchronously.

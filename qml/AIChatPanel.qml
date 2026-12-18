@@ -6,6 +6,7 @@ import PropertiesPanel 1.0
 
 Rectangle {
     id: root
+    EditorPalette { id: chatColors }
     color: PropertiesPanelController.panelColor
 
     // Forward focus to the input field whenever the panel gains active focus
@@ -41,8 +42,8 @@ Rectangle {
             Rectangle {
                 width: agentToggleText.implicitWidth + 12; height: 20; radius: 3
                 color: AIChatManager.agentMode
-                       ? PropertiesPanelController.highlightColor
-                       : PropertiesPanelController.buttonColor
+                       ? chatColors.light
+                       : chatColors.button
                 border.color: PropertiesPanelController.borderColor
                 ToolTip.visible: agentToggleArea.containsMouse
                 ToolTip.delay: 500
@@ -70,7 +71,7 @@ Rectangle {
             Rectangle {
                 visible: AIChatManager.agentMode
                 width: trustText.implicitWidth + 12; height: 20; radius: 3
-                color: AIAgentManager.trustedMode ? "#aa5533" : PropertiesPanelController.buttonColor
+                color: AIAgentManager.trustedMode ? chatColors.pendingFill : chatColors.button
                 border.color: PropertiesPanelController.borderColor
                 ToolTip.visible: trustArea.containsMouse
                 ToolTip.delay: 500
@@ -115,8 +116,8 @@ Rectangle {
                     Rectangle {
                         width: 8; height: 8; radius: 4
                         anchors.verticalCenter: parent.verticalCenter
-                        color: AIChatManager.modelLoading ? "#ddaa33"
-                             : AIChatManager.modelAvailable ? "#44dd44" : "#dd4444"
+                        color: AIChatManager.modelLoading ? chatColors.pendingText
+                             : AIChatManager.modelAvailable ? chatColors.readyText : chatColors.errorText
                     }
                     Text {
                         text: AIChatManager.modelLoading ? "Loading…"
@@ -164,9 +165,8 @@ Rectangle {
 
                         Text {
                             text: "Models"
-                            color: PropertiesPanelController.textColor
-                            opacity: 0.6
-                            font.pixelSize: 10; font.bold: true
+                            color: chatColors.placeholderText
+                            font.pixelSize: 12; font.bold: true
                             leftPadding: 6; topPadding: 2; bottomPadding: 4
                         }
 
@@ -174,8 +174,7 @@ Rectangle {
                             visible: AIChatManager.availableModels.length === 0
                             width: modelPicker.availableWidth
                             text: "No models downloaded yet."
-                            color: PropertiesPanelController.textColor
-                            opacity: 0.6
+                            color: chatColors.placeholderText
                             font.pixelSize: 11; font.italic: true
                             leftPadding: 6; bottomPadding: 4
                             wrapMode: Text.Wrap
@@ -189,31 +188,32 @@ Rectangle {
                                 readonly property bool isCurrent: modelData === AIChatManager.currentModelName
                                                                   && (AIChatManager.modelAvailable || AIChatManager.modelLoading)
                                 width: modelPicker.availableWidth
-                                height: 24; radius: 3
-                                color: rowArea.containsMouse ? PropertiesPanelController.highlightColor : "transparent"
+                                height: 32; radius: 4
+                                color: rowArea.containsMouse ? chatColors.light
+                                    : isCurrent ? chatColors.button : "transparent"
+                                border.color: rowArea.containsMouse ? chatColors.accent : "transparent"
                                 RowLayout {
                                     anchors { fill: parent; leftMargin: 6; rightMargin: 6 }
                                     spacing: 6
                                     Text {
                                         Layout.preferredWidth: 12
                                         text: modelRow.isCurrent ? (AIChatManager.modelLoading ? "…" : "✓") : ""
-                                        color: PropertiesPanelController.accentColor
+                                        color: chatColors.accent
                                         font.pixelSize: 11; font.bold: true
                                     }
                                     Text {
                                         Layout.fillWidth: true
                                         text: modelRow.modelData
                                         color: PropertiesPanelController.textColor
-                                        font.pixelSize: 11
+                                        font.pixelSize: 13
                                         font.bold: modelRow.isCurrent
                                         elide: Text.ElideMiddle
                                     }
                                     Text {
                                         visible: AIAgentManager.modelIsRecommended(modelRow.modelData)
                                         text: "agent"
-                                        color: PropertiesPanelController.textColor
-                                        opacity: 0.55
-                                        font.pixelSize: 9
+                                        color: chatColors.placeholderText
+                                        font.pixelSize: 11
                                     }
                                 }
                                 MouseArea {
@@ -246,9 +246,9 @@ Rectangle {
                                 readonly property bool actionEnabled: modelData.action !== "unload"
                                     || (AIChatManager.modelAvailable && !AIChatManager.modelLoading)
                                 width: modelPicker.availableWidth
-                                height: 24; radius: 3
+                                height: 30; radius: 4
                                 color: actionArea.containsMouse && actionEnabled
-                                       ? PropertiesPanelController.highlightColor : "transparent"
+                                       ? chatColors.light : "transparent"
                                 Text {
                                     anchors { left: parent.left; leftMargin: 24; verticalCenter: parent.verticalCenter }
                                     text: actionRow.modelData.label
@@ -326,8 +326,7 @@ Rectangle {
             anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
             width: visible ? statusActionText.implicitWidth + 14 : 0
             height: 20; radius: 3
-            color: statusActionArea.containsMouse ? Qt.lighter(PropertiesPanelController.highlightColor, 1.2)
-                                                  : PropertiesPanelController.highlightColor
+            color: statusActionArea.containsMouse ? chatColors.light : chatColors.button
             border.color: PropertiesPanelController.borderColor
             Text {
                 id: statusActionText
@@ -465,9 +464,9 @@ Rectangle {
                             : modelData.status === "running"   ? "▶"
                             : modelData.status === "skipped"   ? "–"
                             : modelData.status === "repaired"  ? "↻" : "○"
-                        color: modelData.status === "succeeded" ? "#66cc66"
-                             : modelData.status === "failed"    ? "#dd5555"
-                             : modelData.status === "running"   ? PropertiesPanelController.accentColor
+                        color: modelData.status === "succeeded" ? chatColors.readyText
+                             : modelData.status === "failed"    ? chatColors.errorText
+                             : modelData.status === "running"   ? chatColors.accent
                              : PropertiesPanelController.textColor
                         font.pixelSize: 11
                     }
@@ -509,7 +508,7 @@ Rectangle {
                     color: PropertiesPanelController.borderColor
                     Rectangle {
                         height: parent.height; radius: parent.radius
-                        color: PropertiesPanelController.accentColor
+                        color: chatColors.accent
                         // indeterminate (total unknown) → a full faint bar
                         width: AIAgentManager.stepProgress >= 0
                                ? parent.width * AIAgentManager.stepProgress : parent.width
@@ -529,7 +528,7 @@ Rectangle {
         height: visible ? confirmCol.implicitHeight + 12 : 0
         radius: 4
         color: Qt.rgba(0.9, 0.5, 0.2, 0.15)
-        border.color: "#cc7733"
+        border.color: chatColors.pendingText
 
         Column {
             id: confirmCol
@@ -553,7 +552,7 @@ Rectangle {
                     ]
                     Rectangle {
                         width: btnText.implicitWidth + 16; height: 22; radius: 3
-                        color: btnArea.containsMouse ? PropertiesPanelController.accentColor : PropertiesPanelController.buttonColor
+                        color: btnArea.containsMouse ? chatColors.light : chatColors.button
                         border.color: PropertiesPanelController.borderColor
                         Text { id: btnText; anchors.centerIn: parent; text: modelData.label; color: PropertiesPanelController.textColor; font.pixelSize: 10 }
                         MouseArea {
@@ -581,7 +580,7 @@ Rectangle {
             model: 3
             Rectangle {
                 width: 6; height: 6; radius: 3
-                color: PropertiesPanelController.accentColor
+                color: chatColors.accent
                 opacity: 0.3
                 SequentialAnimation on opacity {
                     loops: Animation.Infinite
@@ -606,11 +605,11 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             width: stopText.implicitWidth + 12; height: 14; radius: 3
             color: stopArea.containsMouse ? Qt.rgba(0.85, 0.3, 0.3, 0.3) : "transparent"
-            border.color: "#cc5555"
+            border.color: chatColors.errorText
             Text {
                 id: stopText
                 anchors.centerIn: parent
-                text: "Stop"; color: "#dd7777"; font.pixelSize: 9
+                text: "Stop"; color: chatColors.errorText; font.pixelSize: 9
             }
             MouseArea {
                 id: stopArea
@@ -664,8 +663,8 @@ Rectangle {
             anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: 8 }
             width: 32; height: 32; radius: 4
             color: sendBtnArea.containsMouse
-                   ? PropertiesPanelController.accentColor
-                   : PropertiesPanelController.buttonColor
+                   ? chatColors.light
+                   : chatColors.button
             enabled: AIChatManager.modelAvailable
 
             Text {
@@ -700,7 +699,7 @@ Rectangle {
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             text: "✦"
-            color: PropertiesPanelController.accentColor
+            color: chatColors.accent
             font.pixelSize: 28
         }
         Text {
@@ -747,10 +746,10 @@ Rectangle {
             var isTool = msg.isTool
             var role   = msg.role
             var roleColor, roleLabel
-            if (isTool)                  { roleColor = "#88cc88"; roleLabel = "⚙ tool" }
-            else if (role === "user")    { roleColor = "#88aacc"; roleLabel = "you" }
-            else if (role === "plan")    { roleColor = "#ccaa66"; roleLabel = "plan" }
-            else                         { roleColor = "#aaaaaa"; roleLabel = "assistant" }
+            if (isTool)                  { roleColor = chatColors.readyText; roleLabel = "⚙ tool" }
+            else if (role === "user")    { roleColor = chatColors.accent; roleLabel = "you" }
+            else if (role === "plan")    { roleColor = chatColors.pendingText; roleLabel = "plan" }
+            else                         { roleColor = chatColors.placeholderText; roleLabel = "assistant" }
 
             // Assistant messages may be structured JSON (v1 loop) — render appropriately.
             var displayText = msg.text
@@ -771,7 +770,7 @@ Rectangle {
 
             if (i > 0) html += "<br>"
             if (role === "user") {
-                html += '<p align="right"><font color="#88aacc"><small><b>you</b></small></font><br>'
+                html += '<p align="right"><font color="' + chatColors.accent + '"><small><b>you</b></small></font><br>'
                 html += escHtml(displayText) + '</p>'
             } else {
                 html += '<font color="' + roleColor + '"><small><b>' + roleLabel + '</b></small></font><br>'
@@ -782,7 +781,7 @@ Rectangle {
         // In-progress streaming text (v1 loop only)
         if (AIChatManager.streamingText.length > 0) {
             if (msgs.length > 0) html += "<br>"
-            html += '<font color="#aaaaaa"><small><b>assistant</b></small></font><br>'
+            html += '<font color="' + chatColors.placeholderText + '"><small><b>assistant</b></small></font><br>'
             html += escHtml(AIChatManager.streamingText)
         }
 

@@ -1,10 +1,11 @@
+#include <QElapsedTimer>
 #include "CanvasWorkflow.h"
 #include <QAction>
 #include <QFile>
 #include <QImage>
 #include <QQmlContext>
 #include <QQuickItem>
-#include <QQuickWidget>
+#include <QQuickView>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QTest>
@@ -23,12 +24,12 @@ QQuickItem *findCard(QQuickItem *item, const QString &name) {
 
 TEST(CanvasWorkspace, GraphAreaAcceptsNodeSelection) {
     CanvasWorkflow workflow;
-    QQuickWidget view;
+    QQuickView view;
     view.rootContext()->setContextProperty("workflow", &workflow);
-    view.setResizeMode(QQuickWidget::SizeRootObjectToView);
+    view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.resize(1100, 700);
     view.setSource(QUrl("qrc:/MaterialEditorQML/WorkflowCanvas.qml"));
-    ASSERT_EQ(view.status(), QQuickWidget::Ready);
+    ASSERT_EQ(view.status(), QQuickView::Ready);
     auto id = workflow.add("Import mesh", 20, 20);
     view.show();
     QCoreApplication::processEvents();
@@ -53,7 +54,7 @@ TEST(CanvasWorkspace, CardEditsAndExpandsSourceImage) {
     ASSERT_TRUE(workflow.link(generator, optimizer));
     workflow.edit(imageNode, path);
 
-    QQuickWidget view;
+    QQuickView view;
     QAction save(&view);
     QUrl requestedImage;
     QObject::connect(&save, &QAction::triggered, &view, [&] {
@@ -61,10 +62,10 @@ TEST(CanvasWorkspace, CardEditsAndExpandsSourceImage) {
     });
     view.rootContext()->setContextProperty("workflow", &workflow);
     view.rootContext()->setContextProperty("canvasSaveThumbnail", &save);
-    view.setResizeMode(QQuickWidget::SizeRootObjectToView);
+    view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.resize(1200, 700);
     view.setSource(QUrl("qrc:/MaterialEditorQML/WorkflowCanvas.qml"));
-    ASSERT_EQ(view.status(), QQuickWidget::Ready);
+    ASSERT_EQ(view.status(), QQuickView::Ready);
     view.show();
     QCoreApplication::processEvents();
 
@@ -124,12 +125,12 @@ TEST(CanvasWorkspace, ActiveGenerationCardCancelsWorkflow) {
     workflow.run(source, false);
     ASSERT_TRUE(QTest::qWaitFor([&] { return !workflow.busy(); }, 3000));
 
-    QQuickWidget view;
+    QQuickView view;
     view.rootContext()->setContextProperty("workflow", &workflow);
-    view.setResizeMode(QQuickWidget::SizeRootObjectToView);
+    view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.resize(1200, 700);
     view.setSource(QUrl("qrc:/MaterialEditorQML/WorkflowCanvas.qml"));
-    ASSERT_EQ(view.status(), QQuickWidget::Ready);
+    ASSERT_EQ(view.status(), QQuickView::Ready);
     view.show();
     workflow.run(downstream, false);
     QCoreApplication::processEvents();
@@ -146,13 +147,7 @@ TEST(CanvasWorkspace, ActiveGenerationCardCancelsWorkflow) {
 #include "CanvasPlanner.h"
 #include "LLMManager.h"
 #include <QApplication>
-#include <QCheckBox>
-#include <QComboBox>
-#include <QDialog>
 #include <QJsonDocument>
-#include <QLineEdit>
-#include <QPlainTextEdit>
-#include <QPushButton>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
@@ -215,41 +210,39 @@ TEST(CanvasWorkspace, StructuredProposalNeedsApprovalAndRefinesWithoutSourcePath
             socket->disconnectFromHost();
         });
     });
-    QTimer timeout;
-    timeout.setSingleShot(true);
-    QObject::connect(&timeout, &QTimer::timeout, [] {
-        if (auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
-            d->reject();
-    });
-    timeout.start(5000);
+    QQuickView editor;
     auto openPlanner = [&] {
-        QTimer::singleShot(0, [&] {
-            auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QTimer poll;
+        QElapsedTimer elapsed;
+        elapsed.start();
+        bool started = false;
+        QObject::connect(&poll, &QTimer::timeout, [&] {
+            auto* d = editor.findChild<QQuickWindow*>("canvasPlannerWindow");
             ASSERT_NE(d, nullptr);
-            auto *remote = d->findChild<QCheckBox *>("canvasCustomEndpoint");
-            ASSERT_NE(remote, nullptr);
-            auto *endpoint = d->findChild<QLineEdit *>("canvasEndpoint");
-            ASSERT_NE(endpoint, nullptr);
-            if (expectedNodes == 1) {
-                EXPECT_FALSE(remote->isChecked());
-                EXPECT_TRUE(endpoint->isHidden());
-                auto *picker = d->findChild<QComboBox *>("canvasLocalModel");
-                ASSERT_NE(picker, nullptr);
-                EXPECT_GE(picker->findData(modelFile.fileName()), 0);
+            if (elapsed.elapsed() > 5000) {
+                d->close();
+                FAIL() << "Proposal did not arrive";
             }
-            remote->setChecked(true);
-            d->findChild<QLineEdit *>("canvasEndpoint")
-                ->setText(QString("http://127.0.0.1:%1/test").arg(server.serverPort()));
-            d->findChild<QLineEdit *>("canvasModel")->setText("test");
-            d->findChild<QPlainTextEdit *>("canvasRequest")->setPlainText(requestText);
-            auto *proposal = d->findChild<QPlainTextEdit *>("canvasProposal");
-            QObject::connect(proposal, &QPlainTextEdit::textChanged, d, [&, d] {
+            if (!started) {
+                started = true;
+                if (expectedNodes == 1) {
+                    EXPECT_FALSE(d->property("remote").toBool());
+                    EXPECT_EQ(d->property("modelPath").toString(), modelFile.fileName());
+                }
+                d->setProperty("remote", true);
+                d->setProperty("endpoint", QString("http://127.0.0.1:%1/test").arg(server.serverPort()));
+                d->setProperty("modelName", "test");
+                d->setProperty("request", requestText);
+                ASSERT_TRUE(QMetaObject::invokeMethod(d->findChild<QObject*>("canvasSend"), "click"));
+            } else if (!d->property("proposal").toString().isEmpty()) {
+                // Closing the planner can process another timer event. Approve once.
+                poll.stop();
                 EXPECT_EQ(graph.nodes().size(), expectedNodes);
-                QTimer::singleShot(0, d, [d] { d->findChild<QPushButton *>("canvasApply")->click(); });
-            });
-            d->findChild<QPushButton *>("canvasSend")->click();
+                ASSERT_TRUE(QMetaObject::invokeMethod(d->findChild<QObject*>("canvasApply"), "click"));
+            }
         });
-        showCanvasPlanner(nullptr, &graph, &session);
+        poll.start(10);
+        showCanvasPlanner(&editor, &graph, &session);
     };
     openPlanner();
     EXPECT_FALSE(request.contains("/private/artist"));
@@ -260,7 +253,6 @@ TEST(CanvasWorkspace, StructuredProposalNeedsApprovalAndRefinesWithoutSourcePath
     request.clear();
     requestText = "Export that result.";
     expectedNodes = 2;
-    timeout.start(5000);
     openPlanner();
     EXPECT_TRUE(request.contains("Add a repair step."));
     EXPECT_TRUE(request.contains("Export that result."));
@@ -272,12 +264,12 @@ TEST(CanvasWorkspace, LibraryFindsModesAndAddsCompatibleSteps) {
     CanvasWorkflow workflow;
     const auto model = workflow.add("Import mesh", 20, 20);
     const auto image = workflow.add("Import image", 20, 240);
-    QQuickWidget view;
+    QQuickView view;
     view.rootContext()->setContextProperty("workflow", &workflow);
-    view.setResizeMode(QQuickWidget::SizeRootObjectToView);
+    view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.resize(1150, 700);
     view.setSource(QUrl("qrc:/MaterialEditorQML/WorkflowCanvas.qml"));
-    ASSERT_EQ(view.status(), QQuickWidget::Ready);
+    ASSERT_EQ(view.status(), QQuickView::Ready);
     view.show();
     QCoreApplication::processEvents();
     const auto item = [&](const QString &name) { return findCard(view.rootObject(), name); };

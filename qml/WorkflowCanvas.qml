@@ -1,30 +1,24 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import "qrc:/menus"
 
 Rectangle {
     id: root
-    SystemPalette {
+    EditorPalette {
         id: theme
     }
     readonly property bool dark: theme.window.hslLightness < .5
-    readonly property color accent: dark ? "#69dfaf" : "#127450"
-    readonly property color surface: dark ? "#1c232b" : "#ffffff"
-    readonly property color background: dark ? "#10151b" : "#edf1f4"
-    readonly property color recessed: dark ? "#151b22" : "#f3f6f8"
-    readonly property color hoverSurface: dark ? "#293440" : "#e6edf1"
-    readonly property color outline: dark ? "#34404c" : "#cbd5de"
-    readonly property color ink: dark ? "#edf3f7" : "#192831"
-    readonly property color muted: dark ? "#a9b8c4" : "#526572"
-    readonly property color danger: dark ? "#ff9f99" : "#ad3636"
+    readonly property color accent: theme.accent
+    readonly property color surface: theme.base
+    readonly property color background: theme.window
+    readonly property color recessed: theme.window
+    readonly property color hoverSurface: theme.light
+    readonly property color outline: theme.mid
+    readonly property color ink: theme.windowText
+    readonly property color muted: theme.placeholderText
+    readonly property color danger: theme.errorText
     color: background
-    palette.window: surface
-    palette.base: recessed
-    palette.text: ink
-    palette.windowText: ink
-    palette.button: surface
-    palette.buttonText: ink
-    palette.highlight: accent
     property var selection: []
     property string selected: ""
     property string sourcePort: ""
@@ -165,7 +159,7 @@ Rectangle {
         hoverEnabled: true
         contentItem: Text {
             text: action.text
-            color: action.primary ? "#10261b" : action.danger ? root.danger : root.ink
+            color: action.primary ? theme.highlightedText : action.danger ? root.danger : root.ink
             font.pixelSize: 12
             font.weight: action.primary ? Font.DemiBold : Font.Medium
             verticalAlignment: Text.AlignVCenter
@@ -175,7 +169,7 @@ Rectangle {
         }
         background: Rectangle {
             radius: 7
-            color: action.primary ? (action.hovered ? "#8aebc4" : "#69dfaf") : action.hovered || action.checked ? root.hoverSurface : action.flatStyle ? "transparent" : root.recessed
+            color: action.primary ? (action.hovered ? Qt.lighter(theme.highlight, 1.12) : theme.highlight) : action.hovered || action.checked ? root.hoverSurface : action.flatStyle ? "transparent" : root.recessed
             border.width: action.activeFocus || (!action.flatStyle && !action.primary) ? 1 : 0
             border.color: action.activeFocus ? root.accent : root.outline
         }
@@ -205,30 +199,8 @@ Rectangle {
     property string meshArtifact: current && (root.registry.find(op => op.name === current.op).output === "Mesh"
                                               || (current.artifact || "").endsWith(".glb")) ? current.artifact || "" : ""
 
-    component CardChoice: ComboBox {
-        id: choice
+    component CardChoice: ThemedComboBox {
         font.pixelSize: 12
-        leftPadding: 9
-        rightPadding: 26
-        hoverEnabled: true
-        background: Rectangle {
-            radius: 7
-            color: choice.hovered ? root.hoverSurface : root.recessed
-            border.color: choice.activeFocus ? root.accent : root.outline
-        }
-        contentItem: Text {
-            text: choice.displayText
-            font: choice.font
-            color: root.ink
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-        }
-        indicator: Text {
-            x: choice.width - width - 10
-            anchors.verticalCenter: parent.verticalCenter
-            text: "▾"
-            color: root.muted
-        }
     }
 
     component CardField: TextField {
@@ -645,37 +617,37 @@ Rectangle {
                                     root.selectNode(card.modelData, false);
                                     nodeMenu.open();
                                 }
-                                Menu {
+                                ThemedMenu {
                                     id: nodeMenu
                                     y: parent.height
-                                    MenuItem {
+                                    ThemedMenuItem {
                                         text: "Batch inputs…"
                                         enabled: !workflow.busy && card.modelData.op.startsWith("Import")
                                         onTriggered: canvasBatch.trigger()
                                     }
-                                    MenuSeparator {}
-                                    MenuItem {
+                                    ThemedMenuSeparator {}
+                                    ThemedMenuItem {
                                         text: "Disconnect input"
                                         enabled: !workflow.busy && !!card.modelData.parent
                                         onTriggered: workflow.unlink(card.modelData.id)
                                     }
-                                    MenuItem {
+                                    ThemedMenuItem {
                                         text: "Disconnect second input"
                                         enabled: !workflow.busy && !!card.modelData.second
                                         onTriggered: workflow.unlink(card.modelData.id, true)
                                     }
-                                    MenuItem {
+                                    ThemedMenuItem {
                                         text: "Group selection"
                                         enabled: !workflow.busy && root.selection.length > 1
                                         onTriggered: workflow.group(root.selection, true)
                                     }
-                                    MenuItem {
+                                    ThemedMenuItem {
                                         text: "Ungroup"
                                         enabled: !workflow.busy && !!card.modelData.group
                                         onTriggered: workflow.group(workflow.nodes.filter(n => n.group === card.modelData.group).map(n => n.id), false)
                                     }
-                                    MenuSeparator {}
-                                    MenuItem {
+                                    ThemedMenuSeparator {}
+                                    ThemedMenuItem {
                                         text: "Remove node"
                                         enabled: !workflow.busy
                                         onTriggered: workflow.remove(card.modelData.id)

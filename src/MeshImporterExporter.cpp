@@ -26,6 +26,7 @@ THE SOFTWARE.
 -----------------------------------------------------------------------------------
 */
 
+#include "EditorDialogs.h"
 #include "MaterialPreviewState.h"
 #include "MeshImporterExporter.h"
 #include "AlembicImporter.h"
@@ -40,11 +41,9 @@ THE SOFTWARE.
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
 #include <QCryptographicHash>
-#include <QApplication>
-#include <QFileDialog>
+#include <QGuiApplication>
 #include <QImage>
 #include <QTimer>
-#include <QMessageBox>
 #include <QDebug>
 #include <QFile>
 #include <QDir>
@@ -3304,7 +3303,7 @@ void MeshImporterExporter::importer(const QStringList &_uriList, unsigned int ad
                     // A modal dialog would hang a headless run, so only show one
                     // when a window is actually on screen.
                     bool haveWindow = false;
-                    for (const QWidget* w : QApplication::topLevelWidgets())
+                    for (const QWindow* w : QGuiApplication::topLevelWindows())
                         if (w && w->isVisible()) { haveWindow = true; break; }
                     if (haveWindow)
                         showImportProblem(QStringLiteral("MetaHuman DNA"),
@@ -4460,32 +4459,30 @@ void injectMorphWeightAnimations(const QString& filePath,
 
 } // namespace
 
-QString MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, QWidget* parent)
+QString MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, QObject* /*parent*/)
 {
     if(!_sn)
     {
-        QMessageBox::warning(parent,"No object","Which object are you trying to export?",QMessageBox::Ok);
+        EditorDialogs::notify(nullptr,"No object","Which object are you trying to export?");
         return QString();
     }
     if (ConstraintManager::isHandleNode(_sn)) {
-        QMessageBox::information(parent, QObject::tr("IK handle"),
+        EditorDialogs::notify(nullptr, QObject::tr("IK handle"),
                                  QObject::tr("IK handles are editor-only and are not exported. Select the character instead."));
         return QString();
     }
 
     if (Manager::getSingleton()->getSceneMgr()->hasEntity(_sn->getName())) {
         if (auto* tpc = TexturePaintController::instance()) {
-            if (!tpc->confirmFlattenLayersForExport(parent))
+            if (!tpc->confirmFlattenLayersForExport())
                 return QString();
         }
     }
 
     QString filter = "Ogre Mesh (*.mesh)";
-    QString fileName = QFileDialog::getSaveFileName(parent, QObject::tr("Export Mesh"),
-                                                    _sn->getName().data(),
-                                                    exportFileDialogFilter(),&filter,
-                                                    QFileDialog::DontUseNativeDialog
-                                                    | QFileDialog::DontUseCustomDirectoryIcons);
+    QString fileName = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
+        QObject::tr("Export Mesh"), QString::fromStdString(_sn->getName()),
+        exportFileDialogFilter(), {}, &filter);
     if(fileName.isEmpty()) return QString();
 
     QString uri = formatFileURI(fileName, filter);

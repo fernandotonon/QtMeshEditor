@@ -1,3 +1,4 @@
+#include "EditorDialogs.h"
 #include "LLMManager.h"
 #include <QJSEngine>
 #include "GamificationManager.h"
@@ -5,7 +6,6 @@
 #include <QStandardPaths>
 #include <QDebug>
 #include <QFileInfo>
-#include <QFileDialog>
 #include <QUrl>
 #include <QRegularExpression>
 #include "AppStorage.h"
@@ -398,19 +398,16 @@ void LLMManager::setModelsDirectoryFromUrl(const QUrl &url)
 
 void LLMManager::browseForModelsDirectory()
 {
-    QString dir = QFileDialog::getExistingDirectory(
-        nullptr,
+    QString dir = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Folder,
         "Select Models Directory",
-        m_modelsDirectory
-    );
+        m_modelsDirectory);
     if (!dir.isEmpty())
         setModelsDirectory(dir);
 }
 
 void LLMManager::browseForModelFile()
 {
-    QString file = QFileDialog::getOpenFileName(
-        nullptr,
+    QString file = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         "Load AI Model",
         m_modelsDirectory,
         "GGUF models (*.gguf);;Binary models (*.bin);;All files (*)"

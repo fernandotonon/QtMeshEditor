@@ -1,3 +1,4 @@
+#include "EditorDialogs.h"
 #include "MaterialPreviewState.h"
 #include "MaterialPreviewPresets.h"
 #include "MaterialEditorQML.h"
@@ -53,11 +54,8 @@
 #include <OgreRTShaderSystem.h>
 #include <QDebug>
 #include <QBuffer>
-#include <QFileDialog>
 #include <algorithm>
-#include <QColorDialog>
-#include <QApplication>
-#include <QMainWindow>
+#include <QGuiApplication>
 #include <QQmlEngine>
 #include <QJSEngine>
 #include <QQmlApplicationEngine>
@@ -110,7 +108,7 @@ MaterialEditorQML::MaterialEditorQML(QObject *parent)
     // on Linux/Fusion where the Material Editor opened light while the
     // rest of the app was dark.
     if (qApp) {
-        connect(qApp, &QApplication::paletteChanged, this, [this]() {
+        connect(qApp, &QGuiApplication::paletteChanged, this, [this]() {
             emit themeChanged();
         });
     }
@@ -189,64 +187,64 @@ MaterialEditorQML* MaterialEditorQML::qmlInstance(QQmlEngine *engine, QJSEngine 
 }
 
 // -----------------------------------------------------------------------
-// Theme color getters — derive live from QApplication::palette() so the
+// Theme color getters — derive live from QGuiApplication::palette() so the
 // Material Editor follows runtime Light/Dark/Custom palette swaps. The
 // role mapping matches PropertiesPanelController / ThemeManager so the
 // Material Editor and the Inspector keep a single palette vocabulary.
 // -----------------------------------------------------------------------
 QColor MaterialEditorQML::backgroundColor() const
 {
-    return QApplication::palette().color(QPalette::Window);
+    return QGuiApplication::palette().color(QPalette::Window);
 }
 
 QColor MaterialEditorQML::panelColor() const
 {
-    return QApplication::palette().color(QPalette::Window);
+    return QGuiApplication::palette().color(QPalette::Window);
 }
 
 QColor MaterialEditorQML::inputColor() const
 {
-    return QApplication::palette().color(QPalette::Base);
+    return QGuiApplication::palette().color(QPalette::Base);
 }
 
 QColor MaterialEditorQML::headerColor() const
 {
-    return QApplication::palette().color(QPalette::Window).darker(110);
+    return QGuiApplication::palette().color(QPalette::AlternateBase);
 }
 
 QColor MaterialEditorQML::textColor() const
 {
-    return QApplication::palette().color(QPalette::WindowText);
+    return QGuiApplication::palette().color(QPalette::WindowText);
 }
 
 QColor MaterialEditorQML::borderColor() const
 {
-    return QApplication::palette().color(QPalette::Mid);
+    return QGuiApplication::palette().color(QPalette::Mid);
 }
 
 QColor MaterialEditorQML::highlightColor() const
 {
-    return QApplication::palette().color(QPalette::Highlight);
+    return QGuiApplication::palette().color(QPalette::Highlight);
 }
 
 QColor MaterialEditorQML::buttonColor() const
 {
-    return QApplication::palette().color(QPalette::Button);
+    return QGuiApplication::palette().color(QPalette::Button);
 }
 
 QColor MaterialEditorQML::buttonTextColor() const
 {
-    return QApplication::palette().color(QPalette::ButtonText);
+    return QGuiApplication::palette().color(QPalette::ButtonText);
 }
 
 QColor MaterialEditorQML::disabledTextColor() const
 {
-    return QApplication::palette().color(QPalette::PlaceholderText);
+    return QGuiApplication::palette().color(QPalette::PlaceholderText);
 }
 
 QColor MaterialEditorQML::accentColor() const
 {
-    return QApplication::palette().color(QPalette::Highlight);
+    return QGuiApplication::palette().color(QPalette::Highlight);
 }
 
 void MaterialEditorQML::loadMaterial(const QString &materialName)
@@ -1400,8 +1398,7 @@ void MaterialEditorQML::createNewTextureUnit(const QString &name)
 // LCOV_EXCL_START — opens native file dialog, requires user interaction
 void MaterialEditorQML::selectTexture()
 {
-    QString filePath = QFileDialog::getOpenFileName(
-        nullptr, 
+    QString filePath = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         tr("Select a texture"),
         QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
         tr("Texture File (*.bmp *.jpg *.jpeg *.gif *.raw *.png *.tga *.dds *.tim)"));
@@ -2507,10 +2504,9 @@ QString MaterialEditorQML::chooseTextureExportPath()
     QString suggested = m_textureName.isEmpty()
         ? QStringLiteral("texture.png") : m_textureName;
     if (!suggested.contains('.')) suggested += ".png";
-    return QFileDialog::getSaveFileName(
-        nullptr, tr("Export Texture"), suggested,
-        tr("PNG (*.png);;JPEG (*.jpg);;All Files (*)"),
-        nullptr, QFileDialog::DontUseNativeDialog);
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
+        tr("Export Texture"), suggested,
+        tr("PNG (*.png);;JPEG (*.jpg);;All Files (*)"));
 }
 
 void MaterialEditorQML::openTextureFileDialog()
@@ -2555,39 +2551,17 @@ void MaterialEditorQML::openColorPicker(const QString &colorType)
         currentColor = Qt::white;
     }
     
-    // Find the main application window as parent
-    QWidget* parent = nullptr;
-    QWidgetList topLevelWidgets = QApplication::topLevelWidgets();
-    for (QWidget* widget : topLevelWidgets) {
-        if (widget->isVisible() && widget->inherits("QMainWindow")) {
-            parent = widget;
-            break;
-        }
-    }
-    
-    // Create color dialog with proper parent
-    QColorDialog colorDialog(currentColor, parent);
-    colorDialog.setWindowTitle(QString("Select %1 Color").arg(colorType.toUpper()));
-    colorDialog.setOption(QColorDialog::ShowAlphaChannel, false);
-    colorDialog.setOption(QColorDialog::DontUseNativeDialog, false); // Use native dialog for better compatibility
-    
-    // Make dialog modal to application
-    colorDialog.setWindowModality(Qt::ApplicationModal);
-    
-    // Use exec() only - it handles showing and modal behavior
-    if (colorDialog.exec() == QDialog::Accepted) {
-        QColor selectedColor = colorDialog.selectedColor();
-        
-        if (selectedColor.isValid()) {
-            if (colorType == "ambient") {
-                setAmbientColor(selectedColor);
-            } else if (colorType == "diffuse") {
-                setDiffuseColor(selectedColor);
-            } else if (colorType == "specular") {
-                setSpecularColor(selectedColor);
-            } else if (colorType == "emissive") {
-                setEmissiveColor(selectedColor);
-            }
+    const QColor selectedColor = EditorDialogs::color(
+        currentColor, tr("Select %1 Color").arg(colorType.toUpper()));
+    if (selectedColor.isValid()) {
+        if (colorType == "ambient") {
+            setAmbientColor(selectedColor);
+        } else if (colorType == "diffuse") {
+            setDiffuseColor(selectedColor);
+        } else if (colorType == "specular") {
+            setSpecularColor(selectedColor);
+        } else if (colorType == "emissive") {
+            setEmissiveColor(selectedColor);
         }
     }
 }
@@ -3357,25 +3331,13 @@ QString MaterialEditorQML::openFileDialog()
     // Use absolute path if the directory exists, otherwise use current directory
     QString startDir = texturesDir.exists() ? texturesDir.absolutePath() : QDir::currentPath();
     
-    // Force Qt to process all pending events first
-    QApplication::processEvents();
 
-    // Force the application to be active and on top
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
 
-    QApplication::processEvents();
 
-    QString selectedFile = QFileDialog::getOpenFileName(
-        QApplication::activeWindow(),
+    QString selectedFile = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         "Select Texture File",
         startDir,
-        "Texture files (*.jpg *.jpeg *.png *.dds *.tga *.bmp *.tim);;All files (*)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons
-    );
+        "Texture files (*.jpg *.jpeg *.png *.dds *.tga *.bmp *.tim);;All files (*)");
 
     if (!selectedFile.isEmpty()) {
         return selectedFile;
@@ -3453,23 +3415,13 @@ QString MaterialEditorQML::openMaterialImportDialog()
     // Use absolute path if the directory exists, otherwise use current directory
     QString startDir = materialsDir.exists() ? materialsDir.absolutePath() : QDir::currentPath();
     
-    QApplication::processEvents();
 
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
 
-    QApplication::processEvents();
 
-    QString selectedFile = QFileDialog::getOpenFileName(
-        QApplication::activeWindow(),
+    QString selectedFile = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         "Import Material File",
         startDir,
-        "Material files (*.material);;All files (*)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons
-    );
+        "Material files (*.material);;All files (*)");
 
     if (!selectedFile.isEmpty()) {
         return selectedFile;
@@ -3493,23 +3445,13 @@ QString MaterialEditorQML::openMaterialExportDialog(const QString &materialName)
     }
     QString defaultPath = QDir(startDir).filePath(defaultFileName);
     
-    QApplication::processEvents();
 
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
 
-    QApplication::processEvents();
 
-    QString selectedFile = QFileDialog::getSaveFileName(
-        QApplication::activeWindow(),
+    QString selectedFile = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
         "Export Material File",
         defaultPath,
-        "Material files (*.material);;All files (*)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons
-    );
+        "Material files (*.material);;All files (*)");
 
     if (!selectedFile.isEmpty()) {
         return selectedFile;
@@ -3526,28 +3468,11 @@ QString MaterialEditorQML::showNativeFileDialog(QObject *parentWindow)
     // Use absolute path if the directory exists, otherwise use current directory
     QString startDir = texturesDir.exists() ? texturesDir.absolutePath() : QDir::currentPath();
     
-    QWidget *parentWidget = qobject_cast<QWidget *>(parentWindow);
-    if (!parentWidget) {
-        parentWidget = QApplication::activeWindow();
-    }
-    if (!parentWidget) {
-        QWidgetList topLevelWidgets = QApplication::topLevelWidgets();
-        for (QWidget *widget : topLevelWidgets) {
-            if (widget->isWindow() && widget->isVisible()) {
-                parentWidget = widget;
-                break;
-            }
-        }
-    }
-
-    QString selectedFile = QFileDialog::getOpenFileName(
-        parentWidget,
+    Q_UNUSED(parentWindow)
+    QString selectedFile = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         "Select Texture File",
         startDir,
-        "Image files (*.jpg *.jpeg *.png *.dds *.tga *.bmp);;All files (*)",
-        nullptr,
-        QFileDialog::Options()
-    );
+        "Image files (*.jpg *.jpeg *.png *.dds *.tga *.bmp);;All files (*)");
 
     if (!selectedFile.isEmpty()) {
         return QFileInfo(selectedFile).fileName();
@@ -3568,21 +3493,11 @@ QString MaterialEditorQML::savePackedTextureDialog()
     QDir texturesDir(texturesPath);
     QString startDir = texturesDir.exists() ? texturesDir.absolutePath() : QDir::currentPath();
 
-    QApplication::processEvents();
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
 
-    QString selectedFile = QFileDialog::getSaveFileName(
-        QApplication::activeWindow(),
+    QString selectedFile = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
         "Save Packed Texture",
         startDir + "/packed.png",
-        "PNG (*.png);;TGA (*.tga);;JPEG (*.jpg *.jpeg);;BMP (*.bmp)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons
-    );
+        "PNG (*.png);;TGA (*.tga);;JPEG (*.jpg *.jpeg);;BMP (*.bmp)");
     return selectedFile;
 }
 
@@ -3680,21 +3595,11 @@ QString MaterialEditorQML::saveNormalMapDialog()
     QDir texturesDir(texturesPath);
     QString startDir = texturesDir.exists() ? texturesDir.absolutePath() : QDir::currentPath();
 
-    QApplication::processEvents();
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
 
-    QString selectedFile = QFileDialog::getSaveFileName(
-        QApplication::activeWindow(),
+    QString selectedFile = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
         "Save Normal Map",
         startDir + "/normal.png",
-        "PNG (*.png);;TGA (*.tga);;JPEG (*.jpg *.jpeg);;BMP (*.bmp)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons
-    );
+        "PNG (*.png);;TGA (*.tga);;JPEG (*.jpg *.jpeg);;BMP (*.bmp)");
     return selectedFile;
 }
 
@@ -3753,21 +3658,11 @@ QString MaterialEditorQML::saveAtlasDialog()
     QDir texturesDir(texturesPath);
     QString startDir = texturesDir.exists() ? texturesDir.absolutePath() : QDir::currentPath();
 
-    QApplication::processEvents();
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
 
-    return QFileDialog::getSaveFileName(
-        QApplication::activeWindow(),
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
         "Save Atlas",
         startDir + "/atlas.png",
-        "PNG (*.png);;TGA (*.tga);;JPEG (*.jpg *.jpeg);;BMP (*.bmp)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons
-    );
+        "PNG (*.png);;TGA (*.tga);;JPEG (*.jpg *.jpeg);;BMP (*.bmp)");
 }
 
 QString MaterialEditorQML::saveAtlasManifestDialog()
@@ -3776,21 +3671,11 @@ QString MaterialEditorQML::saveAtlasManifestDialog()
     QDir texturesDir(texturesPath);
     QString startDir = texturesDir.exists() ? texturesDir.absolutePath() : QDir::currentPath();
 
-    QApplication::processEvents();
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
 
-    return QFileDialog::getSaveFileName(
-        QApplication::activeWindow(),
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
         "Save Atlas Manifest",
         startDir + "/atlas.json",
-        "JSON (*.json)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons
-    );
+        "JSON (*.json)");
 }
 
 QString MaterialEditorQML::previewAtlas(const QStringList& sourcePaths,
@@ -3878,54 +3763,27 @@ QString MaterialEditorQML::packAtlas(const QStringList& sourcePaths,
 QString MaterialEditorQML::openManifestDialog()
 {
     QString startDir = QDir::currentPath();
-    QApplication::processEvents();
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
-    return QFileDialog::getOpenFileName(
-        QApplication::activeWindow(),
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         "Open Atlas Manifest",
-        startDir, "JSON (*.json);;All Files (*)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+        startDir, "JSON (*.json);;All Files (*)");
 }
 
 QString MaterialEditorQML::openMeshDialog()
 {
     QString startDir = QDir::currentPath();
-    QApplication::processEvents();
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
-    return QFileDialog::getOpenFileName(
-        QApplication::activeWindow(),
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         "Open Mesh File",
         startDir,
-        "Mesh files (*.fbx *.gltf *.glb *.dae *.obj *.ply *.stl *.mesh);;All Files (*)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+        "Mesh files (*.fbx *.gltf *.glb *.dae *.obj *.ply *.stl *.mesh);;All Files (*)");
 }
 
 QString MaterialEditorQML::saveAtlasedMeshDialog()
 {
     QString startDir = QDir::currentPath();
-    QApplication::processEvents();
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
-    return QFileDialog::getSaveFileName(
-        QApplication::activeWindow(),
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
         "Save Atlased Mesh",
         startDir + "/atlased.fbx",
-        "FBX (*.fbx);;glTF (*.gltf);;glTF Binary (*.glb);;Collada (*.dae);;OBJ (*.obj);;PLY (*.ply);;STL (*.stl);;Ogre Mesh (*.mesh)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+        "FBX (*.fbx);;glTF (*.gltf);;glTF Binary (*.glb);;Collada (*.dae);;OBJ (*.obj);;PLY (*.ply);;STL (*.stl);;Ogre Mesh (*.mesh)");
 }
 
 QString MaterialEditorQML::applyAtlas(const QString& meshPath,

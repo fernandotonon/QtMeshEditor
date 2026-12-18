@@ -1,6 +1,6 @@
 #include "ThemeManager.h"
 #include "AppSettingsKeys.h"
-#include <QApplication>
+#include <QGuiApplication>
 #include <QPalette>
 #include <QSettings>
 
@@ -31,32 +31,47 @@ void ThemeManager::kill()
 void ThemeManager::applyThemePreference(const QString& themeValue)
 {
     const QString themeLower = themeValue.trimmed().toLower();
-    if (themeLower == QStringLiteral("dark")) {
-        QPalette dark;
-        dark.setColor(QPalette::Window, QColor(53, 53, 53));
-        dark.setColor(QPalette::WindowText, Qt::white);
-        dark.setColor(QPalette::Base, QColor(35, 35, 35));
-        dark.setColor(QPalette::AlternateBase, QColor(53, 53, 53));
-        dark.setColor(QPalette::ToolTipBase, QColor(25, 25, 25));
-        dark.setColor(QPalette::ToolTipText, Qt::white);
-        dark.setColor(QPalette::Text, Qt::white);
-        dark.setColor(QPalette::Button, QColor(53, 53, 53));
-        dark.setColor(QPalette::ButtonText, Qt::white);
-        dark.setColor(QPalette::Link, QColor(42, 130, 218));
-        dark.setColor(QPalette::Highlight, QColor(42, 130, 218));
-        dark.setColor(QPalette::HighlightedText, Qt::black);
-        QApplication::setPalette(dark);
-        return;
-    }
-    if (themeLower == QStringLiteral("light")) {
-        QApplication::setPalette(QColor(QStringLiteral("ghostwhite")));
+    if (themeLower == QStringLiteral("dark") || themeLower == QStringLiteral("light")) {
+        const bool dark = themeLower == QStringLiteral("dark");
+        const QColor window(dark ? "#24272d" : "#f4f6f9");
+        const QColor surface(dark ? "#2e323a" : "#ffffff");
+        const QColor text(dark ? "#f0f3f8" : "#1b2533");
+        const QColor secondary(dark ? "#bbc5d4" : "#48586b");
+        const QColor accent(dark ? "#94c6ff" : "#1858a2");
+
+        QPalette palette;
+        palette.setColor(QPalette::Window, window);
+        palette.setColor(QPalette::Base, surface);
+        palette.setColor(QPalette::AlternateBase, surface);
+        palette.setColor(QPalette::ToolTipBase, surface);
+        palette.setColor(QPalette::Button, dark ? QColor("#3c434f") : surface);
+        for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::ToolTipText}) {
+            palette.setColor(role, text);
+            palette.setColor(QPalette::Disabled, role, secondary);
+        }
+        palette.setColor(QPalette::Disabled, QPalette::Button, window);
+        palette.setColor(QPalette::PlaceholderText, secondary);
+        palette.setColor(QPalette::Light, QColor(dark ? "#2b4059" : "#e0eeff"));
+        palette.setColor(QPalette::Midlight, QColor(dark ? "#505b69" : "#c9d3de"));
+        palette.setColor(QPalette::Mid, QColor(dark ? "#525c6b" : "#c7d0dc"));
+        palette.setColor(QPalette::Dark, secondary);
+        palette.setColor(QPalette::Shadow, QColor(dark ? "#15181e" : "#8895a6"));
+        palette.setColor(QPalette::Accent, accent);
+        palette.setColor(QPalette::Link, accent);
+        palette.setColor(QPalette::LinkVisited, QColor(dark ? "#cbb4fe" : "#6941a5"));
+        // Highlight is a solid fill with its own foreground. Link is the
+        // accent for text, outlines and icons drawn on normal surfaces.
+        palette.setColor(QPalette::Highlight, QColor(dark ? "#285d9a" : "#1858a2"));
+        palette.setColor(QPalette::HighlightedText, Qt::white);
+        palette.setColor(QPalette::BrightText, Qt::white);
+        QGuiApplication::setPalette(palette);
         return;
     }
     if (themeLower == QStringLiteral("custom")) {
         QSettings settings;
         const QColor custom = settings.value(QStringLiteral("customPalette")).value<QColor>();
         if (custom.isValid()) {
-            QApplication::setPalette(custom);
+            QGuiApplication::setPalette(custom);
         }
     }
 }
@@ -74,7 +89,10 @@ void ThemeManager::applySavedThemeFromSettings()
     applyThemePreference(themeValue);
 }
 
-ThemeManager::ThemeManager() : QObject(nullptr) {}
+ThemeManager::ThemeManager() : QObject(nullptr)
+{
+    connect(qApp, &QGuiApplication::paletteChanged, this, &ThemeManager::themeChanged);
+}
 
 void ThemeManager::refreshTheme()
 {
@@ -83,71 +101,71 @@ void ThemeManager::refreshTheme()
 
 QColor ThemeManager::windowColor() const
 {
-    return QApplication::palette().color(QPalette::Window);
+    return QGuiApplication::palette().color(QPalette::Window);
 }
 
 QColor ThemeManager::panelColor() const
 {
-    return QApplication::palette().color(QPalette::Window);
+    return QGuiApplication::palette().color(QPalette::Window);
 }
 
 QColor ThemeManager::headerColor() const
 {
-    return QApplication::palette().color(QPalette::Window).darker(110);
+    return QGuiApplication::palette().color(QPalette::AlternateBase);
 }
 
 QColor ThemeManager::inputColor() const
 {
-    return QApplication::palette().color(QPalette::Base);
+    return QGuiApplication::palette().color(QPalette::Base);
 }
 
 QColor ThemeManager::textColor() const
 {
-    return QApplication::palette().color(QPalette::WindowText);
+    return QGuiApplication::palette().color(QPalette::WindowText);
 }
 
 QColor ThemeManager::disabledTextColor() const
 {
-    return QApplication::palette().color(QPalette::Disabled, QPalette::WindowText);
+    return QGuiApplication::palette().color(QPalette::Disabled, QPalette::WindowText);
 }
 
 QColor ThemeManager::placeholderTextColor() const
 {
-    return QApplication::palette().color(QPalette::PlaceholderText);
+    return QGuiApplication::palette().color(QPalette::PlaceholderText);
 }
 
 QColor ThemeManager::highlightColor() const
 {
-    return QApplication::palette().color(QPalette::Highlight);
+    return QGuiApplication::palette().color(QPalette::Highlight);
 }
 
 QColor ThemeManager::highlightedTextColor() const
 {
-    return QApplication::palette().color(QPalette::HighlightedText);
+    return QGuiApplication::palette().color(QPalette::HighlightedText);
 }
 
 QColor ThemeManager::buttonColor() const
 {
-    return QApplication::palette().color(QPalette::Button);
+    return QGuiApplication::palette().color(QPalette::Button);
 }
 
 QColor ThemeManager::buttonTextColor() const
 {
-    return QApplication::palette().color(QPalette::ButtonText);
+    return QGuiApplication::palette().color(QPalette::ButtonText);
 }
 
 QColor ThemeManager::borderColor() const
 {
-    return QApplication::palette().color(QPalette::Mid);
+    return QGuiApplication::palette().color(QPalette::Mid);
 }
 
 QColor ThemeManager::accentColor() const
 {
-    return QApplication::palette().color(QPalette::Highlight);
+    return QGuiApplication::palette().color(QPalette::Accent);
 }
 
 QString ThemeManager::themeName() const
 {
-    auto bg = QApplication::palette().color(QPalette::Window);
+    auto bg = QGuiApplication::palette().color(QPalette::Window);
     return bg.lightness() > 128 ? "light" : "dark";
 }

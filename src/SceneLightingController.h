@@ -38,7 +38,7 @@ private:
     explicit SceneLightingController(QObject* parent = nullptr);
 
     void maybeLoadSuggestedHdri(const QString& hdriName);
-    bool confirmReplaceExisting(QWidget* parent) const;
+    bool confirmReplaceExisting() const;
 
     static SceneLightingController* s_singleton;
 

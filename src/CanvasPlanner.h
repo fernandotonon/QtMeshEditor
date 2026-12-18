@@ -3,7 +3,7 @@
 #include <QJsonArray>
 #include <QString>
 
-class QWidget;
+class QQuickView;
 class CanvasWorkflow;
 
 struct CanvasPlannerSession {
@@ -15,4 +15,4 @@ struct CanvasPlannerSession {
     bool structured = true;
 };
 
-void showCanvasPlanner(QWidget *parent, CanvasWorkflow *workflow, CanvasPlannerSession *session = nullptr);
+void showCanvasPlanner(QQuickView *parent, CanvasWorkflow *workflow, CanvasPlannerSession *session = nullptr);

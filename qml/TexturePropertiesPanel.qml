@@ -5,6 +5,7 @@ import MaterialEditorQML 1.0
 
 GroupBox {
     id: root
+    EditorPalette { id: textureColors }
     title: "Texture Properties"
 
     // Issue #403: dispatch texture generation — mesh-conditioned
@@ -1213,8 +1214,8 @@ GroupBox {
             id: sdErrorRect
             Layout.fillWidth: true
             height: sdErrorText.implicitHeight + 20
-            color: "#ffebee"
-            border.color: "#ef5350"
+            color: textureColors.errorFill
+            border.color: textureColors.errorText
             border.width: 1
             radius: 4
             visible: false
@@ -1224,7 +1225,7 @@ GroupBox {
                 anchors.fill: parent
                 anchors.margins: 10
                 wrapMode: Text.WordWrap
-                color: "#c62828"
+                color: textureColors.errorText
                 font.pointSize: 9
             }
 
@@ -1292,7 +1293,7 @@ GroupBox {
                         width: 10
                         height: 10
                         radius: 5
-                        color: MaterialEditorQML.sdModelLoaded ? "#4caf50" : "#9e9e9e"
+                        color: MaterialEditorQML.sdModelLoaded ? textureColors.readyText : textureColors.placeholderText
                     }
 
                     ThemedLabel {
@@ -1396,7 +1397,7 @@ GroupBox {
                             ? "✓ ControlNet depth model found — generation will follow the mesh shape."
                             : "⚠ No ControlNet depth model in the models folder. It'll generate without shape conditioning. Download \"ControlNet Depth (SD 1.5)\" in AI Settings."
                         color: MaterialEditorQML.discoveredControlNetDepthPath() !== ""
-                            ? "#4caf50" : "#e0a030"
+                            ? textureColors.readyText : "#e0a030"
                     }
 
                     RowLayout {

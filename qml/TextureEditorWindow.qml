@@ -22,7 +22,8 @@ Window {
     height: 760
     minimumWidth: 480
     minimumHeight: 520
-    color: "#1e1e1e"
+    SystemPalette { id: colors }
+    color: colors.window
     flags: Qt.Window | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint
 
     // Mirror everything we need from TexturePaintController. The whole
@@ -102,9 +103,9 @@ Window {
             Rectangle {
                 width: 64; height: 28; radius: 3
                 color: TexturePaintController.brushTool === modelData.tool
-                    ? "#5b8def"
-                    : (winToolMa.containsMouse ? "#3a3a3a" : "#2a2a2a")
-                border.color: "#555"; border.width: 1
+                    ? colors.light
+                    : (winToolMa.containsMouse ? colors.light : colors.button)
+                border.color: colors.mid; border.width: 1
                 // Custom wand icon — see comment in PropertiesPanel.qml
                 // for the rationale (sparkle/star glyphs look like the
                 // AI button).
@@ -118,14 +119,14 @@ Window {
                     onPaint: {
                         const ctx = getContext("2d")
                         ctx.reset()
-                        ctx.strokeStyle = "white"
+                        ctx.strokeStyle = colors.text
                         ctx.lineWidth = 1.6
                         ctx.lineCap = "round"
                         ctx.beginPath()
                         ctx.moveTo(2.5, 11.5)
                         ctx.lineTo(11.5, 2.5)
                         ctx.stroke()
-                        ctx.fillStyle = "white"
+                        ctx.fillStyle = colors.text
                         ctx.beginPath()
                         ctx.arc(11.8, 2.2, 1.7, 0, Math.PI * 2)
                         ctx.fill()
@@ -138,7 +139,7 @@ Window {
                     anchors.centerIn: parent
                     visible: !modelData.isWand
                     text: modelData.glyph + " " + modelData.label
-                    color: "white"; font.pixelSize: 11
+                    color: colors.text; font.pixelSize: 11
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
@@ -146,7 +147,7 @@ Window {
                     anchors.leftMargin: 4
                     visible: modelData.isWand
                     text: modelData.label
-                    color: "white"; font.pixelSize: 11
+                    color: colors.text; font.pixelSize: 11
                 }
                 MouseArea {
                     id: winToolMa
@@ -165,14 +166,14 @@ Window {
         Rectangle {
             width: 56; height: 28; radius: 3
             color: TexturePaintController.uvOverlayVisible
-                ? "#5b8def"
-                : (uvToggleMa.containsMouse ? "#3a3a3a" : "#2a2a2a")
-            border.color: "#555"; border.width: 1
+                ? colors.light
+                : (uvToggleMa.containsMouse ? colors.light : colors.button)
+            border.color: colors.mid; border.width: 1
             anchors.verticalCenter: parent.verticalCenter
             Text {
                 anchors.centerIn: parent
                 text: (TexturePaintController.uvOverlayVisible ? "✓ " : "") + "UV"
-                color: "white"; font.pixelSize: 11
+                color: colors.text; font.pixelSize: 11
             }
             MouseArea {
                 id: uvToggleMa
@@ -187,7 +188,7 @@ Window {
 
         Text {
             text: editorWindow.hasMask ? (editorWindow.maskCount + " px") : ""
-            color: "#ddd"
+            color: colors.windowText
             font.pixelSize: 11
             anchors.verticalCenter: parent.verticalCenter
         }
@@ -205,8 +206,8 @@ Window {
             bottom: bottomBar.top
             margins: 8
         }
-        color: "#101010"
-        border.color: "#444"; border.width: 1
+        color: colors.base
+        border.color: colors.mid; border.width: 1
 
         Image {
             id: canvasImg

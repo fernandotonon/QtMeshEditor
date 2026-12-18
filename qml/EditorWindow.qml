@@ -1,0 +1,239 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import QtQuick.Dialogs as Dialogs
+import WelcomeScreen 1.0
+import "qrc:/menus"
+
+Rectangle {
+    id: editor
+    objectName: "editorWindow"
+    color: colors.window
+    SystemPalette { id: colors }
+    property var viewports: []
+    property bool stacked: false
+    property bool chatOpen: false
+    property alias activeTool: panels.activeTool
+    property alias selection: status.selection
+    property alias message: status.message
+    property alias logDocument: panels.logDocument
+    readonly property bool canvasActive: header.canvasActive
+    onCanvasActiveChanged: {
+        if (canvasActive) {
+            canvas.active = true
+            canvas.forceActiveFocus()
+        } else {
+            editor.forceActiveFocus()
+        }
+    }
+
+    function openModelSettings() {
+        modelSettings.active = true
+        if (modelSettings.item) {
+            modelSettings.item.popupType = Popup.Window
+            modelSettings.item.open()
+        }
+    }
+    Loader {
+        id: modelSettings
+        anchors.centerIn: parent
+        active: false
+        source: "qrc:/MaterialEditorQML/AISettingsDialog.qml"
+    }
+    Connections {
+        target: editorHost
+        function onPrimitiveRequested(type) {
+            primitive.typeName = type
+            primitiveName.text = ""
+            primitive.open()
+            primitiveName.forceActiveFocus()
+        }
+        function onColorRequested(target, initial) {
+            picker.purpose = target
+            picker.selectedColor = initial
+            picker.open()
+        }
+    }
+    Dialogs.ColorDialog {
+        id: picker
+        property string purpose
+        options: Dialogs.ColorDialog.ShowAlphaChannel
+        onAccepted: editorHost.acceptColor(purpose, selectedColor)
+    }
+    Dialog {
+        id: primitive
+        objectName: "createPrimitive"
+        property string typeName
+        title: qsTr("New %1").arg(typeName)
+        popupType: Popup.Window
+        anchors.centerIn: parent
+        modal: true
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAccepted: editorHost.createPrimitive(typeName, primitiveName.text.trim())
+        TextField {
+            id: primitiveName
+            width: 275
+            placeholderText: primitive.typeName
+            onAccepted: primitive.accept()
+        }
+    }
+    Instantiator {
+        model: editorShortcuts
+        delegate: Shortcut {
+            required property var modelData
+            sequence: modelData.shortcut
+            enabled: !editor.canvasActive && !WelcomeScreenController.visible
+                     && !!modelData.command && modelData.command.enabled
+            onActivated: modelData.command.trigger()
+        }
+    }
+
+    component Divider: Rectangle {
+        implicitWidth: 5
+        implicitHeight: 5
+        color: SplitHandle.hovered || SplitHandle.pressed ? colors.highlight : colors.mid
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        visible: !WelcomeScreenController.visible
+        spacing: 0
+        RowLayout {
+            objectName: "editorMenuBar"
+            Layout.fillWidth: true
+            Layout.leftMargin: 5
+            Layout.preferredHeight: 27
+            spacing: 1
+            Repeater {
+                model: editorMenus.entries
+                delegate: ToolButton {
+                    id: menuButton
+                    required property var modelData
+                    text: (modelData.command?.text ?? "").replace("&", "")
+                    objectName: "menu" + text
+                    visible: !editor.canvasActive || ["Workspace", "Help"].includes(text)
+                    implicitHeight: 25
+                    horizontalPadding: 10
+                    font.pixelSize: 12
+                    hoverEnabled: true
+                    highlighted: dropdown.opened
+                    background: OptionBackground {
+                        focused: menuButton.hovered || menuButton.visualFocus || menuButton.highlighted
+                    }
+                    contentItem: Text {
+                        text: menuButton.text
+                        font: menuButton.font
+                        color: menuButton.highlighted ? colors.accent : colors.text
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    onClicked: dropdown.popup(0, height)
+                    EditorMenu {
+                        id: dropdown
+                        objectName: menuButton.objectName + "Popup"
+                        title: menuButton.text
+                        commands: menuButton.modelData.submenu
+                    }
+                }
+            }
+            Item { Layout.fillWidth: true }
+        }
+        EditorHeader {
+            id: header
+            objectName: "editorHeader"
+            Layout.fillWidth: true
+            showTools: toolsCommand.checked
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 0
+            visible: !editor.canvasActive
+            ToolRail {
+                objectName: "toolRail"
+                visible: railCommand.checked
+                Layout.fillHeight: true
+            }
+            SplitView {
+                objectName: "editorSplit"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                handle: Divider {}
+                SplitView {
+                    orientation: Qt.Vertical
+                    handle: Divider {}
+                    SplitView.fillWidth: true
+                    SplitView.minimumWidth: 280
+                    EditorViews {
+                        SplitView.fillHeight: true
+                        SplitView.minimumHeight: 140
+                        views: editor.viewports
+                        stacked: editor.stacked
+                    }
+                    EditorPanels {
+                        id: panels
+                        SplitView.preferredHeight: 205
+                        SplitView.minimumHeight: 100
+                        visible: hasPanels
+                    }
+                }
+                Loader {
+                    objectName: "inspector"
+                    visible: inspectorCommand.checked
+                    SplitView.preferredWidth: 340
+                    SplitView.minimumWidth: 250
+                    source: "qrc:/PropertiesPanel/PropertiesPanel.qml"
+                    onLoaded: item.bottomToolHost = editorHost
+                }
+                ColumnLayout {
+                    objectName: "chatPanel"
+                    visible: editor.chatOpen
+                    SplitView.preferredWidth: 330
+                    SplitView.minimumWidth: 220
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 8
+                        Text { text: qsTr("AI Chat"); color: colors.text; Layout.fillWidth: true }
+                        EditorButton {
+                            compact: true
+                            text: "×"
+                            hint: qsTr("Close AI Chat")
+                            onClicked: editor.chatOpen = false
+                        }
+                    }
+                    Loader {
+                        id: chat
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        active: false
+                        source: "qrc:/AIChatPanel/AIChatPanel.qml"
+                        onVisibleChanged: if (visible) { active = true; forceActiveFocus() }
+                        onLoaded: item.forceActiveFocus()
+                    }
+                }
+            }
+        }
+        EditorStatus {
+            id: status
+            objectName: "editorStatus"
+            Layout.fillWidth: true
+            Layout.preferredHeight: 26
+            visible: !editor.canvasActive
+        }
+        Loader {
+            id: canvas
+            objectName: "canvasWorkspace"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: editor.canvasActive
+            active: false
+            source: "qrc:/MaterialEditorQML/WorkflowCanvas.qml"
+            onLoaded: editorHost.canvasLoaded(item)
+        }
+    }
+    Loader {
+        anchors.fill: parent
+        active: WelcomeScreenController.visible
+        source: "qrc:/WelcomeScreen/WelcomeScreen.qml"
+    }
+}

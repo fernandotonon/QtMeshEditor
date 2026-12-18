@@ -604,7 +604,7 @@ private:
     // Skeleton entity resolution helper (shared by toggle_skeleton_debug / toggle_bone_weights)
     struct SkeletonEntityResult {
         Ogre::Entity* entity = nullptr;
-        class AnimationWidget* animWidget = nullptr;
+        class AnimationOverlays* animWidget = nullptr;
         QJsonObject error; // populated if validation failed
     };
     SkeletonEntityResult resolveSkeletonEntity(const QString &entityName);

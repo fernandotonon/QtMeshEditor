@@ -29,7 +29,7 @@ THE SOFTWARE.
 #include "MaterialHighlighter.h"
 #include <stdio.h>
 #include <QRegularExpression>
-#include <QApplication>
+#include <QGuiApplication>
 #include <QPalette>
 
 MaterialHighlighter::MaterialHighlighter(QObject *parent) :
@@ -42,7 +42,7 @@ void MaterialHighlighter::highlightBlock(const QString &text)
 {
     if(mParent) mParent->blockSignals(true);
 
-    QColor palette = QApplication::palette().color(QPalette::Text);
+    QColor palette = QGuiApplication::palette().color(QPalette::Text);
     bool dark = qGray(palette.red(),palette.green(),palette.blue())>100;
 
     QTextCharFormat format;

@@ -1,5 +1,14 @@
 <RCC>
+  <qresource prefix="/menus">
+    <file alias="EditorPalette.qml">../qml/EditorPalette.qml</file>
+    <file alias="OptionBackground.qml">../qml/menus/OptionBackground.qml</file>
+    <file alias="PopupSurface.qml">../qml/menus/PopupSurface.qml</file>
+    <file alias="ThemedMenu.qml">../qml/menus/ThemedMenu.qml</file>
+    <file alias="ThemedMenuItem.qml">../qml/menus/ThemedMenuItem.qml</file>
+    <file alias="ThemedMenuSeparator.qml">../qml/menus/ThemedMenuSeparator.qml</file>
+  </qresource>
   <qresource prefix="/MaterialEditorQML">
+    <file alias="EditorPalette.qml">../qml/EditorPalette.qml</file>
     <file alias="WorkflowCanvas.qml">../qml/WorkflowCanvas.qml</file>
     <file alias="MaterialEditorWindow.qml">../qml/MaterialEditorWindow.qml</file>
     <file alias="MaterialListModal.qml">../qml/MaterialListModal.qml</file>
@@ -36,6 +45,7 @@
     <file alias="ViewCubeWindow.qml">../qml/ViewCubeWindow.qml</file>
   </qresource>
   <qresource prefix="/PropertiesPanel">
+    <file alias="EditorPalette.qml">../qml/EditorPalette.qml</file>
     <file alias="PropertiesPanel.qml">../qml/PropertiesPanel.qml</file>
     <file alias="CollapsibleSection.qml">../qml/CollapsibleSection.qml</file>
     <file alias="TransformField.qml">../qml/TransformField.qml</file>
@@ -48,6 +58,35 @@
     <file alias="GradientRampEditor.qml">../qml/GradientRampEditor.qml</file>
   </qresource>
   <qresource prefix="/ModeBar">
+    <file alias="EditorPalette.qml">../qml/EditorPalette.qml</file>
+    <file alias="ThemedComboBox.qml">../qml/ThemedComboBox.qml</file>
+    <file alias="PS1Session.qml">../qml/PS1Session.qml</file>
+    <file alias="CanvasPlanner.qml">../qml/CanvasPlanner.qml</file>
+    <file alias="EditorFeedback.qml">../qml/EditorFeedback.qml</file>
+    <file alias="CanvasAssets.qml">../qml/CanvasAssets.qml</file>
+    <file alias="EditorColor.qml">../qml/EditorColor.qml</file>
+    <file alias="EditorSignIn.qml">../qml/EditorSignIn.qml</file>
+    <file alias="EditorAchievements.qml">../qml/EditorAchievements.qml</file>
+    <file alias="EditorFile.qml">../qml/EditorFile.qml</file>
+    <file alias="EditorFolder.qml">../qml/EditorFolder.qml</file>
+    <file alias="EditorPrompt.qml">../qml/EditorPrompt.qml</file>
+    <file alias="EditorMcp.qml">../qml/EditorMcp.qml</file>
+    <file alias="EditorAbout.qml">../qml/EditorAbout.qml</file>
+    <file alias="EditorUpload.qml">../qml/EditorUpload.qml</file>
+    <file alias="EditorWindow.qml">../qml/EditorWindow.qml</file>
+    <file alias="EditorMenu.qml">../qml/EditorMenu.qml</file>
+    <file alias="MeshStats.qml">../qml/MeshStats.qml</file>
+    <file alias="EditorViews.qml">../qml/EditorViews.qml</file>
+    <file alias="EditorPanels.qml">../qml/EditorPanels.qml</file>
+    <file alias="ScenePanel.qml">../qml/ScenePanel.qml</file>
+    <file alias="HistoryPanel.qml">../qml/HistoryPanel.qml</file>
+    <file alias="EditorButton.qml">../qml/EditorButton.qml</file>
+    <file alias="EditorHeader.qml">../qml/EditorHeader.qml</file>
+    <file alias="BrushSettings.qml">../qml/BrushSettings.qml</file>
+    <file alias="ToolRail.qml">../qml/ToolRail.qml</file>
+    <file alias="EditorStatus.qml">../qml/EditorStatus.qml</file>
+    <file alias="ConsolePanel.qml">../qml/ConsolePanel.qml</file>
+    <file alias="ViewportBar.qml">../qml/ViewportBar.qml</file>
     <file alias="ModeBar.qml">../qml/ModeBar.qml</file>
   </qresource>
   <qresource prefix="/BottomContextPanel">
@@ -72,6 +111,7 @@
     <file alias="ThemedComboBox.qml">../qml/ThemedComboBox.qml</file>
   </qresource>
   <qresource prefix="/AIChatPanel">
+    <file alias="EditorPalette.qml">../qml/EditorPalette.qml</file>
     <file alias="AIChatPanel.qml">../qml/AIChatPanel.qml</file>
   </qresource>
   <qresource prefix="/WelcomeScreen">
@@ -94,6 +134,7 @@
     <file alias="AssetBrowser.qml">../qml/AssetBrowser.qml</file>
   </qresource>
   <qresource prefix="/CloudProjects">
+    <file alias="EditorPalette.qml">../qml/EditorPalette.qml</file>
     <file alias="CloudProjectsDialog.qml">../qml/CloudProjects/CloudProjectsDialog.qml</file>
     <file alias="qmldir">../qml/CloudProjects/qmldir</file>
   </qresource>

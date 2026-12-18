@@ -84,7 +84,7 @@
 #include "OgreWidget.h"
 #include "EditorViewport.h"
 #include "SpaceCamera.h"
-#include "AnimationWidget.h"
+#include "AnimationOverlays.h"
 #include "NormalVisualizer.h"
 #include "MeshInfoOverlay.h"
 #include "MeshValidator.h"
@@ -5123,7 +5123,7 @@ MCPServer::SkeletonEntityResult MCPServer::resolveSkeletonEntity(const QString &
         result.error = makeErrorResult("Error: MainWindow not available. Run with --with-mcp flag.");
         return result;
     }
-    result.animWidget = m_mainWindow->findChild<AnimationWidget*>();
+    result.animWidget = m_mainWindow->findChild<AnimationOverlays*>();
     if (!result.animWidget) {
         result.error = makeErrorResult("Error: AnimationWidget not found");
         return result;

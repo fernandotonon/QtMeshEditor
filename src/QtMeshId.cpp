@@ -1,23 +1,19 @@
 #include "QtMeshId.h"
 
 #include "AppSettingsKeys.h"
-#include "CloudAccountMenuButton.h"
+#include "EditorDialogs.h"
+#include <QAction>
+#include <QRegularExpression>
 #include "CloudCredentialStore.h"
 #include "QtMeshCloudClient.h"
 #include "SentryReporter.h"
 
-#include <QApplication>
+#include <QGuiApplication>
 #include <QClipboard>
 #include <QDateTime>
 #include <QDesktopServices>
-#include <QDialog>
-#include <QHBoxLayout>
-#include <QLabel>
-#include <QMessageBox>
-#include <QPushButton>
 #include <QSettings>
 #include <QTimer>
-#include <QVBoxLayout>
 
 QtMeshId* QtMeshId::instance()
 {
@@ -90,9 +86,44 @@ QString QtMeshId::displayName() const
     return display;
 }
 
+QString QtMeshId::initialsFromDisplayName(const QString& displayName)
+{
+    const QString trimmed = displayName.trimmed();
+    if (trimmed.isEmpty())
+        return QString();
+
+    const QStringList parts =
+        trimmed.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+    if (parts.isEmpty())
+        return QString();
+
+    auto firstChar = [](const QString& word) {
+        for (const QChar ch : word) {
+            if (ch.isLetter())
+                return ch.toUpper();
+        }
+        return QChar();
+    };
+
+    if (parts.size() == 1) {
+        const QChar a = firstChar(parts.front());
+        return a.isNull() ? QString() : QString(a);
+    }
+
+    const QChar first = firstChar(parts.front());
+    const QChar last = firstChar(parts.back());
+    if (first.isNull() && last.isNull())
+        return QString();
+    if (first.isNull())
+        return QString(last);
+    if (last.isNull())
+        return QString(first);
+    return QString(first) + last;
+}
+
 QString QtMeshId::initials() const
 {
-    return CloudAccountMenuButton::initialsFromDisplayName(displayName());
+    return initialsFromDisplayName(displayName());
 }
 
 QUrl QtMeshId::manageAccountUrl()
@@ -123,12 +154,10 @@ void QtMeshId::setConnecting(bool connecting)
     refresh();
 }
 
-bool QtMeshId::signIn(QWidget* parent)
+bool QtMeshId::signIn(QObject* /*parent*/)
 {
     if (m_connecting)
         return false;
-    if (!parent)
-        parent = QApplication::activeWindow();
 
     SentryReporter::addBreadcrumb(QStringLiteral("cloud.auth"),
                                   QStringLiteral("QtMesh ID sign-in started"));
@@ -137,38 +166,22 @@ bool QtMeshId::signIn(QWidget* parent)
     const auto code = QtMeshCloudClient::requestDeviceCode();
     if (!code.ok) {
         setConnecting(false);
-        QMessageBox::warning(parent, tr("Sign in with QtMesh ID"),
+        EditorDialogs::notify(nullptr, tr("Sign in with QtMesh ID"),
                              tr("Could not start sign in.\n\n%1").arg(code.errorString));
         return false;
     }
 
-    QDialog prompt(parent);
-    prompt.setWindowTitle(tr("Sign in with QtMesh ID"));
-    prompt.setWindowModality(Qt::WindowModal);
-    auto* layout = new QVBoxLayout(&prompt);
-    auto* label = new QLabel(
-        tr("Enter this code on qtmesh.dev, or click Open Browser.\n"
-           "New here? You can create your free account on the same page.\n\n"
-           "Code: %1")
-            .arg(code.userCode),
-        &prompt);
-    label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(label);
-
-    auto* statusLabel = new QLabel(tr("Waiting for approval…"), &prompt);
-    statusLabel->setWordWrap(true);
-    layout->addWidget(statusLabel);
-
-    auto* buttons = new QHBoxLayout();
-    auto* copyButton = new QPushButton(tr("Copy Code"), &prompt);
-    auto* openButton = new QPushButton(tr("Open Browser"), &prompt);
-    auto* cancelButton = new QPushButton(tr("Cancel"), &prompt);
-    buttons->addWidget(copyButton);
-    buttons->addStretch();
-    buttons->addWidget(cancelButton);
-    buttons->addWidget(openButton);
-    layout->addLayout(buttons);
-
+    QAction copyButton, openButton;
+    std::unique_ptr<QQuickWindow> dialog(EditorDialogs::window(nullptr, "EditorSignIn", {
+        {"userCode", code.userCode},
+        {"copyAction", QVariant::fromValue(&copyButton)},
+        {"openAction", QVariant::fromValue(&openButton)}
+    }));
+    if (!dialog) {
+        setConnecting(false);
+        return false;
+    }
+    auto& prompt = *dialog;
     QTimer pollTimer(&prompt);
     bool signedIn = false;
     // pollDeviceToken() waits in a nested event loop, so Cancel (or Esc) can
@@ -176,7 +189,12 @@ bool QtMeshId::signIn(QWidget* parent)
     // still out. A late token must not be saved after the user cancelled.
     bool cancelled = false;
     bool pollInFlight = false;
-    connect(&prompt, &QDialog::rejected, &prompt, [&cancelled]() { cancelled = true; });
+    connect(&prompt, &QWindow::visibleChanged, &prompt, [&](bool visible) {
+        if (!visible) {
+            cancelled = true;
+            pollTimer.stop();
+        }
+    });
     int intervalMs = qMax(1, code.intervalSeconds) * 1000;
     const int maxAttempts = qMax(1, code.expiresInSeconds / qMax(1, code.intervalSeconds) + 2);
     int attempts = 0;
@@ -187,7 +205,7 @@ bool QtMeshId::signIn(QWidget* parent)
         session.expiresAt = token.expiresAt;
         session.email = token.user.value(QStringLiteral("email")).toString();
         if (!CloudCredentialStore::saveSession(session)) {
-            QMessageBox::warning(&prompt, tr("Sign in with QtMesh ID"),
+            EditorDialogs::notify(nullptr, tr("Sign in with QtMesh ID"),
                                  tr("Signed in, but the session could not be saved securely."));
             return false;
         }
@@ -207,8 +225,8 @@ bool QtMeshId::signIn(QWidget* parent)
         pollTimer.stop();
         if (!prompt.isVisible())
             return;
-        QMessageBox::warning(&prompt, tr("Sign in with QtMesh ID"), message);
-        prompt.reject();
+        EditorDialogs::notify(nullptr, tr("Sign in with QtMesh ID"), message);
+        prompt.close();
     };
 
     const auto pollOnce = [&]() {
@@ -231,21 +249,22 @@ bool QtMeshId::signIn(QWidget* parent)
             pollTimer.stop();
             if (applyToken(token)) {
                 signedIn = true;
-                prompt.accept();
+                prompt.setProperty("choice", 0);
+                prompt.close();
             } else {
-                prompt.reject();
+                prompt.close();
             }
             return;
         }
 
         if (token.errorCode == QStringLiteral("authorization_pending")) {
-            statusLabel->setText(tr("Waiting for approval…"));
+            prompt.setProperty("statusText", tr("Waiting for approval…"));
             return;
         }
         if (token.errorCode == QStringLiteral("slow_down")) {
             intervalMs = qMax(intervalMs + 2000, qMax(1, token.intervalSeconds) * 1000);
             pollTimer.setInterval(intervalMs);
-            statusLabel->setText(tr("Waiting for approval…"));
+            prompt.setProperty("statusText", tr("Waiting for approval…"));
             return;
         }
         if (token.errorCode == QStringLiteral("access_denied")) {
@@ -259,39 +278,30 @@ bool QtMeshId::signIn(QWidget* parent)
         failSignIn(tr("Sign in failed.\n\n%1").arg(token.errorString));
     };
 
-    connect(copyButton, &QPushButton::clicked, &prompt, [userCode = code.userCode]() {
+    connect(&copyButton, &QAction::triggered, &prompt, [userCode = code.userCode]() {
         SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
                                       QStringLiteral("QtMesh ID sign-in: Copy Code"));
-        if (QApplication::clipboard())
-            QApplication::clipboard()->setText(userCode);
+        if (QGuiApplication::clipboard())
+            QGuiApplication::clipboard()->setText(userCode);
     });
-    connect(cancelButton, &QPushButton::clicked, &prompt, [&pollTimer, &prompt]() {
-        SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
-                                      QStringLiteral("QtMesh ID sign-in: Cancel"));
-        pollTimer.stop();
-        prompt.reject();
-    });
-    connect(openButton, &QPushButton::clicked, &prompt,
-            [&prompt, statusLabel, verificationUri = code.verificationUriComplete]() {
+    connect(&openButton, &QAction::triggered, &prompt,
+            [&prompt, verificationUri = code.verificationUriComplete]() {
         SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
                                       QStringLiteral("QtMesh ID sign-in: Open Browser"));
         if (!QDesktopServices::openUrl(QUrl(verificationUri))) {
             SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
                                           QStringLiteral("QtMesh ID sign-in: Open Browser failed"));
-            QMessageBox::warning(&prompt, tr("QtMesh ID"),
+            EditorDialogs::notify(nullptr, tr("QtMesh ID"),
                                  tr("Could not open qtmesh.dev in your browser."));
             return;
         }
-        statusLabel->setText(tr("Complete sign-in in your browser…"));
+        prompt.setProperty("statusText", tr("Complete sign-in in your browser…"));
     });
     connect(&pollTimer, &QTimer::timeout, &prompt, pollOnce);
 
-    openButton->setDefault(true);
-    prompt.resize(440, prompt.sizeHint().height());
-
     pollTimer.start(intervalMs);
     QTimer::singleShot(0, &prompt, pollOnce);
-    prompt.exec();
+    EditorDialogs::exec(&prompt);
     pollTimer.stop();
 
     setConnecting(false);

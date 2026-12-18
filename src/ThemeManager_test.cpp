@@ -78,7 +78,7 @@ TEST_F(ThemeManagerTests, ColorsMatchCurrentPalette) {
 
     EXPECT_EQ(tm->windowColor(), window);
     EXPECT_EQ(tm->panelColor(), window);
-    EXPECT_EQ(tm->headerColor(), window.darker(110));
+    EXPECT_EQ(tm->headerColor(), palette.color(QPalette::AlternateBase));
     EXPECT_EQ(tm->inputColor(), base);
     EXPECT_EQ(tm->textColor(), text);
     EXPECT_EQ(tm->disabledTextColor(), disabled);
@@ -88,7 +88,7 @@ TEST_F(ThemeManagerTests, ColorsMatchCurrentPalette) {
     EXPECT_EQ(tm->buttonColor(), button);
     EXPECT_EQ(tm->buttonTextColor(), buttonText);
     EXPECT_EQ(tm->borderColor(), mid);
-    EXPECT_EQ(tm->accentColor(), highlight);
+    EXPECT_EQ(tm->accentColor(), palette.color(QPalette::Accent));
 }
 
 TEST_F(ThemeManagerTests, RefreshThemeEmitsSignal) {
@@ -181,8 +181,8 @@ TEST_F(ThemeManagerTests, ApplySavedThemeFromSettingsUsesAppearanceTheme)
 
     ThemeManager::applySavedThemeFromSettings();
 
-    EXPECT_EQ(app->palette().color(QPalette::Window), QColor(53, 53, 53));
-    EXPECT_EQ(app->palette().color(QPalette::Text), QColor(Qt::white));
+    EXPECT_EQ(app->palette().color(QPalette::Window), QColor("#24272d"));
+    EXPECT_EQ(app->palette().color(QPalette::Text), QColor("#f0f3f8"));
 }
 
 TEST_F(ThemeManagerTests, ApplySavedThemeFromSettingsUsesCustomLegacyPalette)

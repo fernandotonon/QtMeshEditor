@@ -13,6 +13,7 @@
 #include "CloudCLIPipeline.h"
 #include "GamificationManager.h"
 #include "Manager.h"
+#include "OgrePrimarySurface.h"
 #include "MeshImporterExporter.h"
 #include "MeshDracoEncoder.h"
 #include "AlembicImporter.h"
@@ -148,8 +149,7 @@
 // otherwise fail with "'RTShaderHelper' has not been declared".
 #include "RTShaderHelper.h"
 #include <OgreMaterialSerializer.h>
-#include <QApplication>
-#include <QWidget>
+#include <QGuiApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -1363,40 +1363,11 @@ bool CLIPipeline::initOgreHeadless()
         return false;
     }
 
-    auto* root = Manager::getSingleton()->getRoot();
-    bool hasRenderWindow = false;
-    if (root) {
-        try {
-            if (root->getRenderTarget("TestHidden") || root->getRenderTarget("CLIHidden"))
-                hasRenderWindow = true;
-        } catch (...) {
-            // getRenderTarget may throw if not found in some Ogre versions
-        }
-    }
-
-    if (!hasRenderWindow) {
-        static QWidget* hiddenWidget = nullptr;
-        if (!hiddenWidget) {
-            hiddenWidget = new QWidget();
-            hiddenWidget->setAttribute(Qt::WA_DontShowOnScreen);
-            hiddenWidget->resize(1, 1);
-            hiddenWidget->show();
-        }
-
-        try {
-            Ogre::NameValuePairList params;
-            params["externalWindowHandle"] = Ogre::StringConverter::toString(
-                static_cast<unsigned long>(hiddenWidget->winId()));
-#ifdef Q_OS_MACOS
-            params["macAPI"] = "cocoa";
-            params["macAPICocoaUseNSView"] = "true";
-#endif
-            Manager::getSingleton()->getRoot()->createRenderWindow(
-                "CLIHidden", 1, 1, false, &params);
-        } catch (...) {
-            err() << "Error: Failed to create render window." << Qt::endl;
-            return false;
-        }
+    try {
+        OgrePrimarySurface::ensure(Manager::getSingleton(), "CLIHidden");
+    } catch (...) {
+        err() << "Error: Failed to create render window." << Qt::endl;
+        return false;
     }
 
     // Match GUI startup: RTSS and media need a GL context (MainWindow calls
@@ -1708,14 +1679,14 @@ int CLIPipeline::run(int argc, char* argv[])
 
     QString cmd(argv[cmdIndex]);
 
-    // Create QApplication once here so subcommands don't need to.
+    // Create QGuiApplication once here so subcommands don't need to.
     // This also lets us call _exit() after the subcommand returns,
-    // skipping QApplication/Ogre static destructor teardown that
+    // skipping QGuiApplication/Ogre static destructor teardown that
     // causes SIGSEGV on macOS (GL context cleanup race).
 #ifdef ENABLE_MOCAP
     MocapCameraHints::ensureMultimediaBackendSafe();
 #endif
-    QApplication a(argc, argv);
+    QGuiApplication a(argc, argv);
     QCoreApplication::setOrganizationName("QtMeshEditor");
     QCoreApplication::setApplicationName("QtMeshEditor");
     QCoreApplication::setApplicationVersion(QTMESHEDITOR_VERSION);

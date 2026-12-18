@@ -19,7 +19,7 @@ Rectangle {
     property color highlightColor: palette.highlight
     property color buttonColor: palette.button
     property color buttonTextColor: palette.buttonText
-    property color dimTextColor: Qt.darker(textColor, 1.4)
+    property color dimTextColor: palette.placeholderText
     property color inputBgColor: palette.base
 
     property int currentTab: 0
@@ -84,9 +84,9 @@ Rectangle {
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        color: currentTab === index ? highlightColor
-                             : tabMouse.containsMouse ? Qt.lighter(panelColor, 1.5)
-                             : Qt.darker(panelColor, 1.1)
+                        color: currentTab === index ? palette.light
+                             : tabMouse.containsMouse ? palette.light
+                             : panelColor
                         border.color: borderColor; border.width: 1
                         radius: 3
                         Behavior on color { ColorAnimation { duration: 50 } }
@@ -377,7 +377,7 @@ Rectangle {
 
                             Text {
                                 text: (parent.expanded ? "\u25be" : "\u25b8") + " What exactly is shared?"
-                                font.pixelSize: 11; color: highlightColor
+                                font.pixelSize: 11; color: palette.accent
                                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                                     onClicked: parent.parent.expanded = !parent.parent.expanded }
                             }
@@ -386,7 +386,7 @@ Rectangle {
                                 visible: parent.expanded
                                 width: parent.width
                                 height: exampleText.implicitHeight + 16
-                                color: Qt.darker(panelColor, 1.1)
+                                color: panelColor
                                 border.color: borderColor; border.width: 1; radius: 3
 
                                 Text {
@@ -409,7 +409,7 @@ Rectangle {
 
                             Rectangle {
                                 width: 220; height: 26; radius: 3
-                                color: parent.confirming ? "#a33" : Qt.darker(panelColor, 1.1)
+                                color: parent.confirming ? "#a33" : panelColor
                                 border.color: parent.confirming ? "#c55" : borderColor
                                 border.width: 1
 
@@ -484,9 +484,9 @@ Rectangle {
                                     Rectangle {
                                         width: Math.max(60, (parent.width - 3) / 2)
                                         height: 22; radius: 3
-                                        color: index === appearanceCol.activeThemeIdx ? highlightColor
-                                             : themeBtnMa.containsMouse ? Qt.lighter(panelColor, 1.5)
-                                             : Qt.darker(panelColor, 1.1)
+                                        color: index === appearanceCol.activeThemeIdx ? palette.light
+                                             : themeBtnMa.containsMouse ? palette.light
+                                             : panelColor
                                         border.color: borderColor; border.width: 1
                                         Behavior on color { ColorAnimation { duration: 50 } }
 
@@ -573,9 +573,9 @@ Rectangle {
                                         width: Math.max(44, (parent.width - 9) / 4)
                                         height: 24
                                         radius: 3
-                                        color: modelData.value === viewportTabColumn.msaaSelection ? highlightColor
-                                             : msaaBtnMa.containsMouse ? Qt.lighter(panelColor, 1.5)
-                                             : Qt.darker(panelColor, 1.1)
+                                        color: modelData.value === viewportTabColumn.msaaSelection ? palette.light
+                                             : msaaBtnMa.containsMouse ? palette.light
+                                             : panelColor
                                         border.color: borderColor
                                         border.width: 1
                                         Behavior on color { ColorAnimation { duration: 50 } }

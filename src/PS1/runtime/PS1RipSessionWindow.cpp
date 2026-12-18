@@ -5,7 +5,6 @@
 #include "PS1ExtractedAssetBrowser.h"
 #include "PS1GeometryInspectorPanel.h"
 #include "PS1RipGamepadBridge.h"
-#include "PS1RipInputSettingsDialog.h"
 #include "PS1RipLegalityDialog.h"
 #include "PS1RipManager.h"
 #include "Ps1CoordinateNormalizer.h"
@@ -14,40 +13,28 @@
 #include "SentryReporter.h"
 #include "PsxJoypadState.h"
 #include "PsxVramMirrorMode.h"
-#include "VramViewerWidget.h"
-
-#include <QAction>
-#include <QSignalBlocker>
-#include <QApplication>
+#include "VramSnapshot.h"
+#include "EditorDialogs.h"
 #include <QCloseEvent>
-#include <QFocusEvent>
-#include <QShowEvent>
 #include <QDateTime>
-#include <QDockWidget>
-#include <QDoubleSpinBox>
-#include <QFileDialog>
-#include <QFileInfo>
-#include <QFormLayout>
-#include <QGroupBox>
-#include <QImage>
 #include <QKeySequence>
-#include <QMenu>
-#include <QTimer>
-#include <QLabel>
-#include <QMessageBox>
-#include <QSettings>
-#include <QShortcut>
-#include <QSpinBox>
-#include <QStatusBar>
-#include <QCheckBox>
 #include <QLocale>
-#include <QMenuBar>
-#include <QToolBar>
-#include <QToolButton>
-#include <QVBoxLayout>
-#include <QWidget>
-
+#include <QPainter>
+#include <QQmlContext>
+#include <QSettings>
+#include <QTimer>
 #include <Ogre.h>
+
+class VramView : public QQuickPaintedItem
+{
+    Q_OBJECT
+public:
+    QImage image;
+    void paint(QPainter *painter) override
+    {
+        painter->drawImage(boundingRect(), image);
+    }
+};
 
 namespace {
 constexpr auto kSettingsGroup = "ps1Rip";
@@ -91,430 +78,94 @@ QString humaniseBytes(qint64 bytes)
 }
 } // namespace
 
-PS1RipSessionWindow::PS1RipSessionWindow(QWidget *parent)
-    : QMainWindow(parent)
-    , m_manager(PS1RipManager::getSingleton())
+
+PS1RipSessionWindow::PS1RipSessionWindow()
+    : m_manager(PS1RipManager::getSingleton())
 {
+    static const int emu = qmlRegisterType<EmuViewport>("PS1Runtime", 1, 0, "EmuViewport");
+    static const int vram = qmlRegisterType<VramView>("PS1Runtime", 1, 0, "VramView");
+    Q_UNUSED(emu)
+    Q_UNUSED(vram)
     s_lastInstance = this;
     PsxJoypadBindings::load();
-
-    setWindowTitle(tr("PS1 Runtime Ripper"));
-    resize(960, 720);
-
-    m_gamepadBridge = new PS1RipGamepadBridge(this);
-
-    m_viewport = new EmuViewport(this);
-    setCentralWidget(m_viewport);
-
+    setTitle(tr("PS1 Runtime Ripper"));
+    setResizeMode(SizeRootObjectToView);
+    setMinimumSize(QSize(800, 570));
+    resize(1120, 790);
+    auto *gamepad = new PS1RipGamepadBridge(this);
+    auto *store = PS1CapturedAssets::getSingleton();
+    m_geometry = new PS1GeometryInspectorFilter(this);
+    m_geometry->setSourceModel(new PS1GeometryInspectorModel(store, this));
+    rootContext()->setContextProperty("geometryModel", m_geometry);
+    QVariantList assets;
+    for (auto kind : {ExtractedAssetKind::Mesh, ExtractedAssetKind::Texture, ExtractedAssetKind::Material}) {
+        auto *source = new PS1ExtractedAssetModel(kind, this);
+        auto *filter = new PS1ExtractedAssetFilter(this);
+        filter->setSourceModel(source);
+        auto refresh = [source, store, kind] {
+            source->setTiles(PS1ExtractedAssetBrowser::buildTilesForKind(store->captureSet(), kind));
+        };
+        connect(store, &PS1CapturedAssets::captureSetChanged, source, refresh);
+        refresh();
+        assets.append(QVariant::fromValue(filter));
+    }
+    rootContext()->setContextProperty("assetModels", assets);
+    rootContext()->setContextProperty("session", this);
     QSettings settings;
-    m_viewport->setIntegerScale(
-        settings.value(ps1SettingsKey(kViewportIntegerScaleKey), true).toBool());
-    m_viewport->setSmoothFiltering(
-        settings.value(ps1SettingsKey(kViewportSmoothFilterKey), false).toBool());
-    m_viewport->setAspectMode(
-        settings.value(ps1SettingsKey(kViewportAspect43Key), true).toBool()
-            ? EmuViewport::AspectMode::Display43
-            : EmuViewport::AspectMode::Native);
-
-    auto *viewMenu = menuBar()->addMenu(tr("View"));
-    auto *integerScaleAct = viewMenu->addAction(tr("Integer scale"));
-    integerScaleAct->setCheckable(true);
-    integerScaleAct->setChecked(m_viewport->integerScale());
-    integerScaleAct->setToolTip(tr("Nearest-neighbor upscale in whole-pixel steps"));
-    connect(integerScaleAct, &QAction::toggled, this, [this](bool on) {
-        m_viewport->setIntegerScale(on);
-        QSettings().setValue(ps1SettingsKey(kViewportIntegerScaleKey), on);
-        SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
-                                    on ? QStringLiteral("ps1_rip_viewport_integer_scale_on")
-                                       : QStringLiteral("ps1_rip_viewport_integer_scale_off"));
-    });
-
-    auto *smoothFilterAct = viewMenu->addAction(tr("Bilinear filtering"));
-    smoothFilterAct->setCheckable(true);
-    smoothFilterAct->setChecked(m_viewport->smoothFiltering());
-    smoothFilterAct->setToolTip(tr("Smooth scaling when integer scale is off"));
-    connect(smoothFilterAct, &QAction::toggled, this, [this](bool on) {
-        m_viewport->setSmoothFiltering(on);
-        QSettings().setValue(ps1SettingsKey(kViewportSmoothFilterKey), on);
-        SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
-                                    on ? QStringLiteral("ps1_rip_viewport_bilinear_on")
-                                       : QStringLiteral("ps1_rip_viewport_bilinear_off"));
-    });
-
-    auto *inputMenu = menuBar()->addMenu(tr("Input"));
-    inputMenu->addAction(tr("Keyboard mapping…"), this, &PS1RipSessionWindow::onOpenInputSettings);
-
-    auto *aspect43Act = viewMenu->addAction(tr("4:3 display aspect (NTSC/PAL)"));
-    aspect43Act->setCheckable(true);
-    aspect43Act->setChecked(m_viewport->aspectMode() == EmuViewport::AspectMode::Display43);
-    connect(aspect43Act, &QAction::toggled, this, [this](bool on) {
-        m_viewport->setAspectMode(on ? EmuViewport::AspectMode::Display43
-                                     : EmuViewport::AspectMode::Native);
-        QSettings().setValue(ps1SettingsKey(kViewportAspect43Key), on);
-        SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
-                                    on ? QStringLiteral("ps1_rip_viewport_aspect_43_on")
-                                       : QStringLiteral("ps1_rip_viewport_aspect_43_off"));
-    });
-
-    auto *toolbar = addToolBar(tr("Transport"));
-    toolbar->setMovable(false);
-
-    auto *biosAct = toolbar->addAction(tr("Load BIOS…"));
-    connect(biosAct, &QAction::triggered, this, &PS1RipSessionWindow::pickBios);
-
-    auto *isoMenuBtn = new QToolButton(this);
-    isoMenuBtn->setText(tr("Load ISO…"));
-    isoMenuBtn->setPopupMode(QToolButton::MenuButtonPopup);
-    auto *isoMenu = new QMenu(isoMenuBtn);
-    auto *browseAct = isoMenu->addAction(tr("Browse…"), this, &PS1RipSessionWindow::pickIso);
-    isoMenuBtn->setDefaultAction(browseAct);
-    m_recentIsoMenu = isoMenu->addMenu(tr("Recent"));
-    rebuildRecentIsoMenu();
-    isoMenuBtn->setMenu(isoMenu);
-    toolbar->addWidget(isoMenuBtn);
-
-    auto *reloadIsoAct = toolbar->addAction(tr("Reload ISO"));
-    reloadIsoAct->setToolTip(tr("Reload the current disc image"));
-    connect(reloadIsoAct, &QAction::triggered, this, &PS1RipSessionWindow::onReloadIso);
-    toolbar->addSeparator();
-    auto *startAct = toolbar->addAction(tr("Start"));
-    connect(startAct, &QAction::triggered, this, &PS1RipSessionWindow::onStart);
-    auto *stopAct = toolbar->addAction(tr("Stop"));
-    connect(stopAct, &QAction::triggered, this, &PS1RipSessionWindow::onStop);
-    auto *pauseAct = toolbar->addAction(tr("Pause"));
-    connect(pauseAct, &QAction::triggered, this, &PS1RipSessionWindow::onPause);
-    auto *stepAct = toolbar->addAction(tr("Step"));
-    connect(stepAct, &QAction::triggered, this, &PS1RipSessionWindow::onStep);
-    auto *resetAct = toolbar->addAction(tr("Reset"));
-    connect(resetAct, &QAction::triggered, this, &PS1RipSessionWindow::onReset);
-
-    // Capture + clean-up controls live on their OWN toolbar row so they never
-    // get pushed off the right edge (under the tiny >> overflow chevron) by the
-    // transport buttons on a normal-width window — the reason these were
-    // "invisible" before. addToolBarBreak() forces the second row.
-    addToolBarBreak();
-    QToolBar *captureBar = addToolBar(tr("Capture"));
-    captureBar->setMovable(false);
-    toolbar = captureBar; // the capture + clean-up group below appends here
-
-    m_captureUi.armCaptureAct = toolbar->addAction(tr("Arm Capture"));
-    m_captureUi.armCaptureAct->setCheckable(true);
-    connect(m_captureUi.armCaptureAct, &QAction::toggled, this, [this](bool on) {
-        m_manager->armCapture(on);
-        if (!on) {
-            // Disarming clears the worker's capture buffer, so the previous
-            // live counters are stale — wipe them so the footer doesn't show
-            // ghost stats from a previous capture (#425).
-            m_captureStats.triangles = 0;
-            m_captureStats.texPages = 0;
-            m_captureStats.bytes = 0;
-        }
-        refreshCaptureStatusFooter();
-    });
-    connect(m_manager, &PS1RipManager::sessionStopped, this, [this]() {
-        if (m_captureUi.armCaptureAct) {
-            QSignalBlocker blocker(m_captureUi.armCaptureAct);
-            m_captureUi.armCaptureAct->setChecked(false);
-        }
-        m_captureStats.triangles = 0;
-        m_captureStats.texPages = 0;
-        m_captureStats.bytes = 0;
-        m_captureStats.sceneRemaining = 0;
-        m_captureStats.sceneTotal = 0;
-        if (m_captureUi.captureSceneAct)
-            m_captureUi.captureSceneAct->setEnabled(true);
-        if (m_captureUi.sceneSecondsSpin)
-            m_captureUi.sceneSecondsSpin->setEnabled(true);
-        if (m_captureUi.stopCaptureAct)
-            m_captureUi.stopCaptureAct->setEnabled(false);
-        if (m_captureHotkeys.captureScene)
-            m_captureHotkeys.captureScene->setEnabled(true);
-        refreshCaptureStatusFooter();
-    });
-    auto *captureAct = toolbar->addAction(tr("Capture Frame"));
-    captureAct->setToolTip(tr("Materialise a single-frame capture (hotkey: C)"));
-    connect(captureAct, &QAction::triggered, this, &PS1RipSessionWindow::onCaptureFrame);
-
-    // Scene capture controls (#425). Spinner is bounded to a sensible range
-    // so an accidentally huge number can't lock up the GUI thread on the
-    // 1-Hz countdown. Default 5 s matches the issue spec.
-    m_captureUi.sceneSecondsSpin = new QSpinBox(this);
-    m_captureUi.sceneSecondsSpin->setRange(kSceneCaptureSecondsMin, kSceneCaptureSecondsMax);
-    m_captureUi.sceneSecondsSpin->setSuffix(tr(" s"));
-    m_captureUi.sceneSecondsSpin->setValue(
+    const auto norm = Ps1CoordinateNormalizer::load(settings, QString::fromLatin1(kNormalizePrefix));
+    QVariantMap options{{"scale", norm.userScale}, {"flipX", norm.flipX}, {"flipY", norm.flipY},
+                        {"flipZ", norm.flipZ}, {"perspective", norm.perspectiveCorrectUVs}};
+    for (auto key : {kViewportIntegerScaleKey, kViewportSmoothFilterKey, kViewportAspect43Key,
+                     kDedupeStrictKey, kTrackedOnlyKey, kCleanupKey, kRemoveZeroAreaKey,
+                     kMergeObjectsKey, kRigidAnimKey}) {
+        const bool enabled = key == kViewportIntegerScaleKey || key == kViewportAspect43Key || key == kMergeObjectsKey;
+        options.insert(key, settings.value(ps1SettingsKey(key), enabled).toBool());
+    }
+    rootContext()->setContextProperty("savedOptions", options);
+    rootContext()->setContextProperty("savedSeconds",
         settings.value(ps1SettingsKey(kSceneCaptureSecondsKey), kSceneCaptureSecondsDefault).toInt());
-    m_captureUi.sceneSecondsSpin->setToolTip(
-        tr("Scene-capture duration in seconds (default 5, max 60)."));
-    toolbar->addWidget(m_captureUi.sceneSecondsSpin);
-
-    m_captureUi.captureSceneAct = toolbar->addAction(tr("Capture Scene"));
-    m_captureUi.captureSceneAct->setToolTip(
-        tr("Accumulate every primitive over N seconds, dedupe, materialise once.\n"
-           "Hotkey: Shift+C"));
-    connect(m_captureUi.captureSceneAct, &QAction::triggered, this, &PS1RipSessionWindow::onCaptureScene);
-
-    m_captureUi.stopCaptureAct = toolbar->addAction(tr("Stop Capture"));
-    m_captureUi.stopCaptureAct->setToolTip(tr("Cancel an in-flight scene capture (disarms)."));
-    m_captureUi.stopCaptureAct->setEnabled(false);
-    connect(m_captureUi.stopCaptureAct, &QAction::triggered, this, &PS1RipSessionWindow::onStopCapture);
-
-    auto *strictDedupe = new QCheckBox(tr("Strict dedupe"), this);
-    strictDedupe->setToolTip(tr("Bit-exact topology hash (off = 0.01 position snap)"));
-    strictDedupe->setChecked(settings.value(ps1SettingsKey(kDedupeStrictKey), false).toBool());
-    m_manager->setDedupeStrict(strictDedupe->isChecked());
-    connect(strictDedupe, &QCheckBox::toggled, this, [this](bool on) {
-        m_manager->setDedupeStrict(on);
-        SentryReporter::addBreadcrumb(
-            QStringLiteral("ui.action"),
-            on ? QStringLiteral("ps1_rip_strict_dedupe_on")
-               : QStringLiteral("ps1_rip_strict_dedupe_off"));
-        QSettings().setValue(ps1SettingsKey(kDedupeStrictKey), on);
-    });
-    toolbar->addWidget(strictDedupe);
-
-    // "Clean up" filter: keep only in-core tracked/depth geometry, dropping the
-    // screen-space HUD/sprite/2D junk that clutters the whole-frame draw list.
-    // Applies to the next Capture Frame (the reconstruction reads the current
-    // normalizer settings). No-op on RAM-scan captures (forced off in the
-    // manager when the capture has no GTE records).
-    auto *trackedOnly = new QCheckBox(tr("Tracked only"), this);
-    trackedOnly->setToolTip(tr("Clean up: keep only real in-core 3D geometry "
-                               "(tracked + depth); drop HUD / sprites / 2D overlays. "
-                               "Takes effect on the next Capture Frame."));
-    trackedOnly->setChecked(
-        settings.value(ps1SettingsKey(kTrackedOnlyKey), false).toBool());
-    {
-        Ps1NormalizerSettings s = m_manager->normalizerSettings();
-        s.trackedGeometryOnly = trackedOnly->isChecked();
-        m_manager->setNormalizerSettings(s);
+    rootContext()->setContextProperty("recentDiscs", settings.value(ps1SettingsKey(kRecentIsoKey)).toStringList());
+    setSource(QUrl("qrc:/ModeBar/PS1Session.qml"));
+    if (!rootObject()) return;
+    m_viewport = rootObject()->findChild<EmuViewport*>("emulator");
+    m_vramViewer = rootObject()->findChild<VramView*>("vram");
+    if (!m_viewport || !m_vramViewer) {
+        qCritical() << "The PS1 session is missing a render surface";
+        setSource(QUrl());
+        return;
     }
-    connect(trackedOnly, &QCheckBox::toggled, this, [this](bool on) {
-        Ps1NormalizerSettings s = m_manager->normalizerSettings();
-        s.trackedGeometryOnly = on;
-        m_manager->setNormalizerSettings(s);
-        SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
-                                      on ? QStringLiteral("ps1_rip_tracked_only_on")
-                                         : QStringLiteral("ps1_rip_tracked_only_off"));
-        QSettings().setValue(ps1SettingsKey(kTrackedOnlyKey), on);
+    configure(options);
+    connect(m_manager, &PS1RipManager::sessionStarted, this, [this, gamepad](const QString &core) {
+        m_viewport->forceActiveFocus();
+        setStatus(gamepad->isActive() ? tr("%1 · Gamepad connected").arg(core) : tr("Running %1").arg(core));
     });
-    toolbar->addWidget(trackedOnly);
-
-    // Mesh cleanup: weld coincident vertices + recompute smoothed normals so
-    // captured meshes shade as solid surfaces instead of flat facets. Applies
-    // to the next Capture Frame.
-    auto *smoothMesh = new QCheckBox(tr("Smooth"), this);
-    smoothMesh->setToolTip(tr("Clean up: weld duplicate vertices and recompute "
-                              "smoothed normals (solid surfaces instead of flat facets). "
-                              "Takes effect on the next Capture Frame."));
-    smoothMesh->setChecked(settings.value(ps1SettingsKey(kCleanupKey), false).toBool());
-    {
-        Ps1NormalizerSettings s = m_manager->normalizerSettings();
-        s.cleanupWeldNormals = smoothMesh->isChecked();
-        m_manager->setNormalizerSettings(s);
-    }
-    connect(smoothMesh, &QCheckBox::toggled, this, [this](bool on) {
-        Ps1NormalizerSettings s = m_manager->normalizerSettings();
-        s.cleanupWeldNormals = on;
-        m_manager->setNormalizerSettings(s);
-        SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
-                                      on ? QStringLiteral("ps1_rip_smooth_on")
-                                         : QStringLiteral("ps1_rip_smooth_off"));
-        QSettings().setValue(ps1SettingsKey(kCleanupKey), on);
-    });
-    toolbar->addWidget(smoothMesh);
-
-    // Mesh cleanup: drop zero-area (sliver) triangles from the raw capture
-    // (#428). Complements Smooth — welding shares verts, this removes the
-    // collinear / duplicate-vertex triangles PS1 quad-splits leave behind.
-    auto *removeZeroArea = new QCheckBox(tr("Drop slivers"), this);
-    removeZeroArea->setToolTip(tr("Clean up: remove zero-area (collinear / duplicate-vertex) "
-                                  "sliver triangles common in PS1 captures. Takes effect on "
-                                  "the next Capture Frame."));
-    removeZeroArea->setChecked(settings.value(ps1SettingsKey(kRemoveZeroAreaKey), false).toBool());
-    {
-        Ps1NormalizerSettings s = m_manager->normalizerSettings();
-        s.cleanupRemoveZeroArea = removeZeroArea->isChecked();
-        m_manager->setNormalizerSettings(s);
-    }
-    connect(removeZeroArea, &QCheckBox::toggled, this, [this](bool on) {
-        Ps1NormalizerSettings s = m_manager->normalizerSettings();
-        s.cleanupRemoveZeroArea = on;
-        m_manager->setNormalizerSettings(s);
-        SentryReporter::addBreadcrumb(QStringLiteral("ps1.rip.cleanup.zero_area"),
-                                      on ? QStringLiteral("on") : QStringLiteral("off"));
-        QSettings().setValue(ps1SettingsKey(kRemoveZeroAreaKey), on);
-    });
-    toolbar->addWidget(removeZeroArea);
-
-    // #412: merge same-object parts across the frames of a scene capture.
-    // Grouping is per exact GTE matrix, so a moving object lands in one sparse
-    // part per frame; this clusters them by object-space vertex overlap and
-    // unions the triangles into one full object.
-    auto *mergeObjects = new QCheckBox(tr("Merge frames"), this);
-    mergeObjects->setToolTip(tr("Clean up: merge the per-frame sparse parts of the same object "
-                                "(scene captures) into one mesh — rigid objects union their "
-                                "triangles across frames; vertex-animated objects (warping text, "
-                                "breathing characters) keep their best single frame. Needs "
-                                "in-core tracked capture. Takes effect on the next "
-                                "Capture Frame/Scene."));
-    mergeObjects->setChecked(settings.value(ps1SettingsKey(kMergeObjectsKey), true).toBool());
-    {
-        Ps1NormalizerSettings s = m_manager->normalizerSettings();
-        s.mergeSameObjectParts = mergeObjects->isChecked();
-        m_manager->setNormalizerSettings(s);
-    }
-    connect(mergeObjects, &QCheckBox::toggled, this, [this](bool on) {
-        Ps1NormalizerSettings s = m_manager->normalizerSettings();
-        s.mergeSameObjectParts = on;
-        m_manager->setNormalizerSettings(s);
-        SentryReporter::addBreadcrumb(QStringLiteral("ps1.rip.cleanup.merge_objects"),
-                                      on ? QStringLiteral("on") : QStringLiteral("off"));
-        QSettings().setValue(ps1SettingsKey(kMergeObjectsKey), on);
-    });
-    toolbar->addWidget(mergeObjects);
-
-    // #429: capture rigid animation from a *scene* capture — authors an Ogre
-    // node-animation track per moving object so the ripped motion plays in the
-    // viewport. In-editor preview only (node tracks don't export yet).
-    auto *rigidAnim = new QCheckBox(tr("Rigid anim"), this);
-    rigidAnim->setToolTip(tr("Capture Scene only: extract per-object rigid animation from the "
-                             "per-frame GTE matrices and play it in the viewport. In-editor "
-                             "preview — node-transform tracks don't export to glTF/FBX yet. "
-                             "Best on a static-camera scene."));
-    rigidAnim->setChecked(settings.value(ps1SettingsKey(kRigidAnimKey), false).toBool());
-    {
-        Ps1NormalizerSettings s = m_manager->normalizerSettings();
-        s.captureRigidAnimation = rigidAnim->isChecked();
-        m_manager->setNormalizerSettings(s);
-    }
-    connect(rigidAnim, &QCheckBox::toggled, this, [this](bool on) {
-        Ps1NormalizerSettings s = m_manager->normalizerSettings();
-        s.captureRigidAnimation = on;
-        m_manager->setNormalizerSettings(s);
-        SentryReporter::addBreadcrumb(QStringLiteral("ps1.rip.anim"),
-                                      on ? QStringLiteral("capture_on")
-                                         : QStringLiteral("capture_off"));
-        QSettings().setValue(ps1SettingsKey(kRigidAnimKey), on);
-    });
-    toolbar->addWidget(rigidAnim);
-
-    auto *dumpVramAct = toolbar->addAction(tr("Dump VRAM"));
-    dumpVramAct->setToolTip(tr("Snapshot the GPU VRAM mirror to PNG (hotkey: V)"));
-    connect(dumpVramAct, &QAction::triggered, this, &PS1RipSessionWindow::onDumpVram);
-
-    auto *clearMeshesAct = toolbar->addAction(tr("Clear Meshes"));
-    clearMeshesAct->setToolTip(tr("Remove all captured meshes from the scene — the live "
-                                  "preview and every promoted mesh from earlier captures"));
-    connect(clearMeshesAct, &QAction::triggered, this,
-            &PS1RipSessionWindow::onClearCapturedMeshes);
-
-    // Persist the duration whenever it changes so a session restart keeps the
-    // user's last preference. Sentry breadcrumb fires here too so we can
-    // correlate scene-capture cancels with the chosen duration in telemetry.
-    connect(m_captureUi.sceneSecondsSpin, qOverload<int>(&QSpinBox::valueChanged), this,
-            [](int v) {
-                QSettings().setValue(ps1SettingsKey(kSceneCaptureSecondsKey), v);
-                SentryReporter::addBreadcrumb(
-                    QStringLiteral("ui.action"),
-                    QStringLiteral("ps1_rip_scene_capture_seconds=%1").arg(v));
-            });
-
-    m_vramViewer = new VramViewerWidget(this);
-    auto *vramDock = new QDockWidget(tr("VRAM"), this);
-    vramDock->setWidget(m_vramViewer);
-    vramDock->setMinimumHeight(220);
-    addDockWidget(Qt::BottomDockWidgetArea, vramDock);
-
-    createNormalizerDock();
-    createInspectorDocks();
-
-    m_statusLabel = new QLabel(this);
-    statusBar()->addPermanentWidget(m_statusLabel, /*stretch=*/1);
-    // Capture status footer (#425) — distinct widget so the live 4 Hz counter
-    // doesn't overwrite the mesh-built summary in the primary status label.
-    m_captureUi.footerLabel = new QLabel(this);
-    m_captureUi.footerLabel->setMinimumWidth(220);
-    m_captureUi.footerLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    statusBar()->addPermanentWidget(m_captureUi.footerLabel);
-    refreshCaptureStatusFooter();
-
-    // Window-scoped hotkeys (#425) — Qt::WindowShortcut means they fire only
-    // when this window has keyboard focus (matching the issue's "only while
-    // focused" requirement). Wired to the same handlers as the toolbar
-    // actions so behaviour stays consistent.
-    m_captureHotkeys.captureFrame = new QShortcut(QKeySequence(Qt::Key_C), this);
-    m_captureHotkeys.captureFrame->setContext(Qt::WindowShortcut);
-    connect(m_captureHotkeys.captureFrame, &QShortcut::activated, this, &PS1RipSessionWindow::onCaptureFrame);
-
-    m_captureHotkeys.captureScene = new QShortcut(QKeySequence(Qt::SHIFT | Qt::Key_C), this);
-    m_captureHotkeys.captureScene->setContext(Qt::WindowShortcut);
-    connect(m_captureHotkeys.captureScene, &QShortcut::activated, this, &PS1RipSessionWindow::onCaptureScene);
-
-    m_captureHotkeys.dumpVram = new QShortcut(QKeySequence(Qt::Key_V), this);
-    m_captureHotkeys.dumpVram->setContext(Qt::WindowShortcut);
-    connect(m_captureHotkeys.dumpVram, &QShortcut::activated, this, &PS1RipSessionWindow::onDumpVram);
-
-    connect(m_manager, &PS1RipManager::framePresented, this, &PS1RipSessionWindow::onFrame);
-    connect(m_manager, &PS1RipManager::pausedChanged, this, &PS1RipSessionWindow::onPausedChanged);
-    connect(m_manager, &PS1RipManager::captureProgress, this,
-            &PS1RipSessionWindow::onCaptureProgress);
-    connect(m_manager, &PS1RipManager::sceneCaptureStarted, this,
-            &PS1RipSessionWindow::onSceneCaptureStarted);
-    connect(m_manager, &PS1RipManager::sceneCaptureProgress, this,
-            &PS1RipSessionWindow::onSceneCaptureProgress);
-    connect(m_manager, &PS1RipManager::sceneCaptureFinished, this,
-            &PS1RipSessionWindow::onSceneCaptureFinished);
-    connect(m_manager, &PS1RipManager::sessionStarted, this, [this](const QString &coreId) {
-        if (m_viewport) {
-            m_viewport->setFocus(Qt::OtherFocusReason);
-            m_viewport->grabKeyboard();
-        }
-        if (coreId == QStringLiteral("libretro")) {
-            const QString padHint = m_gamepadBridge && m_gamepadBridge->isActive()
-                                        ? tr(" · gamepad connected")
-                                        : QString();
-            m_statusLabel->setText(
-                tr("Running — Z/X=○/✕, arrows=D-pad, Enter/Shift=Start/Select%1").arg(padHint));
-        } else if (coreId == QStringLiteral("stub"))
-            m_statusLabel->setText(tr("Running (stub — test pattern only)"));
-        else
-            m_statusLabel->setText(tr("Running (core: %1)").arg(coreId));
+    connect(m_manager, &PS1RipManager::sessionStopped, this, [this] {
+        m_captureStats = {};
+        rootObject()->setProperty("armed", false);
+        rootObject()->setProperty("capturing", false);
+        refreshCaptureStatusFooter();
+        setStatus(tr("Stopped"));
     });
     connect(m_manager, &PS1RipManager::inCoreHooksState, this, [this](bool active) {
-        // Per-core capability surface (#813): tracked in-core capture only
-        // works with the qtmesh beetle fork in PS1Cores/. Strip any prior
-        // hook-state suffix before re-appending so repeated signals (or an
-        // active→unavailable transition) don't stack duplicates (CodeRabbit).
-        QString base = m_statusLabel->text();
-        const int sep = base.indexOf(QStringLiteral(" · in-core hooks:"));
-        if (sep >= 0)
-            base.truncate(sep);
-        m_statusLabel->setText(base
-                               + (active ? tr(" · in-core hooks: active")
-                                         : tr(" · in-core hooks: unavailable (stock core)")));
+        rootObject()->setProperty("hooks", active);
     });
-    connect(m_manager, &PS1RipManager::vramFrameUpdated, this,
-            [this](const QVector<uint16_t> &cells, const QImage &preview) {
-                if (m_vramViewer)
-                    m_vramViewer->setVramData(cells, preview);
-            });
-    connect(m_manager, &PS1RipManager::sessionStopped, this, [this]() {
-        PsxJoypadState::resetAll();
-        if (m_viewport)
-            m_viewport->releaseKeyboard();
-        m_statusLabel->setText(tr("Stopped"));
-    });
+    connect(m_manager, &PS1RipManager::framePresented, this, &PS1RipSessionWindow::onFrame);
+    connect(m_manager, &PS1RipManager::pausedChanged, this, &PS1RipSessionWindow::onPausedChanged);
+    connect(m_manager, &PS1RipManager::captureProgress, this, &PS1RipSessionWindow::onCaptureProgress);
+    connect(m_manager, &PS1RipManager::sceneCaptureStarted, this, &PS1RipSessionWindow::onSceneCaptureStarted);
+    connect(m_manager, &PS1RipManager::sceneCaptureProgress, this, &PS1RipSessionWindow::onSceneCaptureProgress);
+    connect(m_manager, &PS1RipManager::sceneCaptureFinished, this, &PS1RipSessionWindow::onSceneCaptureFinished);
     connect(m_manager, &PS1RipManager::error, this, &PS1RipSessionWindow::onError);
     connect(m_manager, &PS1RipManager::vramDumped, this, &PS1RipSessionWindow::onVramDumped);
     connect(m_manager, &PS1RipManager::meshBuilt, this, &PS1RipSessionWindow::onMeshBuilt);
-
+    connect(m_manager, &PS1RipManager::vramFrameUpdated, this, &PS1RipSessionWindow::setVramData);
     const QString savedBios = QSettings().value(QString::fromLatin1(kSettingsGroup) + QLatin1Char('/')
                                                   + QString::fromLatin1(kBiosKey))
                                     .toString();
     if (!savedBios.isEmpty()) {
         QTimer::singleShot(0, this, [this, savedBios]() {
             if (m_manager->loadBios(savedBios))
-                m_statusLabel->setText(tr("BIOS: %1").arg(savedBios));
+                setStatus(tr("BIOS: %1").arg(savedBios));
         });
     }
 
@@ -541,173 +192,101 @@ bool PS1RipSessionWindow::promoteUniqueMeshById(int meshIndex, const QString &as
     return false;
 }
 
-void PS1RipSessionWindow::focusInEvent(QFocusEvent *event)
+
+void PS1RipSessionWindow::setStatus(const QString &status)
 {
-    s_lastInstance = this;
-    QMainWindow::focusInEvent(event);
+    rootObject()->setProperty("statusText", status);
 }
 
-void PS1RipSessionWindow::showEvent(QShowEvent *event)
+void PS1RipSessionWindow::arm(bool enabled)
 {
-    s_lastInstance = this;
-    QMainWindow::showEvent(event);
+    m_manager->armCapture(enabled);
+    rootObject()->setProperty("armed", m_manager->isCaptureArmed());
+    refreshCaptureStatusFooter();
 }
 
-void PS1RipSessionWindow::createNormalizerDock()
+void PS1RipSessionWindow::configure(const QVariantMap &options)
 {
-    QSettings qs;
-    const Ps1NormalizerSettings persisted =
-        Ps1CoordinateNormalizer::load(qs, QString::fromLatin1(kNormalizePrefix));
-
-    auto *dock = new QDockWidget(tr("Normalize"), this);
-    auto *body = new QWidget(dock);
-    auto *layout = new QVBoxLayout(body);
-    layout->setContentsMargins(8, 8, 8, 8);
-
-    // Build the QFormLayout via unique_ptr first so SonarCloud S5025 doesn't
-    // flag a bare `new` — Qt takes ownership via `addLayout(form.release())`
-    // at the bottom of the function. `form` itself is still a raw pointer
-    // (kept for readability across the many `addRow` calls below).
-    auto formOwner = std::make_unique<QFormLayout>();
-    QFormLayout *form = formOwner.get();
-    form->setContentsMargins(0, 0, 0, 0);
-
-    m_normalizeScaleSpin = new QDoubleSpinBox(body);
-    m_normalizeScaleSpin->setRange(0.001, 1000.0);
-    m_normalizeScaleSpin->setDecimals(4);
-    m_normalizeScaleSpin->setSingleStep(0.1);
-    m_normalizeScaleSpin->setValue(persisted.userScale);
-    m_normalizeScaleSpin->setToolTip(
-        tr("Multiplier on top of the built-in capture scale.\n"
-           "1.0 = default magnitude (~FBX/glTF scale). 0.024 ≈ PSX-native (1/4096)."));
-    form->addRow(tr("Scale:"), m_normalizeScaleSpin);
-
-    auto *flipBox = new QGroupBox(tr("Flip axes"), body);
-    auto *flipLayout = new QVBoxLayout(flipBox);
-    flipLayout->setContentsMargins(8, 4, 8, 4);
-    m_normalizeFlipX = new QCheckBox(tr("Flip X"), flipBox);
-    m_normalizeFlipY = new QCheckBox(tr("Flip Y"), flipBox);
-    m_normalizeFlipZ = new QCheckBox(tr("Flip Z"), flipBox);
-    m_normalizeFlipX->setChecked(persisted.flipX);
-    m_normalizeFlipY->setChecked(persisted.flipY);
-    m_normalizeFlipZ->setChecked(persisted.flipZ);
-    m_normalizeFlipX->setToolTip(tr("Mirror around X. Ogre auto-flips winding for negative-determinant scale."));
-    m_normalizeFlipY->setToolTip(tr("Mirror around Y. Useful for games with unconventional up axis."));
-    m_normalizeFlipZ->setToolTip(tr("Mirror around Z. Combine with another axis to keep CCW winding."));
-    flipLayout->addWidget(m_normalizeFlipX);
-    flipLayout->addWidget(m_normalizeFlipY);
-    flipLayout->addWidget(m_normalizeFlipZ);
-
-    m_normalizePerspectiveUV = new QCheckBox(tr("Perspective-correct UVs"), body);
-    m_normalizePerspectiveUV->setChecked(persisted.perspectiveCorrectUVs);
-    m_normalizePerspectiveUV->setToolTip(
-        tr("Subdivide triangles with high depth variance and recompute affine\n"
-           "UVs at midpoints — the classic warped-quad fix used in modern PSX\n"
-           "remasters. Takes effect on the next capture (mesh data only)."));
-
-    layout->addLayout(formOwner.release());
-    layout->addWidget(flipBox);
-    layout->addWidget(m_normalizePerspectiveUV);
-    layout->addStretch(1);
-
-    body->setLayout(layout);
-    dock->setWidget(body);
-    dock->setMinimumWidth(180);
-    addDockWidget(Qt::RightDockWidgetArea, dock);
-
-    // Push the loaded settings now so the manager + any existing capture
-    // nodes pick them up immediately on session resume.
-    m_manager->setNormalizerSettings(persisted);
-
-    // Per-control ui.action breadcrumbs so telemetry distinguishes a direct
-    // user gesture from the downstream ps1.rip.coord.normalize emitted by the
-    // manager (CodeRabbit Minor on the original #424 PR). The lambda captures
-    // the breadcrumb message by value so each connect picks the right one.
-    auto onChanged = [this](const QString &msg) {
-        SentryReporter::addBreadcrumb(QStringLiteral("ui.action"), msg);
-        pushNormalizerSettings();
+    QSettings settings;
+    auto flag = [&](const char *key) {
+        const bool value = options.value(key).toBool();
+        settings.setValue(ps1SettingsKey(key), value);
+        return value;
     };
-    connect(m_normalizeScaleSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
-            [onChanged](double v) {
-                onChanged(QStringLiteral("ps1_rip_normalize_scale_changed=%1").arg(v, 0, 'g', 4));
-            });
-    connect(m_normalizeFlipX, &QCheckBox::toggled, this, [onChanged](bool on) {
-        onChanged(on ? QStringLiteral("ps1_rip_normalize_flip_x_on")
-                     : QStringLiteral("ps1_rip_normalize_flip_x_off"));
-    });
-    connect(m_normalizeFlipY, &QCheckBox::toggled, this, [onChanged](bool on) {
-        onChanged(on ? QStringLiteral("ps1_rip_normalize_flip_y_on")
-                     : QStringLiteral("ps1_rip_normalize_flip_y_off"));
-    });
-    connect(m_normalizeFlipZ, &QCheckBox::toggled, this, [onChanged](bool on) {
-        onChanged(on ? QStringLiteral("ps1_rip_normalize_flip_z_on")
-                     : QStringLiteral("ps1_rip_normalize_flip_z_off"));
-    });
-    connect(m_normalizePerspectiveUV, &QCheckBox::toggled, this, [onChanged](bool on) {
-        onChanged(on ? QStringLiteral("ps1_rip_normalize_perspective_uv_on")
-                     : QStringLiteral("ps1_rip_normalize_perspective_uv_off"));
-    });
+    m_viewport->setIntegerScale(flag(kViewportIntegerScaleKey));
+    m_viewport->setSmoothFiltering(flag(kViewportSmoothFilterKey));
+    m_viewport->setAspectMode(flag(kViewportAspect43Key) ? EmuViewport::AspectMode::Display43
+                                                       : EmuViewport::AspectMode::Native);
+    m_manager->setDedupeStrict(flag(kDedupeStrictKey));
+    auto norm = m_manager->normalizerSettings();
+    norm.userScale = options.value("scale").toFloat();
+    norm.flipX = options.value("flipX").toBool();
+    norm.flipY = options.value("flipY").toBool();
+    norm.flipZ = options.value("flipZ").toBool();
+    norm.perspectiveCorrectUVs = options.value("perspective").toBool();
+    norm.trackedGeometryOnly = flag(kTrackedOnlyKey);
+    norm.cleanupWeldNormals = flag(kCleanupKey);
+    norm.cleanupRemoveZeroArea = flag(kRemoveZeroAreaKey);
+    norm.mergeSameObjectParts = flag(kMergeObjectsKey);
+    norm.captureRigidAnimation = flag(kRigidAnimKey);
+    Ps1CoordinateNormalizer::save(settings, QString::fromLatin1(kNormalizePrefix), norm);
+    m_manager->setNormalizerSettings(norm);
 }
 
-void PS1RipSessionWindow::pushNormalizerSettings()
+QVariantList PS1RipSessionWindow::keys() const
 {
-    Ps1NormalizerSettings s;
-    if (m_normalizeScaleSpin)
-        s.userScale = static_cast<float>(m_normalizeScaleSpin->value());
-    if (m_normalizeFlipX) s.flipX = m_normalizeFlipX->isChecked();
-    if (m_normalizeFlipY) s.flipY = m_normalizeFlipY->isChecked();
-    if (m_normalizeFlipZ) s.flipZ = m_normalizeFlipZ->isChecked();
-    if (m_normalizePerspectiveUV)
-        s.perspectiveCorrectUVs = m_normalizePerspectiveUV->isChecked();
-
-    QSettings qs;
-    Ps1CoordinateNormalizer::save(qs, QString::fromLatin1(kNormalizePrefix), s);
-    if (m_manager)
-        m_manager->setNormalizerSettings(s);
+    QVariantList result;
+    for (unsigned i = 0; i < PsxJoypadState::kButtonCount; ++i)
+        result.append(QVariantMap{{"name", PsxJoypadBindings::buttonLabel(i)},
+                                  {"key", QKeySequence(PsxJoypadBindings::keyForButton(i)).toString()}});
+    return result;
 }
 
-void PS1RipSessionWindow::createInspectorDocks()
+void PS1RipSessionWindow::bindKey(int button, int key)
 {
-    PS1CapturedAssets *store = PS1CapturedAssets::getSingleton();
+    if (button >= 0 && unsigned(button) < PsxJoypadState::kButtonCount)
+        PsxJoypadBindings::setKeyForButton(button, static_cast<Qt::Key>(key));
+}
 
-    m_inspector.inspectorPanel = new PS1GeometryInspectorPanel(store, this);
-    m_inspector.inspectorDock = new QDockWidget(tr("Geometry Inspector"), this);
-    m_inspector.inspectorDock->setWidget(m_inspector.inspectorPanel);
-    m_inspector.inspectorDock->setMinimumHeight(220);
-    addDockWidget(Qt::BottomDockWidgetArea, m_inspector.inspectorDock);
+void PS1RipSessionWindow::resetKeys() { PsxJoypadBindings::resetToDefaults(); }
 
-    m_inspector.browser = new PS1ExtractedAssetBrowser(store, this);
-    m_inspector.browserDock = new QDockWidget(tr("Extracted Assets"), this);
-    m_inspector.browserDock->setWidget(m_inspector.browser);
-    m_inspector.browserDock->setMinimumWidth(260);
-    addDockWidget(Qt::RightDockWidgetArea, m_inspector.browserDock);
+void PS1RipSessionWindow::finishKeys(bool save)
+{
+    if (save) PsxJoypadBindings::save();
+    else PsxJoypadBindings::load();
+}
 
-    connect(m_inspector.inspectorPanel, &PS1GeometryInspectorPanel::highlightRow, this,
-            &PS1RipSessionWindow::highlightInspectorRow);
-    connect(m_inspector.inspectorPanel, &PS1GeometryInspectorPanel::hideSubmeshRequested, this,
-            [this](int row) { setInspectorRowVisible(row, /*visible=*/false); });
-    connect(m_inspector.inspectorPanel, &PS1GeometryInspectorPanel::showSubmeshRequested, this,
-            [this](int row) { setInspectorRowVisible(row, /*visible=*/true); });
-    connect(m_inspector.inspectorPanel, &PS1GeometryInspectorPanel::promoteRowRequested, this,
-            &PS1RipSessionWindow::promoteInspectorRow);
-    connect(m_inspector.inspectorPanel, &PS1GeometryInspectorPanel::discardRowRequested, this,
-            [this](int row) {
-                // Bounds-check before indexing: a stale context-menu action
-                // dispatched after a fresh capture has wiped the rows
-                // would otherwise walk past the end of the vector
-                // (#679 review feedback).
-                if (PS1CapturedAssets *s = PS1CapturedAssets::getSingletonPtr()) {
-                    const auto &rows = s->captureSet().rows;
-                    if (row < 1 || row > rows.size())
-                        return;
-                    const bool wasDiscarded = rows.at(row - 1).discarded;
-                    discardInspectorRow(row, !wasDiscarded);
-                }
-            });
-    connect(m_inspector.browser, &PS1ExtractedAssetBrowser::instantiateMesh, this,
-            [this](int meshIndex, const QString &assetId) {
-                promoteUniqueMesh(meshIndex, assetId);
-            });
+void PS1RipSessionWindow::setVramData(const QVector<uint16_t> &cells, const QImage &)
+{
+    m_cells = cells;
+    if (m_vramViewer->isVisible()) setVramMode(m_vramMode);
+}
+
+void PS1RipSessionWindow::setVramMode(int mode)
+{
+    m_vramMode = mode;
+    if (!m_vramViewer || m_cells.size() != VramSnapshot::kWidth * VramSnapshot::kHeight) return;
+    VramSnapshot snapshot;
+    snapshot.mutablePixels() = m_cells;
+    m_vramViewer->image = snapshot.toImage(static_cast<VramSnapshot::ViewMode>(mode), 0, 0);
+    m_vramViewer->update();
+}
+
+QString PS1RipSessionWindow::pixelInfo(int x, int y) const
+{
+    if (m_cells.size() != VramSnapshot::kWidth * VramSnapshot::kHeight ||
+        x < 0 || y < 0 || x >= VramSnapshot::kWidth || y >= VramSnapshot::kHeight) return {};
+    return tr("VRAM (%1,%2) TPAGE≈(%3,%4) RGB555=0x%5")
+        .arg(x).arg(y).arg(x / 64 * 64).arg(y / 256 * 256)
+        .arg(m_cells.at(y * VramSnapshot::kWidth + x), 4, 16, QChar('0'));
+}
+
+QVariantMap PS1RipSessionWindow::rowInfo(int row) const
+{
+    const auto index = m_geometry->mapToSource(m_geometry->index(row, 0));
+    if (!index.isValid()) return {};
+    const auto item = static_cast<PS1GeometryInspectorModel*>(m_geometry->sourceModel())->rowAt(index.row());
+    return {{"id", item.rowIndex}, {"hidden", item.hidden}, {"discarded", item.discarded}};
 }
 
 namespace {
@@ -1057,7 +636,7 @@ bool PS1RipSessionWindow::promoteUniqueMesh(int meshIndex, const QString &assetI
 
     // Clone the mesh under a permanent name so destroying the live capture
     // (next Capture Frame / Stop) doesn't yank the underlying buffers.
-    const int promoId = ++m_inspector.promotionCounter;
+    const int promoId = ++m_promotionCounter;
     const QString cloneName =
         QStringLiteral("PS1Imported_%1_mesh%2_p%3").arg(set.captureId).arg(meshIndex).arg(promoId);
     if (Ogre::MeshManager::getSingleton().resourceExists(cloneName.toStdString()))
@@ -1092,62 +671,59 @@ bool PS1RipSessionWindow::promoteUniqueMesh(int meshIndex, const QString &assetI
     return true;
 }
 
-void PS1RipSessionWindow::showSession(QWidget *parent)
-{
-    if (!PS1RipLegalityDialog::isAcknowledged()) {
-        PS1RipLegalityDialog dialog(parent);
-        if (dialog.exec() != QDialog::Accepted)
-            return;
-    }
 
-    auto *window = new PS1RipSessionWindow(parent);
-    window->setAttribute(Qt::WA_DeleteOnClose);
+void PS1RipSessionWindow::showSession(QWindow *parent)
+{
+    if (s_lastInstance) {
+        s_lastInstance->raise();
+        s_lastInstance->requestActivate();
+        return;
+    }
+    if (!PS1RipLegalityDialog::isAcknowledged()) {
+        const int answer = EditorDialogs::choose(nullptr, tr("PS1 Runtime Ripper"),
+            tr("QtMesh Editor's PS1 Runtime Ripper is intended for use with games and a BIOS "
+               "you legally own. Provide your own BIOS file. No game data is bundled.\n\n"
+               "Use only for personal preservation, modding, or educational purposes."),
+            {tr("I understand"), tr("Cancel")});
+        if (answer != 0) return;
+        PS1RipLegalityDialog::setAcknowledged(true);
+    }
+    auto *window = new PS1RipSessionWindow;
+    if (!window->rootObject()) {
+        delete window;
+        return;
+    }
+    window->setTransientParent(parent);
+    connect(window, &QWindow::visibleChanged, window, [window](bool visible) {
+        if (!visible) window->deleteLater();
+    });
     window->show();
 }
 
 void PS1RipSessionWindow::closeEvent(QCloseEvent *event)
 {
-    if (m_viewport)
-        m_viewport->releaseKeyboard();
-    if (m_manager)
-        m_manager->stop();
-    QMainWindow::closeEvent(event);
+    if (m_manager) m_manager->stop();
+    QQuickView::closeEvent(event);
 }
 
 void PS1RipSessionWindow::pickBios()
 {
-    QWidget *dialogParent = isVisible() ? this : QApplication::activeWindow();
-    const QString path = QFileDialog::getOpenFileName(
-        dialogParent, tr("Select PS1 BIOS"), QString(),
-        tr("BIOS images (*.bin *.rom);;All files (*)"),
-        nullptr, QFileDialog::DontUseNativeDialog);
+    const QString path = EditorDialogs::pick(this, EditorDialogs::Selection::Open, tr("Select PS1 BIOS"), QString(),
+        tr("BIOS images (*.bin *.rom);;All files (*)"));
     if (path.isEmpty())
         return;
 
     if (m_manager->loadBios(path)) {
         QSettings().setValue(QString::fromLatin1(kSettingsGroup) + QLatin1Char('/') + QString::fromLatin1(kBiosKey),
                            path);
-        m_statusLabel->setText(tr("BIOS: %1").arg(path));
+        setStatus(tr("BIOS: %1").arg(path));
     }
 }
 
 void PS1RipSessionWindow::pickIso()
 {
-    QWidget *dialogParent = isVisible() ? this : QApplication::activeWindow();
-    const QString path = QFileDialog::getOpenFileName(
-        dialogParent, tr("Select PS1 disc image"), QString(),
-        tr("Disc images (*.cue *.chd *.pbp *.iso *.img *.bin *.exe);;All files (*)"),
-        nullptr, QFileDialog::DontUseNativeDialog);
-    if (!path.isEmpty())
-        applyIsoPath(path);
-}
-
-void PS1RipSessionWindow::openRecentIso()
-{
-    const auto *action = qobject_cast<const QAction *>(sender());
-    if (!action)
-        return;
-    const QString path = action->data().toString();
+    const QString path = EditorDialogs::pick(this, EditorDialogs::Selection::Open, tr("Select PS1 disc image"), QString(),
+        tr("Disc images (*.cue *.chd *.pbp *.iso *.img *.bin *.exe);;All files (*)"));
     if (!path.isEmpty())
         applyIsoPath(path);
 }
@@ -1156,8 +732,8 @@ void PS1RipSessionWindow::applyIsoPath(const QString &path)
 {
     if (m_manager->loadIso(path)) {
         addRecentIso(path);
-        rebuildRecentIsoMenu();
-        m_statusLabel->setText(tr("ISO: %1").arg(path));
+        rootContext()->setContextProperty("recentDiscs", QSettings().value(ps1SettingsKey(kRecentIsoKey)).toStringList());
+        setStatus(tr("ISO: %1").arg(path));
     }
 }
 
@@ -1165,19 +741,13 @@ void PS1RipSessionWindow::onReloadIso()
 {
     SentryReporter::addBreadcrumb(QStringLiteral("ui.action"), QStringLiteral("ps1_rip_reload_iso"));
     if (m_manager->reloadIso())
-        m_statusLabel->setText(tr("ISO reloaded: %1").arg(m_manager->isoPath()));
-}
-
-void PS1RipSessionWindow::onOpenInputSettings()
-{
-    PS1RipInputSettingsDialog dialog(this);
-    dialog.exec();
+        setStatus(tr("ISO reloaded: %1").arg(m_manager->isoPath()));
 }
 
 void PS1RipSessionWindow::onPausedChanged(bool paused)
 {
     if (paused)
-        m_statusLabel->setText(tr("Paused — FPS frozen"));
+        setStatus(tr("Paused — FPS frozen"));
 }
 
 void PS1RipSessionWindow::onStart()
@@ -1221,7 +791,7 @@ void PS1RipSessionWindow::onFrame(const QImage &frame, quint64 frameIndex)
 
 void PS1RipSessionWindow::onError(const QString &message)
 {
-    QMessageBox::warning(this, tr("PS1 Runtime Ripper"), message);
+    EditorDialogs::notify(this, tr("PS1 Runtime Ripper"), message);
 }
 
 void PS1RipSessionWindow::onDumpVram()
@@ -1260,7 +830,7 @@ void PS1RipSessionWindow::onClearCapturedMeshes()
     if (PS1CapturedAssets *store = PS1CapturedAssets::getSingletonPtr())
         store->clear();
 
-    m_statusLabel->setText(removed == 0
+    setStatus(removed == 0
                                ? tr("No captured meshes to clear")
                                : tr("Cleared %n captured mesh(es)", nullptr, removed));
 }
@@ -1271,68 +841,27 @@ void PS1RipSessionWindow::onCaptureFrame()
     m_manager->captureFrame();
 }
 
+
 void PS1RipSessionWindow::onCaptureScene()
 {
-    // `m_manager` is bound in the constructor from the PS1RipManager singleton
-    // so it should never be null in practice, but make the contract explicit
-    // so SonarCloud's symbolic-execution doesn't flag the unconditional
-    // captureScene() call below as a null-deref bug.
-    if (!m_manager)
-        return;
-    // Guard against the Shift+C hotkey firing while a capture is in flight
-    // (the toolbar action is disabled in that case, but the QShortcut isn't
-    // automatically gated by the action's enabled state) — CodeRabbit Minor
-    // on #677.
-    if (m_manager->isSceneCaptureActive())
-        return;
-    if (m_captureUi.captureSceneAct && !m_captureUi.captureSceneAct->isEnabled())
-        return;
-    const int seconds =
-        m_captureUi.sceneSecondsSpin ? m_captureUi.sceneSecondsSpin->value() : kSceneCaptureSecondsDefault;
-    SentryReporter::addBreadcrumb(
-        QStringLiteral("ui.action"),
-        QStringLiteral("ps1_rip_capture_scene_requested=%1s").arg(seconds));
+    if (m_manager->isSceneCaptureActive()) return;
+    const int seconds = qBound(kSceneCaptureSecondsMin, rootObject()->property("duration").toInt(),
+                               kSceneCaptureSecondsMax);
+    QSettings().setValue(ps1SettingsKey(kSceneCaptureSecondsKey), seconds);
     m_manager->captureScene(seconds);
 }
 
 void PS1RipSessionWindow::onStopCapture()
 {
-    SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
-                                  QStringLiteral("ps1_rip_capture_stop"));
-    if (!m_manager)
-        return;
-    // Cancel any in-flight scene capture AND drop the armed flag so the user
-    // returns to a clean idle state. Matches the issue's "Stop — disarms"
-    // line (#425). If no scene capture is running, disarming alone is the
-    // observable effect.
     m_manager->stopSceneCapture();
-    m_manager->armCapture(false);
-    // Backend is now disarmed, but the toolbar QAction is checkable and was
-    // only following user clicks — sync its checked state explicitly so the
-    // toolbar doesn't show a misleading "armed" indicator while the manager
-    // is actually disarmed (Codex P2 / CodeRabbit Major on #677).
-    if (m_captureUi.armCaptureAct && m_captureUi.armCaptureAct->isChecked()) {
-        QSignalBlocker blocker(m_captureUi.armCaptureAct);
-        m_captureUi.armCaptureAct->setChecked(false);
-    }
-    refreshCaptureStatusFooter();
+    arm(false);
 }
 
 void PS1RipSessionWindow::onSceneCaptureStarted(int totalSeconds)
 {
     m_captureStats.sceneTotal = totalSeconds;
     m_captureStats.sceneRemaining = totalSeconds;
-    if (m_captureUi.captureSceneAct)
-        m_captureUi.captureSceneAct->setEnabled(false);
-    if (m_captureUi.sceneSecondsSpin)
-        m_captureUi.sceneSecondsSpin->setEnabled(false);
-    if (m_captureUi.stopCaptureAct)
-        m_captureUi.stopCaptureAct->setEnabled(true);
-    // Mirror the QAction-disabled state on the keyboard shortcut so Shift+C
-    // can't bypass the gate while a capture is already running
-    // (CodeRabbit Minor on #677).
-    if (m_captureHotkeys.captureScene)
-        m_captureHotkeys.captureScene->setEnabled(false);
+    rootObject()->setProperty("capturing", true);
     refreshCaptureStatusFooter();
 }
 
@@ -1348,16 +877,9 @@ void PS1RipSessionWindow::onSceneCaptureFinished(bool cancelled, const QString &
     Q_UNUSED(captureId)
     m_captureStats.sceneRemaining = 0;
     m_captureStats.sceneTotal = 0;
-    if (m_captureUi.captureSceneAct)
-        m_captureUi.captureSceneAct->setEnabled(true);
-    if (m_captureUi.sceneSecondsSpin)
-        m_captureUi.sceneSecondsSpin->setEnabled(true);
-    if (m_captureUi.stopCaptureAct)
-        m_captureUi.stopCaptureAct->setEnabled(false);
-    if (m_captureHotkeys.captureScene)
-        m_captureHotkeys.captureScene->setEnabled(true);
+    rootObject()->setProperty("capturing", false);
     if (cancelled)
-        m_statusLabel->setText(tr("Scene capture cancelled"));
+        setStatus(tr("Scene capture cancelled"));
     refreshCaptureStatusFooter();
 }
 
@@ -1373,10 +895,8 @@ void PS1RipSessionWindow::onCaptureProgress(qint64 primitives, qint64 triangles,
 
 void PS1RipSessionWindow::refreshCaptureStatusFooter()
 {
-    if (!m_captureUi.footerLabel)
-        return;
     if (!m_manager) {
-        m_captureUi.footerLabel->clear();
+        rootObject()->setProperty("footer", QString());
         return;
     }
     QString text;
@@ -1387,14 +907,14 @@ void PS1RipSessionWindow::refreshCaptureStatusFooter()
     } else if (m_manager->isCaptureArmed()) {
         text = tr("Armed · ");
     } else {
-        m_captureUi.footerLabel->clear();
+        rootObject()->setProperty("footer", QString());
         return;
     }
     text += tr("%1 tris · %2 tex pages · %3")
                 .arg(QLocale().toString(m_captureStats.triangles))
                 .arg(m_captureStats.texPages)
                 .arg(humaniseBytes(m_captureStats.bytes));
-    m_captureUi.footerLabel->setText(text);
+    rootObject()->setProperty("footer", text);
 }
 
 void PS1RipSessionWindow::onMeshBuilt(const QString &captureId, int capturedParts, int uniqueMeshes,
@@ -1442,7 +962,7 @@ void PS1RipSessionWindow::onMeshBuilt(const QString &captureId, int capturedPart
             .arg(captureStats.ramTmdMeshes)
             .arg(captureStats.ramHmdMeshes)
             .arg(captureStats.ramHmdCandidates);
-    m_statusLabel->setText(
+    setStatus(
         tr("Mesh %1 — captured %2 / unique %3 / instances %4 (%5 verts, %6 tris, %7 GTE matrices, "
            "%8, %9, VRAM: %10, %11)")
             .arg(captureId)
@@ -1462,8 +982,8 @@ void PS1RipSessionWindow::onVramDumped(const QString &captureId, const QString &
                                        const QVector<uint16_t> &cells, const QImage &nativePreview)
 {
     if (m_vramViewer)
-        m_vramViewer->setVramData(cells, nativePreview);
-    m_statusLabel->setText(tr("VRAM dumped: %1 → %2").arg(captureId, pngPath));
+        setVramData(cells, nativePreview);
+    setStatus(tr("VRAM dumped: %1 → %2").arg(captureId, pngPath));
 }
 
 void PS1RipSessionWindow::updateFps(quint64 frameIndex)
@@ -1491,25 +1011,4 @@ void PS1RipSessionWindow::addRecentIso(const QString &path)
     QSettings().setValue(key, recent);
 }
 
-void PS1RipSessionWindow::rebuildRecentIsoMenu()
-{
-    if (!m_recentIsoMenu)
-        return;
-
-    m_recentIsoMenu->clear();
-    const QString key = QString::fromLatin1(kSettingsGroup) + QLatin1Char('/') + QString::fromLatin1(kRecentIsoKey);
-    const QStringList recent = QSettings().value(key).toStringList();
-    if (recent.isEmpty()) {
-        auto *empty = m_recentIsoMenu->addAction(tr("(none)"));
-        empty->setEnabled(false);
-        return;
-    }
-
-    for (const QString &path : recent) {
-        const QFileInfo info(path);
-        auto *act = m_recentIsoMenu->addAction(info.fileName());
-        act->setToolTip(path);
-        act->setData(path);
-        connect(act, &QAction::triggered, this, &PS1RipSessionWindow::openRecentIso);
-    }
-}
+#include "PS1RipSessionWindow.moc"

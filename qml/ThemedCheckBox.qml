@@ -7,6 +7,7 @@ import QtQuick.Controls
 // Texture Channel Packer / Normal Map dialogs.
 CheckBox {
     id: control
+    SystemPalette { id: colors }
     implicitHeight: 22
     spacing: 6
     font.pixelSize: 11
@@ -18,16 +19,16 @@ CheckBox {
         implicitHeight: 16
         radius: 2
         color: control.checked
-            ? MaterialEditorQML.highlightColor
-            : MaterialEditorQML.inputColor
-        border.color: MaterialEditorQML.borderColor
+            ? colors.highlight
+            : colors.base
+        border.color: colors.mid
         border.width: 1
         opacity: control.enabled ? 1.0 : 0.45
         Text {
             anchors.centerIn: parent
             visible: control.checked
             text: "✓"
-            color: MaterialEditorQML.textColor
+            color: colors.highlightedText
             font.pixelSize: 12
             font.bold: true
         }
@@ -37,8 +38,8 @@ CheckBox {
         text: control.text
         font: control.font
         color: control.enabled
-            ? MaterialEditorQML.textColor
-            : MaterialEditorQML.disabledTextColor
+            ? colors.text
+            : colors.placeholderText
         verticalAlignment: Text.AlignVCenter
         leftPadding: control.indicator.width + control.spacing
     }
