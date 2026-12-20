@@ -14,6 +14,98 @@ bool waitForWorkflow(CanvasWorkflow &w) {
 QString artifact(const CanvasWorkflow &w, int index) {
     return w.nodes()[index].toMap()["artifact"].toString();
 }
+TEST(CanvasWorkflow, RejectsClipNamesWithCommandSwitches) {
+    QTemporaryDir tmp;
+    QFile file(tmp.filePath("invalid.qmcanvas"));
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    file.write(R"({"version":1,"nodes":[{"op":"Generate motion","id":"test","clipName":"--backend"}]})");
+    file.close();
+    CanvasWorkflow workflow;
+    EXPECT_FALSE(workflow.load(file.fileName()));
+}
+TEST(CanvasWorkflow, AnimatedTrellisTemplateExportsFourNamedClipsFromOneRig) {
+    CanvasWorkflow graph;
+    ASSERT_TRUE(graph.load(":/workflows/Animated character - TRELLIS.qmcanvas"));
+    QTemporaryDir tmp;
+    const auto path = tmp.filePath("animated.qmcanvas");
+    ASSERT_TRUE(graph.save(path, true));
+    CanvasWorkflow restored;
+    ASSERT_TRUE(restored.load(path));
+    QMap<QString, QVariantMap> nodes;
+    for (const auto &entry : restored.nodes()) {
+        const auto node = entry.toMap();
+        nodes.insert(node["id"].toString(), node);
+    }
+    ASSERT_EQ(nodes.size(), 11);
+    EXPECT_EQ(nodes["portrait"]["op"].toString(), "Generate image");
+    EXPECT_FALSE(nodes["portrait"]["value"].toString().isEmpty());
+    EXPECT_EQ(nodes["trellis"]["op"].toString(), "Generate mesh");
+    EXPECT_EQ(nodes["trellis"]["parent"].toString(), "portrait");
+    EXPECT_EQ(nodes["trellis"]["value"].toString(), "trellis2");
+    EXPECT_EQ(nodes["rig"]["op"].toString(), "Rig and skin");
+    EXPECT_EQ(nodes["rig"]["parent"].toString(), "trellis");
+    EXPECT_EQ(nodes["glb"]["op"].toString(), "Export GLB");
+    QStringList pending{nodes["glb"]["parent"].toString()}, clips;
+    while (!pending.isEmpty()) {
+        const auto node = nodes.value(pending.takeFirst());
+        if (node["op"].toString() == "Collect animations") {
+            pending << node["parent"].toString() << node["second"].toString();
+        } else {
+            ASSERT_EQ(node["op"].toString(), "Generate motion");
+            EXPECT_EQ(node["parent"].toString(), "rig");
+            clips << node["clipName"].toString();
+        }
+    }
+    clips.sort();
+    EXPECT_EQ(clips, (QStringList{"Idle", "Jump", "Run", "Walk"}));
+}
+
+#if defined(Q_OS_UNIX) && defined(ENABLE_STABLE_DIFFUSION)
+TEST(CanvasWorkflow, AnimatedTemplateDispatchesAndCachesSharedRig) {
+    QTemporaryDir dir;
+    QFile worker(dir.filePath("test workflow"));
+    ASSERT_TRUE(worker.open(QIODevice::WriteOnly));
+    // Simulate each artifact using its list of clip names. Check all CLI arguments
+    // used to select the backend, skin, generate named motions and collect clips.
+    worker.write(R"SH(#!/bin/sh
+set -eu
+case "$1" in
+    generate-image) test "$2" = --prompt && test -n "$3"; printf image > "$5" ;;
+    generate3d) test "$5 $6" = "--backend trellis2"; printf mesh > "$4" ;;
+    rig) test "$5" = --skin; printf rig > "$4" ;;
+    anim)
+        if test "$5" = --merge; then cat "$2" "$6" > "$4"
+        else
+            test "$(cat "$2")" = rig
+            test "$5 $7 $9 ${10}" = "--generate --name --backend kimodo"
+            echo "$8" > "$4"
+        fi ;;
+    convert) cp "$2" "$4" ;;
+    turntable) exit 0 ;;
+    *) exit 1 ;;
+esac
+)SH");
+    worker.close();
+    ASSERT_TRUE(worker.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    CanvasWorkflow graph(nullptr, worker.fileName(), true, dir.filePath("cache"));
+    ASSERT_TRUE(graph.load(":/workflows/Animated character - TRELLIS.qmcanvas"));
+    graph.run("glb", false);
+    ASSERT_TRUE(waitForWorkflow(graph));
+    auto path = [&](const QString &id) { return graph.artifact(id)["path"].toString(); };
+    QFile result(path("glb"));
+    ASSERT_TRUE(result.open(QIODevice::ReadOnly));
+    EXPECT_EQ(result.readAll(), QByteArray("Walk\nRun\nIdle\nJump\n"));
+    const auto rig = path("rig"), actions = path("actions");
+    graph.edit("walk", "A slower walk");
+    graph.run("glb", false);
+    ASSERT_TRUE(waitForWorkflow(graph));
+    EXPECT_EQ(path("rig"), rig);
+    EXPECT_EQ(path("actions"), actions);
+    EXPECT_TRUE(QFileInfo::exists(path("glb")));
+    EXPECT_NE(path("glb"), result.fileName());
+}
+#endif
+
 TEST(CanvasWorkflow, TypeCycleSerializationAndUndo) {
     CanvasWorkflow w;
     auto image = w.add("Import image", 0, 0), a = w.add("Optimize", 1, 1), b = w.add("Optimize", 2, 2);
@@ -255,7 +347,7 @@ TEST(CanvasWorkflow, AutoLayoutUsesBothInputsAndUndoesAsOneEdit) {
 TEST(CanvasWorkflow, ExamplesAndPortableVersionHistory) {
     QDir examples(":/workflows");
     auto files = examples.entryList({"*.qmcanvas"}, QDir::Files);
-    ASSERT_EQ(files.size(), 4);
+    ASSERT_TRUE(files.contains("Animated character - TRELLIS.qmcanvas"));
     for (const auto &file : files) {
         CanvasWorkflow graph;
         ASSERT_TRUE(graph.load(examples.filePath(file)));

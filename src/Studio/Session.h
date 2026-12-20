@@ -1,5 +1,6 @@
 #pragma once
 #include "Production.h"
+#include "Story.h"
 #include <QLockFile>
 #include <QObject>
 #include <QThread>
@@ -19,7 +20,7 @@ class Session final : public QObject {
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY changed)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY changed)
     Q_PROPERTY(bool canPlanImage READ canPlanImage CONSTANT)
-    Q_PROPERTY(QVariantList images READ images NOTIFY imagesChanged)
+    Q_PROPERTY(QVariantList assets READ assets NOTIFY assetsChanged)
 public:
     explicit Session(QObject *parent = nullptr);
     ~Session() override;
@@ -27,8 +28,8 @@ public:
     std::function<bool(const QString &)> planImage;
     bool canPlanImage() const { return bool(planImage); }
     Q_INVOKABLE void stageImage(QString prompt);
-    std::function<QVariantList()> canvasImages;
-    QVariantList images() const { return canvasImages ? canvasImages() : QVariantList{}; }
+    std::function<QVariantList()> canvasAssets;
+    QVariantList assets() const { return canvasAssets ? canvasAssets() : QVariantList{}; }
     QVariantMap data() const { return document.toVariantMap(); }
     QString file() const { return path; }
     QString status() const { return message; }
@@ -39,16 +40,20 @@ public:
     bool canRedo() const { return !future.isEmpty(); }
     Q_INVOKABLE bool open(const QUrl &url, bool create);
     Q_INVOKABLE QString reference(const QUrl &url) const;
+    Q_INVOKABLE QStringList animationNames(const QString &ref) const;
     Q_INVOKABLE QUrl url(const QString &ref) const;
     Q_INVOKABLE void reveal(const QString &ref) const;
     Q_INVOKABLE void edit(QString collection, int index, QJsonObject patch);
+    Q_INVOKABLE bool split(int index, int seconds);
     Q_INVOKABLE int arrange(QString action, int index);
     Q_INVOKABLE void undo(bool redo);
     Q_INVOKABLE void start(int index, QStringList languages);
     Q_INVOKABLE QVariantList voices(const QString &language) const;
     Q_INVOKABLE QVariantMap narrator(const QString &language) const;
     Q_INVOKABLE void openSample(const QUrl &file) const;
-    Q_INVOKABLE void previewVoice(const QString &language, const QString &text);
+    Q_INVOKABLE void previewVoice(const QString &language, const QString &text, QString character = {});
+    Q_INVOKABLE void propose(const QUrl &model, QString language, QString target, int count);
+    Q_INVOKABLE bool applyDraft();
     Q_INVOKABLE void cancel();
     void stop();
     void shutdown() { stop(); lock.reset(); }
@@ -56,10 +61,14 @@ signals:
     void activateRequested();
     void changed();
     void progress();
-    void imagesChanged();
+    void assetsChanged();
+    void draftReady(QVariantList rows, QString language, QString target);
     void voiceReady(const QUrl &file);
 private:
-    void runJob(int index, QStringList languages, QString previewText = {});
+    void runJob(int index, QStringList languages, QString previewText = {}, QString character = {});
+    QJsonObject draftBase;
+    QJsonArray proposal;
+    StoryRequest draftRequest;
     std::unique_ptr<QTemporaryDir> samples;
     bool commit(const QJsonObject &next, bool remember = true);
     void notify(QString text, double value = -1);

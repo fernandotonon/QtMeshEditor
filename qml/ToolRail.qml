@@ -37,7 +37,8 @@ Rectangle {
                         command: modelData.command
                         width: parent.width
                         height: 34
-                        imageUrl: modelData.image
+                        railTool: true
+                        imageUrl: enabled ? modelData.image : modelData.disabledImage
                         glyph: text.length === 1
                         submenu: modelData.submenu
                         iconSize: objectName === "modeObjectPrimitiveAction" ? 27 : 19
@@ -52,6 +53,7 @@ Rectangle {
                             brushLoader.item.requestActivate()
                         }
                         objectName: modelData.command?.objectName === "modeMaterialPaintBrushAction" ? "brushSettings" : ""
+                        railTool: true
                         text: "•••"
                         compact: true
                         width: parent.width
@@ -86,12 +88,12 @@ Rectangle {
                     hint: qsTr("Foreground color")
                 }
                 EditorButton {
-                    x: 21; width: 16; height: 14; compact: true
+                    x: 21; width: 16; height: 14; compact: true; railTool: true
                     text: "⇄"; hint: qsTr("Swap colors")
                     onClicked: EditModeController.swapPaintColors()
                 }
                 EditorButton {
-                    y: 21; width: 14; height: 16; compact: true
+                    y: 21; width: 14; height: 16; compact: true; railTool: true
                     text: "◰"; hint: qsTr("Reset colors")
                     onClicked: EditModeController.resetPaintColors()
                 }

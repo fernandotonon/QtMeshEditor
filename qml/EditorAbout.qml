@@ -5,7 +5,7 @@ import WelcomeScreen 1.0
 
 Window {
     id: about
-    title: qsTr("About QtMesh Editor")
+    title: qsTr("About QtMesh Platform")
     required property string version
     required property string description
     flags: Qt.Dialog
@@ -21,7 +21,7 @@ Window {
         RowLayout {
             Image { source: "qrc:/icones/icone.ico"; sourceSize: Qt.size(52,52) }
             ColumnLayout {
-                Label { text: "QtMesh Editor"; font.pixelSize: 23; font.bold: true }
+                Label { text: "QtMesh Platform"; font.pixelSize: 23; font.bold: true }
                 Label { text: qsTr("Version %1").arg(about.version) }
             }
         }

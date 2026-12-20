@@ -1,6 +1,8 @@
 #include "StudioModelLibrary.h"
 #include "Studio/VideoModels.h"
+#include "Studio/Blender.h"
 #include "ModelDownloader.h"
+#include "LLMManager.h"
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
@@ -57,6 +59,17 @@ QVariantList StudioModelLibrary::presets(const QString &id, int width, int heigh
     }
     return presets;
 }
+
+QVariantList StudioModelLibrary::writers() const
+{
+    QVariantList list;
+    const QDir root(LLMManager::instance()->modelsDirectory());
+    for (const auto &file : root.entryInfoList({"*.gguf"}, QDir::Files | QDir::Readable))
+        list.append(QVariantMap{{"title", file.completeBaseName()}, {"url", QUrl::fromLocalFile(file.absoluteFilePath())}});
+    return list;
+}
+
+bool StudioModelLibrary::hasBlender() const { return !Studio::blenderExecutable().isEmpty(); }
 
 void StudioModelLibrary::refresh() { emit changed(); }
 

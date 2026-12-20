@@ -23,6 +23,7 @@ public:
 private:
     Progress report;
     QByteArray pending;
+    bool blender = false;
     int steps = 0, frames = 0, lastStep = 0, lastTile = 0, lastFrame = 0;
     int regions = 1, region = 0;
 };

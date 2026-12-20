@@ -58,7 +58,19 @@ def main(renderer, folder):
         assert previous[0] == current[0] and previous[1] != current[1]
         assert run("ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
                    "stream=channels", "-of", "csv=p=0", file).strip() == "2"
-    print("Passed generation, trim, bilingual export, take reuse, narrator selection and stereo mix")
+    saved = json.loads(project.read_text(encoding="utf-8"))
+    saved["characters"] = [dict(id="hero", name="Speaker", voices={"en-US": {"voice": "en-us+f5"}})]
+    saved["tracks"].update(effects="score.wav", effectsVolume=15, duck=True)
+    saved["shots"][0]["lines"]["en-US"].update(narration="", speaker="hero", dialogue="Hello", delayMs=100)
+    saved["shots"][1]["lines"]["en-US"].update(recording="score.wav", delayMs=200)
+    saved["shots"][1]["fadeOut"] = True
+    project.write_text(json.dumps(saved), encoding="utf-8")
+    run(renderer, project)
+    movie = json.loads(project.read_text(encoding="utf-8"))["exports"][-1]["movies"][0]
+    assert movie["speakers"][0]["voice"]["voice"] == "en-us+f5"
+    video, sound = check_movie(folder / movie["file"])
+    assert video != english[0] and sound != english[1]
+    print("Passed trim, bilingual export, reuse, narration, dialogue, recording, music, ducking, effects and fades")
 
 
 if __name__ == "__main__":

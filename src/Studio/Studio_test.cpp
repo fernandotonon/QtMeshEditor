@@ -1,8 +1,10 @@
 #include "Project.h"
+#include "Blender.h"
 #include "Session.h"
 #include "Speech.h"
 #include "VideoModels.h"
 #include <QFile>
+#include <QDataStream>
 #include <QTemporaryDir>
 #include <QEventLoop>
 #include <QTimer>
@@ -10,6 +12,141 @@
 
 namespace {
 using namespace Studio;
+
+TEST(StudioBlender, ListsNamedClipsWithoutLoadingGeometry)
+{
+    QTemporaryDir tmp;
+    QByteArray json = R"({"animations":[{"name":"walk"},{},{"name":"jump"},{"name":"walk"}]})";
+    while (json.size() % 4) json += ' ';
+    const QStringList names{"walk", "jump"};
+    QFile gltf(tmp.filePath("clips.gltf"));
+    ASSERT_TRUE(gltf.open(QIODevice::WriteOnly));
+    ASSERT_EQ(gltf.write(json), json.size());
+    gltf.close();
+    EXPECT_EQ(gltfClips(gltf.fileName()), names);
+    QFile glb(tmp.filePath("clips.glb"));
+    ASSERT_TRUE(glb.open(QIODevice::WriteOnly));
+    QDataStream out(&glb);
+    out.setByteOrder(QDataStream::LittleEndian);
+    out << quint32(0x46546c67) << quint32(2) << quint32(20 + json.size())
+        << quint32(json.size()) << quint32(0x4e4f534a);
+    ASSERT_EQ(glb.write(json), json.size());
+    glb.close();
+    EXPECT_EQ(gltfClips(glb.fileName()), names);
+    ASSERT_TRUE(glb.resize(23));
+    EXPECT_TRUE(gltfClips(glb.fileName()).isEmpty());
+}
+
+TEST(StudioBlender, ParsesPartialFrameReportsAndRejectsUntrustedExecutable)
+{
+    QList<double> fractions;
+    MediaProgress progress({"--background", "--python-exit-code", "1"}, [&](const QString &, double fraction) {
+        fractions.append(fraction);
+    });
+    progress.consume("noise\nQTMESH_FRA");
+    progress.consume("ME 1 4\nQTMESH_FRAME 1 4\nQTMESH_FRAME 7 4\nQTMESH_FRAME 4 4\n");
+    EXPECT_EQ(fractions, (QList<double>{.25, 1.0}));
+    using namespace QtMesh;
+    const auto registry = localProviders({});
+    EXPECT_EQ(registry.select(Media::Model, Media::Clip, "blender.cycles"), "blender.cycles");
+    auto exec = worker([] { return false; }, [](const QString &, double) {});
+    exec.run = [](const QString &, const QStringList &) { ADD_FAILURE(); return QString("unexpected"); };
+    EXPECT_FALSE(registry.execute("blender.cycles", Media::Model, Media::Clip,
+        {{"source", "file.py"}, {"binary", "untrusted"}}, "out.mp4", exec).isEmpty());
+}
+
+TEST(StudioStory, SanitizesDraftAndPreservesApprovedMaterial)
+{
+    QJsonArray draft;
+    const StoryRequest request{"en-US", {}, 1};
+    EXPECT_FALSE(parseStory("{}", request, draft).isEmpty());
+    EXPECT_FALSE(parseStory(R"({"shots":[{"seconds":99}]})", request, draft).isEmpty());
+    ASSERT_TRUE(parseStory(R"({"shots":[{"description":"Gate","prompt":"A gate","seconds":4,"narration":"Go!",
+        "source":"/private","selected":"x","generation":{"provider":"unknown"}}]})", request, draft).isEmpty());
+    auto doc = project("Test");
+    auto original = shot();
+    original["selected"] = "take";
+    original["takes"] = QJsonArray{QJsonObject{{"id", "take"}, {"file", "take.mp4"}}};
+    doc["shots"] = QJsonArray{original};
+    const auto appended = withDraft(doc, request, draft);
+    const auto shots = appended["shots"].toArray();
+    ASSERT_EQ(shots.size(), 2);
+    EXPECT_EQ(shots.first().toObject(), original);
+    EXPECT_TRUE(shots.last().toObject()["source"].toString().isEmpty());
+    EXPECT_TRUE(shots.last().toObject()["generation"].toObject().isEmpty());
+    EXPECT_TRUE(validate(appended).isEmpty());
+
+    const StoryRequest translation{"en-US", "pt-BR", 1};
+    EXPECT_FALSE(parseStory(R"({"shots":[{"number":2,"narration":"","subtitle":""}]})", translation, draft).isEmpty());
+    ASSERT_TRUE(parseStory(R"({"shots":[{"number":1,"narration":"Vamos","subtitle":"Vamos!"}]})", translation, draft).isEmpty());
+    const auto translated = withDraft(doc, translation, draft)["shots"].toArray().first().toObject();
+    EXPECT_EQ(translated["takes"], original["takes"]);
+    EXPECT_EQ(translated["selected"], original["selected"]);
+    EXPECT_EQ(translated["lines"].toObject()["pt-BR"].toObject()["subtitle"].toString(), "Vamos!");
+}
+
+TEST(StudioStory, DISABLED_LocalModelDraftAndTranslation)
+{
+    const auto host = qEnvironmentVariable("QTMESH_TEST_HOST");
+    const auto model = qEnvironmentVariable("QTMESH_TEST_GGUF");
+    ASSERT_FALSE(host.isEmpty());
+    ASSERT_FALSE(model.isEmpty());
+    auto doc = project("Private draft");
+    doc["story"] = "A scout approaches an abandoned outpost. A hammer echoes across the valley.";
+    doc["shots"] = QJsonArray{};
+    const auto exec = worker([] { return false; }, [](const QString &, double) {});
+    const StoryRequest story{"en-US", {}, 2}, translation{"en-US", "pt-BR", 2};
+    QJsonArray proposal;
+    auto error = draftStory(host, model, doc, story, exec, proposal);
+    ASSERT_TRUE(error.isEmpty()) << error.toStdString();
+    doc = withDraft(doc, story, proposal);
+    error = draftStory(host, model, doc, translation, exec, proposal);
+    ASSERT_TRUE(error.isEmpty()) << error.toStdString();
+    doc = withDraft(doc, translation, proposal);
+    EXPECT_TRUE(validate(doc).isEmpty());
+    if (qEnvironmentVariableIsSet("QTMESH_TEST_DRAFT")) {
+        const auto path = qEnvironmentVariable("QTMESH_TEST_DRAFT");
+        ASSERT_FALSE(QFileInfo::exists(path));
+        ASSERT_TRUE(save(path, doc).isEmpty());
+    }
+}
+
+TEST(StudioTimeline, SplitKeepsFullTakeAndSupportsUndo)
+{
+    QTemporaryDir tmp;
+    Session session;
+    ASSERT_TRUE(session.open(QUrl::fromLocalFile(tmp.filePath("cut.qtstudio")), true));
+    const QJsonObject take{{"id","original"}, {"file","master.mp4"}, {"seconds",5}};
+    session.edit("shots", 0, {{"takes", QJsonArray{take}}, {"selected","original"},
+        {"lines", QJsonObject{{"en-US",QJsonObject{{"narration","Hello"}}}}}});
+    const auto before = session.data();
+    EXPECT_FALSE(session.split(0, 5));
+    ASSERT_TRUE(session.split(0, 2));
+    auto shots = QJsonObject::fromVariantMap(session.data())["shots"].toArray();
+    ASSERT_EQ(shots.size(), 2);
+    EXPECT_EQ(shots.first().toObject()["takes"].toArray().first().toObject(), take);
+    EXPECT_EQ(selectedTake(shots.first().toObject())["seconds"].toInt(), 2);
+    EXPECT_TRUE(shots.last().toObject()["lines"].toObject().isEmpty());
+    EXPECT_EQ(selectedTake(shots.last().toObject())["clipIn"].toInt(), 2);
+    ASSERT_TRUE(session.split(1, 1));
+    shots = QJsonObject::fromVariantMap(session.data())["shots"].toArray();
+    EXPECT_EQ(selectedTake(shots.last().toObject())["clipIn"].toInt(), 3);
+    session.undo(false);
+    session.undo(false);
+    EXPECT_EQ(session.data(), before);
+}
+
+TEST(StudioSpeech, CharacterVoiceOnlyOverridesSelectedLanguage)
+{
+    auto doc = project("dialogue");
+    auto person = character();
+    person["voices"] = QJsonObject{{"en-US", QJsonObject{{"provider","espeak-ng"},{"voice","en-us+f5"}}}};
+    doc["characters"] = QJsonArray{person};
+    const auto id = person["id"].toString();
+    EXPECT_EQ(speakerSettings(doc,"en-US",id)["voice"].toString(),"en-us+f5");
+    EXPECT_EQ(speakerSettings(doc,"pt-BR",id)["voice"].toString(),"pt-br");
+    EXPECT_TRUE(speakerSettings(doc,"en-US","missing").isEmpty());
+}
 
 TEST(StudioSpeech, ChoosesVoicePerLanguageAndRejectsInvalidOptions)
 {

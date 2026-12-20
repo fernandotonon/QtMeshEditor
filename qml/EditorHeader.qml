@@ -4,6 +4,7 @@ import QtQuick.Controls.Basic
 Rectangle {
     id: header
     property bool showTools: true
+    property Component workspaceTools: null
     readonly property bool editorActive: !!editorCommand && editorCommand.checked
     readonly property bool canvasActive: !!canvasCommand && canvasCommand.checked
     implicitHeight: 44
@@ -27,6 +28,10 @@ Rectangle {
             id: tools
             anchors.verticalCenter: parent.verticalCenter
             spacing: 3
+            Loader {
+                sourceComponent: header.workspaceTools
+                visible: !!item
+            }
             Repeater {
                 model: header.canvasActive ? workflowTools : header.editorActive && header.showTools ? transformTools : []
                 delegate: EditorButton {

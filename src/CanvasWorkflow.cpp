@@ -245,6 +245,8 @@ QString cacheKey(const Operation &op, const QJsonObject &n, const QString &first
                         QCoreApplication::applicationVersion(),
                         binary.lastModified().toMSecsSinceEpoch(),
                         binary.size()};
+    if (!n.value("clipName").toString().isEmpty())
+        identity.append(n.value("clipName"));
     if (op.command == "generate3d" || op.command == "generate-image" || op.command == "body" ||
         op.command == "anim" || op.command == "material") {
         identity.append(qEnvironmentVariable("QTMESH_CANVAS_MODEL_VERSION"));
@@ -489,6 +491,7 @@ bool CanvasWorkflow::changeMode(QString id, QString op) {
     if (previous.value("type") != "text" || parameter.value("type") != "text" ||
         node["value"].toString() == previous.value("default").toString())
         node["value"] = parameter.value("default").toString();
+    node.remove("clipName");
     node["op"] = op;
     auto next = graph;
     next[i] = node;
@@ -776,7 +779,7 @@ QJsonArray CanvasWorkflow::persistentNodes(bool portableTemplate) const {
         const auto n = v.toObject();
         QJsonObject stored;
         for (const auto *key : {"id", "op", "x", "y", "value", "parent", "edge", "artifact", "group",
-                                "second", "secondEdge", "revisions", "cacheKey"}) {
+                                "second", "secondEdge", "clipName", "revisions", "cacheKey"}) {
             if (n.contains(key))
                 stored[key] = n.value(key);
         }
@@ -826,6 +829,14 @@ bool CanvasWorkflow::load(QString path) {
         auto id = n.value("id").toString();
         if (id.isEmpty() || test.index(id) >= 0 || operation(n.value("op").toString()) < 0)
             return false;
+        if (n.contains("clipName")) {
+            const auto clip = n.value("clipName").toString();
+            const auto &op = registry[operation(n.value("op").toString())];
+            if (op.command != "anim" || op.parameters.isEmpty() || clip.trimmed().isEmpty() ||
+                clip.size() > 128 || clip.startsWith('-') || clip.contains('/') || clip.contains('\\') ||
+                clip.contains(QChar::Null))
+                return false;
+        }
         n.remove("parent");
         n.remove("second");
         n.remove("status");
@@ -1074,6 +1085,9 @@ void CanvasWorkflow::advance() {
         args.insert(1, "--src");
     if (op.command == "anim" && !op.parameters.isEmpty()) {
         args << "--generate" << value;
+        const auto clipName = n.value("clipName").toString();
+        if (!clipName.isEmpty())
+            args << "--name" << clipName;
         if (!op.flags.contains("--backend"))
             args << "--backend" << "kimodo";
     }

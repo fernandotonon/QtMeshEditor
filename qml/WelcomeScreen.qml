@@ -55,7 +55,7 @@ Rectangle {
                 Layout.alignment: Qt.AlignHCenter
 
                 Text {
-                    text: "QtMesh Editor"
+                    text: "QtMesh Platform"
                     color: PropertiesPanelController.textColor
                     font.pixelSize: 22
                     font.bold: true
@@ -527,7 +527,7 @@ Rectangle {
             RowLayout {
                 Layout.fillWidth: true
                 Text {
-                    text: "Made with QtMesh Editor"
+                    text: "Made with QtMesh Platform"
                     color: welcomeColors.placeholderText
                     font.pixelSize: 11
                     font.bold: true

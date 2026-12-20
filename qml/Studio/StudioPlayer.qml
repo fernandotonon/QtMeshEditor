@@ -7,6 +7,15 @@ import QtMesh.Studio 1.0
 Item {
     id: player
     property url media
+    property int startMs: 0
+    property int lengthMs: 0
+    readonly property int endMs: lengthMs ? startMs + lengthMs : video.duration
+    function resetCut() {
+        if (playing) video.pause()
+        if (video.seekable) video.position = startMs
+    }
+    onStartMsChanged: resetCut()
+    onLengthMsChanged: resetCut()
     readonly property bool playing: video.playbackState === MediaPlayer.PlayingState
     readonly property bool failed: video.error !== MediaPlayer.NoError
     function clock(ms) {
@@ -14,7 +23,8 @@ Item {
         return Math.floor(seconds / 60) + ":" + ("0" + seconds % 60).slice(-2)
     }
     function play() {
-        if (video.mediaStatus === MediaPlayer.EndOfMedia) video.position = 0
+        if (video.mediaStatus === MediaPlayer.EndOfMedia || video.position < startMs ||
+                (lengthMs && video.position >= endMs)) video.position = startMs
         video.play()
     }
     function toggle() {
@@ -30,6 +40,8 @@ Item {
         audioOutput: AudioOutput {}
         videoOutput: surface.sink
         onSourceChanged: surface.clear()
+        onMediaStatusChanged: if (mediaStatus === MediaPlayer.LoadedMedia && player.startMs) position = player.startMs
+        onPositionChanged: if (player.lengthMs && player.playing && position >= player.endMs) pause()
     }
     PreviewSurface {
         id: surface
@@ -79,15 +91,15 @@ Item {
             Slider {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 25
-                from: 0
-                to: Math.max(1, video.duration)
+                from: player.startMs
+                to: Math.max(player.startMs + 1, player.endMs)
                 value: video.position
                 enabled: video.seekable
                 onMoved: video.position = Math.round(value)
                 Accessible.name: qsTr("Seek")
             }
             Label {
-                text: player.clock(video.position) + " / " + player.clock(video.duration)
+                text: player.clock(Math.max(0, video.position - player.startMs)) + " / " + player.clock(player.endMs - player.startMs)
                 color: "white"
                 font.pixelSize: 11
             }

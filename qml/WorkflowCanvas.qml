@@ -612,7 +612,7 @@ Rectangle {
                             Rectangle { implicitWidth: 4; implicitHeight: 15; radius: 2; color: card.outputColor }
                             Label {
                                 Layout.fillWidth: true
-                                text: card.entry.title
+                                text: card.modelData.clipName ? card.entry.title + " · " + card.modelData.clipName : card.entry.title
                                 color: root.ink
                                 font.weight: Font.DemiBold
                                 font.pixelSize: 14

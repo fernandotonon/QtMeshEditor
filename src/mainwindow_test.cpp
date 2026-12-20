@@ -299,6 +299,7 @@ TEST_F(MainWindowTest, RebuildAllOgreViewportsDoesNotCrash)
 // needs a visible software-rendered window, FFmpeg and Qt Multimedia.
 TEST_F(MainWindowTest, StudioNarratorControlsFollowProject)
 {
+    window->show();
     auto doc = Studio::project("Narrators");
     auto shot = Studio::shot();
     shot["lines"] = QJsonObject{{"en-US", QJsonObject{{"narration", "Listen."}}}};
@@ -326,8 +327,16 @@ TEST_F(MainWindowTest, StudioNarratorControlsFollowProject)
     ASSERT_TRUE(QMetaObject::invokeMethod(voices, "activated", Q_ARG(int, index)));
     EXPECT_EQ(window->m_studio->narrator("en-US")["voice"].toString(), "en-us+m3");
     EXPECT_EQ(window->m_studio->narrator("pt-BR")["voice"].toString(), "pt-br");
-    window->m_studio->undo(false);
+    auto *undo = editorItem(root, "studioUndo");
+    auto *redo = editorItem(root, "studioRedo");
+    ASSERT_NE(undo, nullptr);
+    ASSERT_NE(redo, nullptr);
+    ASSERT_TRUE(undo->isEnabled());
+    clickEditorItem(window, undo);
     EXPECT_TRUE(voices->property("displayText").toString().contains("en-us+f3"));
+    ASSERT_TRUE(redo->isEnabled());
+    clickEditorItem(window, redo);
+    EXPECT_EQ(window->m_studio->narrator("en-US")["voice"].toString(), "en-us+m3");
 }
 
 TEST_F(MainWindowTest, DISABLED_StudioPlaybackRepaintsTakeAndStartsLanguageExport)
@@ -462,6 +471,17 @@ TEST_F(MainWindowTest, WorkspaceSwitchKeepsCanvasAndEditorInOneWindow)
     ASSERT_NE(production, nullptr);
     ASSERT_NE(production->property("item").value<QObject*>(), nullptr);
     EXPECT_FALSE(loader->isVisible());
+    auto *header = editorItem(root, "editorHeader");
+    ASSERT_NE(header, nullptr);
+    for (const auto *name : {"studioTitle", "studioNew", "studioOpen", "studioUndo", "studioRedo"}) {
+        auto *tool = editorItem(root, name);
+        ASSERT_NE(tool, nullptr) << name;
+        EXPECT_TRUE(tool->isVisible()) << name;
+        auto position = tool->mapToItem(header, QPointF());
+        EXPECT_GE(position.y(), 0) << name;
+        EXPECT_LT(position.y() + tool->height(), header->height()) << name;
+        EXPECT_LT(position.x() + tool->width(), editor->mapToItem(header, QPointF()).x()) << name;
+    }
     clickEditorItem(window, editor);
     QTest::qWait(120);
     ASSERT_FALSE(window->inCanvasMode());
@@ -471,6 +491,11 @@ TEST_F(MainWindowTest, WorkspaceSwitchKeepsCanvasAndEditorInOneWindow)
     clickEditorItem(window, canvas);
     app->processEvents();
     EXPECT_EQ(loader->property("item").value<QObject*>(), graph);
+    EXPECT_EQ(editorItem(root, "studioNew"), nullptr);
+    clickEditorItem(window, studio);
+    QTest::qWait(80);
+    ASSERT_NE(editorItem(root, "studioOpen"), nullptr);
+    EXPECT_EQ(editorItem(root, "studioWorkspace"), production);
 }
 
 TEST_F(MainWindowTest, QuickPickersLoadAndExposeTheSelectedFormat)
@@ -632,6 +657,13 @@ TEST_F(MainWindowTest, ContextualToolRailSwitchesActionsByMode)
     EXPECT_FALSE(primitiveAction->isVisible());
     EXPECT_TRUE(dopeAction->isVisible());
     EXPECT_TRUE(curveAction->isVisible());
+    auto *button = editorItem(window->rootObject(), "modeAnimationDopeSheetAction");
+    ASSERT_NE(button, nullptr);
+    EXPECT_EQ(button->property("iconColor").value<QColor>(), QColor("#7bbd2a"));
+    dopeAction->setEnabled(false);
+    EXPECT_EQ(button->property("iconColor").value<QColor>(), QColor("#b8b8b8"));
+    dopeAction->setEnabled(true);
+    EXPECT_EQ(button->property("iconColor").value<QColor>(), QColor("#7bbd2a"));
     EXPECT_FALSE(validationAction->isVisible());
 
     modeController->requestMode(EditorModeController::MaterialMode);

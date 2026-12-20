@@ -14,6 +14,9 @@ Button {
     property bool compact: false
     property int labelPadding: compact ? 4 : 9
     property bool glyph: false
+    property bool railTool: false
+    readonly property color iconColor: railTool ? (enabled ? "#7bbd2a" : "#b8b8b8")
+                                               : active ? buttonColors.accent : buttonColors.buttonText
     property bool accent: false
     property int iconSize: 22
     objectName: command ? command.objectName : ""
@@ -46,11 +49,11 @@ Button {
         Text {
             id: label
             anchors.centerIn: parent
-            text: commandIcon.source.toString() ? "" : control.text
+            text: commandIcon.source.toString() ? "" : control.text + (control.railTool && control.glyph ? "\uFE0E" : "")
             textFormat: Text.PlainText
             font.pixelSize: control.glyph ? 16 : control.compact ? 10 : 12
             font.bold: control.glyph || control.accent
-            color: control.active ? buttonColors.accent : buttonColors.buttonText
+            color: control.iconColor
         }
         Image {
             id: commandIcon
@@ -68,7 +71,7 @@ Button {
         anchors.margins: 1
         text: "▾"
         font.pixelSize: 10
-        color: buttonColors.buttonText
+        color: control.railTool ? control.iconColor : buttonColors.buttonText
         visible: control.dropdown
     }
 }

@@ -40,7 +40,7 @@ CanvasWorkspace *MainWindow::createCanvasWorkspace() {
     auto *workflow = new CanvasWorkflow(
         canvas, {}, MeshGenPredictor::isAvailable() || Trellis2Predictor::runtimeAvailable());
     rootContext()->setContextProperty("workflow", workflow);
-    connect(workflow, &CanvasWorkflow::changed, m_studio, &Studio::Session::imagesChanged);
+    connect(workflow, &CanvasWorkflow::changed, m_studio, &Studio::Session::assetsChanged);
     for (const auto &operation : workflow->operations()) {
         const auto op = operation.toMap();
         if (op["name"] != "Generate image" || !op["available"].toBool()) continue;
@@ -51,18 +51,26 @@ CanvasWorkspace *MainWindow::createCanvasWorkspace() {
                                                              Q_ARG(QVariant, prompt));
         };
     }
-    m_studio->canvasImages = [workflow] {
-        QVariantList images;
+    m_studio->canvasAssets = [workflow] {
+        QVariantList assets;
         for (const auto &entry : workflow->nodes()) {
             const auto node = entry.toMap();
             const auto asset = workflow->artifact(node["id"].toString());
             const auto file = asset.value("path").toString();
-            if (asset.value("type") != "Image" || !QFileInfo(file).isFile()) continue;
-            images.append(QVariantMap{{"label", node.value("op").toString() + " · " + QFileInfo(file).fileName()},
+            const QFileInfo info(file);
+            if (!info.isFile()) continue;
+            const auto suffix = info.suffix().toLower();
+            const bool image = asset.value("type") == "Image";
+            const bool model = suffix == "glb" || suffix == "gltf" || suffix == "obj";
+            if (!image && !model && suffix != "mesh") continue;
+            const auto operation = node.value("op").toString();
+            const auto clip = node.value("clipName").toString();
+            const auto label = operation + " · " + (clip.isEmpty() ? info.fileName() : clip);
+            assets.append(QVariantMap{{"label", label}, {"blender", model},
                                       {"url", QUrl::fromLocalFile(file)}, {"node", node.value("id")},
-                                      {"operation", node.value("op")}, {"version", asset.value("version")}});
+                                      {"operation", operation}, {"version", asset.value("version")}});
         }
-        return images;
+        return assets;
     };
     auto *controls = new EditorMenu(canvas);
     controls->addAction(tr("Assets"), canvas, [=] {

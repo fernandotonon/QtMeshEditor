@@ -9,20 +9,21 @@
 namespace EditorActions {
 // Keep a live QAction for enablement, check state, shortcuts and dispatch.
 // Only the icon is static. Some paint tools supply hand-drawn QIcons.
-inline QVariantList model(const QList<QAction *> &actions)
+inline QVariantList model(const QList<QAction *> &actions, bool rail = false)
 {
     QVariantList result;
     for (auto *action : actions) {
-        QString image;
-        if (!action->icon().isNull()) {
+        const auto image = [action](QIcon::Mode mode) {
+            if (action->icon().isNull()) return QString();
             QBuffer buffer;
             buffer.open(QIODevice::WriteOnly);
-            action->icon().pixmap(48, 48).save(&buffer, "PNG");
-            image = QStringLiteral("data:image/png;base64,") + buffer.data().toBase64();
-        }
+            action->icon().pixmap(48, 48, mode).save(&buffer, "PNG");
+            return QStringLiteral("data:image/png;base64,") + buffer.data().toBase64();
+        };
         result.append(QVariantMap{
             {"command", QVariant::fromValue(action)},
-            {"image", image},
+            {"image", image(QIcon::Normal)},
+            {"disabledImage", rail ? image(QIcon::Disabled) : QString()},
             {"hasMenu", action->property("submenu").isValid()},
             {"submenu", action->property("submenu")},
             {"shortcut", action->shortcut().toString(QKeySequence::PortableText)},

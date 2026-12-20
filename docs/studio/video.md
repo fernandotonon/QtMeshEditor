@@ -1,5 +1,15 @@
 # Video generation in Studio
 
+## Blender Cycles
+
+Studio detects an optional local Blender executable on PATH, in the standard macOS application folders and in Blender Foundation folders on Windows. Set `QTMESH_BLENDER` to an absolute executable path before launch to override discovery. No Blender installation or external Python is required for the rest of Studio. On machines without Blender, an existing Blender project remains editable and its completed takes remain playable.
+
+Choose **Video generator → Blender Cycles**. Start with a small output size and a short duration.
+
+* For an authored movie, select a trusted `.blend` file with an active camera. Set the frame offset from its start frame. Studio samples the scene at the output frame rate and renders the requested duration. Camera cuts, character rigs, animation, lights and materials come from the scene. Keep linked assets available. Embedded scripts, compositing, sequencer output and scene audio are disabled. This is not a sandbox. Use trusted scenes only.
+* For GLB, glTF and OBJ, choose a static camera, full orbit, arc, dolly in or dolly out. Set elevation, azimuth and a lighting preset. GLB and glTF accept a named imported NLA animation. A missing name produces a diagnostic with available tracks. Framing uses initial mesh bounds. A character travelling far from the origin may leave the frame. Use an authored camera for such shots.
+* Adjust Cycles samples or force CPU for compatibility. GPU discovery checks the render devices exposed by Blender. Cancellation stops the subprocess. Completed PNG frames and a render manifest remain beside the take under the job folder. Studio never saves over a source scene. The standard approval, preview and localized MP4 workflow applies.
+
 ## Make a take
 
 In the right panel choose **Video generator**. The default FFmpeg option works with stills, local clips and models. Choose **Orbit** on a mesh for an actual Ogre turntable, or set azimuth and elevation to render a single view. Orbit retains the individual PNG frames, supports up to 240 frames and limits frame area to 1920 × 1080 pixels.

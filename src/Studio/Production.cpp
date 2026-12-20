@@ -1,4 +1,5 @@
 #include "Production.h"
+#include "Blender.h"
 #include "Speech.h"
 #include "Project.h"
 #include "VideoModels.h"
@@ -17,6 +18,7 @@ using namespace QtMesh;
 MediaProgress::MediaProgress(const QStringList &arguments, Progress report)
     : report(std::move(report))
 {
+    blender = arguments.contains("--python-exit-code");
     if (arguments.value(1) == "vid_gen" && arguments.contains("--steps"))
         steps = arguments.value(arguments.indexOf("--steps") + 1).toInt();
     if (arguments.contains("-progress") && arguments.contains("-frames:v"))
@@ -25,7 +27,7 @@ MediaProgress::MediaProgress(const QStringList &arguments, Progress report)
 
 void MediaProgress::consume(const QByteArray &bytes)
 {
-    if (bytes.isEmpty() || (!steps && !frames)) return;
+    if (bytes.isEmpty() || (!steps && !frames && !blender)) return;
     // The sampler rewrites one line with CR. A process read can contain
     // several updates or end in the middle of a counter.
     pending += bytes;
@@ -38,6 +40,14 @@ void MediaProgress::consume(const QByteArray &bytes)
     static const QRegularExpression tilePattern("Wan VAE temporal tile (\\d+)/(\\d+):");
     static const QRegularExpression regionPattern("processing (\\d+) tiles");
     for (const auto &line : lines) {
+        if (blender && line.startsWith("QTMESH_FRAME ")) {
+            const auto parts = line.split(' ');
+            const int frame = parts.value(1).toInt(), total = parts.value(2).toInt();
+            if (frame <= lastFrame || frame > total) continue;
+            lastFrame = frame;
+            report(QString("Blender • frame %1 of %2").arg(frame).arg(total), double(frame) / total);
+            continue;
+        }
         if (frames && line.startsWith("frame=")) {
             const int frame = line.mid(6).trimmed().toInt();
             if (frame <= lastFrame || frame > frames) continue;
@@ -84,7 +94,7 @@ Execution worker(std::function<bool()> cancelled, Progress progress)
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.insert("QTMESH_NO_TELEMETRY", "1");
         process.setProcessEnvironment(environment);
-        const bool inference = arguments.value(1) == "vid_gen";
+        const bool inference = arguments.value(1) == "vid_gen" || arguments.contains("--python-exit-code");
         // Unified memory pressure can consume the system disk through swap
         // even if the user stores the model and project on external disks.
         auto diskLow = [&] {
@@ -177,6 +187,10 @@ QString clip(const QJsonObject &options, const QString &output, const Execution 
         filter += QString(",scale=%5,zoompan=z='%1':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=%2:s=%3:fps=%4")
                       .arg(zoom).arg(duration * fps).arg(size).arg(fps).arg(intermediate);
     }
+    const auto fade = qMin(fps / 2, fps * duration / 2);
+    if (fade && options["fadeIn"].toBool()) filter += QString(",fade=t=in:s=0:n=%1").arg(fade);
+    if (fade && options["fadeOut"].toBool())
+        filter += QString(",fade=t=out:s=%1:n=%2").arg(fps * duration - fade - 1).arg(fade);
     args << "-progress" << "pipe:2" << "-nostats" << "-stats_period" << "0.25"
          << "-vf" << filter << "-frames:v" << QString::number(duration * fps) << "-an" << "-c:v"
          << "libx264" << "-pix_fmt" << "yuv420p" << "-preset" << "veryfast" << "-crf" << "17" << output;
@@ -208,32 +222,54 @@ QString localize(const QJsonObject &doc, const QString &document, const QDir &fo
     if (!audio.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return audio.errorString();
     int index = 0, time = 0, cue = 0;
     QString subtitles;
+    QJsonArray speakers;
     for (const auto &v : doc["shots"].toArray()) {
         if (exec.cancelled()) return "Cancelled";
         const auto shot = v.toObject();
         const auto line = shot["lines"].toObject()[language].toObject();
         const int seconds = shot["seconds"].toInt();
         const auto narration = line["narration"].toString().trimmed();
+        const auto dialogue = line["dialogue"].toString().trimmed();
         auto text = line["subtitle"].toString().trimmed();
-        if (text.isEmpty()) text = narration;
+        if (text.isEmpty()) text = (narration + " " + dialogue).trimmed();
         if (!text.isEmpty() && tracks["subtitles"].toBool())
             subtitles += QString::number(++cue) + "\n" + cueTime(time) + " --> " + cueTime(time + seconds)
                        + "\n" + text.replace('\r', ' ').replace('\n', ' ') + "\n\n";
         time += seconds;
         ++index;
         QByteArray samples;
-        if (tracks["speech"].toBool() && !narration.isEmpty()) {
-            exec.progress(QString("%1 • Narration %2").arg(language).arg(index));
-            const auto wav = base + "-" + QString::number(index) + ".wav";
-            auto error = synthesize(narrator, narration, wav, exec, providers);
-            if (!error.isEmpty()) return error;
-            error = ffmpeg(exec, {"-i", wav, "-ac", "1", "-ar", "48000", "-f", "s16le", wav + ".pcm"});
-            if (!error.isEmpty()) return error;
-            QFile pcm(wav + ".pcm");
-            if (!pcm.open(QIODevice::ReadOnly)) return pcm.errorString();
-            if (pcm.size() > seconds * 96000)
-                return QString("%1 speech exceeds shot %2. Shorten the line or extend the shot.").arg(language).arg(index);
-            samples = pcm.readAll();
+        if (tracks["speech"].toBool()) {
+            const auto delay = qBound(0, line["delayMs"].toInt(), seconds * 1000);
+            samples.append(QByteArray(delay * 96, '\0'));
+            const auto recording = resolve(document, line["recording"].toString());
+            for (int part = 0; part < 2; ++part) {
+                const auto script = part ? dialogue : narration;
+                if (recording.isEmpty() && script.isEmpty()) continue;
+                const auto stem = base + "-" + QString::number(index) + (part ? "-dialogue" : "");
+                auto input = recording;
+                if (recording.isEmpty()) {
+                    const auto speaker = part ? line["speaker"].toString() : QString();
+                    const auto voice = speakerSettings(doc, language, speaker);
+                    if (voice.isEmpty()) return QString("Unknown speaker in shot %1").arg(index);
+                    exec.progress(QString("%1 • %2 %3").arg(language, part ? "Dialogue" : "Narration").arg(index));
+                    input = stem + ".wav";
+                    const auto error = synthesize(voice, script, input, exec, providers);
+                    if (!error.isEmpty()) return error;
+                    speakers.append(QJsonObject{{"shot", shot["id"]}, {"speaker", speaker}, {"voice", voice}});
+                    if (part && !narration.isEmpty()) samples.append(QByteArray(24000, '\0'));
+                } else if (!QFileInfo(input).isFile()) {
+                    return QString("Missing recording in shot %1").arg(index);
+                }
+                const auto error = ffmpeg(exec, {"-protocol_whitelist", "file", "-i", input, "-t",
+                    QString::number(seconds + 1), "-ac", "1", "-ar", "48000", "-f", "s16le", stem + ".pcm"});
+                if (!error.isEmpty()) return error;
+                QFile pcm(stem + ".pcm");
+                if (!pcm.open(QIODevice::ReadOnly)) return pcm.errorString();
+                if (pcm.size() + samples.size() > seconds * 96000)
+                    return QString("%1 speech exceeds shot %2. Shorten the line or extend the shot.").arg(language).arg(index);
+                samples += pcm.readAll();
+                if (!recording.isEmpty()) break;
+            }
         }
         samples.append(QByteArray(seconds * 96000 - samples.size(), '\0'));
         if (audio.write(samples) != samples.size()) return audio.errorString();
@@ -241,10 +277,23 @@ QString localize(const QJsonObject &doc, const QString &document, const QDir &fo
     if (!audio.flush()) return audio.errorString();
     audio.close();
     QStringList args{"-i", folder.filePath("master.mp4"), "-f", "s16le", "-ar", "48000", "-ac", "1", "-i", audio.fileName()};
-    const auto music = resolve(document, tracks["soundtrack"].toString());
-    if (!music.isEmpty()) {
-        if (!QFileInfo(music).isFile()) return "Missing soundtrack. Relink or remove it under Output.";
-        args << "-protocol_whitelist" << "file" << "-i" << music;
+    int streams = 1;
+    QString graph = QString("[1:a]volume=%1,pan=stereo|c0=c0|c1=c0[voice];").arg(volume);
+    QString inputs = "[voice]";
+    for (const auto &key : QStringList{"soundtrack", "effects"}) {
+        const auto file = resolve(document, tracks[key].toString());
+        if (file.isEmpty()) continue;
+        if (!QFileInfo(file).isFile()) return "Missing " + key + ". Relink or remove it under Output.";
+        args << "-protocol_whitelist" << "file" << "-i" << file;
+        const auto gain = qBound(0, tracks[key + "Volume"].toInt(60), 200) / 100.0;
+        graph += QString("[%1:a]volume=%2").arg(++streams).arg(gain);
+        if (key == "soundtrack" && tracks["duck"].toBool()) {
+            graph += "[music];[voice]asplit=2[spoken][control];"
+                     "[music][control]sidechaincompress=threshold=0.03:ratio=5:attack=15:release=350";
+            inputs = "[spoken]";
+        }
+        graph += "[" + key + "];";
+        inputs += "[" + key + "]";
     }
     if (!subtitles.isEmpty()) {
         auto error = writeFile(base + ".srt", subtitles.toUtf8());
@@ -253,19 +302,17 @@ QString localize(const QJsonObject &doc, const QString &document, const QDir &fo
     }
     exec.progress("Muxing " + language);
     args << "-map" << "0:v:0";
-    if (music.isEmpty()) {
+    if (streams == 1) {
         args << "-map" << "1:a:0" << "-af" << ("volume=" + QString::number(volume));
     } else {
-        const auto gain = qBound(0, tracks["soundtrackVolume"].toInt(60), 200) / 100.0;
-        const auto mix = QString("[1:a]volume=%1,pan=stereo|c0=c0|c1=c0[voice];"
-                                 "[2:a]volume=%2[bed];[voice][bed]amix=inputs=2:duration=first:normalize=0,"
-                                 "alimiter=limit=0.95:level=false:latency=true[mix]").arg(volume).arg(gain);
-        args << "-filter_complex" << mix << "-map" << "[mix]" << "-b:a" << "256k";
+        graph += inputs + QString("amix=inputs=%1:duration=first:normalize=0,"
+                                  "alimiter=limit=0.95:level=false:latency=true[mix]").arg(streams);
+        args << "-filter_complex" << graph << "-map" << "[mix]" << "-b:a" << "256k";
     }
-    if (!subtitles.isEmpty()) args << "-map" << (music.isEmpty() ? "2:s:0" : "3:s:0") << "-c:s" << "mov_text";
+    if (!subtitles.isEmpty()) args << "-map" << QString::number(streams + 1) + ":s:0" << "-c:s" << "mov_text";
     args << "-c:v" << "copy" << "-c:a" << "aac" << "-movflags" << "+faststart" << base + ".mp4";
     movie = {{"language", language}, {"speechProvider", narrator["provider"]}, {"file", base + ".mp4"},
-             {"voice", narrator["voice"]}, {"speed", narrator["speed"]}};
+             {"voice", narrator["voice"]}, {"speed", narrator["speed"]}, {"speakers", speakers}};
     return ffmpeg(exec, args);
 }
 }
@@ -281,6 +328,7 @@ Providers localProviders(const QString &renderer)
     }
     registerVideoModels(providers, renderer, clip);
     registerSpeech(providers);
+    registerBlender(providers, clip);
     if (!renderer.isEmpty()) {
         providers.add({"qtmesh.orbit", "Ogre turntable", Media::Model, Media::Clip,
                        {"QtMeshEditor", "ffmpeg"}, "Ogre", "Host renderer", {{"maxFrames", 240}}},
@@ -333,17 +381,19 @@ QString generate(const Request &request, QJsonObject &doc, int index, const Exec
     if (!textOnly && !file.isFile()) return QString("Missing source for shot %1").arg(index + 1);
     const auto suffix = file.suffix().toLower();
     const bool video = QStringList{"mp4","mov","mkv"}.contains(suffix);
-    const bool model = QStringList{"glb","gltf","obj","mesh"}.contains(suffix);
+    const bool blender = choice == "blender.cycles";
+    const bool model = QStringList{"glb","gltf","obj","mesh"}.contains(suffix) || (blender && suffix == "blend");
+    if (blender && !model) return "Choose a Blender scene or model";
     if (!textOnly && !video && !model && !QStringList{"png","jpg","jpeg","webp"}.contains(suffix))
         return "Use a supported local image, clip or mesh";
     exec.progress(QString("Generating shot %1").arg(index + 1));
     const auto base = folder.filePath("take-" + QString::number(index + 1));
     const bool orbit = model && choice.isEmpty() && shot["motion"] == "Orbit";
-    const auto input = orbit ? Media::Model : textOnly ? Media::Text : video ? Media::Clip : Media::Image;
+    const auto input = (orbit || blender) ? Media::Model : textOnly ? Media::Text : video ? Media::Clip : Media::Image;
     const auto provider = providers.select(input, Media::Clip, choice);
     if (provider.isEmpty()) return "No compatible video provider for this source";
     QString renderer;
-    if (model && !orbit) {
+    if (model && !orbit && !blender) {
         renderer = providers.select(Media::Model, Media::Image);
         if (renderer.isEmpty()) return "A mesh requires the QtMesh renderer";
         auto error = providers.execute(renderer, Media::Model, Media::Image,
@@ -361,6 +411,10 @@ QString generate(const Request &request, QJsonObject &doc, int index, const Exec
     const auto id = uid();
     auto takes = shot["takes"].toArray();
     auto provenance = generation;
+    if (blender) {
+        renderer = "blender.cycles";
+        provenance["frames"] = reference(request.document, output + ".frames");
+    }
     for (const auto &profile : videoModels()) {
         if (provider.startsWith(profile.id + ".")) provenance = videoParameters(profile, options);
     }
@@ -396,11 +450,14 @@ QString compose(const Request &request, QJsonObject &doc, const Execution &exec,
         const auto part = "part-" + QString::number(i) + ".mp4";
         exec.progress(QString("Composing %1 of %2").arg(i+1).arg(shots.size()));
         const auto error = providers.execute(normalizer, Media::Clip, Media::Clip,
-            {{"source", file}, {"video", true}, {"motion", "Fit"}, {"settings", settings}, {"seconds", shot["seconds"]}},
+            {{"source", file}, {"video", true}, {"motion", "Fit"}, {"settings", settings}, {"seconds", shot["seconds"]},
+             {"trim", take["clipIn"].toInt()}, {"fadeIn", shot["fadeIn"]}, {"fadeOut", shot["fadeOut"]}},
             folder.filePath(part), exec);
         if (!error.isEmpty()) return error;
         list += "file " + part.toUtf8() + "\n";
-        timeline.append(QJsonObject{{"shot", shot["id"]}, {"take", take["id"]}, {"lines", shot["lines"]}});
+        timeline.append(QJsonObject{{"shot", shot["id"]}, {"take", take["id"]}, {"lines", shot["lines"]},
+                                    {"clipIn", take["clipIn"].toInt()}, {"seconds", shot["seconds"]},
+                                    {"fadeIn", shot["fadeIn"]}, {"fadeOut", shot["fadeOut"]}});
     }
     auto error = writeFile(folder.filePath("parts.txt"), list);
     if (!error.isEmpty()) return error;

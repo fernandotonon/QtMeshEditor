@@ -147,6 +147,21 @@ QJsonObject narratorSettings(const QJsonObject &tracks, const QString &language)
     return settings;
 }
 
+QJsonObject speakerSettings(const QJsonObject &doc, const QString &language, const QString &character)
+{
+    auto voice = narratorSettings(doc["tracks"].toObject(), language);
+    if (character.isEmpty()) return voice;
+    for (const auto &item : doc["characters"].toArray()) {
+        const auto person = item.toObject();
+        if (person["id"].toString() != character) continue;
+        const auto override = person["voices"].toObject()[language].toObject();
+        for (const auto *key : {"provider", "voice", "speed"})
+            if (override.contains(key)) voice[key] = override[key];
+        return voice;
+    }
+    return {};
+}
+
 QString synthesize(const QJsonObject &settings, const QString &text, const QString &file,
                    const Execution &exec, const Providers &providers)
 {

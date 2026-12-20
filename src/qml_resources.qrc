@@ -142,6 +142,7 @@
     <file alias="qmldir">../qml/CloudProjects/qmldir</file>
   </qresource>
   <qresource prefix="/workflows">
+    <file alias="Animated character - TRELLIS.qmcanvas">../resources/workflows/Animated character - TRELLIS.qmcanvas</file>
     <file alias="Game character.qmcanvas">../resources/workflows/Game character.qmcanvas</file>
     <file alias="Animation baking.qmcanvas">../resources/workflows/Animation baking.qmcanvas</file>
     <file alias="Prop from image.qmcanvas">../resources/workflows/Prop from image.qmcanvas</file>

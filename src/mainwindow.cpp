@@ -516,7 +516,7 @@ MainWindow::MainWindow(QWindow* parent) :
 {
     EditorDialogs::editorWindow = this;
     setResizeMode(QQuickView::SizeRootObjectToView);
-    setTitle(tr("QtMesh Editor"));
+    setTitle(tr("QtMesh Platform"));
     setIcon(QIcon(":/icones/icone.ico"));
     setMinimumSize(QSize(800, 540));
     resize(1100, 800);
@@ -2845,7 +2845,7 @@ void MainWindow::appendConsoleLine(const QString& line)
 
 void MainWindow::createToolRail()
 {
-    rootContext()->setContextProperty("railTools", EditorActions::model(m_railActions));
+    rootContext()->setContextProperty("railTools", EditorActions::model(m_railActions, true));
 }
 
 void MainWindow::loadEditor()

@@ -49,6 +49,8 @@ Cards group existing operation names. Projects and planner proposals still use t
 
 ## Production workflows
 
+**Templates → Animated character - TRELLIS** starts with an editable full-body character prompt. It runs local image generation, TRELLIS.2 reconstruction and rigging with skin weights. Four Kimodo branches use that same rig to create Walk, Run, Idle and Jump. Three Collect animations nodes combine them into a single GLB. Choose the final Export GLB card to run the chain. Review anatomy and skin weights before relying on the result. This template needs the local image, TRELLIS.2, rigging and Kimodo backends and their model files. Loading it does not install weights.
+
 The bundled templates cover game characters, image-based props, animation baking and asset factories. **Save reusable template** strips local source paths and result references. Opening a template uses the same validated loader as opening a project. Saving over an existing project archives the previous file in its adjacent `.revisions` directory. **Open saved revision** restores a prior graph.
 
 Use **Model report** to check quality, skin weights, mesh statistics or the GPU memory budget. Use **Compare statistics** to inspect two JSON reports. For a remote gate, select an artifact in Assets and choose **Run QtMesh Cloud quality gate**. After confirmation the existing scan CLI fetches rules, scans the revision directory and uploads its findings. It uses the configured QtMesh Cloud endpoint and ingest token from `QTMESH_CLOUD_TOKEN` or `QTMESH_TOKEN`. The planner cannot trigger this action.

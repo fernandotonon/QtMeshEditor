@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "Blender.h"
 #include "Speech.h"
 #include "Project.h"
 #include <QDesktopServices>
@@ -38,12 +39,19 @@ bool Session::open(const QUrl &url, bool create)
     }
     lock = std::move(guard);
     path = name;
+    draftBase = {};
+    proposal = {};
     document = next;
     past.clear();
     future.clear();
     emit changed();
     notify("Saved locally • edits save automatically");
     return true;
+}
+
+QStringList Session::animationNames(const QString &ref) const
+{
+    return gltfClips(url(ref).toLocalFile());
 }
 
 QUrl Session::url(const QString &ref) const
@@ -109,6 +117,57 @@ void Session::edit(QString collection, int index, QJsonObject patch)
     commit(next);
 }
 
+bool Session::split(int index, int seconds)
+{
+    auto next = document;
+    auto list = next["shots"].toArray();
+    if (busy() || index < 0 || index >= list.size()) return false;
+    const auto original = list.at(index).toObject();
+    const auto take = selectedTake(original);
+    const int duration = original["seconds"].toInt();
+    if (seconds <= 0 || seconds >= duration || take["seconds"].toInt() != duration) return false;
+
+    // Both cuts reference the same immutable media. Retain the complete take in the first card.
+    auto slice = [&](int offset, int length) {
+        auto item = original;
+        auto clip = take;
+        clip["derivedFrom"] = take["id"];
+        clip["id"] = uid();
+        clip["clipIn"] = take["clipIn"].toInt() + offset;
+        clip["seconds"] = length;
+        auto takes = offset ? QJsonArray{} : original["takes"].toArray();
+        takes.append(clip);
+        item["seconds"] = length;
+        item["selected"] = clip["id"];
+        item["takes"] = takes;
+        if (offset) {
+            item["id"] = uid();
+            item["lines"] = QJsonObject{};
+            item["fadeIn"] = false;
+            if (take["provider"] == "ffmpeg.trim") item["trim"] = original["trim"].toInt() + offset;
+        } else item["fadeOut"] = false;
+        return item;
+    };
+    list[index] = slice(0, seconds);
+    const auto tail = slice(seconds, duration - seconds);
+    list.insert(index + 1, tail);
+    next["shots"] = list;
+    auto scenes = next["scenes"].toArray();
+    for (int i = 0; i < scenes.size(); ++i) {
+        auto scene = scenes.at(i).toObject();
+        auto refs = scene["shots"].toArray();
+        for (int n = 0; n < refs.size(); ++n) {
+            if (refs.at(n) != original["id"]) continue;
+            refs.insert(n + 1, tail["id"]);
+            scene["shots"] = refs;
+            scenes[i] = scene;
+            break;
+        }
+    }
+    next["scenes"] = scenes;
+    return commit(next);
+}
+
 int Session::arrange(QString action, int index)
 {
     auto next = document;
@@ -156,7 +215,7 @@ void Session::openSample(const QUrl &file) const
         QDesktopServices::openUrl(file);
 }
 
-void Session::previewVoice(const QString &language, const QString &text)
+void Session::previewVoice(const QString &language, const QString &text, QString character)
 {
     if (busy() || text.trimmed().isEmpty()) return;
     if (!samples) samples = std::make_unique<QTemporaryDir>();
@@ -164,19 +223,19 @@ void Session::previewVoice(const QString &language, const QString &text)
         notify("Cannot create preview folder");
         return;
     }
-    runJob(-1, {language}, text.trimmed());
+    runJob(-1, {language}, text.trimmed(), character);
 }
 
 void Session::start(int index, QStringList languages) { runJob(index, languages); }
 
-void Session::runJob(int index, QStringList languages, QString previewText)
+void Session::runJob(int index, QStringList languages, QString previewText, QString character)
 {
     if (busy() || path.isEmpty()) return;
     jobShot = index;
     cancelled = false;
     Request request{path, renderer, index, languages};
     const auto sample = previewText.isEmpty() ? QString() : samples->filePath(uid() + ".wav");
-    thread = QThread::create([this, request, sample, previewText, snapshot = document]() mutable {
+    thread = QThread::create([this, request, sample, previewText, character, snapshot = document]() mutable {
         auto execution = worker([this] { return cancelled.load(); }, [this](const QString &text, double value) {
             QMetaObject::invokeMethod(this, [this, text, value] {
                 if (!cancelled) notify(text, value);
@@ -184,7 +243,7 @@ void Session::runJob(int index, QStringList languages, QString previewText)
         });
         const auto providers = localProviders(request.renderer);
         const auto error = sample.isEmpty() ? produce(request, snapshot, execution, providers)
-            : synthesize(narratorSettings(snapshot["tracks"].toObject(), request.languages.first()),
+            : synthesize(speakerSettings(snapshot, request.languages.first(), character),
                          previewText, sample, execution, providers);
         QMetaObject::invokeMethod(this, [this, error, snapshot, sample] {
             const bool aborted = cancelled;
@@ -205,6 +264,47 @@ void Session::runJob(int index, QStringList languages, QString previewText)
     });
     thread->start();
     notify(sample.isEmpty() ? "Starting local job…" : "Preparing voice preview…");
+}
+
+void Session::propose(const QUrl &model, QString language, QString target, int count)
+{
+    if (busy() || path.isEmpty() || !model.isLocalFile()) return;
+    cancelled = false;
+    proposal = {};
+    draftBase = document;
+    if (!target.isEmpty()) count = int(document["shots"].toArray().size());
+    draftRequest = {language, target, count};
+    thread = QThread::create([this, host = renderer, file = model.toLocalFile()] {
+        auto execution = worker([this] { return cancelled.load(); }, [this](const QString &text, double) {
+            QMetaObject::invokeMethod(this, [this, text] { if (!cancelled) notify(text); }, Qt::QueuedConnection);
+        });
+        QJsonArray rows;
+        const auto error = draftStory(host, file, draftBase, draftRequest, execution, rows);
+        QMetaObject::invokeMethod(this, [this, rows, error] {
+            const bool aborted = cancelled;
+            stop();
+            if (aborted || !error.isEmpty()) return notify(aborted ? "Cancelled" : error);
+            proposal = rows;
+            notify("Review the proposed text");
+            emit draftReady(rows.toVariantList(), draftRequest.language, draftRequest.target);
+        }, Qt::QueuedConnection);
+    });
+    thread->start();
+    notify("Starting local writer…");
+}
+
+bool Session::applyDraft()
+{
+    if (busy() || proposal.isEmpty()) return false;
+    if (document != draftBase) {
+        notify("Storyboard changed. Request a fresh proposal.");
+        return false;
+    }
+    const auto next = withDraft(document, draftRequest, proposal);
+    if (document != next && !commit(next)) return false;
+    proposal = {};
+    draftBase = {};
+    return true;
 }
 
 void Session::cancel()

@@ -217,8 +217,15 @@ Rectangle {
         Repeater {
             model: workspaceModules
             delegate: Loader {
+                id: workspaceLoader
                 required property var modelData
                 objectName: modelData.id + "Workspace"
+                Binding {
+                    target: header
+                    property: "workspaceTools"
+                    when: workspaceLoader.visible && !!workspaceLoader.item?.headerTools
+                    value: workspaceLoader.item?.headerTools ?? null
+                }
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 visible: modelData.id !== "editor" && !!modelData.command?.checked
