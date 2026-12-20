@@ -78,7 +78,7 @@ void registerBlender(Providers &providers, const Operation &normalize)
             const auto settings = options["settings"].toObject();
             const auto params = options["generation"].toObject()["blender"].toObject();
             const auto samples = params["samples"].toInt(8);
-            const auto count = options["seconds"].toInt() * settings["fps"].toInt();
+            const auto count = qint64(options["seconds"].toInt()) * settings["fps"].toInt();
             const qint64 area = qint64(settings["width"].toInt()) * settings["height"].toInt();
             if (!QList<int>{4,8,16,32,64}.contains(samples) || count < 1 || count > 3600 || area <= 0)
                 return "Invalid Blender render settings";
@@ -94,15 +94,21 @@ void registerBlender(Providers &providers, const Operation &normalize)
             const auto script = temp.filePath("render.py");
             if (!QFile::copy(":/studio/blender_worker.py", script)) return "Cannot prepare Blender worker";
             const QJsonObject job{{"source", source.absoluteFilePath()}, {"settings", settings},
-                {"frames", count}, {"camera", options["camera"].toObject()}, {"params", params}};
+                {"output", QDir(frames).absolutePath()}, {"frames", count}, {"camera", options["camera"].toObject()}, {"params", params}};
             QFile config(frames + "/render.json");
             const auto bytes = QJsonDocument(job).toJson();
             if (!config.open(QIODevice::WriteOnly | QIODevice::NewOnly) || config.write(bytes) != bytes.size()
                 || !config.flush()) return config.errorString();
             config.close();
+            // Keep the frame manifest for provenance, but run from the private
+            // job directory so the worker never opens an argument-supplied path.
+            QFile input(temp.filePath("render.json"));
+            if (!input.open(QIODevice::WriteOnly | QIODevice::NewOnly) || input.write(bytes) != bytes.size()
+                || !input.flush()) return input.errorString();
+            input.close();
             exec.progress("Loading Blender scene…");
             const auto error = exec.run(binary, {"--background", "--factory-startup", "--disable-autoexec",
-                "--python-exit-code", "1", "--python", script, "--", config.fileName()});
+                "--python-exit-code", "1", "--python", script});
             if (!error.isEmpty()) return error;
             for (int i = 0; i < count; ++i)
                 if (QFileInfo(frames + QString("/render-%1.png").arg(i, 4, 10, QChar('0'))).size() <= 0)

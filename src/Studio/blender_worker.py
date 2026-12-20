@@ -2,7 +2,6 @@
 import json
 from math import cos, floor, radians, sin
 from pathlib import Path
-import sys
 
 import bpy
 from mathutils import Vector
@@ -108,8 +107,16 @@ def position_camera(scene, center, radius, camera, movement, t):
     cam.rotation_euler = (-view).to_track_quat("-Z", "Y").to_euler()
 
 
-def main(config):
+MAX_FRAMES = 3600
+
+
+def main():
+    config = Path(__file__).with_name("render.json")
     job = json.loads(config.read_text(encoding="utf-8"))
+    count = job["frames"]
+    if type(count) is not int or not 1 <= count <= MAX_FRAMES:
+        raise ValueError("Expected 1 to 3600 Blender frames")
+    output = Path(job["output"])
     source = Path(job["source"])
     settings, params = job["settings"], job["params"]
     fps = settings["fps"]
@@ -146,15 +153,16 @@ def main(config):
             scene.cycles.denoising_use_gpu = True
             scene.cycles.denoising_prefilter = "FAST"
     start = scene.frame_start + params.get("offset", 0)
-    count = job["frames"]
-    for i in range(count):
+    for i in range(MAX_FRAMES):
+        if i >= count:
+            break
         frame = start + i * render.fps / render.fps_base / fps
         scene.frame_set(floor(frame), subframe=frame - floor(frame))
         if not authored:
             position_camera(scene, center, radius, job["camera"], params.get("move", "arc"), i / max(1, count - 1))
-        render.filepath = str(config.parent / f"render-{i:04}.png")
+        render.filepath = str(output / f"render-{i:04}.png")
         bpy.ops.render.render(write_still=True)
         print(f"QTMESH_FRAME {i+1} {count}", flush=True)
 
 
-main(Path(sys.argv[sys.argv.index("--") + 1]))
+main()
