@@ -1,4 +1,5 @@
 module MaterialEditorQML
+EditorPalette 1.0 EditorPalette.qml
 MaterialEditorWindow 1.0 MaterialEditorWindow.qml
 PassPropertiesPanel 1.0 PassPropertiesPanel.qml
 TexturePropertiesPanel 1.0 TexturePropertiesPanel.qml

@@ -60,6 +60,9 @@ protected:
             }
         }
         ASSERT_NE(mainWindow, nullptr) << "Failed to initialize MainWindow for EditorViewport tests";
+        // Finish queued scene initialization while the primary Ogre context is
+        // current. Destroying a temporary viewport can unbind it on GLX.
+        app->processEvents();
     }
 
     static void TearDownTestSuite() {

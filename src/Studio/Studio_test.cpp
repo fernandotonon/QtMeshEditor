@@ -85,18 +85,24 @@ TEST(StudioStory, SanitizesDraftAndPreservesApprovedMaterial)
     EXPECT_EQ(translated["lines"].toObject()["pt-BR"].toObject()["subtitle"].toString(), "Vamos!");
 }
 
-TEST(StudioStory, DISABLED_LocalModelDraftAndTranslation)
+TEST(StudioStory, LocalModelDraftAndTranslation)
 {
     const auto host = qEnvironmentVariable("QTMESH_TEST_HOST");
     const auto model = qEnvironmentVariable("QTMESH_TEST_GGUF");
-    ASSERT_FALSE(host.isEmpty());
-    ASSERT_FALSE(model.isEmpty());
     auto doc = project("Private draft");
     doc["story"] = "A scout approaches an abandoned outpost. A hammer echoes across the valley.";
     doc["shots"] = QJsonArray{};
     const auto exec = worker([] { return false; }, [](const QString &, double) {});
     const StoryRequest story{"en-US", {}, 2}, translation{"en-US", "pt-BR", 2};
     QJsonArray proposal;
+    if (host.isEmpty() && model.isEmpty()) {
+        for (const auto &request : {story, translation}) {
+            EXPECT_EQ(draftStory(host, model, doc, request, exec, proposal),
+                      QStringLiteral("Choose a local GGUF language model"));
+            EXPECT_TRUE(proposal.isEmpty());
+        }
+        return;
+    }
     auto error = draftStory(host, model, doc, story, exec, proposal);
     ASSERT_TRUE(error.isEmpty()) << error.toStdString();
     doc = withDraft(doc, story, proposal);
