@@ -702,6 +702,8 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("apply_material"), &MCPServer::toolApplyMaterial},
         {QStringLiteral("list_material_presets"), &MCPServer::toolListMaterialPresets},
         {QStringLiteral("apply_material_preset"), &MCPServer::toolApplyMaterialPreset},
+        {QStringLiteral("list_stylized_tunables"), &MCPServer::toolListStylizedTunables},
+        {QStringLiteral("set_stylized_tunable"), &MCPServer::toolSetStylizedTunable},
         {QStringLiteral("set_hdr_environment"), &MCPServer::toolSetHdrEnvironment},
         {QStringLiteral("get_hdr_environment"), &MCPServer::toolGetHdrEnvironment},
         {QStringLiteral("set_tonemap"), &MCPServer::toolSetTonemap},
@@ -805,6 +807,30 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("group_nodes"), &MCPServer::toolGroupNodes},
         {QStringLiteral("ungroup_node"), &MCPServer::toolUngroupNode},
         {QStringLiteral("reparent_node"), &MCPServer::toolReparentNode},
+        {QStringLiteral("set_face_shading_mode"), &MCPServer::toolSetFaceShadingMode},
+        {QStringLiteral("get_face_shading_summary"), &MCPServer::toolGetFaceShadingSummary},
+        {QStringLiteral("fill_vertex_color"), &MCPServer::toolFillVertexColor},
+        {QStringLiteral("extract_palette"), &MCPServer::toolExtractPalette},
+        {QStringLiteral("quantize_to_palette"), &MCPServer::toolQuantizeToPalette},
+        {QStringLiteral("bake_ao_to_vertex"), &MCPServer::toolBakeAoToVertex},
+        {QStringLiteral("bake_dirt_to_vertex"), &MCPServer::toolBakeDirtToVertex},
+        {QStringLiteral("reset_vertex_alpha"), &MCPServer::toolResetVertexAlpha},
+        {QStringLiteral("eyedropper_sample"), &MCPServer::toolEyedropperSample},
+        {QStringLiteral("set_vertex_paint_brush"), &MCPServer::toolSetVertexPaintBrush},
+        {QStringLiteral("verify_asset"), &MCPServer::toolVerifyAsset},
+        {QStringLiteral("inspect_image"), &MCPServer::toolInspectImage},
+        {QStringLiteral("generate_reference_image"), &MCPServer::toolGenerateReferenceImage},
+        {QStringLiteral("agent_status"), &MCPServer::toolAgentStatus},
+        {QStringLiteral("batch_assets"), &MCPServer::toolBatchAssets},
+        {QStringLiteral("list_submeshes"), &MCPServer::toolListSubmeshes},
+        {QStringLiteral("set_submesh_visible"), &MCPServer::toolSetSubmeshVisible},
+        {QStringLiteral("move_submesh"), &MCPServer::toolMoveSubmesh},
+        {QStringLiteral("join_submeshes"), &MCPServer::toolJoinSubmeshes},
+        {QStringLiteral("split_submesh"), &MCPServer::toolSplitSubmesh},
+        {QStringLiteral("remove_submesh"), &MCPServer::toolRemoveSubmesh},
+        {QStringLiteral("move_entity"), &MCPServer::toolMoveEntity},
+        {QStringLiteral("undo"), &MCPServer::toolUndo},
+        {QStringLiteral("redo"), &MCPServer::toolRedo},
         {QStringLiteral("set_pivot_mode"), &MCPServer::toolSetPivotMode},
         {QStringLiteral("get_pivot_mode"), &MCPServer::toolGetPivotMode},
         {QStringLiteral("pack_textures"), &MCPServer::toolPackTextures},
@@ -950,6 +976,9 @@ bool MCPServer::isHeavyTool(const QString &name)
         QStringLiteral("add_arkit_blendshapes"),
         QStringLiteral("generate_lipsync"),
         QStringLiteral("generate_mesh_from_image"),
+        QStringLiteral("generate_reference_image"),
+        QStringLiteral("batch_assets"),
+        QStringLiteral("inspect_image"),
         QStringLiteral("generate_body_from_photo"),
         QStringLiteral("save_scene"),
         QStringLiteral("open_scene"),
@@ -961,7 +990,9 @@ bool MCPServer::isHeavyTool(const QString &name)
         QStringLiteral("capture_body_from_video"),
         QStringLiteral("cloud_upload"),
         QStringLiteral("paint_bake"),
-        QStringLiteral("paint_apply_stencil")
+        QStringLiteral("paint_apply_stencil"),
+        QStringLiteral("bake_ao_to_vertex"),
+        QStringLiteral("bake_dirt_to_vertex")
     };
     return heavyTools.contains(name);
 }
@@ -1063,6 +1094,7 @@ QJsonObject MCPServer::callTool(const QString &name, const QJsonObject &args)
             {QStringLiteral("list_morph_targets"), QStringLiteral("morph")},
             {QStringLiteral("describe_material"), QStringLiteral("material_editor")},
             {QStringLiteral("apply_material_preset"), QStringLiteral("material_editor")},
+            {QStringLiteral("set_stylized_tunable"), QStringLiteral("material_editor")},
             {QStringLiteral("create_material"), QStringLiteral("material_editor")},
             {QStringLiteral("generate_mesh_texture"), QStringLiteral("stable_diffusion")},
             {QStringLiteral("cloud_upload"), QStringLiteral("cloud_upload")},
@@ -1089,6 +1121,11 @@ QJsonObject MCPServer::callTool(const QString &name, const QJsonObject &args)
         QStringLiteral("delete_entity"), QStringLiteral("create_light"), QStringLiteral("delete_light"),
         QStringLiteral("set_light_property"), QStringLiteral("apply_light_rig"), QStringLiteral("duplicate_entity"),
         QStringLiteral("group_nodes"), QStringLiteral("ungroup_node"), QStringLiteral("reparent_node"),
+        QStringLiteral("set_submesh_visible"), QStringLiteral("move_submesh"), QStringLiteral("join_submeshes"),
+        QStringLiteral("split_submesh"), QStringLiteral("remove_submesh"), QStringLiteral("move_entity"),
+        QStringLiteral("set_face_shading_mode"), QStringLiteral("fill_vertex_color"), QStringLiteral("quantize_to_palette"),
+        QStringLiteral("bake_ao_to_vertex"), QStringLiteral("bake_dirt_to_vertex"), QStringLiteral("reset_vertex_alpha"),
+        QStringLiteral("undo"), QStringLiteral("redo"),
         QStringLiteral("apply_atlas"), QStringLiteral("optimize_mesh"), QStringLiteral("weld_vertices"), QStringLiteral("bake_vat"), QStringLiteral("retarget_animation"), QStringLiteral("add_generator"), QStringLiteral("set_generator"), QStringLiteral("bake_generator"), QStringLiteral("remove_generator"),
         QStringLiteral("add_constraint"), QStringLiteral("create_ik_chain"), QStringLiteral("set_constraint"), QStringLiteral("move_constraint"),
         QStringLiteral("remove_constraint"), QStringLiteral("bake_constraints"),
@@ -1445,11 +1482,76 @@ QJsonObject MCPServer::toolApplyMaterial(const QJsonObject &args)
 
 QJsonObject MCPServer::toolListMaterialPresets(const QJsonObject &)
 {
-    auto names = MaterialPresetLibrary::instance()->presetNames();
+    auto* lib = MaterialPresetLibrary::instance();
+    auto names = lib->presetNames();
     QString out = QString("Material presets (%1):").arg(names.size());
-    for (const auto& n : names)
+    for (const auto& n : names) {
         out += "\n  - " + n;
+        const QString desc = lib->presetDescription(n);
+        if (!desc.isEmpty())
+            out += QStringLiteral(" [stylized GLSL] — ") + desc;
+    }
+    out += QStringLiteral("\nStylized presets have tunables: see list_stylized_tunables / set_stylized_tunable.");
     return makeSuccessResult(out);
+}
+
+QJsonObject MCPServer::toolListStylizedTunables(const QJsonObject &args)
+{
+    const QString preset = args["preset"].toString();
+    auto* lib = MaterialPresetLibrary::instance();
+    if (preset.isEmpty() || !lib->isStylized(preset))
+        return makeErrorResult(QString("Error: '%1' is not a stylized preset (see list_material_presets)")
+                                   .arg(preset));
+    QString out = QString("%1 — %2\nTunables:").arg(preset, lib->presetDescription(preset));
+    for (const QVariant& v : lib->presetTunables(preset)) {
+        const QVariantMap m = v.toMap();
+        const bool colour = m["isColour"].toBool();
+        out += QString("\n  %1 (%2): %3 = %4")
+                   .arg(m["key"].toString(), colour ? "colour #rrggbb" : QString("number %1..%2")
+                            .arg(m["min"].toDouble()).arg(m["max"].toDouble()),
+                        m["label"].toString(), m["value"].toString());
+    }
+    return makeSuccessResult(out);
+}
+
+QJsonObject MCPServer::toolSetStylizedTunable(const QJsonObject &args)
+{
+    const QString preset = args["preset"].toString();
+    const QString key = args["key"].toString();
+    auto* lib = MaterialPresetLibrary::instance();
+    if (preset.isEmpty() || !lib->isStylized(preset))
+        return makeErrorResult(QString("Error: '%1' is not a stylized preset (see list_material_presets)")
+                                   .arg(preset));
+    if (key.isEmpty() || !args.contains("value"))
+        return makeErrorResult("Error: 'key' and 'value' are required (see list_stylized_tunables)");
+    const QJsonValue jv = args["value"];
+    QVariant value;
+    if (jv.isDouble()) {
+        value = jv.toDouble();
+    } else if (jv.isString()) {
+        value = jv.toString();
+    } else if (jv.isArray() && jv.toArray().size() == 3) {
+        const QJsonArray a = jv.toArray();
+        for (const auto& c : a)
+            if (!c.isDouble())
+                return makeErrorResult("Error: colour arrays must be [r, g, b] numbers in 0..1");
+        value = QColor::fromRgbF(qBound(0.0, a[0].toDouble(), 1.0), qBound(0.0, a[1].toDouble(), 1.0),
+                                 qBound(0.0, a[2].toDouble(), 1.0));
+    } else {
+        return makeErrorResult("Error: 'value' must be a number, a colour string or an [r,g,b] array");
+    }
+    if (!lib->setPresetTunable(preset, key, value))
+        return makeErrorResult(QString("Error: could not set '%1' on '%2' (unknown key or invalid value)")
+                                   .arg(key, preset));
+    QString applied;   // read back what the shader actually uses (clamped)
+    for (const QVariant& tv : lib->presetTunables(preset)) {
+        const QVariantMap m = tv.toMap();
+        if (m["key"].toString() == key)
+            applied = m["isColour"].toBool() ? m["value"].toString()
+                                             : QString::number(m["value"].toDouble(), 'g', 6);
+    }
+    return makeSuccessResult(QString("Set %1.%2 = %3 (affects every mesh using the preset)")
+                                 .arg(preset, key, applied));
 }
 
 QJsonObject MCPServer::toolApplyMaterialPreset(const QJsonObject &args)
@@ -8179,6 +8281,9 @@ QJsonObject MCPServer::toolDeleteEntity(const QJsonObject &args)
 
     // Destroy the node properly (same as TransformOperator::removeSelected)
     Manager::getSingleton()->destroySceneNode(node);
+    // Stored commands resolve entities by name; a later entity reusing the name
+    // must not be hit by an older edit (same as the GUI delete path).
+    UndoManager::getSingleton()->clear();
 
     return makeSuccessResult(QString("Deleted '%1' from the scene.").arg(name));
 }
@@ -13194,8 +13299,34 @@ QJsonArray MCPServer::buildToolsList()
     // list_material_presets
     appendTool(
         "list_material_presets",
-        "List the built-in material presets (Plastic / Metal / Wood / Glass / Unlit / Wireframe + PBR templates: Metallic-Roughness, Specular-Glossiness, Unlit PBR + HDR Environment presets: Polished Metal (HDR), Glass (HDR), Skin (HDR-friendly), etc.). Pass any returned name to apply_material_preset.",
+        "List the built-in material presets (Plastic / Metal / Wood / Glass / Unlit / Wireframe + stylized GLSL shaders: Toon, Toon + Outline, Outline, Rim Light, Matcap, Hologram, X-Ray, Gooch, Flat Shaded, Vertex Color + PBR templates: Metallic-Roughness, Specular-Glossiness, Unlit PBR + HDR Environment presets: Polished Metal (HDR), Glass (HDR), Skin (HDR-friendly), etc.). Pass any returned name to apply_material_preset.",
         QJsonObject());
+
+    // list_stylized_tunables / set_stylized_tunable (epic #743)
+    {
+        QJsonObject inputSchema;
+        inputSchema["type"] = "object";
+        inputSchema["properties"] = QJsonObject{
+            {"preset", QJsonObject{{"type", "string"}, {"description", "A stylized preset name (e.g. 'Toon', 'Rim Light')."}}}};
+        inputSchema["required"] = QJsonArray{"preset"};
+        tools.append(buildToolDefinition(
+            "list_stylized_tunables",
+            "List the adjustable parameters (colours, band count, outline width, rim power, ...) of a stylized shader preset with their current values and ranges.",
+            inputSchema));
+    }
+    {
+        QJsonObject inputSchema;
+        inputSchema["type"] = "object";
+        inputSchema["properties"] = QJsonObject{
+            {"preset", QJsonObject{{"type", "string"}, {"description", "A stylized preset name."}}},
+            {"key", QJsonObject{{"type", "string"}, {"description", "Tunable key from list_stylized_tunables (e.g. 'bands', 'outlineWidth', 'baseColour')."}}},
+            {"value", QJsonObject{{"description", "Number, or for colour tunables a '#rrggbb' string or [r,g,b] array (0..1)."}}}};
+        inputSchema["required"] = QJsonArray{"preset", "key", "value"};
+        tools.append(buildToolDefinition(
+            "set_stylized_tunable",
+            "Set one parameter of a stylized shader preset. The change applies to every mesh that uses the preset and is visible immediately.",
+            inputSchema));
+    }
 
     // apply_material_preset
     {
@@ -16471,6 +16602,9 @@ QJsonArray MCPServer::buildToolsList()
     }
 
     appendRigToolDefs(tools);
+    appendSceneOpsToolDefs(tools);
+    appendAgentToolDefs(tools);
+    appendVertexPaintToolDefs(tools);
 
     // mirror_skin_weights (Skel slice E #559)
     {

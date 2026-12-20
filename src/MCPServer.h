@@ -183,6 +183,8 @@ private:
     QJsonObject toolApplyMaterial(const QJsonObject &args);
     QJsonObject toolListMaterialPresets(const QJsonObject &args);
     QJsonObject toolApplyMaterialPreset(const QJsonObject &args);
+    QJsonObject toolListStylizedTunables(const QJsonObject &args);
+    QJsonObject toolSetStylizedTunable(const QJsonObject &args);
     QJsonObject toolSetHdrEnvironment(const QJsonObject &args);
     QJsonObject toolGetHdrEnvironment(const QJsonObject &args);
     QJsonObject toolSetTonemap(const QJsonObject &args);
@@ -549,6 +551,40 @@ private:
     QJsonObject toolAddBoneGroup(const QJsonObject &args);
     QJsonObject toolSetBoneLayer(const QJsonObject &args);
     void appendRigToolDefs(QJsonArray &tools);
+
+    // SceneOps (#623): submesh / entity hierarchy tools (MCPServerSceneOps.cpp).
+    QJsonObject toolListSubmeshes(const QJsonObject &args);
+    QJsonObject toolSetSubmeshVisible(const QJsonObject &args);
+    QJsonObject toolMoveSubmesh(const QJsonObject &args);
+    QJsonObject toolJoinSubmeshes(const QJsonObject &args);
+    QJsonObject toolSplitSubmesh(const QJsonObject &args);
+    QJsonObject toolRemoveSubmesh(const QJsonObject &args);
+    QJsonObject toolMoveEntity(const QJsonObject &args);
+    QJsonObject toolUndoRedo(const QJsonObject &args, bool redo);
+    QJsonObject toolUndo(const QJsonObject &args) { return toolUndoRedo(args, false); }
+    QJsonObject toolRedo(const QJsonObject &args) { return toolUndoRedo(args, true); }
+    void appendSceneOpsToolDefs(QJsonArray &tools);
+
+    // AI agent harness v3 (epic #1000): verification, visual QA, batch factory (MCPServerAgent.cpp).
+    QJsonObject toolVerifyAsset(const QJsonObject &args);
+    QJsonObject toolInspectImage(const QJsonObject &args);
+    QJsonObject toolGenerateReferenceImage(const QJsonObject &args);
+    QJsonObject toolAgentStatus(const QJsonObject &args);
+    QJsonObject toolBatchAssets(const QJsonObject &args);
+    void appendAgentToolDefs(QJsonArray &tools);
+
+    // VertexPaint (#631): shading modes, flat-aware fills, palettes, AO / dirt bakes (MCPServerVertexPaint.cpp).
+    QJsonObject toolSetFaceShadingMode(const QJsonObject &args);
+    QJsonObject toolGetFaceShadingSummary(const QJsonObject &args);
+    QJsonObject toolFillVertexColor(const QJsonObject &args);
+    QJsonObject toolExtractPalette(const QJsonObject &args);
+    QJsonObject toolQuantizeToPalette(const QJsonObject &args);
+    QJsonObject toolBakeAoToVertex(const QJsonObject &args);
+    QJsonObject toolBakeDirtToVertex(const QJsonObject &args);
+    QJsonObject toolResetVertexAlpha(const QJsonObject &args);
+    QJsonObject toolEyedropperSample(const QJsonObject &args);
+    QJsonObject toolSetVertexPaintBrush(const QJsonObject &args);
+    void appendVertexPaintToolDefs(QJsonArray &tools);
 public:
     static QJsonObject makeErrorResultPublic(const QString &message);
     static QJsonObject makeSuccessResultPublic(const QString &message);

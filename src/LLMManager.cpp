@@ -105,7 +105,7 @@ void LLMManager::populateRecommendedModels()
     // Recommended GGUF models from Hugging Face — ordered by size (smallest
     // first). Every URL is a SINGLE-FILE Q4_K_M (our downloader cannot
     // reassemble -00001-of-0000N splits) that resolved when this list was
-    // last verified (2026-10-08). Gemma 4 and Qwen 3.5/3.6 are hybrid
+    // last verified (2026-12-04). Gemma 4 and Qwen 3.5/3.6/3.8 are hybrid
     // "thinking" models: LLMWorker::formatChatPrompt formats them in their own
     // chat template with thinking OFF, so the agent's token budget goes to
     // its JSON. Superseded entries (Gemma 3 4B/12B/27B, Llama 3.2 3B,
@@ -153,11 +153,11 @@ void LLMManager::populateRecommendedModels()
         false
     });
     m_recommendedModels.append({
-        "Qwen 3.6 27B Q4_K_M",
-        "Qwen3.6-27B-Q4_K_M.gguf",
-        "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/main/Qwen3.6-27B-Q4_K_M.gguf",
-        "Qwen 3.6 27B dense. Top-tier local tool caller and coder; needs 24 GB RAM. Apache-2.0.",
-        16817244384, // ~16.8GB
+        "Qwen 3.8 27B Q4_K_M",
+        "Qwen3.8-27B-UD-Q4_K_M.gguf",
+        "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q4_K_M.gguf",
+        "Qwen 3.8 27B dense. Top-tier local tool caller and coder; needs 24 GB RAM. Apache-2.0.",
+        16564259744, // ~16.6GB
         false
     });
     m_recommendedModels.append({

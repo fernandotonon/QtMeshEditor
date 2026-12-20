@@ -113,6 +113,7 @@
 #include "MeshLodController.h"
 #include "MeshDecimatorController.h"
 #include "PartOpsController.h"
+#include "VertexPaintController.h"
 #include "LatticeController.h"
 #include "MeshValidator.h"
 #include "AssetScanController.h"
@@ -771,6 +772,7 @@ MainWindow::~MainWindow()
         // Paint controller holds an EditableMesh + ring overlay objects
         // owned by the SceneManager. Kill it before Manager teardown
         // so its destructor runs against a live Ogre.
+        VertexPaintController::kill(); // owns an overlay on the SceneManager
         TexturePaintController::kill();
         EditModeController::kill();
         SubEntityHighlight::kill();
@@ -1622,7 +1624,7 @@ void MainWindow::initToolBar()
                               "Click a region to select pixels of similar color.\n"
                               "Drag horizontally while clicking to widen / narrow.\n"
                               "Click outside the mesh to clear the selection.\n"
-                              "Enabled only in Texture paint mode."));
+                              "Available for texture and vertex painting."));
 
     auto syncWandChecked = [wandAction]() {
         const bool wandActive =
@@ -1637,9 +1639,9 @@ void MainWindow::initToolBar()
     // buttons' disabled treatment.
     auto syncWandEnabled = [wandAction]() {
         auto* tpc = TexturePaintController::instance();
-        const bool canWand =
-            tpc->texturePaintEnabled()
-            && tpc->paintTarget() == static_cast<int>(TexturePaintController::TargetTexture);
+        const bool canWand = tpc->texturePaintEnabled()
+            && (tpc->paintTarget() == static_cast<int>(TexturePaintController::TargetTexture)
+                || tpc->paintTarget() == static_cast<int>(TexturePaintController::TargetVertex));
         wandAction->setEnabled(canWand);
         if (!canWand && wandAction->isChecked()) {
             // Auto-uncheck so the next paint-mode re-entry starts clean.
@@ -1669,6 +1671,7 @@ void MainWindow::initToolBar()
             &TexturePaintController::texturePaintChanged, this, syncWandEnabled);
     connect(TexturePaintController::instance(),
             &TexturePaintController::paintTargetChanged, this, syncWandEnabled);
+    connect(EditorModeController::instance(), &EditorModeController::modeChanged, this, syncWandEnabled);
 
     m_railActions.append(wandAction);
     wandAction->setObjectName("modeMaterialWandAction");
@@ -1856,7 +1859,10 @@ void MainWindow::initToolBar()
             && tpc->paintTarget() == static_cast<int>(TexturePaintController::TargetTexture);
         for (size_t i = 0; i < toolActions.size() && i < toolIds.size(); ++i) {
             toolActions[i]->setChecked(cur == toolIds[i]);
-            toolActions[i]->setEnabled(canTextureTool);
+            const bool vertexTool = tpc->paintTarget() == static_cast<int>(TexturePaintController::TargetVertex)
+                && (toolIds[i] == static_cast<int>(TexturePaintController::ToolColorPicker)
+                    || toolIds[i] == static_cast<int>(TexturePaintController::ToolFill));
+            toolActions[i]->setEnabled(canTextureTool || vertexTool);
         }
     };
     syncToolButtons();
@@ -1866,6 +1872,7 @@ void MainWindow::initToolBar()
             &TexturePaintController::texturePaintChanged, this, syncToolButtons);
     connect(TexturePaintController::instance(),
             &TexturePaintController::paintTargetChanged, this, syncToolButtons);
+    connect(EditorModeController::instance(), &EditorModeController::modeChanged, this, syncToolButtons);
 
     // FG/BG color swatch widget — Photoshop / GIMP style. Two overlapping
     // rectangles showing the foreground and background colors. The user

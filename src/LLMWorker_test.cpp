@@ -141,6 +141,8 @@ const QString kQwen35Tmpl = "{{- '<|im_start|>assistant\\n' }}{%- if enable_thin
 const QString kQwen25Tmpl = "{{ '<|im_start|>' + message['role'] + '\\n' }}";
 const QString kGemma4Tmpl = "{{- '<|turn>system\\n' -}}{%- set enable_thinking = enable_thinking | default(false) -%}";
 const QString kGemma3Tmpl = "{{ '<start_of_turn>' + role + '\\n' }}";
+// From llama.cpp's models/templates/Qwen4-35B-A3B.jinja
+const QString kQwen4Tmpl = "{{- '<|im_start|>system\\n' + 'Reasoning effort is set to ' + effort + '.' -}}{{- '<|im_start|>assistant\\n' -}}{%- set enable_thinking = enable_thinking | default(none) -%}";
 const QString kLlama3Tmpl = "{{ '<|start_header_id|>' + message['role'] + '<|end_header_id|>' }}";
 }
 
@@ -152,6 +154,7 @@ TEST(LLMWorkerPrompt, DetectsEveryShippedFamily)
     EXPECT_EQ(LLMWorker::detectPromptFamily(kGemma4Tmpl), F::Gemma4);
     EXPECT_EQ(LLMWorker::detectPromptFamily(kGemma3Tmpl), F::Gemma);
     EXPECT_EQ(LLMWorker::detectPromptFamily(kLlama3Tmpl), F::Llama3);
+    EXPECT_EQ(LLMWorker::detectPromptFamily(kQwen4Tmpl), F::Qwen4);
     EXPECT_EQ(LLMWorker::detectPromptFamily(QString()), F::Unknown);
     EXPECT_EQ(LLMWorker::detectPromptFamily("[INST] {{ message }} [/INST]"), F::Unknown);
 }
@@ -161,6 +164,17 @@ TEST(LLMWorkerPrompt, HybridQwenStartsWithAnEmptyThinkBlock)
     const QString p = LLMWorker::formatChatPrompt(LLMWorker::PromptFamily::ChatML, kQwen35Tmpl, "SYS", "USER");
     EXPECT_EQ(p, "<|im_start|>system\nSYS<|im_end|>\n<|im_start|>user\nUSER<|im_end|>\n"
                  "<|im_start|>assistant\n<think>\n\n</think>\n\n");
+}
+
+TEST(LLMWorkerPrompt, Qwen4RendersTheTemplatesOwnThinkingOffForm)
+{
+    const QString p = LLMWorker::formatChatPrompt(LLMWorker::PromptFamily::Qwen4, kQwen4Tmpl, "SYS", "USER");
+    EXPECT_EQ(p, "<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n"
+                 "<|im_start|>system\nSYS<|im_end|>\n"
+                 "<|im_start|>user\nUSER<|im_end|>\n"
+                 "<|im_start|>assistant\n<think></think>");
+    const QString noSys = LLMWorker::formatChatPrompt(LLMWorker::PromptFamily::Qwen4, kQwen4Tmpl, "", "USER");
+    EXPECT_EQ(noSys.count("<|im_start|>system"), 1);
 }
 
 TEST(LLMWorkerPrompt, InstructOnlyQwenGetsNoThinkBlock)

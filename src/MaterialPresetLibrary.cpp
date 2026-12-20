@@ -5,11 +5,14 @@
 #include "RTShaderHelper.h"
 #include "SelectionSet.h"
 #include "SentryReporter.h"
+#include "StylizedShaders.h"
 #include "UndoManager.h"
 #include "commands/TransformCommands.h"
 #include <Ogre.h>
 #include <OgreRTShaderSystem.h>
+#include <QColor>
 #include <QHash>
+#include <cmath>
 
 MaterialPresetLibrary* MaterialPresetLibrary::m_pSingleton = nullptr;
 
@@ -223,11 +226,125 @@ bool isHdrPresetName(const QString& name)
         || name.contains(QStringLiteral("HDR-friendly"), Qt::CaseInsensitive);
 }
 
+
+// ── Stylized presets keep the model's own diffuse texture ───────────────
+// A stylized preset is a SHARED material, but a model's submeshes each have
+// their own texture, so for every distinct original material we build a
+// variant "Preset/<name>/<original>" of the stylized material with that
+// material's diffuse texture bound (the shaders sample it through
+// `textureAmount`). Submeshes without a texture use the plain preset material.
+
+struct DiffuseSource {
+    Ogre::TexturePtr tex;
+    QString name;
+    bool valid() const { return tex || !name.isEmpty(); }
+};
+
+DiffuseSource diffuseSourceOf(Ogre::Material* mat)
+{
+    DiffuseSource out;
+    if (!mat || mat->getNumTechniques() == 0) return out;
+    // Source (non-RTSS) technique 0, first pass carrying a colour texture.
+    Ogre::Technique* tech = mat->getTechnique(0);
+    DiffuseSource fallback;
+    for (unsigned pi = 0; pi < tech->getNumPasses(); ++pi) {
+        Ogre::Pass* pass = tech->getPass(static_cast<unsigned short>(pi));
+        for (unsigned ui = 0; ui < pass->getNumTextureUnitStates(); ++ui) {
+            Ogre::TextureUnitState* tus = pass->getTextureUnitState(static_cast<unsigned short>(ui));
+            if (tus->getTextureType() != Ogre::TEX_TYPE_2D) continue;
+            const QString unit = QString::fromStdString(tus->getName()).toLower();
+            const QString texName = QString::fromStdString(tus->getTextureName());
+            if (texName.isEmpty() && !tus->_getTexturePtr()) continue;
+            if (texName.startsWith(QStringLiteral("__QME_PreviewNeutral"))) continue;
+            // skip data maps: normal / roughness / metallic / ao / emissive / height
+            if (unit.contains("normal") || unit.contains("rough") || unit.contains("metal")
+                || unit == "ao" || unit.contains("emiss") || unit.contains("height")
+                || texName.toLower().contains("normal"))
+                continue;
+            DiffuseSource cand{tus->_getTexturePtr(), texName};
+            if (unit == "albedo" || unit == "diffuse_map") return cand;
+            if (!fallback.valid()) fallback = cand;
+        }
+    }
+    return fallback;
+}
+
+// The material a sub-entity had BEFORE any stylized preset touched it.
+QString originalMaterialName(const std::string& current)
+{
+    auto* mgr = Ogre::MaterialManager::getSingletonPtr();
+    if (!mgr || !mgr->resourceExists(current)) return QString::fromStdString(current);
+    Ogre::MaterialPtr m = mgr->getByName(current);
+    const QString src = StylizedShaders::sourceMaterialOf(m.get());
+    return src.isEmpty() ? QString::fromStdString(current) : src;
+}
+
+// Returns the material to assign for `original` under the stylized `look`:
+// the textured variant when the original has a diffuse texture, else `baseName`.
+std::string stylizedVariantFor(const QString& presetName, StylizedShaders::Look look,
+                               const std::string& baseName, const QString& original)
+{
+    auto* mgr = Ogre::MaterialManager::getSingletonPtr();
+    if (!mgr || original.isEmpty()) return baseName;
+    const std::string origStd = original.toStdString();
+    if (!mgr->resourceExists(origStd)) return baseName;
+    Ogre::MaterialPtr orig = mgr->getByName(origStd);
+    StylizedShaders::Look origLook;
+    if (StylizedShaders::lookOfMaterial(orig.get(), &origLook)) return baseName;  // already a stylized variant
+    const DiffuseSource src = diffuseSourceOf(orig.get());
+    if (!src.valid()) return baseName;
+
+    const std::string variantName = baseName + "/" + origStd;
+    if (mgr->resourceExists(variantName)) {
+        // refresh in case the source's texture changed since the variant was built
+        Ogre::MaterialPtr existing = mgr->getByName(variantName);
+        StylizedShaders::setBaseTexture(existing.get(), src.tex, src.name);
+        return variantName;
+    }
+
+    Ogre::MaterialPtr base = mgr->getByName(baseName);
+    Ogre::MaterialPtr variant = mgr->create(variantName,
+        Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
+    if (!StylizedShaders::buildMaterial(variant, look)) {
+        mgr->remove(variantName);
+        return baseName;
+    }
+    // carry over any tunable edits made on the base preset
+    for (const auto& t : StylizedShaders::tunablesFor(look)) {
+        std::array<float, 3> v{};
+        if (StylizedShaders::getTunable(base.get(), look, t.key, &v))
+            StylizedShaders::setTunable(variant.get(), look, t.key, v);
+    }
+    if (!StylizedShaders::setBaseTexture(variant.get(), src.tex, src.name)) {
+        mgr->remove(variantName);
+        return baseName;
+    }
+    StylizedShaders::setSourceMaterial(variant.get(), original);
+    return variantName;
+}
+
+// Every material derived from a stylized preset (the base + its variants).
+QList<Ogre::MaterialPtr> presetMaterials(const QString& name)
+{
+    QList<Ogre::MaterialPtr> out;
+    auto* mgr = Ogre::MaterialManager::getSingletonPtr();
+    if (!mgr) return out;
+    const std::string base = MaterialPresetLibrary::materialNameForPreset(name).toStdString();
+    const std::string prefix = base + "/";
+    auto it = mgr->getResourceIterator();
+    for (auto& kv : it) {
+        const std::string& n = kv.second->getName();
+        if (n == base || n.compare(0, prefix.size(), prefix) == 0)
+            out.append(Ogre::static_pointer_cast<Ogre::Material>(kv.second));
+    }
+    return out;
+}
+
 } // namespace
 
 QStringList MaterialPresetLibrary::presetNames() const
 {
-    return {"Plastic (Red)", "Plastic (Blue)", "Plastic (White)",
+    return QStringList{"Plastic (Red)", "Plastic (Blue)", "Plastic (White)",
             "Metal (Silver)", "Metal (Gold)", "Metal (Copper)",
             "Wood (Oak)", "Wood (Birch)",
             "Glass (Clear)", "Glass (Tinted)",
@@ -235,7 +352,8 @@ QStringList MaterialPresetLibrary::presetNames() const
             "Metallic-Roughness", "Specular-Glossiness", "Unlit PBR",
             "Polished Metal (HDR)", "Brushed Metal (HDR)", "Glass (HDR)",
             "Plastic (HDR)", "Painted Wood (HDR)", "Skin (HDR-friendly)",
-            "Car Paint (HDR)"};
+            "Car Paint (HDR)"}
+        + StylizedShaders::presetNames();
 }
 
 void MaterialPresetLibrary::applyPreset(const QString& name)
@@ -273,7 +391,15 @@ void MaterialPresetLibrary::applyPreset(const QString& name)
         // below and never run configurePbrSlots, leaving 0 TUS on the
         // pass. Specular-Glossiness and Unlit PBR are unambiguous but
         // we keep them grouped here for readability.
-        if (name == "Metallic-Roughness") {
+        StylizedShaders::Look stylizedLook;
+        if (StylizedShaders::lookForName(name, &stylizedLook)) {
+            // GLSL program passes (epic #743). A failed compile degrades to a
+            // plain lit material inside buildMaterial, never to no material.
+            QString shaderError;
+            if (!StylizedShaders::buildMaterial(mat, stylizedLook, &shaderError))
+                SentryReporter::addBreadcrumb(QStringLiteral("render.shader.stylized"),
+                    QStringLiteral("fallback for %1: %2").arg(name, shaderError));
+        } else if (name == "Metallic-Roughness") {
             applyPbrTemplate(mat, kPbrWorkflowMetallic);
         } else if (name == "Specular-Glossiness") {
             applyPbrTemplate(mat, kPbrWorkflowSpecular);
@@ -331,7 +457,8 @@ void MaterialPresetLibrary::applyPreset(const QString& name)
         // (e.g., Mesa software in CI reports 8 but auto-manage still
         // re-shuffles), which causes getTechnique(0)->getPass(0) to lose
         // slots. Tests + slice F shaders need the slot count preserved.
-        mat->compile(/*autoManageTextureUnits=*/false);
+        if (!StylizedShaders::isStylizedPreset(name))
+            mat->compile(/*autoManageTextureUnits=*/false);
 
         // Slice F: if the just-built material is tagged with the
         // metallic_roughness PBR workflow, attach Ogre's stock
@@ -351,6 +478,15 @@ void MaterialPresetLibrary::applyPreset(const QString& name)
     if (resolvedEntities.isEmpty() && subEntities.isEmpty())
         return;
 
+    // Stylized looks keep each submesh's own diffuse texture via a per-original
+    // material variant (see stylizedVariantFor).
+    StylizedShaders::Look styLook;
+    const bool stylized = StylizedShaders::lookForName(name, &styLook);
+    auto newMaterialFor = [&](const std::string& currentName) {
+        return stylized ? stylizedVariantFor(name, styLook, stdMatName, originalMaterialName(currentName))
+                        : stdMatName;
+    };
+
     // Snapshot ALL sub-entity materials before applying, so undo can restore
     // entities with mixed per-sub-entity materials correctly.
     QList<MaterialPresetCommand::EntityMaterial> entMats;
@@ -366,7 +502,7 @@ void MaterialPresetLibrary::applyPreset(const QString& name)
             MaterialPresetCommand::SubEntityMaterial sm;
             sm.subEntity = ent->getSubEntity(i);
             sm.oldMaterialName = sm.subEntity->getMaterialName();
-            sm.newMaterialName = stdMatName;
+            sm.newMaterialName = newMaterialFor(sm.oldMaterialName);
             subMats.append(sm);
         }
     }
@@ -375,18 +511,141 @@ void MaterialPresetLibrary::applyPreset(const QString& name)
         MaterialPresetCommand::SubEntityMaterial sm;
         sm.subEntity = sub;
         sm.oldMaterialName = sub->getMaterialName();
-        sm.newMaterialName = stdMatName;
+        sm.newMaterialName = newMaterialFor(sm.oldMaterialName);
         subMats.append(sm);
     }
 
     // Apply after full snapshot is captured
     for (Ogre::Entity* ent : resolvedEntities)
         ent->setMaterialName(stdMatName);
-    for (Ogre::SubEntity* sub : subEntities)
-        sub->setMaterialName(stdMatName);
+    for (const auto& sm : subMats)
+        sm.subEntity->setMaterialName(sm.newMaterialName);
 
     UndoManager::getSingleton()->push(
         new MaterialPresetCommand(entMats, subMats, name));
 
     emit presetApplied(name);
+}
+
+
+// ── Stylized shader presets (epic #743) ─────────────────────────────────
+
+namespace {
+
+QString hexOf(const std::array<float, 3>& v)
+{
+    return QColor::fromRgbF(qBound(0.f, v[0], 1.f), qBound(0.f, v[1], 1.f),
+                            qBound(0.f, v[2], 1.f)).name();
+}
+
+// The preset's material, built on demand (a tunable can be read or edited
+// before the preset was ever applied to a mesh).
+Ogre::MaterialPtr stylizedMaterial(const QString& name, StylizedShaders::Look look)
+{
+    auto* mgr = Ogre::MaterialManager::getSingletonPtr();
+    if (!mgr) return {};
+    const std::string matName = MaterialPresetLibrary::materialNameForPreset(name).toStdString();
+    Ogre::MaterialPtr mat;
+    if (mgr->resourceExists(matName)) {
+        mat = mgr->getByName(matName);
+    } else {
+        mat = mgr->create(matName, Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
+        StylizedShaders::buildMaterial(mat, look);
+    }
+    return mat;
+}
+
+} // namespace
+
+QString MaterialPresetLibrary::materialNameForPreset(const QString& name)
+{
+    return "Preset/" + name;
+}
+
+bool MaterialPresetLibrary::isStylized(const QString& name) const
+{
+    return StylizedShaders::isStylizedPreset(name);
+}
+
+QString MaterialPresetLibrary::presetDescription(const QString& name) const
+{
+    StylizedShaders::Look look;
+    return StylizedShaders::lookForName(name, &look) ? StylizedShaders::descriptionForLook(look)
+                                                     : QString();
+}
+
+QVariantMap MaterialPresetLibrary::presetSwatch(const QString& name) const
+{
+    StylizedShaders::Look look;
+    if (!StylizedShaders::lookForName(name, &look)) return {};
+    const auto sw = StylizedShaders::swatchFor(look);
+    return {{"base", hexOf(sw.base)}, {"shade", hexOf(sw.shade)}, {"accent", hexOf(sw.accent)}};
+}
+
+QVariantList MaterialPresetLibrary::presetTunables(const QString& name)
+{
+    QVariantList out;
+    StylizedShaders::Look look;
+    if (!StylizedShaders::lookForName(name, &look)) return out;
+    Ogre::MaterialPtr mat = stylizedMaterial(name, look);
+    for (const auto& t : StylizedShaders::tunablesFor(look)) {
+        std::array<float, 3> v = t.def;
+        StylizedShaders::getTunable(mat.get(), look, t.key, &v);
+        QVariantMap m;
+        m["key"] = t.key;
+        m["label"] = t.label;
+        m["isColour"] = t.isColour;
+        m["value"] = t.isColour ? QVariant(hexOf(v))
+                                : QVariant(static_cast<double>(v[0]));
+        m["min"] = static_cast<double>(t.minValue);
+        m["max"] = static_cast<double>(t.maxValue);
+        out << m;
+    }
+    return out;
+}
+
+bool MaterialPresetLibrary::setPresetTunable(const QString& name, const QString& key,
+                                             const QVariant& value)
+{
+    StylizedShaders::Look look;
+    if (!StylizedShaders::lookForName(name, &look)) return false;
+
+    bool isColour = false, known = false;
+    StylizedShaders::Tunable tunable;
+    for (const auto& t : StylizedShaders::tunablesFor(look))
+        if (t.key == key) { tunable = t; isColour = t.isColour; known = true; break; }
+    if (!known) return false;
+
+    std::array<float, 3> v{{0.f, 0.f, 0.f}};
+    if (isColour) {
+        QColor c;
+        if (value.canConvert<QColor>() && value.metaType().id() == QMetaType::QColor)
+            c = value.value<QColor>();
+        else
+            c = QColor(value.toString());
+        if (!c.isValid()) return false;
+        v = {{static_cast<float>(c.redF()), static_cast<float>(c.greenF()),
+              static_cast<float>(c.blueF())}};
+    } else {
+        bool ok = false;
+        const double d = value.toDouble(&ok);
+        if (!ok || !std::isfinite(d)) return false;
+        // clamp in double BEFORE narrowing: 1e100 -> float is +inf, which would
+        // otherwise fall back to the default instead of the upper bound
+        v[0] = static_cast<float>(qBound(static_cast<double>(tunable.minValue), d,
+                                         static_cast<double>(tunable.maxValue)));
+    }
+
+    Ogre::MaterialPtr mat = stylizedMaterial(name, look);
+    // A fallback (fixed-function) material has no shader to receive the value.
+    StylizedShaders::Look builtLook;
+    if (!mat || !StylizedShaders::lookOfMaterial(mat.get(), &builtLook) || builtLook != look)
+        return false;
+    if (!StylizedShaders::setTunable(mat.get(), look, key, v)) return false;
+    for (const Ogre::MaterialPtr& variant : presetMaterials(name))
+        if (variant != mat) StylizedShaders::setTunable(variant.get(), look, key, v);
+    SentryReporter::addBreadcrumb(QStringLiteral("render.shader.stylized"),
+        QStringLiteral("tunable %1.%2").arg(name, key));
+    emit presetTunableChanged(name, key);
+    return true;
 }

@@ -27,14 +27,16 @@ bool isCliSubcommand(const QString& arg)
         QStringLiteral("decimate"), QStringLiteral("atlas"), QStringLiteral("atlas-apply"),
         QStringLiteral("optimize"), QStringLiteral("bake-vertex-colors"),
         QStringLiteral("paint-bake"), QStringLiteral("paint"),
+        QStringLiteral("vertex-paint"), QStringLiteral("vertex-bake"),
         QStringLiteral("vat"), QStringLiteral("uv"), QStringLiteral("hdri"), QStringLiteral("light"),
         QStringLiteral("retopo"),
         QStringLiteral("skin"), QStringLiteral("rig"), QStringLiteral("facerig"),
-        QStringLiteral("segment"), QStringLiteral("lattice"),
+        QStringLiteral("segment"), QStringLiteral("lattice"), QStringLiteral("submesh"),
         QStringLiteral("generate3d"), QStringLiteral("generate-image"), QStringLiteral("canvas-plan"), QStringLiteral("canvas-pbr"),
         QStringLiteral("morph"),
         QStringLiteral("nodeanim"), QStringLiteral("ps1"), QStringLiteral("cloud"),
         QStringLiteral("mocap"), QStringLiteral("lipsync"), QStringLiteral("dna"), QStringLiteral("body"), QStringLiteral("character"),
+        QStringLiteral("agent-bench"), QStringLiteral("batch-assets"),
     };
     return kSubcommands.contains(arg);
 }

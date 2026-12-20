@@ -74,6 +74,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ShadowController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SceneLightsIO.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SceneLightsCLI.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SelectionBoxObject.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ObjectItemModel.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MaterialComboDelegate.cpp
@@ -86,6 +87,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelDownloader.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelFetch.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelFetch_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentHarnessV3_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SDManager.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SDWorker.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SentryReporter.cpp
@@ -157,6 +159,8 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/RecordMocapClipCommand.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPServer.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPServerRig.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPServerSceneOps.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPServerAgent.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPSettingsDialog.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshInfoOverlay.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CLIPipeline.cpp
@@ -204,6 +208,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ThemeManager.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BatchExporter.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MaterialPresetLibrary.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/StylizedShaders.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PaintChannelPresets.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MaterialPreviewState.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MaterialPreviewPresets.cpp
@@ -331,6 +336,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/ComputeSkinWeightsCommand.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/AutoRigCommand.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/SplitMeshCommand.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/SubMeshCommands.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/ReplaceEntityMeshCommand.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/LatticeCommands.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/ExplodePartsCommand.cpp
@@ -376,6 +382,14 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshLodController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PartOpsController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/LatticeDeformer.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexShading.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPaintOps.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPalette.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexBake.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPaintController.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/VertexPaintCommands.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPaintCLI.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPServerVertexPaint.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/LatticeController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/UvUnwrapController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/UVEditorController.cpp
@@ -442,6 +456,11 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/NativeMessageBoxGuard.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentManager.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentTypes.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentVerifier.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIModelLifecycle.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIVisualInspection.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentWorkflows.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AssetBatch.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AICapabilityRegistry.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIToolRouter.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIModelCatalog.cpp
@@ -467,6 +486,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/EditorModeController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/HalfEdgeMesh.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SubMeshOps.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/SceneOps.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PartOpsMesh.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PartOpsScene.cpp
 
@@ -607,6 +627,7 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ThemeManager.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BatchExporter.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MaterialPresetLibrary.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/StylizedShaders.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PaintChannel.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PaintChannelPresets.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MaterialPreviewState.h

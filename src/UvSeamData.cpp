@@ -1,4 +1,5 @@
 #include "UvSeamData.h"
+#include "VertexShading.h"
 
 #include <algorithm>
 
@@ -97,6 +98,10 @@ void writeBindingsToMesh(Ogre::Mesh* mesh, const std::vector<EditableSubMesh>& s
 {
     if (!mesh)
         return;
+    // Every site that persists seams/pins (commit, resize, rebuilds, UV ops)
+    // must persist the per-face shading modes too, or a rebuild silently turns
+    // flat faces smooth. This is the one choke point they all share.
+    VertexShading::writeBindings(mesh, subMeshes);
     auto& bindings = mesh->getUserObjectBindings();
     for (size_t i = 0; i < subMeshes.size(); ++i) {
         const auto& sub = subMeshes[i];
@@ -123,6 +128,7 @@ void readBindingsFromMesh(const Ogre::Mesh* mesh, std::vector<EditableSubMesh>& 
 {
     if (!mesh)
         return;
+    VertexShading::readBindings(mesh, subMeshes);
     for (size_t i = 0; i < subMeshes.size(); ++i) {
         subMeshes[i].seamEdges.clear();
         subMeshes[i].pinnedVertices.clear();

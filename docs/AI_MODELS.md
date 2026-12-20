@@ -87,7 +87,7 @@ or a recommended one. The catalog is in `LLMManager::populateRecommendedModels`.
 | Gemma 3 1B (Q4_K_M) | Smallest option: quick single-step commands. |
 | Qwen 3.5 4B (Q4_K_M) | **Recommended** tool-calling model for the agent. |
 | Gemma 4 E4B / 12B / 26B-A4B | Larger Gemma options. |
-| Qwen 3.5 9B (16 GB machines), Qwen 3.6 27B and 35B-A3B | Higher-quality agent planning on bigger machines. |
+| Qwen 3.5 9B (16 GB machines), Qwen 3.8 27B and 3.6 35B-A3B | Higher-quality agent planning on bigger machines. |
 
 What the LLM does in QtMesh Editor:
 - The **AI Chat agent** plans multi-step tasks over the MCP tool set (select,

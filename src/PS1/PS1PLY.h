@@ -18,6 +18,7 @@ namespace Ogre {
 class Pass;
 }
 #include <QColor>
+#include <QPair>
 #include <QString>
 #include <QVector>
 
@@ -75,7 +76,8 @@ struct FaceMaterial {
  */
 Ogre::MeshPtr importPsyqPlyWithFaceMaterials(const QString& filePath,
                                              const std::string& meshName,
-                                             const QVector<FaceMaterial>& faceMaterials);
+                                             const QVector<FaceMaterial>& faceMaterials,
+                                             QVector<QPair<int, int>>* outFaceMap = nullptr);
 
 /// Per-output-face UV + texture-slot info gathered alongside the PLY export.
 struct ExportFaceTexture {
@@ -90,6 +92,10 @@ struct ExportFaceTexture {
     /// corners into a single flat colour — preserves baked AO / vertex shading on round-trip.
     bool hasCornerColors = false;
     std::array<QColor, 4> cornerColors{};
+    /// Authored per-face shading mode (`FaceShadingMode` value) read from the mesh's
+    /// VertexPaint metadata, or -1 when none exists (the caller then infers flat vs
+    /// smooth from the corner colours, as it always did).
+    int shading = -1;
 };
 
 /// Export an Ogre entity as Psy-Q PLY. Writes separate vertex and normal tables (counts

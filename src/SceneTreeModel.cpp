@@ -6,10 +6,30 @@
 #include "UndoManager.h"
 #include "commands/TransformCommands.h"
 #include "SentryReporter.h"
+#include "SceneOps.h"
+#include "EditModeController.h"
+#include "commands/SubMeshCommands.h"
 #include <QTimer>
 #include <Ogre.h>
 
 // ---- SceneTreeItem ----
+
+namespace {
+// The tree keeps raw SubEntity pointers until its debounced rebuild runs, and a
+// structural edit (join/split/remove/move) destroys the Entity first. Find the
+// owner by comparing against the LIVE scene — never dereference a stale pointer.
+Ogre::Entity* liveOwnerOf(Ogre::SubEntity* sub)
+{
+    Manager* mgr = Manager::getSingletonPtr();
+    if (!mgr || !sub) return nullptr;
+    for (Ogre::Entity* e : mgr->getEntities()) {
+        if (!e || e->getMovableType() != "Entity") continue;
+        for (unsigned i = 0; i < e->getNumSubEntities(); ++i)
+            if (e->getSubEntity(i) == sub) return e;
+    }
+    return nullptr;
+}
+} // namespace
 
 SceneTreeItem::SceneTreeItem(const QString& name, ItemType type, void* ogrePtr, SceneTreeItem* parent)
     : mName(name), mType(type), mOgrePtr(ogrePtr), mParent(parent)
@@ -73,6 +93,10 @@ SceneTreeModel::SceneTreeModel(QObject* parent)
 
     rebuild();
 
+    mVisibilityListener = SceneOps::addVisibilityListener([this]() {
+        emit dataChanged(QModelIndex(), QModelIndex(), {VisibleRole});
+    });
+
     auto scheduleRebuild = [this]() { mRebuildTimer->start(); };
     connect(Manager::getSingleton(), &Manager::sceneNodeCreated, this, scheduleRebuild);
     connect(Manager::getSingleton(), &Manager::sceneNodeDestroyed, this, scheduleRebuild);
@@ -92,6 +116,7 @@ SceneTreeModel::SceneTreeModel(QObject* parent)
 
 SceneTreeModel::~SceneTreeModel()
 {
+    SceneOps::removeVisibilityListener(mVisibilityListener);
     delete mRootItem;
 }
 
@@ -263,6 +288,12 @@ QVariant SceneTreeModel::data(const QModelIndex& index, int role) const
         }
         return QVariant();
     }
+    case VisibleRole:
+        if (item->type() == SceneTreeItem::SubEntity) {
+            auto* sub = static_cast<Ogre::SubEntity*>(item->ogrePtr());
+            return liveOwnerOf(sub) ? sub->isVisible() : true;
+        }
+        return true;
     default:
         return QVariant();
     }
@@ -276,6 +307,7 @@ QHash<int, QByteArray> SceneTreeModel::roleNames() const
     roles[TypeLabelRole] = "typeLabel";
     roles[SelectedRole] = "isItemSelected";
     roles[MaterialNameRole] = "materialName";
+    roles[VisibleRole] = "subVisible";
     return roles;
 }
 
@@ -480,4 +512,201 @@ void SceneTreeModel::updateSelection()
 {
     emit dataChanged(QModelIndex(), QModelIndex(), {SelectedRole});
     emit selectionUpdated();
+}
+
+// ============================================================================
+// SceneOps (epic #623)
+// ============================================================================
+
+bool SceneTreeModel::fail(const QString& message)
+{
+    mLastError = message;
+    emit operationFailed(message);
+    return false;
+}
+
+
+bool SceneTreeModel::subMeshAt(int row, const QModelIndex& parentIndex,
+                               QString* entityName, int* index) const
+{
+    auto* item = itemFromIndex(this->index(row, 0, parentIndex));
+    if (!item || item->type() != SceneTreeItem::SubEntity) return false;
+    auto* sub = static_cast<Ogre::SubEntity*>(item->ogrePtr());
+    auto* ent = liveOwnerOf(sub);
+    if (!ent) return false;
+    if (entityName) *entityName = QString::fromStdString(ent->getName());
+    // Children are appended in submesh order, so the row IS the submesh index.
+    if (index) *index = row;
+    return true;
+}
+
+bool SceneTreeModel::setSubMeshVisible(int row, const QModelIndex& parentIndex, bool visible)
+{
+    QString ent; int idx = -1;
+    if (!subMeshAt(row, parentIndex, &ent, &idx)) return fail(tr("not a submesh row"));
+    if (SceneOps::isSubEntityVisible(ent.toStdString(), idx) != visible)
+        UndoManager::getSingleton()->push(
+            new SetSubMeshVisibleCommand(ent.toStdString(), idx, visible));
+    const QModelIndex mi = index(row, 0, parentIndex);
+    emit dataChanged(mi, mi, {VisibleRole});
+    return true;
+}
+
+bool SceneTreeModel::isSubMeshVisible(int row, const QModelIndex& parentIndex) const
+{
+    QString ent; int idx = -1;
+    if (!subMeshAt(row, parentIndex, &ent, &idx)) return true; // stale row: rebuild pending
+    return SceneOps::isSubEntityVisible(ent.toStdString(), idx);
+}
+
+QStringList SceneTreeModel::otherMeshNames(int row, const QModelIndex& parentIndex) const
+{
+    QString self;
+    subMeshAt(row, parentIndex, &self, nullptr);
+    QStringList names;
+    if (auto* mgr = Manager::getSingletonPtr())
+        for (Ogre::Entity* e : mgr->getEntities())
+            if (e && e->getMovableType() == "Entity") {
+                const QString n = QString::fromStdString(e->getName());
+                if (n != self) names << n;
+            }
+    return names;
+}
+
+bool SceneTreeModel::canMoveSubMesh(int row, const QModelIndex& parentIndex,
+                                    const QString& targetEntityName) const
+{
+    QString src; int idx = -1;
+    if (!subMeshAt(row, parentIndex, &src, &idx)) return false;
+    if (src == targetEntityName) return false;
+    Ogre::Entity* a = SceneOps::findEntity(src.toStdString());
+    Ogre::Entity* b = SceneOps::findEntity(targetEntityName.toStdString());
+    return a && b && a->getMesh() != b->getMesh() && a->getNumSubEntities() > 1;
+}
+
+bool SceneTreeModel::moveSubMesh(int row, const QModelIndex& parentIndex,
+                                 const QString& targetEntityName)
+{
+    QString src; int idx = -1;
+    if (!subMeshAt(row, parentIndex, &src, &idx)) return fail(tr("not a submesh row"));
+    SceneOps::Plan plan = SceneOps::planMove(SceneOps::findEntity(src.toStdString()), idx,
+                                             SceneOps::findEntity(targetEntityName.toStdString()));
+    if (!plan.ok) return fail(plan.error);
+    UndoManager::getSingleton()->push(new MoveSubMeshCommand(std::move(plan)));
+    return true;
+}
+
+bool SceneTreeModel::moveSubMeshByEntity(const QString& entityName, int subIndex,
+                                         const QString& targetEntityName)
+{
+    SceneOps::Plan plan = SceneOps::planMove(SceneOps::findEntity(entityName.toStdString()), subIndex,
+                                             SceneOps::findEntity(targetEntityName.toStdString()));
+    if (!plan.ok) return fail(plan.error);
+    UndoManager::getSingleton()->push(new MoveSubMeshCommand(std::move(plan)));
+    return true;
+}
+
+int SceneTreeModel::joinableSelectedSubMeshCount() const
+{
+    const auto subs = SelectionSet::getSingleton()->getSubEntitiesSelectionList();
+    if (subs.size() < 2) return 0;
+    Ogre::Entity* owner = subs.first()->getParent();
+    for (auto* s : subs)
+        if (s->getParent() != owner) return 0;
+    return subs.size();
+}
+
+namespace {
+int subIndexOf(Ogre::Entity* e, Ogre::SubEntity* s)
+{
+    for (unsigned i = 0; i < e->getNumSubEntities(); ++i)
+        if (e->getSubEntity(i) == s) return static_cast<int>(i);
+    return -1;
+}
+}
+
+bool SceneTreeModel::joinSelectedSubMeshes(const QString& material)
+{
+    if (joinableSelectedSubMeshCount() < 2)
+        return fail(tr("select two or more submeshes of the same mesh"));
+    const auto subs = SelectionSet::getSingleton()->getSubEntitiesSelectionList();
+    Ogre::Entity* ent = subs.first()->getParent();
+    std::vector<int> idx;
+    for (auto* s : subs) idx.push_back(subIndexOf(ent, s));
+    SceneOps::Plan plan = SceneOps::planJoin(ent, idx, material.toStdString());
+    if (!plan.ok) return fail(plan.error);
+    UndoManager::getSingleton()->push(new JoinSubMeshesCommand(std::move(plan)));
+    return true;
+}
+
+bool SceneTreeModel::splitSubMesh(int row, const QModelIndex& parentIndex, const QString& mode)
+{
+    QString entName; int idx = -1;
+    if (!subMeshAt(row, parentIndex, &entName, &idx)) return fail(tr("not a submesh row"));
+    Ogre::Entity* ent = SceneOps::findEntity(entName.toStdString());
+    SceneOps::Plan plan;
+    if (mode == QLatin1String("component")) {
+        plan = SceneOps::planSplitByComponent(ent, idx);
+    } else if (mode == QLatin1String("material")) {
+        plan = SceneOps::planSplitByMaterial(ent, idx);
+    } else if (mode == QLatin1String("selection")) {
+        auto* edit = EditModeController::instance();
+        if (!edit || !edit->isEditModeActive() || edit->editEntity() != ent)
+            return fail(tr("enter Edit Mode on this mesh and select the faces to split off"));
+        std::vector<uint32_t> faces;
+        for (int f : edit->selectedFaces()) faces.push_back(static_cast<uint32_t>(f));
+        if (faces.empty()) return fail(tr("no faces selected"));
+        edit->exitEditMode(true); // the swap below replaces the mesh edit mode holds
+        ent = SceneOps::findEntity(entName.toStdString());
+        plan = SceneOps::planSplitByGlobalTriangles(ent, faces);
+    } else {
+        return fail(tr("unknown split mode '%1'").arg(mode));
+    }
+    if (!plan.ok) return fail(plan.error);
+    UndoManager::getSingleton()->push(new SplitSubMeshCommand(std::move(plan)));
+    return true;
+}
+
+bool SceneTreeModel::removeSubMesh(int row, const QModelIndex& parentIndex)
+{
+    QString entName; int idx = -1;
+    if (!subMeshAt(row, parentIndex, &entName, &idx)) return fail(tr("not a submesh row"));
+    SceneOps::Plan plan = SceneOps::planRemove(SceneOps::findEntity(entName.toStdString()), idx);
+    if (!plan.ok) return fail(plan.error);
+    UndoManager::getSingleton()->push(new RemoveSubMeshCommand(std::move(plan)));
+    return true;
+}
+
+QStringList SceneTreeModel::moveTargetNodeNames(const QString& entityName) const
+{
+    QStringList names;
+    Ogre::Entity* ent = SceneOps::findEntity(entityName.toStdString());
+    auto* mgr = Manager::getSingletonPtr();
+    if (!ent || !mgr) return names;
+    for (Ogre::SceneNode* n : mgr->getSceneNodes()) {
+        if (!n || n == ent->getParentSceneNode()) continue;
+        const QString nm = QString::fromStdString(n->getName());
+        if (nm.isEmpty() || mgr->isForbiddenNodeName(nm) || LightManager::sceneNodeIsUserLight(n))
+            continue;
+        names << nm;
+    }
+    names.sort(Qt::CaseInsensitive);
+    return names;
+}
+
+bool SceneTreeModel::moveEntity(const QString& entityName, const QString& targetNodeName,
+                                bool keepWorld)
+{
+    auto* mgr = Manager::getSingletonPtr();
+    Ogre::Entity* ent = SceneOps::findEntity(entityName.toStdString());
+    if (!mgr || !ent || !ent->getParentSceneNode()) return fail(tr("mesh not found"));
+    if (!mgr->getSceneMgr()->hasSceneNode(targetNodeName.toStdString()))
+        return fail(tr("target node not found"));
+    Ogre::SceneNode* target = mgr->getSceneMgr()->getSceneNode(targetNodeName.toStdString());
+    SceneOps::Plan bake = SceneOps::planMoveEntity(ent, target, keepWorld);
+    if (!bake.ok) return fail(bake.error);
+    UndoManager::getSingleton()->push(new MoveEntityCommand(
+        entityName.toStdString(), ent->getParentSceneNode()->getName(),
+        targetNodeName.toStdString(), std::move(bake)));
+    return true;
 }

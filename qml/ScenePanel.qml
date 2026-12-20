@@ -10,6 +10,26 @@ ColumnLayout {
     property int nodeCount: treeModel ? treeModel.rowCount() : 0
     property bool delegatesActive: true
 
+    // SceneOps (#623): surface a refused operation ("cannot remove the
+    // only submesh", skeleton mismatch, ...) instead of failing silently.
+    Text {
+        id: sceneOpsError
+        visible: text.length > 0
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
+        color: "#e0805a"
+        font.pixelSize: 10
+        Timer { id: sceneOpsErrorTimer; interval: 6000; onTriggered: sceneOpsError.text = "" }
+    }
+    Connections {
+        target: outlinerColumn.treeModel
+        ignoreUnknownSignals: true
+        function onOperationFailed(message) {
+            sceneOpsError.text = message
+            sceneOpsErrorTimer.restart()
+        }
+    }
+
     Flow {
         Layout.fillWidth: true
         spacing: 4

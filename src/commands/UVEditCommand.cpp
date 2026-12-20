@@ -1,11 +1,13 @@
 #include "UVEditCommand.h"
 
 #include "EditableMesh.h"
+#include "Manager.h"
 #include "EditModeController.h"
 #include "SentryReporter.h"
 #include "UVEditorController.h"
 
 #include <OgreEntity.h>
+#include <OgreSceneManager.h>
 
 UVEditCommand::UVEditCommand(Ogre::Entity* entity,
                              int uvChannel,
@@ -14,13 +16,26 @@ UVEditCommand::UVEditCommand(Ogre::Entity* entity,
                              QUndoCommand* parent)
     : QUndoCommand(description, parent)
     , m_entity(entity)
+    , m_entityName(entity ? entity->getName() : std::string())
     , m_uvChannel(uvChannel)
     , m_changes(std::move(changes))
 {
 }
 
+Ogre::Entity* UVEditCommand::resolveEntity() const
+{
+    // Structural edits (SceneOps) recreate the Entity under the same name; never
+    // trust the creation-time pointer once the scene no longer holds it.
+    Manager* mgr = Manager::getSingletonPtr();
+    Ogre::SceneManager* sm = mgr ? mgr->getSceneMgr() : nullptr;
+    if (m_entityName.empty() || !sm || !sm->hasEntity(m_entityName))
+        return nullptr;
+    return sm->getEntity(m_entityName);
+}
+
 void UVEditCommand::apply(bool useNew)
 {
+    m_entity = resolveEntity();
     if (!m_entity || m_changes.empty())
         return;
 
