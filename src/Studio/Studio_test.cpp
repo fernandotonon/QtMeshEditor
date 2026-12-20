@@ -418,6 +418,27 @@ TEST(StudioSession, StoryboardEditsSurviveReopenAndLock)
     EXPECT_EQ(other.data()["characters"].toList().first().toMap()["image"].toString(), "portrait.png");
 }
 
+TEST(StudioProduction, OrbitUsesOgreEvenWhenBlenderIsRegistered)
+{
+    QTemporaryDir tmp;
+    QFile model(tmp.filePath("model.glb"));
+    ASSERT_TRUE(model.open(QIODevice::WriteOnly));
+    model.close();
+    auto doc = project("Orbit");
+    auto card = shot();
+    card["source"] = "model.glb";
+    card["motion"] = "Orbit";
+    doc["shots"] = QJsonArray{card};
+    auto exec = worker([] { return false; }, [](const QString &, double) {});
+    exec.run = [](const QString &program, const QStringList &args) {
+        EXPECT_EQ(program, "editor");
+        EXPECT_EQ(args.value(0), "turntable");
+        return QString("Reached Ogre");
+    };
+    Request request{tmp.filePath("orbit.qtstudio"), {}, 0, {}};
+    EXPECT_EQ(produce(request, doc, exec, localProviders("editor")), "Reached Ogre");
+}
+
 TEST(StudioProduction, TypedMockGenerationCancellationAndApproval)
 {
     using namespace QtMesh;

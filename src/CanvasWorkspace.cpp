@@ -35,6 +35,21 @@ class CanvasWorkspace final : public QObject {
     QPointer<QQuickItem> item;
 };
 
+bool MainWindow::confirmCanvasChanges()
+{
+    auto *workflow = findChild<CanvasWorkflow *>();
+    if (!workflow || !workflow->hasUnsavedChanges()) return true;
+    const auto choice = EditorDialogs::choose(this, tr("Unsaved workflow"),
+        tr("Save your Canvas changes before continuing?"), {tr("Save as…"), tr("Discard"), tr("Cancel")});
+    if (choice != 0) return choice == 1;
+    const auto path = EditorDialogs::pick(this, EditorDialogs::Selection::Save, tr("Save workflow"),
+                                          {}, "*.qmcanvas", "qmcanvas");
+    if (path.isEmpty()) return false;
+    if (workflow->save(path)) return true;
+    EditorDialogs::notify(this, tr("Canvas"), tr("Cannot save this workflow."));
+    return false;
+}
+
 CanvasWorkspace *MainWindow::createCanvasWorkspace() {
     auto *canvas = new CanvasWorkspace(this);
     auto *workflow = new CanvasWorkflow(
@@ -157,7 +172,7 @@ CanvasWorkspace *MainWindow::createCanvasWorkspace() {
     controls->addSeparator();
     for (const auto &file : QDir(":/workflows").entryList({"*.qmcanvas"}, QDir::Files)) {
         templates->addAction(QFileInfo(file).completeBaseName(), canvas, [=] {
-            if (workflow->load(":/workflows/" + file)) {
+            if (!workflow->busy() && confirmCanvasChanges() && workflow->load(":/workflows/" + file)) {
                 canvas->plannerSession.conversations.clear();
                 QMetaObject::invokeMethod(canvas->item, "fit", Qt::QueuedConnection);
             }
@@ -180,7 +195,7 @@ CanvasWorkspace *MainWindow::createCanvasWorkspace() {
         }
         const auto path = EditorDialogs::pick(this, EditorDialogs::Selection::Open, tr("Open previous save"),
                                                        project + ".revisions", "*.qmcanvas");
-        if (!path.isEmpty() && workflow->load(path)) {
+        if (!path.isEmpty() && !workflow->busy() && confirmCanvasChanges() && workflow->load(path)) {
             canvas->plannerSession.conversations.clear();
             QMetaObject::invokeMethod(canvas->item, "fit", Qt::QueuedConnection);
         }
@@ -198,7 +213,7 @@ CanvasWorkspace *MainWindow::createCanvasWorkspace() {
     controls->addAction(tr("Open workflow"), canvas, [=] {
         const auto path =
             EditorDialogs::pick(this, EditorDialogs::Selection::Open, tr("Open workflow"), {}, "*.qmcanvas");
-        if (path.isEmpty())
+        if (path.isEmpty() || workflow->busy() || !confirmCanvasChanges())
             return;
         if (workflow->load(path)) {
             canvas->plannerSession.conversations.clear();

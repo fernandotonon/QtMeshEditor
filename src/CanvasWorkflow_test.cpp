@@ -172,7 +172,7 @@ QString editorExecutable() {
     if (program.isEmpty())
         program = QString::fromUtf8(QTMESH_CANVAS_EDITOR_PATH);
 #endif
-    return program;
+    return program.isEmpty() ? QCoreApplication::applicationFilePath() : program;
 }
 TEST(CanvasWorkflow, ImportOptimizeExportAndInvalidate) {
     const auto program = editorExecutable();

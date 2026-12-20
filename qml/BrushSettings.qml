@@ -133,6 +133,59 @@ Window {
             ColumnLayout {
                 width: scroll.availableWidth - 14
                 spacing: 6
+                ColumnLayout {
+                    visible: !panel.texture
+                    Layout.fillWidth: true
+                    id: vertex
+                    readonly property var controller: VertexPaintController
+                    Section { text: qsTr("Vertex paint") }
+                    ThemedComboBox {
+                        Layout.fillWidth: true
+                        model: [qsTr("Inherit face shading"), qsTr("Flat shading"), qsTr("Smooth shading")]
+                        currentIndex: vertex.controller.strokeShading
+                        onActivated: i => vertex.controller.strokeShading = i
+                    }
+                    Repeater {
+                        model: [
+                            {key: "channelMode", label: qsTr("Channels"), choices: ["all","colour","alpha","r","g","b"]},
+                            {key: "wandMode", label: qsTr("Wand"), choices: ["face","island","material","sharp","colour"]},
+                            {key: "fillMode", label: qsTr("Fill"), choices: ["solid","random","linear","radial"]}
+                        ]
+                        delegate: RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Label { text: modelData.label }
+                            ThemedComboBox {
+                                Layout.fillWidth: true
+                                model: modelData.choices
+                                currentIndex: model.indexOf(vertex.controller[modelData.key])
+                                onActivated: i => vertex.controller[modelData.key] = model[i]
+                            }
+                        }
+                    }
+                    SpinBox {
+                        visible: vertex.controller.wandMode === "sharp"
+                        from: 1
+                        to: 120
+                        value: vertex.controller.wandSharpAngle
+                        onValueModified: vertex.controller.wandSharpAngle = value
+                    }
+                    CheckBox {
+                        text: qsTr("Show shading overlay")
+                        checked: vertex.controller.showShadingOverlay
+                        onToggled: vertex.controller.showShadingOverlay = checked
+                    }
+                    RowLayout {
+                        Button { text: qsTr("Fill selection"); onClicked: vertex.controller.fillSelection() }
+                        Button { text: qsTr("Clear selection"); onClicked: vertex.controller.clearWandSelection() }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: vertex.controller.statusMessage
+                        visible: !!text
+                    }
+                }
                 Section { text: qsTr("Brush presets") }
                 RowLayout {
                     ThemedComboBox {

@@ -168,6 +168,7 @@ private:
     bool inCanvasMode() const;
     bool inEditorMode() const { return m_editorAction && m_editorAction->isChecked(); }
     Studio::Session *m_studio = nullptr;
+    bool confirmCanvasChanges();
     CanvasWorkspace* m_canvas = nullptr;
     Q_INVOKABLE void acceptColor(const QString& target, const QColor& color);
     Q_INVOKABLE void createPrimitive(const QString& type, const QString& name);

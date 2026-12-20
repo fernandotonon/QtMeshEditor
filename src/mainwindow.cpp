@@ -276,6 +276,11 @@ void registerEditorQmlTypes()
         [](QQmlEngine* engine, QJSEngine*) -> QObject* {
             return PartOpsController::qmlInstance(engine, nullptr);
         });
+    qmlRegisterSingletonType<VertexPaintController>(
+        "PropertiesPanel", 1, 0, "VertexPaintController",
+        [](QQmlEngine* engine, QJSEngine*) -> QObject* {
+            return VertexPaintController::qmlInstance(engine, nullptr);
+        });
     qmlRegisterSingletonType<LatticeController>(
         "PropertiesPanel", 1, 0, "LatticeController",
         [](QQmlEngine* engine, QJSEngine*) -> QObject* {
@@ -1632,8 +1637,6 @@ void MainWindow::initToolBar()
                 == static_cast<int>(TexturePaintController::ToolSmartSelect);
         wandAction->setChecked(wandActive);
     };
-    // Wand only does something when texture paint is on AND the target
-    // is Texture (it operates on the paint buffer, not vertex colors).
     // The disabled icon comes from QIcon's Disabled mode pixmap added
     // in makeWandIcon, so the grey state matches the other toolbar
     // buttons' disabled treatment.
@@ -3515,6 +3518,10 @@ void MainWindow::dropEvent(QDropEvent *event)
 // LCOV_EXCL_START — already tested via keyPressEvent
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (!confirmCanvasChanges()) {
+        event->ignore();
+        return;
+    }
     if (m_studio) {
         if (!inEditorMode() && rootObject()) rootObject()->forceActiveFocus();
         m_studio->shutdown();

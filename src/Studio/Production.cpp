@@ -390,7 +390,7 @@ QString generate(const Request &request, QJsonObject &doc, int index, const Exec
     const auto base = folder.filePath("take-" + QString::number(index + 1));
     const bool orbit = model && choice.isEmpty() && shot["motion"] == "Orbit";
     const auto input = (orbit || blender) ? Media::Model : textOnly ? Media::Text : video ? Media::Clip : Media::Image;
-    const auto provider = providers.select(input, Media::Clip, choice);
+    const auto provider = providers.select(input, Media::Clip, orbit ? QStringLiteral("qtmesh.orbit") : choice);
     if (provider.isEmpty()) return "No compatible video provider for this source";
     QString renderer;
     if (model && !orbit && !blender) {

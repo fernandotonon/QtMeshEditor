@@ -409,6 +409,27 @@ TEST_F(MainWindowTest, DISABLED_StudioPlaybackRepaintsTakeAndStartsLanguageExpor
     EXPECT_FALSE(bar->isVisible());
 }
 
+TEST_F(MainWindowTest, CanvasCloseGuardHonorsCancelAndDiscardOutsideCanvas)
+{
+    auto *workflow = window->findChild<CanvasWorkflow *>();
+    ASSERT_NE(workflow, nullptr);
+    ASSERT_TRUE(window->confirmCanvasChanges());
+    workflow->add("Import image", 10, 10);
+    ASSERT_TRUE(workflow->hasUnsavedChanges());
+    for (int choice : {2, 1}) {
+        QTimer::singleShot(0, [choice] {
+            for (auto *prompt : QGuiApplication::topLevelWindows()) {
+                if (prompt->objectName() == "editorPrompt") {
+                    prompt->setProperty("choice", choice);
+                    prompt->close();
+                }
+            }
+        });
+        EXPECT_EQ(window->confirmCanvasChanges(), choice == 1);
+        EXPECT_TRUE(workflow->hasUnsavedChanges());
+    }
+}
+
 TEST_F(MainWindowTest, StudioCanStageCanvasImageBeforeFirstCanvasVisit)
 {
     window->show();
