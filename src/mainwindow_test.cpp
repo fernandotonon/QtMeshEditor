@@ -339,7 +339,7 @@ TEST_F(MainWindowTest, StudioNarratorControlsFollowProject)
     EXPECT_EQ(window->m_studio->narrator("en-US")["voice"].toString(), "en-us+m3");
 }
 
-TEST_F(MainWindowTest, DISABLED_StudioPlaybackRepaintsTakeAndStartsLanguageExport)
+TEST_F(MainWindowTest, StudioPlaybackRepaintsTakeAndStartsLanguageExport)
 {
     window->resize(1080, 720);
     window->show();
@@ -375,8 +375,7 @@ TEST_F(MainWindowTest, DISABLED_StudioPlaybackRepaintsTakeAndStartsLanguageExpor
     QTest::qWait(600);
     const auto first = capture();
     ASSERT_FALSE(first.isNull());
-    QTest::qWait(400);
-    EXPECT_NE(first, capture());
+    ASSERT_TRUE(QTest::qWaitFor([&] { return first != capture(); }, 3000));
     clickEditorItem(window, editorItem(root, "studioToggle"));
     QTest::qWait(200);
     const auto paused = capture();
@@ -385,8 +384,7 @@ TEST_F(MainWindowTest, DISABLED_StudioPlaybackRepaintsTakeAndStartsLanguageExpor
     clickEditorItem(window, editorItem(root, "studioExport_en-US"));
     QTest::qWait(600);
     const auto localized = capture();
-    QTest::qWait(400);
-    EXPECT_NE(localized, capture());
+    ASSERT_TRUE(QTest::qWaitFor([&] { return localized != capture(); }, 3000));
 
     auto *bar = editorItem(root, "studioJobProgress");
     ASSERT_NE(bar, nullptr);

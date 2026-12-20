@@ -55,10 +55,10 @@ Studio/VideoModels.cpp registers distinct text and image operations for each pro
 
 A shared lock under the video model root serializes heavy Studio inference across documents. The worker checks free space on the home and output volumes before inference and about once per second during generation. It stops inference below 2 GiB to leave room for swap and project saves. This cutoff cannot guarantee against memory exhaustion. The worker never installs models during generation. The source helper and model storage location are host configuration. Project files contain neither executable paths nor remote commands.
 
-The window uses Qt Quick software rendering. StudioPlayer.qml sends decoded frames to PreviewSurface, which paints the frame with its original aspect ratio. On a build without Qt Multimedia, the folder button provides an external playback path. The optional desktop regression uses a moving test pattern and compares the actual painted surface before and after playback, pause and language switching.
+The window uses Qt Quick software rendering. StudioPlayer.qml sends decoded frames to PreviewSurface, which paints the frame with its original aspect ratio. On a build without Qt Multimedia, the folder button provides an external playback path. The desktop regression requires FFmpeg and Qt Multimedia. It uses a moving test pattern and compares the actual painted surface before and after playback, pause and language switching.
 
 ```sh
-./UnitTests --gtest_also_run_disabled_tests --gtest_filter='MainWindowTest.DISABLED_StudioPlayback*'
+./UnitTests --gtest_filter='MainWindowTest.StudioPlayback*'
 ```
 
 ## Validation on the development Mac
