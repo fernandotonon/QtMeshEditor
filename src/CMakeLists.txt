@@ -2,6 +2,8 @@
 #  adding the files
 ##############################################################
 
+add_subdirectory(Studio EXCLUDE_FROM_ALL)
+
 set(SRC_FILES
 AppConsoleLog.cpp
 AppLaunchHandler.cpp
@@ -15,6 +17,8 @@ MaterialEditorQML.cpp
 mainwindow.cpp
 CanvasWorkflow.cpp
 CanvasWorkspace.cpp
+PlatformShell.cpp
+StudioModelLibrary.cpp
 CanvasPlanner.cpp
 MeshTransform.cpp
 OgreWidget.cpp
@@ -89,7 +93,6 @@ MeshInfoOverlay.cpp
 RTShaderHelper.cpp
 ViewCube/ViewCubeController.cpp
 SDWorker.cpp
-SdCliHelper.cpp
 SDManager.cpp
 UndoManager.cpp
 SubMeshTransform.cpp
@@ -882,6 +885,7 @@ else()
 endif()
 
 target_link_libraries(${CMAKE_PROJECT_NAME}
+        qtmesh_studio_view
 ${CODEC_ASSIMP_LINK_LIB}
 ${OGRE_LIBRARIES}
 ${ASSIMP_LIBRARIES}
@@ -1227,6 +1231,7 @@ if(BUILD_TESTS)
 
     # Link against Google Test libraries (no gtest_main - we provide our own main)
     target_link_libraries(UnitTests
+        qtmesh_studio_view
     gtest
     gmock
     ${CODEC_ASSIMP_LINK_LIB}

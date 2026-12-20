@@ -6,6 +6,7 @@
 #include <QAction>
 #include <QTimer>
 
+namespace Studio { class Session; }
 class QDragEnterEvent;
 class QDropEvent;
 class EditorMenu;
@@ -165,6 +166,8 @@ private:
     CanvasWorkspace* createCanvasWorkspace();
     void setCanvasMode(bool active);
     bool inCanvasMode() const;
+    bool inEditorMode() const { return m_editorAction && m_editorAction->isChecked(); }
+    Studio::Session *m_studio = nullptr;
     CanvasWorkspace* m_canvas = nullptr;
     Q_INVOKABLE void acceptColor(const QString& target, const QColor& color);
     Q_INVOKABLE void createPrimitive(const QString& type, const QString& name);

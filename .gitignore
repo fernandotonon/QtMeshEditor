@@ -92,6 +92,9 @@ website/dist/
 website/node_modules/
 docs/*
 !docs/agentic-canvas.md
+!docs/studio/
+**/*.qtstudio.media/
+*.qtstudio.lock
 !docs/AUTO_UPDATER_DESIGN.md
 !docs/AI_MODELS.md
 !docs/KIMODO.md

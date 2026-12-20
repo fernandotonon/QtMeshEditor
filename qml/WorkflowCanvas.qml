@@ -85,6 +85,17 @@ Rectangle {
         return rows;
     }
 
+    // The host may stage a prompt. Running it is a separate user decision.
+    function stageImage(prompt) {
+        sourcePort = ""
+        const before = selected
+        addCard("Generate image")
+        if (selected && selected !== before) {
+            workflow.edit(selected, prompt)
+            Qt.callLater(root.fit)
+        }
+    }
+
     function addCard(name) {
         const nodes = workflow.nodes;
         const anchor = pendingSource || nodes[nodes.length - 1];
@@ -290,7 +301,7 @@ Rectangle {
     property real panY: 30
     function fit() {
         let nodes = workflow.nodes;
-        if (!nodes.length)
+        if (!nodes.length || field.width <= 0 || field.height <= 0)
             return;
         let left = Math.min(...nodes.map(n => n.x)), top = Math.min(...nodes.map(n => n.y));
         zoom = Math.min(1, field.width / (Math.max(...nodes.map(n => n.x)) + root.cardWidth + 16 - left), field.height / (Math.max(...nodes.map(n => n.y)) + root.cardHeight + 16 - top));

@@ -18,14 +18,8 @@ Rectangle {
     property alias message: status.message
     property alias logDocument: panels.logDocument
     readonly property bool canvasActive: header.canvasActive
-    onCanvasActiveChanged: {
-        if (canvasActive) {
-            canvas.active = true
-            canvas.forceActiveFocus()
-        } else {
-            editor.forceActiveFocus()
-        }
-    }
+    readonly property bool editorActive: header.editorActive
+    onEditorActiveChanged: if (editorActive) editor.forceActiveFocus()
 
     function openModelSettings() {
         modelSettings.active = true
@@ -82,7 +76,7 @@ Rectangle {
         delegate: Shortcut {
             required property var modelData
             sequence: modelData.shortcut
-            enabled: !editor.canvasActive && !WelcomeScreenController.visible
+            enabled: editor.editorActive && !WelcomeScreenController.visible
                      && !!modelData.command && modelData.command.enabled
             onActivated: modelData.command.trigger()
         }
@@ -111,7 +105,7 @@ Rectangle {
                     required property var modelData
                     text: (modelData.command?.text ?? "").replace("&", "")
                     objectName: "menu" + text
-                    visible: !editor.canvasActive || ["Workspace", "Help"].includes(text)
+                    visible: editor.editorActive || ["Workspace", "Help"].includes(text)
                     implicitHeight: 25
                     horizontalPadding: 10
                     font.pixelSize: 12
@@ -148,7 +142,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 0
-            visible: !editor.canvasActive
+            visible: editor.editorActive
             ToolRail {
                 objectName: "toolRail"
                 visible: railCommand.checked
@@ -218,17 +212,24 @@ Rectangle {
             objectName: "editorStatus"
             Layout.fillWidth: true
             Layout.preferredHeight: 26
-            visible: !editor.canvasActive
+            visible: editor.editorActive
         }
-        Loader {
-            id: canvas
-            objectName: "canvasWorkspace"
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            visible: editor.canvasActive
-            active: false
-            source: "qrc:/MaterialEditorQML/WorkflowCanvas.qml"
-            onLoaded: editorHost.canvasLoaded(item)
+        Repeater {
+            model: workspaceModules
+            delegate: Loader {
+                required property var modelData
+                objectName: modelData.id + "Workspace"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: modelData.id !== "editor" && !!modelData.command?.checked
+                active: false
+                source: modelData.entry
+                onVisibleChanged: if (visible) {
+                    active = true
+                    forceActiveFocus()
+                }
+                onLoaded: if (modelData.id === "canvas") editorHost.canvasLoaded(item)
+            }
         }
     }
     Loader {

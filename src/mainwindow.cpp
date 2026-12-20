@@ -1,3 +1,5 @@
+#include "Studio/Project.h"
+#include "Studio/Session.h"
 #include <memory>
 #include <QDir>
 #include <QFileInfo>
@@ -632,7 +634,7 @@ MainWindow::MainWindow(QWindow* parent) :
     connect(m_pTimer, &QTimer::timeout, this, [this](){
         if (!isVisible()) return;
         for (auto* viewport : m_viewports) viewport->syncGeometry();
-        if (!inCanvasMode() && m_pRoot && m_pRoot->getRenderSystem())
+        if (inEditorMode() && m_pRoot && m_pRoot->getRenderSystem())
         {
             // A transient render exception must NOT kill the render loop for
             // the rest of the session (a permanently frozen viewport looks
@@ -3165,7 +3167,7 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         QQuickView::keyPressEvent(event);
         if (event->isAccepted()) return;
     }
-    if (inCanvasMode() || (m_welcomeController && m_welcomeController->isVisible())) return;
+    if (!inEditorMode() || (m_welcomeController && m_welcomeController->isVisible())) return;
     QtInputManager::getInstance().keyPressEvent(event);
 
     // Edit mode shortcuts take priority when edit mode is active
@@ -3458,7 +3460,7 @@ void MainWindow::keyReleaseEvent(QKeyEvent *event)
 {
     if (QGuiApplication::focusWindow() == this)
         QQuickView::keyReleaseEvent(event);
-    if (!inCanvasMode())
+    if (inEditorMode())
         QtInputManager::getInstance().keyReleaseEvent(event);
 }
 
@@ -3506,6 +3508,10 @@ void MainWindow::dropEvent(QDropEvent *event)
 // LCOV_EXCL_START — already tested via keyPressEvent
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (m_studio) {
+        if (!inEditorMode() && rootObject()) rootObject()->forceActiveFocus();
+        m_studio->shutdown();
+    }
     // Shut down LLM worker to release model resources
     LLMManager::instance()->shutdownWorkerThread();
 
@@ -3529,7 +3535,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *event)
 {
-    if (inCanvasMode()) {
+    if (!inEditorMode()) {
         event->ignore();
         return;
     }
@@ -3538,7 +3544,7 @@ void MainWindow::dragEnterEvent(QDragEnterEvent *event)
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
-    if (!inCanvasMode()) {
+    if (inEditorMode()) {
         if (event->type() == QEvent::DragEnter) {
             dragEnterEvent(static_cast<QDragEnterEvent*>(event));
             return event->isAccepted();
@@ -3590,12 +3596,17 @@ void MainWindow::openLaunchFiles(const QStringList& paths)
         return;
 
     m_welcomeController->setVisible(false);
-    setCanvasMode(false);
     show();
     raise();
     requestActivate();
 
     for (const QString& path : paths) {
+        if (Studio::isProjectPath(path)) {
+            emit m_studio->activateRequested();
+            m_studio->open(QUrl::fromLocalFile(path), false);
+            continue;
+        }
+        setCanvasMode(false);
         CloudDeepLinkTarget cloud;
         if (CloudDeepLink::decodeLaunchToken(path, &cloud)) {
             openCloudProjectFromDeepLink(cloud.ownerSlug, cloud.projectSlug);

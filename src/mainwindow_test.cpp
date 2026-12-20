@@ -46,6 +46,10 @@
 #include "ViewportSettingsKeys.h"
 #include "OgreWidget.h"
 #include "EditorCommands.h"
+#include "Studio/Session.h"
+#include "Studio/Project.h"
+#include <QProcess>
+#include "CanvasWorkflow.h"
 #include "UndoManager.h"
 #include "PrimitiveObject.h"
 #include "PropertiesPanelController.h"
@@ -291,6 +295,138 @@ TEST_F(MainWindowTest, RebuildAllOgreViewportsDoesNotCrash)
     EXPECT_NO_THROW(ow->fsaaSamples());
 }
 
+// Opt in with --gtest_also_run_disabled_tests and the exact filter. This test
+// needs a visible software-rendered window, FFmpeg and Qt Multimedia.
+TEST_F(MainWindowTest, StudioNarratorControlsFollowProject)
+{
+    auto doc = Studio::project("Narrators");
+    auto shot = Studio::shot();
+    shot["lines"] = QJsonObject{{"en-US", QJsonObject{{"narration", "Listen."}}}};
+    doc["shots"] = QJsonArray{shot};
+    auto tracks = doc["tracks"].toObject();
+    const QJsonObject narrator{{"provider", "espeak-ng"}, {"voice", "en-us+f3"}, {"speed", 90}};
+    tracks["narrators"] = QJsonObject{{"en-US", narrator}};
+    doc["tracks"] = tracks;
+    const auto path = tempDir.filePath("voice.qtstudio");
+    ASSERT_TRUE(Studio::save(path, doc).isEmpty());
+    window->openLaunchFiles({path});
+    QTest::qWait(300);
+    auto *root = window->rootObject();
+    auto *voices = editorItem(root, "studioNarrator");
+    auto *speed = editorItem(root, "studioVoiceSpeed");
+    auto *listen = editorItem(root, "studioVoicePreview");
+    ASSERT_NE(voices, nullptr);
+    ASSERT_NE(speed, nullptr);
+    ASSERT_NE(listen, nullptr);
+    EXPECT_TRUE(voices->property("displayText").toString().contains("en-us+f3"));
+    EXPECT_EQ(speed->property("value").toInt(), 90);
+    EXPECT_TRUE(listen->isEnabled());
+    const auto index = voices->property("currentIndex").toInt() - 1;
+    ASSERT_GE(index, 0);
+    ASSERT_TRUE(QMetaObject::invokeMethod(voices, "activated", Q_ARG(int, index)));
+    EXPECT_EQ(window->m_studio->narrator("en-US")["voice"].toString(), "en-us+m3");
+    EXPECT_EQ(window->m_studio->narrator("pt-BR")["voice"].toString(), "pt-br");
+    window->m_studio->undo(false);
+    EXPECT_TRUE(voices->property("displayText").toString().contains("en-us+f3"));
+}
+
+TEST_F(MainWindowTest, DISABLED_StudioPlaybackRepaintsTakeAndStartsLanguageExport)
+{
+    window->resize(1080, 720);
+    window->show();
+    QTest::qWait(180);
+    const auto clip = tempDir.filePath("pattern.mp4");
+    ASSERT_EQ(QProcess::execute(QtMesh::executable("ffmpeg"),
+        {"-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24", "-t", "4",
+         "-c:v", "libx264", clip}), 0);
+    auto doc = Studio::project("Playback");
+    auto shot = Studio::shot();
+    shot["source"] = "pattern.mp4";
+    shot["takes"] = QJsonArray{QJsonObject{{"id", "approved"}, {"file", "pattern.mp4"}, {"seconds", 4}}};
+    shot["seconds"] = 4;
+    shot["selected"] = "approved";
+    doc["shots"] = QJsonArray{shot};
+    ASSERT_TRUE(QFile::copy(clip, tempDir.filePath("english.mp4")));
+    const QJsonObject movie{{"file", "english.mp4"}, {"language", "en-US"}};
+    doc["exports"] = QJsonArray{QJsonObject{{"movies", QJsonArray{movie}}}};
+    const auto path = tempDir.filePath("playback.qtstudio");
+    ASSERT_TRUE(Studio::save(path, doc).isEmpty());
+    window->openLaunchFiles({path});
+    QTest::qWait(300);
+    auto *root = window->rootObject();
+    auto *surface = editorItem(root, "studioSurface");
+    ASSERT_NE(surface, nullptr);
+    auto capture = [this, surface] {
+        const auto frame = window->grabWindow();
+        auto rect = surface->mapRectToScene(surface->boundingRect());
+        const auto scale = double(frame.width()) / window->width();
+        return frame.copy(QRectF(rect.topLeft() * scale, rect.size() * scale).toRect());
+    };
+    clickEditorItem(window, editorItem(root, "studioPlay"));
+    QTest::qWait(600);
+    const auto first = capture();
+    ASSERT_FALSE(first.isNull());
+    QTest::qWait(400);
+    EXPECT_NE(first, capture());
+    clickEditorItem(window, editorItem(root, "studioToggle"));
+    QTest::qWait(200);
+    const auto paused = capture();
+    QTest::qWait(250);
+    EXPECT_EQ(paused, capture());
+    clickEditorItem(window, editorItem(root, "studioExport_en-US"));
+    QTest::qWait(600);
+    const auto localized = capture();
+    QTest::qWait(400);
+    EXPECT_NE(localized, capture());
+
+    auto *bar = editorItem(root, "studioJobProgress");
+    ASSERT_NE(bar, nullptr);
+    EXPECT_FALSE(bar->isVisible());
+    bool measured = false;
+    auto *session = window->m_studio;
+    QObject observer;
+    QObject::connect(session, &Studio::Session::progress, &observer, [session, bar, &measured] {
+        if (session->busy() && session->stageFraction() > 0)
+            measured = bar->isVisible() && !bar->property("indeterminate").toBool()
+                && bar->property("value").toDouble() == session->stageFraction();
+    });
+    session->start(0, {});
+    EXPECT_TRUE(bar->isVisible());
+    EXPECT_TRUE(bar->property("indeterminate").toBool());
+    for (int i = 0; i < 300 && session->busy(); ++i) QTest::qWait(50);
+    EXPECT_FALSE(session->busy());
+    EXPECT_EQ(session->status(), "Complete");
+    EXPECT_TRUE(measured);
+    EXPECT_FALSE(bar->isVisible());
+}
+
+TEST_F(MainWindowTest, StudioCanStageCanvasImageBeforeFirstCanvasVisit)
+{
+    window->show();
+    QTest::qWait(150);
+    auto *root = window->rootObject();
+    auto *studio = editorItem(root, "workspaceStudio");
+    ASSERT_NE(studio, nullptr);
+    clickEditorItem(window, studio);
+    ASSERT_NE(window->m_studio, nullptr);
+    if (!window->m_studio->canPlanImage()) return; // Optional diffusion backend.
+    window->m_studio->stageImage("A mountain ridge");
+    QTest::qWait(120);
+    ASSERT_TRUE(window->inCanvasMode());
+    auto *loader = editorItem(root, "canvasWorkspace");
+    ASSERT_NE(loader, nullptr);
+    auto *graph = loader->property("item").value<QObject *>();
+    ASSERT_NE(graph, nullptr);
+    EXPECT_GT(graph->property("zoom").toDouble(), 0.0);
+    auto *workflow = window->findChild<CanvasWorkflow *>();
+    ASSERT_NE(workflow, nullptr);
+    ASSERT_FALSE(workflow->nodes().isEmpty());
+    const auto node = workflow->nodes().last().toMap();
+    EXPECT_EQ(node["op"].toString(), "Generate image");
+    EXPECT_EQ(node["value"].toString(), "A mountain ridge");
+    EXPECT_FALSE(workflow->busy());
+}
+
 TEST_F(MainWindowTest, WorkspaceSwitchKeepsCanvasAndEditorInOneWindow)
 {
     window->show();
@@ -315,6 +451,17 @@ TEST_F(MainWindowTest, WorkspaceSwitchKeepsCanvasAndEditorInOneWindow)
     ASSERT_NE(loader, nullptr);
     auto* graph = loader->property("item").value<QObject*>();
     ASSERT_NE(graph, nullptr);
+    auto *studio = editorItem(root, "workspaceStudio");
+    ASSERT_NE(studio, nullptr);
+    clickEditorItem(window, studio);
+    QTest::qWait(120);
+    EXPECT_FALSE(window->inCanvasMode());
+    EXPECT_FALSE(window->inEditorMode());
+    EXPECT_FALSE(surface->isVisible());
+    auto *production = editorItem(root, "studioWorkspace");
+    ASSERT_NE(production, nullptr);
+    ASSERT_NE(production->property("item").value<QObject*>(), nullptr);
+    EXPECT_FALSE(loader->isVisible());
     clickEditorItem(window, editor);
     QTest::qWait(120);
     ASSERT_FALSE(window->inCanvasMode());

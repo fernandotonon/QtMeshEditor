@@ -1,0 +1,29 @@
+#pragma once
+#include "../Core/Platform.h"
+
+namespace Studio {
+struct Request {
+    QString document;
+    QString renderer;
+    int shotIndex = -1; // -1 exports selected takes
+    QStringList languages;
+    bool approveMissing = false; // explicit batch action only
+};
+QtMesh::Providers localProviders(const QString &renderer);
+QString produce(const Request &request, QJsonObject &project, const QtMesh::Execution &execution,
+                const QtMesh::Providers &providers);
+// The fraction describes the current stage. Negative means the tool reports no count.
+using Progress = std::function<void(const QString &, double)>;
+QtMesh::Execution worker(std::function<bool()> cancelled, Progress progress);
+
+class MediaProgress {
+public:
+    MediaProgress(const QStringList &arguments, Progress report);
+    void consume(const QByteArray &bytes);
+private:
+    Progress report;
+    QByteArray pending;
+    int steps = 0, frames = 0, lastStep = 0, lastTile = 0, lastFrame = 0;
+    int regions = 1, region = 0;
+};
+}

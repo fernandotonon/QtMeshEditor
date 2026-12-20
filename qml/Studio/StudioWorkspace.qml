@@ -1,0 +1,950 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import QtQuick.Dialogs as Dialogs
+
+Rectangle {
+    id: root
+    color: colors.window
+    EditorPalette { id: colors }
+    objectName: "studioView"
+    readonly property var session: studioSession
+    readonly property var doc: session.project
+    readonly property bool opened: !!session.file
+    readonly property var shots: doc.shots ?? []
+    property int current: 0
+    property int person: 0
+    property string language: "en-US"
+    readonly property var shot: shots[current] ?? null
+    readonly property var cast: doc.characters ?? []
+    readonly property var character: cast[person] ?? null
+    readonly property var line: shot?.lines[language] ?? ({})
+    readonly property var takes: shot?.takes ?? []
+    property int review: -1
+    readonly property var take: takes[review] ?? null
+    readonly property var latest: doc.exports?.[doc.exports.length - 1] ?? null
+    readonly property var generation: shot?.generation ?? ({})
+    readonly property string backend: generation.provider ?? ""
+    readonly property bool neural: !!backend && !backend.startsWith("ffmpeg.")
+    readonly property bool imageCondition: backend.endsWith(".i2v")
+    readonly property bool meshSource: /\.(glb|gltf|mesh|obj)$/i.test(shot?.source ?? "")
+    readonly property bool clipSource: /\.(mov|mp4|mkv)$/i.test(shot?.source ?? "")
+    readonly property var profile: studioModels.models.find(m => backend === m.id + ".t2v" || backend === m.id + ".i2v")
+    readonly property bool wan: profile?.id === "wan2.2-5b"
+    readonly property var presets: studioModels.presets(profile?.id ?? "", doc.settings?.width ?? 0, doc.settings?.height ?? 0)
+    readonly property int sizeIndex: generation.size !== undefined ? presets.findIndex(p => p.size === generation.size)
+        : generation.large !== undefined ? (generation.large ? 1 : 0) : wan ? 1 : 0
+    readonly property int steps: generation.steps ?? presets[sizeIndex]?.steps ?? 12
+    function generationEdit(patch) { edit({generation: Object.assign({}, generation, patch)}) }
+    property string preview: ""
+    function playMovie(file) {
+        preview = file
+        Qt.callLater(() => {
+            if (player.item) player.item.play()
+            else session.reveal(file)
+        })
+    }
+    readonly property string movie: preview || take?.file || ""
+    readonly property var formats: ["640 × 360", "1280 × 720", "1920 × 1080", "720 × 1280", "720 × 720"]
+    readonly property var motions: ["Fit", "Push in", "Pull out"]
+    readonly property var locales: ["en-US", "pt-BR", "es", "it"]
+    readonly property var voiceChoices: opened ? session.voices(language) : []
+    readonly property var narrator: doc.tracks ? session.narrator(language) : ({})
+    readonly property int narratorIndex: voiceChoices.findIndex(v => v.provider === narrator.provider && v.voice === narrator.voice)
+    function editTracks(patch) {
+        session.edit("", 0, {tracks: Object.assign({}, doc.tracks, patch)})
+    }
+    function editNarrator(patch) {
+        voicePlayer.item?.stop()
+        let narrators = Object.assign({}, doc.tracks.narrators)
+        narrators[language] = Object.assign({}, narrator, patch)
+        editTracks({narrators: narrators})
+    }
+    onLanguageChanged: voicePlayer.item?.stop()
+    Loader {
+        id: voicePlayer
+        active: root.opened && root.visible && studioPreviewAvailable
+        source: "VoicePreview.qml"
+        onLoaded: item.failed.connect(file => root.session.openSample(file))
+    }
+    function edit(patch) { session.edit("shots", current, patch) }
+    function editPerson(patch) { session.edit("characters", person, patch) }
+    function editLine(patch) {
+        let lines = Object.assign({}, shot.lines)
+        lines[language] = Object.assign({}, line, patch)
+        edit({lines: lines})
+    }
+    function select(i) {
+        voicePlayer.item?.stop()
+        root.forceActiveFocus()
+        current = Math.max(0, Math.min(i, shots.length - 1))
+        preview = ""
+        review = takes.findIndex(t => t.id === shot?.selected)
+        if (review < 0) review = takes.length - 1
+    }
+    function arrange(action) { select(session.arrange(action, current)) }
+    function assignSource(url, origin) {
+        edit({source: session.reference(url), selected: "", trim: 0,
+              motion: /\.(mov|mp4|mkv)$/i.test(url.toString()) || shot.motion === "Orbit" ? "Fit" : shot.motion,
+              canvas: origin ? {node:origin.node, operation:origin.operation, version:origin.version} : {}})
+        review = -1
+        preview = ""
+    }
+    readonly property string projectPath: session.file
+    onProjectPathChanged: if (projectPath) Qt.callLater(() => {
+        root.person = 0
+        root.select(0)
+        root.language = root.doc.languages[0]
+    })
+    function thumb(s) {
+        const take = s?.takes.find(t => t.id === s.selected) ?? s?.takes.filter(t => t.source === s.source).pop()
+        const file = take?.thumbnail || s?.source || ""
+        return /\.(png|jpg|jpeg|webp)$/i.test(file) ? session.url(file) : ""
+    }
+    function duration() { return shots.reduce((sum,s) => sum + s.seconds, 0) }
+    function shotCaption(s) {
+        if (!s) return ""
+        const source = s.generation?.provider ?? ""
+        const model = studioModels.models.find(m => source.startsWith(m.id + "."))
+        return [names(s), model?.title || s.motion].filter(Boolean).join("  ·  ")
+    }
+    function names(s) { return cast.filter(c => s.characterIds.includes(c.id)).map(c => c.name).join(", ") }
+    function openProject(url, create) {
+        if (session.open(url, create)) { person = 0; select(0); language = doc.languages[0] }
+    }
+    Connections {
+        target: root.session
+        function onVoiceReady(file) {
+            if (!root.visible) return
+            if (voicePlayer.item) voicePlayer.item.play(file)
+            else root.session.openSample(file)
+        }
+        function onChanged() {
+            if (root.current >= root.shots.length) root.select(0)
+            if (root.person >= root.cast.length) root.person = 0
+            if (root.session.busy) return
+            if (root.review >= root.takes.length) root.select(root.current)
+        }
+        property int generating: -1
+        function onProgress() {
+            if (root.session.busy) {
+                voicePlayer.item?.stop()
+                generating = root.session.activeShot
+                return
+            }
+            if (generating === root.current && root.session.status === "Complete") {
+                root.preview = ""
+                root.review = root.takes.length - 1
+            }
+            generating = -1
+        }
+    }
+
+    Dialog {
+        id: installDialog
+        title: qsTr("Install Wan 2.2 TI2V 5B")
+        anchors.centerIn: parent
+        width: Math.min(425, root.width - 32)
+        implicitHeight: 225
+        modal: true
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        contentItem: Label {
+            text: qsTr("Download 8.5 GB from Hugging Face into the Studio models folder? The Q4 model, UMT5 encoder and VAE are verified with SHA-256. No project content is uploaded.")
+            wrapMode: Text.Wrap
+            color: colors.text
+        }
+        background: Panel {}
+        onAccepted: studioModels.installWan()
+    }
+    Popup {
+        id: jobs
+        anchors.centerIn: parent
+        width: Math.min(root.width - 32, 600)
+        height: Math.min(root.height - 32, 360)
+        modal: true
+        padding: 16
+        background: Panel {}
+        ColumnLayout {
+            anchors.fill: parent
+            RowLayout {
+                Heading { text: qsTr("Generation history") }
+                ActionButton { text: qsTr("Close"); onClicked: jobs.close() }
+            }
+            Caption { text: session.status; wrapMode: Text.WrapAnywhere }
+            ListView {
+                Layout.fillHeight: true
+                Layout.fillWidth: true
+                clip: true
+                spacing: 6
+                model: (doc.jobs ?? []).slice().reverse()
+                delegate: Label {
+                    required property var modelData
+                    width: ListView.view.width
+                    color: modelData.status === "Complete" ? colors.readyText : colors.pendingText
+                    wrapMode: Text.WrapAnywhere
+                    textFormat: Text.PlainText
+                    text: modelData.started + "    " + (modelData.shotIndex < 0 ? modelData.languages.join(", ") : qsTr("Shot ") + (modelData.shotIndex + 1))
+                          + "    " + modelData.status + (modelData.error ? "\n" + modelData.error : "")
+                }
+            }
+        }
+    }
+    Dialogs.FileDialog {
+        id: createDialog
+        title: qsTr("Create a Studio project")
+        fileMode: Dialogs.FileDialog.SaveFile
+        defaultSuffix: "qtstudio"
+        nameFilters: ["QtMesh Studio (*.qtstudio)"]
+        onAccepted: root.openProject(selectedFile, true)
+    }
+    Dialogs.FileDialog {
+        id: openDialog
+        nameFilters: ["QtMesh Studio (*.qtstudio)"]
+        onAccepted: root.openProject(selectedFile, false)
+    }
+    Dialogs.FileDialog {
+        id: soundtrack
+        title: qsTr("Music and sound effects")
+        nameFilters: ["Audio (*.wav *.mp3 *.m4a *.aac *.flac *.ogg)"]
+        onAccepted: root.editTracks({soundtrack: root.session.reference(selectedFile)})
+    }
+    Dialogs.FileDialog {
+        id: asset
+        property string field
+        function choose(kind) { field = kind; open() }
+        nameFilters: field === "condition" ? ["References (*.png *.jpg *.jpeg *.webp *.glb *.gltf *.mesh *.obj)"]
+                   : field === "image" ? ["Images (*.png *.jpg *.jpeg *.webp)"]
+                   : field === "mesh" ? ["3D assets (*.glb *.gltf *.mesh *.obj)"]
+                   : ["Local media (*.png *.jpg *.jpeg *.webp *.mp4 *.mov *.mkv *.glb *.gltf *.mesh *.obj)"]
+        onAccepted: {
+            if (field === "source" || field === "condition") root.assignSource(selectedFile)
+            else root.editPerson({[field]: root.session.reference(selectedFile)})
+        }
+    }
+
+    component ActionButton: EditorButton {
+        focusPolicy: Qt.StrongFocus
+        accent: true
+    }
+    component Caption: Label {
+        Layout.fillWidth: true
+        textFormat: Text.PlainText
+        color: colors.text
+        elide: Text.ElideRight
+        font.pixelSize: 12
+    }
+    component Heading: Caption {
+        font.bold: true
+        font.pixelSize: 14
+        Layout.topMargin: 4
+    }
+    component Field: TextField {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        implicitHeight: 29
+        selectByMouse: true
+        color: colors.text
+        placeholderTextColor: colors.placeholderText
+        background: Rectangle { color: colors.base; radius: 4; border.color: parent.activeFocus ? colors.accent : colors.mid }
+    }
+    component Notes: TextArea {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        Layout.minimumHeight: 62
+        wrapMode: TextEdit.Wrap
+        textFormat: TextEdit.PlainText
+        color: colors.text
+        placeholderTextColor: colors.placeholderText
+        selectByMouse: true
+        background: Rectangle { color: colors.base; radius: 4; border.color: parent.activeFocus ? colors.accent : colors.mid }
+    }
+    component Panel: Rectangle {
+        color: colors.alternateBase
+        radius: 6
+        border.color: colors.mid
+        clip: true
+    }
+    component Side: Panel {
+        default property alias controls: content.data
+        ScrollView {
+            anchors.fill: parent
+            anchors.margins: 10
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ColumnLayout {
+                id: content
+                width: parent.width
+                spacing: 7
+            }
+        }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 10
+        spacing: 8
+        RowLayout {
+            Layout.fillWidth: true
+            Heading { text: "QtMesh Studio"; Layout.fillWidth: false; Layout.topMargin: 0 }
+            ActionButton { text: qsTr("New"); enabled: !session.busy; onClicked: createDialog.open() }
+            ActionButton { text: qsTr("Open"); enabled: !session.busy; onClicked: openDialog.open() }
+            ActionButton { text: qsTr("Undo"); visible: opened; enabled: session.canUndo && !session.busy; onClicked: {session.undo(false); select(current)} }
+            ActionButton { text: qsTr("Redo"); visible: opened; enabled: session.canRedo && !session.busy; onClicked: {session.undo(true); select(current)} }
+            Caption { visible: !session.busy; text: session.status; color: colors.text; ToolTip.visible: statusHover.hovered; ToolTip.text: text; HoverHandler { id: statusHover } }
+            ColumnLayout {
+                visible: session.busy
+                Layout.fillWidth: true
+                spacing: 3
+                RowLayout {
+                    Layout.fillWidth: true
+                    Caption {
+                        Layout.minimumWidth: 0
+                        text: (session.activeShot >= 0 ? qsTr("Shot %1  ·  ").arg(session.activeShot + 1) : "") + session.status
+                        ToolTip.visible: jobHover.hovered
+                        ToolTip.text: text
+                        HoverHandler { id: jobHover }
+                    }
+                    Label {
+                        color: colors.text
+                        font.pixelSize: 12
+                        text: (session.stageFraction < 0 ? "" : Math.floor(100 * session.stageFraction) + "%   ")
+                            + Math.floor(elapsed.seconds / 60) + ":" + String(elapsed.seconds % 60).padStart(2, "0")
+                    }
+                }
+                Timer {
+                    id: elapsed
+                    property int seconds: 0
+                    property double startTime
+                    running: session.busy
+                    interval: 1000
+                    repeat: true
+                    onRunningChanged: if (running) { seconds = 0; startTime = Date.now() }
+                    onTriggered: seconds = Math.floor((Date.now() - startTime) / 1000)
+                }
+                ProgressBar {
+                    objectName: "studioJobProgress"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 60
+                    implicitHeight: 6
+                    indeterminate: session.stageFraction < 0
+                    value: Math.max(0, session.stageFraction)
+                    palette.midlight: colors.base
+                    palette.dark: colors.accent
+                    Accessible.name: session.status
+                }
+            }
+            ActionButton { text: qsTr("Cancel"); visible: session.busy; onClicked: session.cancel() }
+            ActionButton {
+                text: qsTr("Export MP4")
+                visible: opened && !session.busy
+                enabled: !!shot && shots.every(s => s.selected !== "")
+                onClicked: session.start(-1, [language])
+            }
+            ActionButton {
+                objectName: "studioExportAll"
+                text: qsTr("Export all")
+                visible: opened && !session.busy
+                enabled: !!shot && shots.every(s => s.selected !== "")
+                onClicked: session.start(-1, doc.languages)
+            }
+        }
+        Panel {
+            visible: !opened
+            Layout.fillHeight: true
+            Layout.fillWidth: true
+            ColumnLayout {
+                anchors.centerIn: parent
+                spacing: 14
+                Label { text: qsTr("Create a storyboard"); color: colors.text; font.pixelSize: 26; font.bold: true }
+                Label { text: qsTr("Start with a still, a 3D asset or a clip. Add narration and subtitles in each language."); color: colors.text }
+                Row {
+                    spacing: 8
+                    ActionButton { text: qsTr("New project"); active: true; onClicked: createDialog.open() }
+                    ActionButton { text: qsTr("Open project"); onClicked: openDialog.open() }
+                }
+                Caption { text: qsTr("Offline editing   •   FFmpeg for video   •   Local narration") }
+            }
+        }
+        SplitView {
+            visible: opened
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            handle: Rectangle { implicitWidth: 7; color: SplitHandle.hovered ? colors.mid : "transparent" }
+            Side {
+                SplitView.preferredWidth: Math.min(260, root.width * .23)
+                SplitView.minimumWidth: 168
+                enabled: !session.busy
+                Heading { text: qsTr("Project") }
+                Field { text: doc.title ?? ""; placeholderText: qsTr("Title"); onEditingFinished: session.edit("", 0, {title: text}) }
+                Notes {
+                    text: doc.story ?? ""
+                    placeholderText: qsTr("Campaign, lore and story arc")
+                    onEditingFinished: session.edit("", 0, {story: text})
+                }
+                RowLayout {
+                    Heading { text: qsTr("Characters") }
+                    ActionButton { text: "+"; hint: qsTr("Add character"); onClicked: person = session.arrange("character", person) }
+                }
+                ThemedComboBox {
+                    Layout.fillWidth: true
+                    visible: !!character
+                    model: cast.map(c => c.name)
+                    currentIndex: person
+                    onActivated: i => person = i
+                }
+                Field { visible: !!character; text: character?.name ?? ""; onEditingFinished: editPerson({name:text}) }
+                Notes {
+                    visible: !!character
+                    text: character?.description ?? ""
+                    placeholderText: qsTr("Biography and role")
+                    onEditingFinished: editPerson({description:text})
+                }
+                Image {
+                    visible: !!character?.image
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 92
+                    source: visible ? session.url(character.image) : ""
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                }
+                ActionButton { visible: !!character; text: qsTr("Reference image…"); onClicked: asset.choose("image") }
+                ActionButton { visible: !!character; text: qsTr("Link 3D asset…"); onClicked: asset.choose("mesh") }
+                Caption { visible: !!character?.mesh; text: character?.mesh ?? ""; elide: Text.ElideMiddle }
+                Heading { text: qsTr("Output") }
+                ThemedComboBox {
+                    Layout.fillWidth: true
+                    model: formats
+                    displayText: root.opened ? doc.settings.width + " × " + doc.settings.height : ""
+                    currentIndex: formats.indexOf(doc.settings?.width + " × " + doc.settings?.height)
+                    onActivated: i => {
+                        const size = formats[i].split(" × ")
+                        session.edit("", 0, {settings: {width: +size[0], height: +size[1], fps: doc.settings.fps}})
+                    }
+                }
+                ThemedComboBox {
+                    Layout.fillWidth: true
+                    model: [24, 25, 30, 60]
+                    displayText: (doc.settings?.fps ?? 24) + " fps"
+                    onActivated: i => session.edit("", 0, {settings: Object.assign({}, doc.settings, {fps: model[i]})})
+                }
+                CheckBox {
+                    text: qsTr("Speech"); checked: doc.tracks?.speech ?? false
+                    onClicked: session.edit("", 0, {tracks: Object.assign({}, doc.tracks, {speech: checked})})
+                }
+                RowLayout {
+                    Caption { text: qsTr("Voice %") }
+                    SpinBox {
+                        from: 0; to: 200; value: doc.tracks?.volume ?? 100
+                        editable: true
+                        onValueModified: session.edit("", 0, {tracks: Object.assign({}, doc.tracks, {volume: value})})
+                    }
+                }
+                Heading { text: qsTr("Music and effects") }
+                RowLayout {
+                    ActionButton { text: doc.tracks?.soundtrack ? qsTr("Replace…") : qsTr("Add audio…"); onClicked: soundtrack.open() }
+                    ActionButton { visible: !!doc.tracks?.soundtrack; text: qsTr("Remove"); onClicked: root.editTracks({soundtrack:""}) }
+                }
+                Caption { visible: !!doc.tracks?.soundtrack; text: doc.tracks?.soundtrack ?? ""; elide: Text.ElideMiddle }
+                RowLayout {
+                    visible: !!doc.tracks?.soundtrack
+                    Caption { text: qsTr("Music %") }
+                    SpinBox {
+                        from: 0; to: 200; value: doc.tracks?.soundtrackVolume ?? 60
+                        editable: true
+                        onValueModified: root.editTracks({soundtrackVolume: value})
+                    }
+                }
+                CheckBox {
+                    text: qsTr("Subtitles"); checked: doc.tracks?.subtitles ?? false
+                    onClicked: session.edit("", 0, {tracks: Object.assign({}, doc.tracks, {subtitles: checked})})
+                }
+            }
+
+            ColumnLayout {
+                SplitView.fillWidth: true
+                SplitView.minimumWidth: 225
+                spacing: 6
+                RowLayout {
+                    Heading { text: preview ? qsTr("Export") : movie ? qsTr("Take preview") : qsTr("Storyboard") }
+                    ActionButton { visible: !!preview; text: qsTr("Back"); onClicked: root.preview = "" }
+                    ActionButton { text: qsTr("+ Shot"); enabled: !session.busy; onClicked: arrange("add") }
+                    ActionButton { text: qsTr("Folder"); hint: qsTr("Show the media folder"); visible: !!movie; onClicked: session.reveal(movie) }
+                }
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 70
+                    color: "#111317"
+                    radius: 5
+                    Image {
+                        anchors.fill: parent
+                        asynchronous: true
+                        id: poster
+                        source: thumb(shot)
+                        fillMode: Image.PreserveAspectFit
+                    }
+                    Label {
+                        anchors.centerIn: parent
+                        visible: !movie && !poster.source.toString()
+                        text: !shot ? qsTr("Add a shot") : shot.source ? qsTr("Generate a take to preview") : qsTr("Choose a source on the right")
+                        color: "#c7cbd5"
+                    }
+                    ActionButton {
+                        visible: !!root.movie && (!studioPreviewAvailable || player.status === Loader.Error)
+                        anchors.centerIn: parent
+                        text: qsTr("Open media folder")
+                        onClicked: session.reveal(root.movie)
+                    }
+                    Loader {
+                        id: player
+                        anchors.fill: parent
+                        active: !!movie && root.visible && studioPreviewAvailable
+                        source: "StudioPlayer.qml"
+                        onLoaded: item.media = Qt.binding(() => root.session.url(root.movie))
+                    }
+                }
+                ListView {
+                    id: cards
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: root.height < 570 ? 102 : 150
+                    orientation: ListView.Horizontal
+                    spacing: 6
+                    clip: true
+                    model: shots.length
+                    currentIndex: root.current
+                    ScrollBar.horizontal: ScrollBar {}
+                    delegate: Panel {
+                        required property int index
+                        readonly property var s: shots[index]
+                        width: 170
+                        height: cards.height - 7
+                        border.color: index === root.current ? colors.accent : colors.mid
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 7
+                            spacing: 2
+                            Image { Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 0; source: thumb(s); fillMode: Image.PreserveAspectFit; asynchronous: true }
+                            Caption { text: (index+1) + "   " + (s?.description ?? ""); font.bold: true }
+                            Caption { visible: cards.height > 115; text: root.shotCaption(s) }
+                            Caption {
+                                text: s ? s.seconds + "s  ·  " + s.takes.length + (s.takes.length === 1 ? qsTr(" take  ·  ") : qsTr(" takes  ·  ")) + (s.selected ? qsTr("Approved") : qsTr("Draft")) : ""
+                                color: s?.selected ? colors.readyText : colors.pendingText
+                            }
+                        }
+                        TapHandler { onTapped: select(index) }
+                    }
+                }
+            }
+
+            Side {
+                SplitView.preferredWidth: Math.min(314, root.width * .29)
+                SplitView.minimumWidth: 214
+                enabled: !!shot && !session.busy
+                Heading { text: qsTr("Shot ") + (current + 1) }
+                Field { text: shot?.description ?? ""; placeholderText: qsTr("Scene description"); onEditingFinished: root.edit({description:text}) }
+                RowLayout {
+                    ActionButton { text: "←"; hint: qsTr("Move earlier"); enabled: current > 0; onClicked: arrange("left") }
+                    ActionButton { text: "→"; hint: qsTr("Move later"); enabled: current + 1 < shots.length; onClicked: arrange("right") }
+                    ActionButton { text: qsTr("Copy"); onClicked: arrange("duplicate") }
+                    ActionButton { text: qsTr("Delete"); onClicked: arrange("delete") }
+                }
+                Repeater {
+                    model: cast.length
+                    delegate: CheckBox {
+                        required property int index
+                        readonly property var c: cast[index]
+                        text: c?.name ?? ""
+                        checked: !!shot?.characterIds.includes(c?.id)
+                        onClicked: root.edit({characterIds: checked ? shot.characterIds.concat(c.id) : shot.characterIds.filter(id => id !== c.id)})
+                    }
+                }
+                Heading { text: qsTr("Video generator") }
+                ThemedComboBox {
+                    objectName: "studioGenerator"
+                    Layout.fillWidth: true
+                    model: [qsTr("FFmpeg • motion or trim")].concat(studioModels.models.map(m => m.title))
+                    currentIndex: root.neural ? studioModels.models.findIndex(m => m.id === root.profile?.id) + 1 : 0
+                    onActivated: i => {
+                        const id = i ? studioModels.models[i - 1].id : ""
+                        const withImage = !!shot.source && !root.clipSource
+                        const patch = {provider: id ? id + (withImage ? ".i2v" : ".t2v") : ""}
+                        if (id && id !== root.profile?.id) {
+                            patch.size = id === "wan2.2-5b" ? 640 : 384
+                            patch.steps = id === "wan2.2-5b" ? 20 : 12
+                        }
+                        root.generationEdit(patch)
+                    }
+                }
+                Caption {
+                    visible: root.neural
+                    text: !root.profile ? qsTr("Unknown model") : !root.profile.runtime ? qsTr("Video runtime missing")
+                        : root.profile.available ? qsTr("Local files ready  •  ") + root.profile.license
+                        : qsTr("Missing files  •  ") + root.profile.license
+                    color: root.profile?.available ? colors.readyText : colors.pendingText
+                    wrapMode: Text.Wrap
+                }
+                RowLayout {
+                    visible: root.neural
+                    ActionButton { text: qsTr("Model folder"); enabled: !!root.profile; onClicked: studioModels.folder(root.profile.id) }
+                    ActionButton { text: qsTr("Refresh"); onClicked: studioModels.refresh() }
+                }
+                Caption {
+                    visible: root.neural && !!root.profile?.missing.length
+                    text: (root.profile?.missing ?? []).join("\n")
+                    wrapMode: Text.WrapAnywhere
+                }
+                ActionButton {
+                    visible: root.profile?.id === "wan2.2-5b" && !!root.profile?.missing.length && !studioModels.downloading
+                    text: qsTr("Install Wan • 8.5 GB…")
+                    onClicked: installDialog.open()
+                }
+                Caption {
+                    visible: !!studioModels.status
+                    text: studioModels.status
+                    wrapMode: Text.WrapAnywhere
+                }
+                ActionButton {
+                    visible: studioModels.downloading
+                    text: qsTr("Cancel download")
+                    onClicked: studioModels.cancel()
+                }
+                ThemedComboBox {
+                    objectName: "studioCondition"
+                    Layout.fillWidth: true
+                    visible: root.neural
+                    model: [qsTr("Text to video"), qsTr("Image to video")]
+                    currentIndex: root.imageCondition ? 1 : 0
+                    onActivated: i => root.generationEdit({provider: root.profile.id + (i ? ".i2v" : ".t2v")})
+                }
+                Notes {
+                    id: videoPrompt
+                    objectName: "studioVideoPrompt"
+                    visible: root.neural
+                    placeholderText: qsTr("Describe the scene, action and camera movement")
+                    text: shot?.prompt ?? ""
+                    onEditingFinished: root.edit({prompt: text})
+                }
+                Caption {
+                    visible: root.neural
+                    text: root.imageCondition ? qsTr("Describe what moves in the image. Keep dialogue in the narration track.")
+                        : qsTr("Describe one visible action, the setting and the camera.")
+                    wrapMode: Text.Wrap
+                }
+                ActionButton {
+                    visible: !root.neural || root.imageCondition
+                    text: root.neural ? qsTr("Reference image or mesh…") : qsTr("Image, clip or mesh…")
+                    onClicked: asset.choose(root.neural ? "condition" : "source")
+                }
+                ThemedComboBox {
+                    Layout.fillWidth: true
+                    visible: session.images.length > 0 && (!root.neural || root.imageCondition)
+                    model: session.images
+                    textRole: "label"
+                    displayText: qsTr("Use Canvas image…")
+                    onActivated: i => assignSource(session.images[i].url, session.images[i])
+                }
+                Caption {
+                    visible: !root.neural || root.imageCondition
+                    text: root.imageCondition && root.clipSource ? qsTr("Select an image or mesh") : shot?.source || qsTr("No source")
+                    elide: Text.ElideMiddle
+                }
+                Field {
+                    id: imagePrompt
+                    visible: !root.neural && session.canPlanImage
+                    placeholderText: qsTr("Optional AI image prompt")
+                    text: shot?.prompt ?? ""
+                    onEditingFinished: root.edit({prompt: text})
+                }
+                ActionButton {
+                    text: qsTr("Stage in Canvas")
+                    objectName: "studioStage"
+                    visible: !root.neural && session.canPlanImage
+                    enabled: !!imagePrompt.text.trim()
+                    hint: qsTr("Add a Generate image node for review. Run it in Canvas, then choose its output here.")
+                    onClicked: session.stageImage(imagePrompt.text)
+                }
+                ThemedComboBox {
+                    Layout.fillWidth: true
+                    visible: !root.neural
+                    model: root.clipSource ? ["Fit"] : root.meshSource ? root.motions.concat("Orbit") : root.motions
+                    currentIndex: model.indexOf(shot?.motion)
+                    onActivated: i => root.edit({motion: model[i], selected: ""})
+                }
+                RowLayout {
+                    visible: root.meshSource && (!root.neural || root.imageCondition)
+                    Caption { text: qsTr("Elevation °") }
+                    SpinBox {
+                        from: 0; to: 85; editable: true; value: shot?.camera?.elevation ?? 12
+                        onValueModified: root.edit({camera:Object.assign({}, shot.camera, {elevation:value}), selected:""})
+                    }
+                }
+                RowLayout {
+                    visible: root.meshSource && (root.imageCondition || (!root.neural && shot?.motion !== "Orbit"))
+                    Caption { text: qsTr("Azimuth °") }
+                    SpinBox {
+                        from: 0; to: 359; editable: true; value: shot?.camera?.azimuth ?? 25
+                        onValueModified: root.edit({camera:Object.assign({}, shot.camera, {azimuth:value}), selected:""})
+                    }
+                }
+                RowLayout {
+                    Caption { text: qsTr("Seconds") }
+                    SpinBox { from: 1; to: 60; value: shot?.seconds ?? 5; editable: true; onValueModified: root.edit({seconds:value, selected:""}) }
+                }
+                RowLayout {
+                    visible: !root.neural && root.clipSource
+                    Caption { text: qsTr("Trim start") }
+                    SpinBox { from: 0; to: 86400; value: shot?.trim ?? 0; editable: true; onValueModified: root.edit({trim:value, selected:""}) }
+                }
+                Caption {
+                    visible: root.neural
+                    text: shot?.seconds > 6 ? qsTr("Reduce this shot to 1–6 seconds.") : qsTr("Try 1–2 seconds first. Longer clips use more memory.")
+                    wrapMode: Text.Wrap
+                    color: colors.pendingText
+                }
+                ThemedComboBox {
+                    objectName: "studioResolution"
+                    visible: root.neural
+                    Layout.fillWidth: true
+                    model: root.presets.map((p,i) => [qsTr("Draft"), qsTr("Medium"), qsTr("Detail")][i]
+                                            + "  ·  " + p.width + " × " + p.height)
+                    currentIndex: root.sizeIndex
+                    onActivated: i => root.generationEdit({size: root.presets[i].size, steps: root.presets[i].steps})
+                }
+                Caption {
+                    visible: root.neural
+                    color: root.sizeIndex === 0 || root.steps < 16 ? colors.pendingText : colors.text
+                    text: qsTr("%1 steps  ·  ").arg(root.steps)
+                        + (root.sizeIndex === 0 || root.steps < 16 ? qsTr("Quick test only. Fine detail may be lost.")
+                            : root.sizeIndex === 2 ? qsTr("High memory use. Start with one second.")
+                            : qsTr("Medium resolution."))
+                    wrapMode: Text.Wrap
+                }
+                CheckBox {
+                    visible: root.wan && root.imageCondition
+                    text: qsTr("Return to first frame")
+                    checked: root.generation.anchor ?? false
+                    onClicked: root.generationEdit({anchor: checked})
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Guide the ending with the same reference. Useful for subtle motion in a fixed shot.")
+                }
+                ActionButton {
+                    id: advanced
+                    visible: root.neural
+                    checkable: true
+                    text: checked ? qsTr("▾ Advanced") : qsTr("▸ Advanced")
+                }
+                ColumnLayout {
+                    visible: root.neural && advanced.checked
+                    Notes {
+                        text: shot?.negativePrompt ?? ""
+                        placeholderText: qsTr("Negative prompt")
+                        onEditingFinished: root.edit({negativePrompt: text})
+                    }
+                    RowLayout {
+                        Caption { text: qsTr("Steps") }
+                        SpinBox {
+                            from: 1; to: 50; editable: true
+                            value: root.steps
+                            onValueModified: root.generationEdit({steps:value})
+                        }
+                    }
+                    RowLayout {
+                        Caption { text: qsTr("Seed") }
+                        Field {
+                            text: String(root.generation.seed ?? 42)
+                            validator: IntValidator { bottom: 0; top: 2147483647 }
+                            onEditingFinished: if (acceptableInput) root.generationEdit({seed:Number(text)})
+                        }
+                    }
+                    CheckBox {
+                        visible: root.wan
+                        text: qsTr("Load weights on demand")
+                        checked: root.generation.lowMemory ?? true
+                        onClicked: root.generationEdit({lowMemory: checked})
+                    }
+                    CheckBox {
+                        visible: root.wan
+                        text: qsTr("CPU VAE (Wan)")
+                        checked: root.generation.cpuVae ?? (Qt.platform.os === "osx")
+                        onClicked: root.generationEdit({cpuVae: checked})
+                    }
+                }
+                ActionButton {
+                    text: qsTr("Generate take")
+                    objectName: "studioGenerate"
+                    active: true
+                    enabled: root.neural ? !!root.profile?.available && !!videoPrompt.text.trim() && shot?.seconds <= 6
+                                          && (!root.imageCondition || (!!shot.source && !root.clipSource))
+                                         : !!shot?.source
+                    onClicked: {
+                        if (root.neural && shot.prompt !== videoPrompt.text) root.edit({prompt:videoPrompt.text})
+                        session.start(current, [])
+                    }
+                }
+                ThemedComboBox {
+                    Layout.fillWidth: true
+                    visible: takes.length > 0
+                    model: takes.map((t, i) => qsTr("Take ") + (i+1) + (shot.selected === t.id ? "   ✓" : ""))
+                    currentIndex: review
+                    onActivated: i => { review = i; preview = "" }
+                }
+                ActionButton {
+                    visible: !!take
+                    objectName: "studioApprove"
+                    text: take && take.id === shot.selected ? qsTr("Approved") : qsTr("Approve take")
+                    enabled: !!take && take.id !== shot.selected && take.seconds === shot.seconds
+                    onClicked: root.edit({selected:take.id})
+                }
+                Caption {
+                    visible: !!take
+                    wrapMode: Text.WrapAnywhere
+                    text: take ? take.provider + "  ·  " + take.motion + "  ·  " + take.seconds + "s\n" + take.created + (take.generation?.steps ? "\nSeed " + take.generation.seed + "  ·  " + take.generation.steps + " steps" + (take.generation.width ? "  ·  " + take.generation.width + " × " + take.generation.height : "") : "") : ""
+                }
+                Caption {
+                    visible: takes.length > 0 && !shot?.selected
+                    text: qsTr("Approve a take for each shot to export.")
+                    color: colors.pendingText
+                    wrapMode: Text.Wrap
+                }
+                Heading { text: qsTr("Language") }
+                ThemedComboBox {
+                    Layout.fillWidth: true
+                    model: locales
+                    currentIndex: locales.indexOf(language)
+                    onActivated: i => {
+                        language = locales[i]
+                        if (!doc.languages.includes(language)) session.edit("",0,{languages:doc.languages.concat(language)})
+                    }
+                }
+                Heading { text: qsTr("Narrator · %1").arg(root.language) }
+                ThemedComboBox {
+                    objectName: "studioNarrator"
+                    Layout.fillWidth: true
+                    model: root.voiceChoices.map(v => v.label)
+                    // ComboBox resets its index when switching to a new locale's model.
+                    Binding on currentIndex { value: root.narratorIndex; delayed: true }
+                    displayText: root.voiceChoices[root.narratorIndex]?.label ?? qsTr("Voice unavailable")
+                    onActivated: i => {
+                        const choice = root.voiceChoices[i]
+                        root.editNarrator({provider: choice.provider, voice: choice.voice})
+                    }
+                }
+                RowLayout {
+                    Caption { text: qsTr("Speed %") }
+                    SpinBox {
+                        objectName: "studioVoiceSpeed"
+                        from: 70; to: 140; stepSize: 5; editable: true
+                        value: root.narrator.speed ?? 100
+                        onValueModified: root.editNarrator({speed: value})
+                    }
+                }
+                Notes {
+                    id: narration
+                    text: line.narration ?? ""
+                    placeholderText: qsTr("Narration")
+                    onEditingFinished: editLine({narration:text})
+                }
+                ActionButton {
+                    objectName: "studioVoicePreview"
+                    Layout.fillWidth: true
+                    text: voicePlayer.item?.playing ? qsTr("Stop preview") : qsTr("Preview voice")
+                    enabled: !session.busy && root.narratorIndex >= 0 && narration.text.trim().length > 0
+                    onClicked: {
+                        if (voicePlayer.item?.playing) { voicePlayer.item.stop(); return }
+                        if (player.item?.playing) player.item.toggle()
+                        session.previewVoice(language, narration.text)
+                    }
+                }
+                Caption {
+                    visible: !doc.tracks?.speech
+                    text: qsTr("Enable Speech under Output to include narration.")
+                    wrapMode: Text.Wrap
+                }
+                Notes { text: line.subtitle ?? ""; placeholderText: qsTr("Subtitle or use narration"); onEditingFinished: editLine({subtitle:text}) }
+            }
+        }
+        Panel {
+            visible: opened
+            Layout.fillWidth: true
+            Layout.preferredHeight: 113
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 8
+                spacing: 3
+                RowLayout {
+                    Heading { text: qsTr("Timeline   ·   ") + duration() + "s   ·   " + language; Layout.topMargin: 0 }
+                    ActionButton {
+                        text: qsTr("Jobs") + " (" + (doc.jobs?.length ?? 0) + ")"
+                        compact: true
+                        onClicked: jobs.open()
+                    }
+                    Repeater {
+                        model: latest?.movies ?? []
+                        delegate: ActionButton {
+                            required property var modelData
+                            objectName: "studioExport_" + modelData.language
+                            text: "▶ " + modelData.language
+                            compact: true
+                            onClicked: root.playMovie(modelData.file)
+                        }
+                    }
+                }
+                RowLayout {
+                    Column {
+                        spacing: 2
+                        Repeater {
+                            model: [qsTr("Picture"),qsTr("Speech"),qsTr("Subtitles")]
+                            delegate: Label { required property string modelData; height: 20; width: 68; text: modelData; color: colors.text; font.pixelSize: 12 }
+                        }
+                    }
+                    Flickable {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        contentWidth: strip.width
+                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.horizontal: ScrollBar {}
+                        Row {
+                            id: strip
+                            spacing: 2
+                            Repeater {
+                                model: shots.length
+                                delegate: Column {
+                                    id: segment
+                                    required property int index
+                                    readonly property var s: shots[index]
+                                    readonly property var l: s?.lines[language]
+                                    width: Math.max(68, (s?.seconds ?? 1) * 31)
+                                    spacing: 2
+                                    Repeater {
+                                        model: [segment.s?.description || "", segment.l?.narration || "", segment.l?.subtitle || segment.l?.narration || ""]
+                                        delegate: Rectangle {
+                                            required property string modelData
+                                            required property int index
+                                            width: segment.width
+                                            height: 20
+                                            radius: 3
+                                            color: [colors.light, colors.readyFill, colors.pendingFill][index]
+                                            opacity: index === 1 && !doc.tracks.speech || index === 2 && !doc.tracks.subtitles ? 0.35 : 1
+                                            border.color: segment.index === root.current ? colors.accent : "transparent"
+                                            Text {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 6
+                                                text: modelData; textFormat: Text.PlainText
+                                                elide: Text.ElideRight; font.pixelSize: 11
+                                                verticalAlignment: Text.AlignVCenter
+                                                color: [colors.text, colors.readyText, colors.pendingText][index]
+                                            }
+                                        }
+                                    }
+                                    TapHandler { onTapped: select(segment.index) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

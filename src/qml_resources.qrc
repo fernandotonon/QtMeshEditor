@@ -73,6 +73,9 @@
     <file alias="EditorMcp.qml">../qml/EditorMcp.qml</file>
     <file alias="EditorAbout.qml">../qml/EditorAbout.qml</file>
     <file alias="EditorUpload.qml">../qml/EditorUpload.qml</file>
+    <file alias="StudioWorkspace.qml">../qml/Studio/StudioWorkspace.qml</file>
+    <file alias="VoicePreview.qml">../qml/Studio/VoicePreview.qml</file>
+    <file alias="StudioPlayer.qml">../qml/Studio/StudioPlayer.qml</file>
     <file alias="EditorWindow.qml">../qml/EditorWindow.qml</file>
     <file alias="EditorMenu.qml">../qml/EditorMenu.qml</file>
     <file alias="MeshStats.qml">../qml/MeshStats.qml</file>

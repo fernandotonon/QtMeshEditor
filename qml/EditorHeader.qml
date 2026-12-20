@@ -4,6 +4,7 @@ import QtQuick.Controls.Basic
 Rectangle {
     id: header
     property bool showTools: true
+    readonly property bool editorActive: !!editorCommand && editorCommand.checked
     readonly property bool canvasActive: !!canvasCommand && canvasCommand.checked
     implicitHeight: 44
     color: colors.window
@@ -13,7 +14,7 @@ Rectangle {
         id: commands
         anchors.left: parent.left
         anchors.leftMargin: 6
-        anchors.right: header.canvasActive ? divider.left : modes.left
+        anchors.right: header.editorActive ? modes.left : divider.left
         anchors.rightMargin: 8
         height: parent.height
         clip: true
@@ -27,7 +28,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 3
             Repeater {
-                model: header.canvasActive ? workflowTools : header.showTools ? transformTools : []
+                model: header.canvasActive ? workflowTools : header.editorActive && header.showTools ? transformTools : []
                 delegate: EditorButton {
                     required property var modelData
                     command: modelData.command
@@ -53,7 +54,7 @@ Rectangle {
     ModeBar {
         id: modes
         objectName: "editorModes"
-        visible: !header.canvasActive
+        visible: header.editorActive
         anchors.centerIn: parent
         height: parent.height
     }
@@ -72,8 +73,15 @@ Rectangle {
         anchors.rightMargin: 8
         anchors.verticalCenter: parent.verticalCenter
         spacing: 3
-        EditorButton { command: editorCommand; accent: true; width: 74 }
-        EditorButton { command: canvasCommand; accent: true; width: 74 }
+        Repeater {
+            model: workspaceModules
+            delegate: EditorButton {
+                required property var modelData
+                command: modelData.command
+                accent: true
+                width: 66
+            }
+        }
     }
     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: colors.mid }
 }

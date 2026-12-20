@@ -26,6 +26,11 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/material.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MaterialEditorQML.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/mainwindow.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/PlatformShell.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/StudioModelLibrary.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CanvasWorkspace.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CanvasWorkflow.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CanvasPlanner.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshTransform.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/OgreWidget.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/QtInputManager.cpp
@@ -83,7 +88,6 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelFetch_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SDManager.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SDWorker.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/SdCliHelper.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SentryReporter.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BoneWeightOverlay.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/NormalVisualizer.cpp
@@ -844,7 +848,7 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
     if(QTMESH_DEFINE_DEBUG)
         target_compile_definitions(qtmesh_test_common PRIVATE DEBUG)
     endif()
-    target_link_libraries(qtmesh_test_common PUBLIC ${TEST_SUPPORT_LIBRARIES})
+    target_link_libraries(qtmesh_test_common PUBLIC qtmesh_studio_view ${TEST_SUPPORT_LIBRARIES})
 
     if(WIN32)
         target_link_libraries(qtmesh_test_common PUBLIC advapi32)

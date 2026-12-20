@@ -1,3 +1,4 @@
+#include "Studio/Session.h"
 #include "AnimationControlController.h"
 #include "CanvasPlanner.h"
 #include "CanvasWorkflow.h"
@@ -11,7 +12,6 @@
 #include "EditorCommands.h"
 #include "EditorDialogs.h"
 #include <OgreEntity.h>
-#include <QActionGroup>
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
@@ -35,49 +35,35 @@ class CanvasWorkspace final : public QObject {
     QPointer<QQuickItem> item;
 };
 
-void MainWindow::createWorkspaceSwitch() {
-    auto *menu = ui->menuBar->addMenu(tr("Workspace"));
-    auto *group = new QActionGroup(menu);
-    m_editorAction = menu->addAction(tr("Editor"));
-    m_canvasAction = menu->addAction(tr("Canvas"));
-    m_editorAction->setToolTip(tr("Edit the 3D scene"));
-    m_canvasAction->setToolTip(tr("Build and run node workflows"));
-
-    for (auto *action : {m_editorAction, m_canvasAction}) {
-        action->setCheckable(true);
-        group->addAction(action);
-    }
-    m_editorAction->setObjectName("workspaceEditor");
-    m_canvasAction->setObjectName("workspaceCanvas");
-    m_editorAction->setChecked(true);
-
-    auto *context = rootContext();
-    context->setContextProperty("editorCommand", m_editorAction);
-    context->setContextProperty("canvasCommand", m_canvasAction);
-    context->setContextProperty("transformTools", EditorActions::model({
-        ui->actionSelect_Object, ui->actionTranslate_Object, ui->actionRotate_Object,
-        ui->actionScale_Object, ui->actionToggle_Transform_Space}));
-    connect(group, &QActionGroup::triggered, this, [this](QAction *action) {
-        setCanvasMode(action == m_canvasAction);
-    });
-}
-
-bool MainWindow::inCanvasMode() const {
-    return m_canvasAction && m_canvasAction->isChecked();
-}
-
-void MainWindow::setCanvasMode(bool active) {
-    (active ? m_canvasAction : m_editorAction)->setChecked(true);
-    requestActivate();
-    if (!active && m_meshInfoOverlay)
-        m_meshInfoOverlay->refresh();
-}
-
 CanvasWorkspace *MainWindow::createCanvasWorkspace() {
     auto *canvas = new CanvasWorkspace(this);
     auto *workflow = new CanvasWorkflow(
         canvas, {}, MeshGenPredictor::isAvailable() || Trellis2Predictor::runtimeAvailable());
     rootContext()->setContextProperty("workflow", workflow);
+    connect(workflow, &CanvasWorkflow::changed, m_studio, &Studio::Session::imagesChanged);
+    for (const auto &operation : workflow->operations()) {
+        const auto op = operation.toMap();
+        if (op["name"] != "Generate image" || !op["available"].toBool()) continue;
+        m_studio->planImage = [this, canvas, workflow](const QString &prompt) {
+            if (workflow->busy()) return false;
+            setCanvasMode(true);
+            return canvas->item && QMetaObject::invokeMethod(canvas->item, "stageImage",
+                                                             Q_ARG(QVariant, prompt));
+        };
+    }
+    m_studio->canvasImages = [workflow] {
+        QVariantList images;
+        for (const auto &entry : workflow->nodes()) {
+            const auto node = entry.toMap();
+            const auto asset = workflow->artifact(node["id"].toString());
+            const auto file = asset.value("path").toString();
+            if (asset.value("type") != "Image" || !QFileInfo(file).isFile()) continue;
+            images.append(QVariantMap{{"label", node.value("op").toString() + " · " + QFileInfo(file).fileName()},
+                                      {"url", QUrl::fromLocalFile(file)}, {"node", node.value("id")},
+                                      {"operation", node.value("op")}, {"version", asset.value("version")}});
+        }
+        return images;
+    };
     auto *controls = new EditorMenu(canvas);
     controls->addAction(tr("Assets"), canvas, [=] {
         QVariantList entries;
