@@ -304,6 +304,16 @@ bool lookThrough(OgreWidget* widget, const QString& cameraName, QString* error)
     const Shot shot = shotOf(node);
     const Ogre::Vector3 forward = shot.orientation * Ogre::Vector3::NEGATIVE_UNIT_Z;
     sc->applyViewportPose(shot.position + forward * 5.0f, shot.position, Ogre::Quaternion::IDENTITY);
+    // The viewport rig is an orbit rig: its camera sits at local -Z of the target node and looks along the target's +Z with
+    // the target's +Y as "up". applyViewportPose ends in lookAt(), which picks an arbitrary roll (it came out upside down),
+    // so set the orientation explicitly: +Z = the shot's forward, +Y = the shot's up.
+    {
+        const Ogre::Vector3 up = shot.orientation * Ogre::Vector3::UNIT_Y;
+        const Ogre::Vector3 zAxis = forward.normalisedCopy();
+        const Ogre::Vector3 xAxis = up.crossProduct(zAxis).normalisedCopy();
+        const Ogre::Vector3 yAxis = zAxis.crossProduct(xAxis);
+        sc->animateToOrientation(Ogre::Quaternion(xAxis, yAxis, zAxis), 0.0f);
+    }
     cam->setFOVy(Ogre::Degree(shot.lens.fovYDeg));
     cam->setNearClipDistance(shot.lens.nearClip);
     cam->setFarClipDistance(shot.lens.farClip);
@@ -319,6 +329,7 @@ bool exitLookThrough(OgreWidget* widget)
     Ogre::Camera* cam = sc ? sc->getCamera() : nullptr;
     if (!cam) return false;
     sc->applyViewportPose(gLook.target, gLook.cam, gLook.orient);
+    sc->animateToOrientation(gLook.orient, 0.0f); // lookAt() inside applyViewportPose would otherwise change the roll
     cam->setFOVy(gLook.fov);
     cam->setNearClipDistance(gLook.nearClip);
     cam->setFarClipDistance(gLook.farClip);
