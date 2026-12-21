@@ -3916,8 +3916,14 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
     MeshGenPredictor::Result res = MeshGenPredictor::predict(
         image, MeshGenPredictor::encoderModelPath(opts.quality),
         MeshGenPredictor::decoderModelPath(), opts, reportProgress);
+    const auto generationError = [&res](const QString& message) {
+        if (res.meshyTaskId.isEmpty()) return makeErrorResult(message);
+        auto result = makeErrorResult(message + QStringLiteral("\nMeshy task: ") + res.meshyTaskId);
+        result["meshyTaskId"] = res.meshyTaskId;
+        return result;
+    };
     if (!res.ok)
-        return makeErrorResult(res.error.isEmpty()
+        return generationError(res.error.isEmpty()
             ? (m_toolCancelRequested ? QStringLiteral("cancelled")
                                      : QStringLiteral("image-to-3D failed"))
             : res.error);
@@ -3934,30 +3940,30 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
         };
         if (QFileInfo(outputPath).suffix().compare(QStringLiteral("glb"), Qt::CaseInsensitive) == 0) {
             const QString error = saveGlb(outputPath);
-            if (!error.isEmpty()) return makeErrorResult(error);
+            if (!error.isEmpty()) return generationError(error);
         } else {
             Manager* mgr = Manager::getSingletonPtr();
-            if (!mgr) return makeErrorResult("scene unavailable for Meshy GLB import");
+            if (!mgr) return generationError("scene unavailable for Meshy GLB import");
             QTemporaryDir temp;
             if (!temp.isValid())
-                return makeErrorResult("could not create a temporary directory for the Meshy GLB");
+                return generationError("could not create a temporary directory for the Meshy GLB");
             const QString path = temp.filePath(QStringLiteral("meshy.glb"));
             const QString error = saveGlb(path);
-            if (!error.isEmpty()) return makeErrorResult(error);
+            if (!error.isEmpty()) return generationError(error);
             if (outputPath.isEmpty()) {
                 const auto before = mgr->getEntities().size();
                 MeshImporterExporter::importer({path});
                 if (mgr->getEntities().size() <= before)
-                    return makeErrorResult("could not load the Meshy GLB into the scene");
+                    return generationError("could not load the Meshy GLB into the scene");
             } else {
                 TransientImportSession session(mgr);
                 const QString importError = session.runImporter(path);
-                if (!importError.isEmpty()) return makeErrorResult(importError);
+                if (!importError.isEmpty()) return generationError(importError);
                 const auto& entities = session.importedEntities();
                 if (entities.size() != 1
                     || MeshImporterExporter::exporter(entities.first()->getParentSceneNode(),
                            outputPath, CLIPipeline::formatForExtension(outputPath)) != 0)
-                    return makeErrorResult("could not convert Meshy GLB; try a .glb output");
+                    return generationError("could not convert Meshy GLB; try a .glb output");
             }
         }
         QJsonObject result = makeSuccessResult(outputPath.isEmpty()

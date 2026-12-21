@@ -267,6 +267,12 @@ model and returns a textured GLB by default. To request Meshy remeshing, set
 `--target-tris` (MCP: `target_tris`) to 100–300,000; local game presets do not
 apply. The default backend remains local and does not upload your image.
 
+QtMesh retries rate-limited task polls within the original timeout. It never
+automatically resubmits a paid creation request. After submission, the CLI
+prints the Meshy task ID and MCP returns `meshyTaskId`, including on errors.
+Stopping the local wait does not cancel the remote task. Check its status
+before resubmitting to avoid paying twice.
+
 ---
 
 ### 🎨 Paint Tools
