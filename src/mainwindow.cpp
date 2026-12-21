@@ -1493,10 +1493,14 @@ void MainWindow::initToolBar()
     // Modeling shortcuts (#821 T3). Thickness / mirror settings live in the Edit Mode "Modeling" section.
     auto insetAction = new QAction(this);
     insetAction->setText(QStringLiteral("\u25A3"));  // white square containing black small square
-    insetAction->setToolTip(tr("Inset selected faces (thickness: Modeling section)"));
+    insetAction->setToolTip(tr("Inset selected faces: move the mouse to size it (right = thickness, up = depth), click or Enter to commit, Esc to cancel"));
     connect(insetAction, &QAction::triggered, this, []() {
         SentryReporter::addBreadcrumb("ui.action", "Toolbar: Inset");
-        EditModeController::instance()->insetSelection(EditModeController::instance()->insetThickness(), 0.0, false);
+        auto* c = EditModeController::instance();
+        // Interactive: move the mouse in the viewport to size it (click/Enter commit, Esc cancel).
+        // A second press, or no usable face selection, falls back to the one-shot numeric inset.
+        if (c->insetSessionActive()) c->commitInset();
+        else if (!c->beginInset(false)) c->insetSelection(c->insetThickness(), 0.0, false);
     });
     m_railActions.append(insetAction);
     insetAction->setObjectName("modeEditInsetAction");
@@ -3269,6 +3273,14 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
     // Edit mode shortcuts take priority when edit mode is active
     auto* editCtrl = EditModeController::instance();
 
+    // Interactive inset: Esc cancels, Enter commits, other keys are swallowed.
+    if (editCtrl->insetSessionActive()) {
+        if (event->key() == Qt::Key_Escape) editCtrl->cancelInset();
+        else if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) editCtrl->commitInset();
+        event->accept();
+        return;
+    }
+
     // Esc cancels an active bevel session regardless of current tool.
     if (editCtrl->bevelSessionActive() && event->key() == Qt::Key_Escape) {
         SentryReporter::addBreadcrumb("ui.shortcut", "Esc — cancel bevel");
@@ -4460,6 +4472,8 @@ void MainWindow::setTransformState(TransformOperator::TransformState newState)
     // choice — fires whether triggered by keyboard, menu, or toolbar).
     if (EditModeController::instance()->bevelSessionActive())
         EditModeController::instance()->commitBevel();
+    if (EditModeController::instance()->insetSessionActive())
+        EditModeController::instance()->commitInset();
 
     ui->actionSelect_Object->setChecked(newState == TransformOperator::TS_SELECT);
     ui->actionTranslate_Object->setChecked(newState == TransformOperator::TS_TRANSLATE);

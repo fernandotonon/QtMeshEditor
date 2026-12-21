@@ -610,6 +610,10 @@ void EditModeController::exitEditMode(bool commitChanges)
     // Knife session is always abandoned on exit — committing implicitly
     // would be surprising mid-cut.
     if (m_knifeSession.active) cancelKnife();
+    if (m_insetSession.active) {
+        if (commitChanges) commitInset();
+        else cancelInset();
+    }
 
     // A morph sculpt session is non-destructive: restore the base BEFORE the
     // normal commit so exiting Edit Mode never bakes the sculpt into the base.
@@ -4634,6 +4638,7 @@ int EditModeController::runModelingEdit(const QString& label,
     if (!m_editModeActive || !m_editableMesh || !m_editEntity) return 0;
     if (m_bevelSession.active) cancelBevel();
     if (m_knifeSession.active) cancelKnife();
+    if (m_insetSession.active) commitInset();
 
     auto originalSubMeshes = m_editableMesh->subMeshes();
     const auto preSelectedVerts = m_selectedVertices;
@@ -4682,6 +4687,110 @@ int EditModeController::insetSelection(double thickness, double depth, bool indi
         }
         return total;
     });
+}
+
+bool EditModeController::beginInset(bool individual)
+{
+    if (!m_editModeActive || !m_editableMesh || !m_editEntity) return false;
+    if (m_selectionMode != FaceMode || m_selectedFaces.empty()) return false;
+    if (m_bevelSession.active) cancelBevel();
+    if (m_knifeSession.active) cancelKnife();
+    if (m_insetSession.active) commitInset();
+    InsetSession s;
+    s.active = true;
+    s.individual = individual;
+    s.originalSubMeshes = m_editableMesh->subMeshes();
+    s.origSelectedFaces = m_selectedFaces;
+    const Ogre::AxisAlignedBox box = m_editableMesh->calculateBounds();
+    const float diag = box.isNull() ? 1.0f : std::max(box.getSize().length(), 1e-3f);
+    s.perPixel = diag / 600.0f;
+    s.thickness = std::max(0.0f, float(m_insetThickness));
+    m_insetSession = std::move(s);
+    SentryReporter::addBreadcrumb("edit_mode", "Inset: begin");
+    applyInsetPreview();
+    return true;
+}
+
+void EditModeController::applyInsetPreview()
+{
+    if (!m_insetSession.active || !m_editableMesh || !m_editEntity) return;
+    m_editableMesh->subMeshes() = m_insetSession.originalSubMeshes;
+    int base = 0;
+    for (EditableSubMesh& sm : m_editableMesh->subMeshes()) {
+        std::vector<uint32_t> local;
+        for (int g : m_insetSession.origSelectedFaces)
+            if (g >= base && g < base + int(sm.triangles.size())) local.push_back(uint32_t(g - base));
+        base += int(sm.triangles.size());
+        if (!local.empty())
+            ModelingOps::insetFaces(sm, local, m_insetSession.thickness, m_insetSession.depth, m_insetSession.individual);
+    }
+    if (m_normalsMode == 0) m_editableMesh->recalculateNormals();
+    else                    m_editableMesh->recalculateNormalsFlat();
+    m_editableMesh->resizeEntityBuffers(m_editEntity);
+    rewriteEntityAfterTopologyChange(m_editEntity);
+    m_selectedVertices.clear();
+    m_selectedEdges.clear();
+    m_selectedFaces.clear();
+    updateSelectionOverlay();
+    emit meshDataChanged();
+    emit editSelectionChanged();
+}
+
+void EditModeController::updateInset(double thickness, double depth)
+{
+    if (!m_insetSession.active) return;
+    m_insetSession.thickness = std::max(0.0f, float(thickness));
+    m_insetSession.depth = float(depth);
+    applyInsetPreview();
+}
+
+void EditModeController::updateInsetFromMouse(int x, int y)
+{
+    if (!m_insetSession.active) return;
+    if (!m_insetSession.haveOrigin) {
+        m_insetSession.haveOrigin = true;
+        m_insetSession.originX = x;
+        m_insetSession.originY = y;
+        return;
+    }
+    const float t0 = std::max(0.0f, float(m_insetThickness));
+    const float k = m_insetSession.perPixel;
+    updateInset(t0 + float(x - m_insetSession.originX) * k, float(m_insetSession.originY - y) * k);
+}
+
+void EditModeController::commitInset()
+{
+    if (!m_insetSession.active) return;
+    InsetSession s = std::move(m_insetSession);
+    m_insetSession = {};
+    SentryReporter::addBreadcrumb("edit_mode", QString("Inset: commit (thickness=%1, depth=%2)").arg(s.thickness).arg(s.depth));
+    UndoManager::getSingleton()->push(new EditMeshTopologyCommand(
+        std::move(s.originalSubMeshes), m_editableMesh->subMeshes(),
+        std::set<int>{}, std::set<std::pair<int,int>>{}, s.origSelectedFaces,
+        m_selectedVertices, m_selectedEdges, m_selectedFaces, QStringLiteral("Inset")));
+    validateMesh();
+    refreshNormalVisualizer();
+    emit editModeChanged();
+}
+
+void EditModeController::cancelInset()
+{
+    if (!m_insetSession.active) return;
+    SentryReporter::addBreadcrumb("edit_mode", "Inset: cancel");
+    InsetSession s = std::move(m_insetSession);
+    m_insetSession = {};
+    m_editableMesh->subMeshes() = std::move(s.originalSubMeshes);
+    m_selectedVertices.clear();
+    m_selectedEdges.clear();
+    m_selectedFaces = std::move(s.origSelectedFaces);
+    m_editableMesh->resizeEntityBuffers(m_editEntity);
+    rewriteEntityAfterTopologyChange(m_editEntity);
+    refreshNormalVisualizer();
+    updateSelectionOverlay();
+    validateMesh();
+    emit meshDataChanged();
+    emit editSelectionChanged();
+    emit editModeChanged();
 }
 
 int EditModeController::bridgeSelectedLoops(int segments)

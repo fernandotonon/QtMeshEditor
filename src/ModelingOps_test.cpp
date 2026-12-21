@@ -285,6 +285,11 @@ TEST(ModelingOpsController, SettingsAreValidatedAndOpsNoOpOutsideEditMode)
     EXPECT_EQ(c->proportionalFalloff(), QString("linear"));
     // Not in edit mode: every op is a clean no-op.
     EXPECT_EQ(c->insetSelection(0.1), 0);
+    EXPECT_FALSE(c->beginInset(false)); // interactive inset needs Edit Mode + a face selection
+    EXPECT_FALSE(c->insetSessionActive());
+    c->updateInset(0.2, 0.1);           // no session: harmless
+    c->commitInset();
+    c->cancelInset();
     EXPECT_EQ(c->bridgeSelectedLoops(1), 0);
     EXPECT_EQ(c->solidifyMesh(0.1), 0);
     EXPECT_EQ(c->symmetrizeMesh(0), 0);

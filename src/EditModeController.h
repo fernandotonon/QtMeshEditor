@@ -548,6 +548,19 @@ public:
     /// @{
     /// Inset the selected faces (Face mode). `individual` insets each face on its own.
     Q_INVOKABLE int insetSelection(double thickness, double depth = 0.0, bool individual = false);
+
+    /// @name Interactive inset (epic #821 T3): move the mouse in the viewport to size the inset, click/Enter to commit, Esc to cancel
+    /// Horizontal motion sets the thickness, vertical motion the depth (up = outward). The live preview re-runs the
+    /// SAME ModelingOps::insetFaces from the session's snapshot; commit pushes ONE undo step.
+    /// @{
+    Q_INVOKABLE bool beginInset(bool individual = false);
+    /// Mouse position in viewport pixels (the first call after begin records the origin).
+    void updateInsetFromMouse(int x, int y);
+    Q_INVOKABLE void updateInset(double thickness, double depth);
+    Q_INVOKABLE void commitInset();
+    Q_INVOKABLE void cancelInset();
+    bool insetSessionActive() const { return m_insetSession.active; }
+    /// @}
     /// Bridge two selected edge loops (Edge mode) with `segments` rows.
     Q_INVOKABLE int bridgeSelectedLoops(int segments = 1);
     /// Give every submesh wall thickness (0 = auto).
@@ -1155,6 +1168,19 @@ private:
         std::vector<float> profilePoints;
     };
     BevelSession m_bevelSession;
+
+    struct InsetSession {
+        bool active = false;
+        bool individual = false;
+        bool haveOrigin = false;
+        int originX = 0, originY = 0;
+        float perPixel = 0.001f;                 ///< world units per mouse pixel (bounding-box diagonal / 600)
+        float thickness = 0.0f, depth = 0.0f;
+        std::vector<EditableSubMesh> originalSubMeshes;
+        std::set<int> origSelectedFaces;
+    };
+    InsetSession m_insetSession;
+    void applyInsetPreview();
     std::unique_ptr<class BevelGizmo> m_bevelGizmo;
 
     // Knife session state — populated on beginKnife, mutated by each

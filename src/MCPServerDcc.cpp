@@ -653,7 +653,26 @@ QJsonObject MCPServer::toolEditModeSet(const QJsonObject& args)
             first = false;
         }
     }
-    QJsonObject o{{"edit_mode", em->isEditModeActive()}, {"selected_vertices", int(em->selectedVertices().size())},
+    if (args.contains("faces")) {
+        if (!em->isEditModeActive()) return makeErrorResult("Error: not in Edit Mode (edit_mode_set {enabled:true})");
+        em->setSelectionMode(EditModeController::FaceMode);
+        em->deselectAll();
+        bool first = true;
+        for (const QJsonValue& v : args.value("faces").toArray()) { em->selectFace(v.toInt(-1), !first); first = false; }
+    }
+    if (args.contains("inset")) {
+        const QString a = args.value("inset").toString();
+        if (a == "begin") { if (!em->beginInset(args.value("individual").toBool(false))) return makeErrorResult("Error: select faces first (edit_mode_set {faces:[...]}) in Edit Mode"); }
+        else if (a == "commit") em->commitInset();
+        else if (a == "cancel") em->cancelInset();
+        else return makeErrorResult("Error: inset must be begin, commit or cancel");
+    }
+    if (args.contains("inset_to")) {
+        const QJsonArray t = args.value("inset_to").toArray();
+        if (!em->insetSessionActive() || t.size() != 2) return makeErrorResult("Error: inset_to [thickness, depth] needs an active inset session (inset:'begin')");
+        em->updateInset(t[0].toDouble(), t[1].toDouble());
+    }
+    QJsonObject o{{"edit_mode", em->isEditModeActive()}, {"inset_active", em->insetSessionActive()}, {"selected_faces", int(em->selectedFaces().size())}, {"selected_vertices", int(em->selectedVertices().size())},
                   {"proportional", em->proportionalEnabled()}, {"radius", em->proportionalRadius()}, {"falloff", em->proportionalFalloff()},
                   {"connected_only", em->proportionalConnectedOnly()}, {"symmetry_axis", em->symmetryAxis()},
                   {"vertex_count", em->totalVertexCountForEdit()}};
@@ -816,6 +835,10 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
         {{"enabled", boolean("Enter (true) or leave (false) Edit Mode")},
          {"vertices", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "Global vertex indices to select"}}},
          {"report", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "Vertex indices to report positions for"}}},
+         {"faces", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "Global triangle indices to select (Face mode, replaces the selection)"}}},
+         {"inset", str("Interactive inset session: begin (needs selected faces) | commit | cancel")},
+         {"inset_to", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "[thickness, depth] for the live inset preview"}}},
+         {"individual", boolean("inset begin: inset each face on its own")},
          {"proportional", boolean("Proportional editing on/off")}, {"radius", number("Falloff radius in mesh-local units")},
          {"falloff", str("smooth, sphere, linear or sharp")}, {"connected_only", boolean("Geodesic (follow the surface) instead of straight distance")},
          {"symmetry_axis", str("off, x, y or z")}}, {});

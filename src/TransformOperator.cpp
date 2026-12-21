@@ -1283,6 +1283,13 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
             return;
         }
 
+        // Interactive inset: a click commits it (and is consumed).
+        if (editCtrl->insetSessionActive())
+        {
+            editCtrl->commitInset();
+            return;
+        }
+
         // Bevel session is active: priority path. If the click hits the
         // gizmo handle → start a width-drag; anywhere else → commit the
         // current width and fall through to normal selection.
@@ -1764,6 +1771,13 @@ void TransformOperator::mouseMoveEvent(QMouseEvent *e)
     if (editCtrl->knifeSessionActive() && m_pActiveWidget)
     {
         editCtrl->updateKnifeHover(m_pActiveWidget, e->pos().x(), e->pos().y());
+    }
+
+    // Interactive inset follows the mouse (no button needed).
+    if (EditModeController::instance()->insetSessionActive())
+    {
+        EditModeController::instance()->updateInsetFromMouse(e->pos().x(), e->pos().y());
+        return;
     }
 
     // Bevel gizmo drag: priority path.
