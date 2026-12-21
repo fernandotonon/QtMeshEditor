@@ -2,7 +2,7 @@
 
 #include "AssetScanController.h"
 #include "CloudCredentialStore.h"
-#include "CloudUploadDialog.h"
+#include "ProjectPackager.h"
 #include "CloudUploadPlanner.h"
 #include "SentryReporter.h"
 
@@ -411,7 +411,7 @@ void QtMeshCloudSession::uploadPackageFromAssets(const CloudPackageUploadRequest
             return;
         }
 
-        const PackageMetadata package = CloudUploadDialog::buildManifestForUpload(
+        const PackageMetadata package = ProjectPackager::buildManifestForUpload(
             req.mainAssetPath, req.selectedAbsolutePaths, req.projectName, scanSummary);
         if (package.files.isEmpty()) {
             invokeUploadFinished(self, false,

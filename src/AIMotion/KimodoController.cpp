@@ -1,3 +1,4 @@
+#include "EditorDialogs.h"
 #include "KimodoController.h"
 
 #include "HandShapes.h"
@@ -14,10 +15,8 @@
 
 #include <OgreEntity.h>
 
-#include <QApplication>
 #include <QDesktopServices>
 #include <QDir>
-#include <QFileDialog>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QSettings>
@@ -39,13 +38,6 @@ std::unique_ptr<KimodoController>& holder()
 
 QString motionRoot() { return QDir(AppStorage::persistentRoot()).filePath(QStringLiteral("generated_motion")); }
 
-QWidget* dialogParent()
-{
-    QApplication::processEvents();
-    QWidget* p = QApplication::activeWindow();
-    if (p) { p->raise(); p->activateWindow(); }
-    return p;
-}
 
 } // namespace
 
@@ -467,9 +459,9 @@ bool KimodoController::applyMotionFiles(const QStringList& files, bool rootMotio
 bool KimodoController::applyMotionFile(bool rootMotion, bool footPin)
 {
     const QString start = m_lastMotionDir.isEmpty() ? motionRoot() : m_lastMotionDir;
-    const QStringList files = QFileDialog::getOpenFileNames(dialogParent(), QStringLiteral("Apply saved motion"), start,
-                                                            QStringLiteral("QtMeshEditor motion (*.npz)"), nullptr,
-                                                            QFileDialog::DontUseNativeDialog);
+    const QStringList files = EditorDialogs::select(nullptr, EditorDialogs::Selection::Multiple,
+        QStringLiteral("Apply saved motion"), start,
+                                                            QStringLiteral("QtMeshEditor motion (*.npz)"));
     return !files.isEmpty() && applyMotionFiles(files, rootMotion, footPin);
 }
 

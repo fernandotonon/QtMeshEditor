@@ -29,49 +29,43 @@ THE SOFTWARE.
 #ifndef EDITOR_VIEWPORT_H
 #define EDITOR_VIEWPORT_H
 
-#include <QtWidgets>
+#include <QObject>
+#include <QWindow>
+#include <QQuickItem>
+#include <QPointer>
 
 class OgreWidget;
 class MainWindow;
-class ViewportTitleBar;
 
-class EditorViewport : public QDockWidget
+class EditorViewport : public QObject
 {
     Q_OBJECT
-
+    Q_PROPERTY(QWindow* surface READ surface CONSTANT)
+    Q_PROPERTY(QString title READ windowTitle CONSTANT)
+    Q_PROPERTY(bool manualPreview READ manualPreview NOTIFY previewChanged)
 public:
-    explicit EditorViewport(MainWindow* parent, int index = 0);
-    ~EditorViewport();
-
-    int           getIndex()      const;
-    OgreWidget*   getOgreWidget() const;
-    MainWindow*   getMainWindow() const;
-
-    /// Custom title bar built in the constructor — exposed for tests so they
-    /// can verify the embedded G/N/I toolbuttons are wired to the right
-    /// QActions without poking at private layout state.
-    ViewportTitleBar* titleBarWidgetCustom() const { return m_titleBar; }
+    EditorViewport(MainWindow* parent, int index);
+    ~EditorViewport() override;
+    int getIndex() const { return m_index; }
+    QString windowTitle() const { return tr("Viewport %1").arg(m_index); }
+    OgreWidget* getOgreWidget() const;
+    MainWindow* getMainWindow() const { return m_mainWindow; }
+    QWindow* surface() const;
+    Q_INVOKABLE void placeIn(QQuickItem* area);
+    void syncGeometry();
+    bool manualPreview() const;
+    Q_INVOKABLE void setManualPreview(bool manual);
+    Q_INVOKABLE void inheritPreview(EditorViewport* other);
+    Q_INVOKABLE void close() { emit widgetAboutToClose(this); }
 
 signals:
-    void widgetAboutToClose(EditorViewport* const& widget);
-
-    //TODO add another function to do the job and put the events protected
-public:
-
-protected:
-    virtual void closeEvent(QCloseEvent *e);
-    virtual void paintEvent(QPaintEvent *e);
+    void widgetAboutToClose(EditorViewport* viewport);
+    void previewChanged();
 
 private:
-    void setupPreviewOverrideMenu();
-
-    int                 mIndex;
-    OgreWidget*         m_pOgreWidget;
-    MainWindow*         m_pMainWindow;
-    ViewportTitleBar*   m_titleBar = nullptr;
-
+    QPointer<QQuickItem> m_area;
+    int m_index;
+    MainWindow* m_mainWindow;
+    QPointer<OgreWidget> m_surface;
 };
-
-
-#endif //EDITOR_VIEWPORT_H
-
+#endif

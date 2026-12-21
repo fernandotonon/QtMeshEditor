@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "node-0",
+      "op": "Import mesh",
+      "x": 0,
+      "y": 30,
+      "value": ""
+    },
+    {
+      "id": "node-1",
+      "op": "Optimize",
+      "x": 290,
+      "y": 30,
+      "value": "0.5",
+      "parent": "node-0",
+      "edge": "edge-1"
+    },
+    {
+      "id": "node-2",
+      "op": "Quality report",
+      "x": 580,
+      "y": 30,
+      "value": "",
+      "parent": "node-1",
+      "edge": "edge-2"
+    }
+  ]
+}

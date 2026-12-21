@@ -2,17 +2,13 @@
 
 #include "SentryReporter.h"
 
-#include <QHBoxLayout>
-#include <QLabel>
-#include <QLineEdit>
-#include <QListView>
 #include <QLocale>
+#include <QColor>
+#include <QPixmap>
 #include <QMimeData>
 #include <QPainter>
-#include <QTabWidget>
-#include <QToolButton>
+#include <QBuffer>
 #include <QUrl>
-#include <QVBoxLayout>
 
 namespace {
 
@@ -90,6 +86,13 @@ QVariant PS1ExtractedAssetModel::data(const QModelIndex &index, int role) const
         if (tile.instanced)
             tt += QStringLiteral("\nInstanced (drag to scene to add another copy)");
         return tt;
+    }
+    case Qt::UserRole + 2: {
+        QByteArray data;
+        QBuffer buffer(&data);
+        buffer.open(QIODevice::WriteOnly);
+        tile.thumbnail.save(&buffer, "PNG");
+        return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(data.toBase64());
     }
     case Qt::UserRole:
         return tile.assetId;
@@ -202,159 +205,10 @@ bool PS1ExtractedAssetFilter::filterAcceptsRow(int sourceRow, const QModelIndex 
     return true;
 }
 
-// --- Browser --------------------------------------------------------------
-
-PS1ExtractedAssetBrowser::PS1ExtractedAssetBrowser(PS1CapturedAssets *store, QWidget *parent)
-    : QWidget(parent)
-    , m_store(store)
+QHash<int, QByteArray> PS1ExtractedAssetModel::roleNames() const
 {
-    auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(6, 6, 6, 6);
-    root->setSpacing(4);
-
-    m_countsLabel = new QLabel(this);
-    root->addWidget(m_countsLabel);
-
-    auto *chipRow = new QHBoxLayout();
-    chipRow->setSpacing(4);
-    auto makeChip = [this](const QString &text) {
-        auto *btn = new QToolButton(this);
-        btn->setText(text);
-        btn->setCheckable(true);
-        btn->setChecked(true);
-        return btn;
-    };
-    m_chipTextured = makeChip(tr("Textured"));
-    m_chipColored = makeChip(tr("Colored only"));
-    m_chipInstanced = makeChip(tr("Instanced"));
-    chipRow->addWidget(m_chipTextured);
-    chipRow->addWidget(m_chipColored);
-    chipRow->addWidget(m_chipInstanced);
-    m_searchEdit = new QLineEdit(this);
-    m_searchEdit->setPlaceholderText(tr("Search asset name…"));
-    m_searchEdit->setClearButtonEnabled(true);
-    chipRow->addWidget(m_searchEdit, /*stretch*/ 1);
-    root->addLayout(chipRow);
-
-    auto makeListView = [this]() {
-        auto *view = new QListView(this);
-        view->setViewMode(QListView::IconMode);
-        view->setIconSize(QSize(kThumbnailSize, kThumbnailSize));
-        view->setResizeMode(QListView::Adjust);
-        view->setSpacing(8);
-        view->setMovement(QListView::Static);
-        view->setUniformItemSizes(true);
-        view->setSelectionMode(QAbstractItemView::SingleSelection);
-        view->setDragEnabled(true);
-        view->setDragDropMode(QAbstractItemView::DragOnly);
-        return view;
-    };
-
-    m_meshView = makeListView();
-    m_textureView = makeListView();
-    m_materialView = makeListView();
-
-    m_meshModel = new PS1ExtractedAssetModel(ExtractedAssetKind::Mesh, this);
-    m_textureModel = new PS1ExtractedAssetModel(ExtractedAssetKind::Texture, this);
-    m_materialModel = new PS1ExtractedAssetModel(ExtractedAssetKind::Material, this);
-    m_meshFilter = new PS1ExtractedAssetFilter(this);
-    m_textureFilter = new PS1ExtractedAssetFilter(this);
-    m_materialFilter = new PS1ExtractedAssetFilter(this);
-    m_meshFilter->setSourceModel(m_meshModel);
-    m_textureFilter->setSourceModel(m_textureModel);
-    m_materialFilter->setSourceModel(m_materialModel);
-    m_meshView->setModel(m_meshFilter);
-    m_textureView->setModel(m_textureFilter);
-    m_materialView->setModel(m_materialFilter);
-
-    connect(m_meshView, &QListView::doubleClicked, this,
-            &PS1ExtractedAssetBrowser::onMeshActivated);
-
-    m_tabs = new QTabWidget(this);
-    m_tabs->addTab(m_meshView, tr("Meshes"));
-    m_tabs->addTab(m_textureView, tr("Textures"));
-    m_tabs->addTab(m_materialView, tr("Materials"));
-    root->addWidget(m_tabs, /*stretch*/ 1);
-
-    auto applySearch = [this](const QString &t) {
-        m_meshFilter->setSearchText(t);
-        m_textureFilter->setSearchText(t);
-        m_materialFilter->setSearchText(t);
-    };
-    connect(m_searchEdit, &QLineEdit::textChanged, this, applySearch);
-    connect(m_chipTextured, &QToolButton::toggled, this, [this](bool on) {
-        SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
-                                      QStringLiteral("ps1_rip_browser_chip_textured=%1")
-                                          .arg(on ? 1 : 0));
-        m_meshFilter->setShowTextured(on);
-        m_textureFilter->setShowTextured(on);
-        m_materialFilter->setShowTextured(on);
-    });
-    connect(m_chipColored, &QToolButton::toggled, this, [this](bool on) {
-        SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
-                                      QStringLiteral("ps1_rip_browser_chip_colored=%1")
-                                          .arg(on ? 1 : 0));
-        m_meshFilter->setShowColoredOnly(on);
-        m_textureFilter->setShowColoredOnly(on);
-        m_materialFilter->setShowColoredOnly(on);
-    });
-    connect(m_chipInstanced, &QToolButton::toggled, this, [this](bool on) {
-        SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
-                                      QStringLiteral("ps1_rip_browser_chip_instanced=%1")
-                                          .arg(on ? 1 : 0));
-        m_meshFilter->setShowInstanced(on);
-        m_textureFilter->setShowInstanced(on);
-        m_materialFilter->setShowInstanced(on);
-    });
-
-    if (m_store)
-        connect(m_store, &PS1CapturedAssets::captureSetChanged, this,
-                &PS1ExtractedAssetBrowser::onCaptureSetChanged);
-    rebuildModels();
-    // Populate the counts label up front so the "No capture yet" hint is
-    // visible from the moment the dock is shown, and any pre-existing
-    // capture (e.g. ripper reopened after a successful frame capture in
-    // the same session) is reflected without waiting for the next
-    // captureSetChanged signal (#679 review feedback).
-    refreshHeader();
-}
-
-void PS1ExtractedAssetBrowser::refreshHeader()
-{
-    if (!m_countsLabel)
-        return;
-    if (!m_store || !m_store->hasCapture()) {
-        m_countsLabel->setText(tr("No capture yet — Capture Frame or Capture Scene to populate."));
-        return;
-    }
-    const CapturedAssetSet &set = m_store->captureSet();
-    m_countsLabel->setText(
-        tr("Captured: %1 prims · %2 unique meshes · %3 textures")
-            .arg(QLocale().toString(set.totalPrims))
-            .arg(QLocale().toString(set.uniqueMeshes.size()))
-            .arg(QLocale().toString(set.uniqueTextureIds.size())));
-}
-
-void PS1ExtractedAssetBrowser::onCaptureSetChanged()
-{
-    rebuildModels();
-    refreshHeader();
-}
-
-void PS1ExtractedAssetBrowser::onMeshActivated(const QModelIndex &index)
-{
-    if (!index.isValid())
-        return;
-    const QModelIndex src = m_meshFilter->mapToSource(index);
-    if (src.row() < 0 || src.row() >= m_meshModel->tiles().size())
-        return;
-    const ExtractedAssetTile &tile = m_meshModel->tiles().at(src.row());
-    SentryReporter::addBreadcrumb(
-        QStringLiteral("ps1.rip.inspector.promote"),
-        QStringLiteral("source=browser-doubleclick asset=%1 mesh=%2")
-            .arg(tile.assetId)
-            .arg(tile.meshIndex));
-    emit instantiateMesh(tile.meshIndex, tile.assetId);
+    return {{Qt::DisplayRole, "display"}, {Qt::ToolTipRole, "details"}, {Qt::UserRole, "assetId"},
+            {Qt::UserRole + 1, "meshIndex"}, {Qt::UserRole + 2, "thumbnail"}};
 }
 
 QVector<ExtractedAssetTile>
@@ -385,7 +239,7 @@ PS1ExtractedAssetBrowser::buildTilesForKind(const CapturedAssetSet &set, Extract
             }
             tile.textured = anyTextured;
             tile.coloredOnly = !anyTextured;
-            tile.displayName = tr("Mesh %1 · %2 tris · %3 inst")
+            tile.displayName = QObject::tr("Mesh %1 · %2 tris · %3 inst")
                                    .arg(i)
                                    .arg(mesh.triangleCount)
                                    .arg(tile.instanceCount);
@@ -460,18 +314,4 @@ QImage PS1ExtractedAssetBrowser::placeholderThumbnail(const QString &caption, co
     p.setFont(f);
     p.drawText(img.rect(), Qt::AlignCenter, caption);
     return img;
-}
-
-void PS1ExtractedAssetBrowser::rebuildModels()
-{
-    if (!m_store) {
-        m_meshModel->setTiles({});
-        m_textureModel->setTiles({});
-        m_materialModel->setTiles({});
-        return;
-    }
-    const CapturedAssetSet &set = m_store->captureSet();
-    m_meshModel->setTiles(buildTilesForKind(set, ExtractedAssetKind::Mesh));
-    m_textureModel->setTiles(buildTilesForKind(set, ExtractedAssetKind::Texture));
-    m_materialModel->setTiles(buildTilesForKind(set, ExtractedAssetKind::Material));
 }

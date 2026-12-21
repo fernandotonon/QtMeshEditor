@@ -8,7 +8,7 @@
 
 TEST(AppBranding, DisplayNameAndTechnicalNameStaySeparate)
 {
-    EXPECT_EQ(AppBranding::displayName(), QStringLiteral("QtMesh Editor"));
+    EXPECT_EQ(AppBranding::displayName(), QStringLiteral("QtMesh Platform"));
     // Persisted identifier (QSettings org/app name, AppData, credentials):
     // changing it would orphan existing installs.
     EXPECT_EQ(AppBranding::technicalName(), QStringLiteral("QtMeshEditor"));
@@ -17,10 +17,10 @@ TEST(AppBranding, DisplayNameAndTechnicalNameStaySeparate)
 TEST(AppBranding, WelcomeAndAboutShowTheDisplayName)
 {
     WelcomeDialog welcome;
-    EXPECT_EQ(welcome.windowTitle(), QStringLiteral("Welcome to QtMesh Editor"));
+    EXPECT_EQ(welcome.windowTitle(), QStringLiteral("Welcome to QtMesh Platform"));
 
     About about;
-    EXPECT_EQ(about.windowTitle(), QStringLiteral("About QtMesh Editor"));
+    EXPECT_EQ(about.windowTitle(), QStringLiteral("About QtMesh Platform"));
 
     for (QWidget* w : {static_cast<QWidget*>(&welcome), static_cast<QWidget*>(&about)}) {
         bool sawName = false;

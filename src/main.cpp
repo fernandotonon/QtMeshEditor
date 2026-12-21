@@ -1,12 +1,11 @@
-#include <QApplication>
+#include <QGuiApplication>
 #include <QCoreApplication>
-#include <QMessageBox>
-#include "WelcomeDialog.h"
+#include "EditorDialogs.h"
+#include "WelcomeScreenController.h"
 #include "GamificationManager.h"
 #include <QPalette>
 #include <QDebug>
 #include <QTimer>
-#include <QStyleFactory>
 #include <QSettings>
 #include <QSysInfo>
 #include <QLibraryInfo>
@@ -46,7 +45,6 @@
 #include "updater/UpdaterController.h"
 #include "updater/UpdaterTelemetry.h"
 #endif
-#include "NativeMessageBoxGuard.h"
 
 #ifndef Q_OS_WIN
 #include <unistd.h>
@@ -77,13 +75,13 @@ static void setSentrySessionTags(const QString& launchMode)
 // Contents/MacOS/QtMeshEditor`), Qt resolves applicationDirPath() to the symlink
 // directory, so it never finds `Contents/Resources/qt.conf` and can't locate the
 // bundled Qt plugins / QML modules under `Contents/PlugIns`. The GUI opens but
-// every QQuickWidget (Inspector, mode bar, Context panel, menus) renders BLANK
+// every QML panel (Inspector, mode bar, Context panel, menus) renders BLANK
 // WHITE because its QML fails to load. Double-clicking the .app works because
 // Launch Services runs the binary with the bundle as its context.
 //
 // Fix: resolve the REAL executable path (follow the symlink), and if it sits in
 // `…/X.app/Contents/MacOS`, point Qt's plugin + QML import search at the bundle's
-// `PlugIns` / `PlugIns/qml` explicitly. Must run before QApplication so the env
+// `PlugIns` / `PlugIns/qml` explicitly. Must run before QGuiApplication so the env
 // vars take effect before Qt probes its paths. No-op when already launched inside
 // the bundle (the paths just get re-affirmed).
 // Returns the bundle PlugIns dir it pointed Qt at, or an empty string if it did
@@ -144,7 +142,7 @@ int main(int argc, char *argv[])
     forceX11PlatformIfNeeded();
 #endif
 
-    // CLI pipeline mode detection — check before creating QApplication
+    // CLI pipeline mode detection — check before creating QGuiApplication
     if (AppLaunchHandler::isCliInvocation(argc, argv)) {
 #ifdef Q_OS_WIN
             // QtMeshEditor.exe is a WIN32 GUI subsystem executable — it has no
@@ -170,7 +168,7 @@ int main(int argc, char *argv[])
         return CLIPipeline::run(argc, argv);
     }
 
-    // Check for MCP server mode before creating QApplication
+    // Check for MCP server mode before creating QGuiApplication
     bool mcpOnlyMode = false;
     bool mcpWithGuiMode = false;
     int httpPort = 8080;
@@ -272,43 +270,27 @@ int main(int argc, char *argv[])
     QString bundlePluginsApplied;   // non-empty if the macOS symlink fix ran
 #ifdef Q_OS_MACOS
     // Make a Homebrew CLI-symlink launch (qtmesheditor) find the bundle's Qt
-    // plugins / QML modules, so its QQuickWidgets don't render blank white.
+    // plugins and QML modules.
     bundlePluginsApplied = fixBundlePathsForSymlinkLaunch(argv[0]);
 #endif
 
-    // Set Qt Quick Controls style before creating QApplication
+    // Set Qt Quick Controls style before creating QGuiApplication
     // This prevents issues with native macOS style not supporting customization
     QQuickStyle::setStyle("Basic");
 
-    // Force the Qt Quick *software* scene-graph backend BEFORE QApplication.
-    // Every QML surface (the Inspector / Context / Material QQuickWidgets in
-    // their docks, the ViewCube, etc.) runs software-rendered to avoid GL/Metal
-    // conflicts with Ogre's direct-to-native rendering. The MainWindow ctor used
-    // to set this, but by then Qt has already probed and locked the default RHI
-    // (Metal/GL) on first QQuickWidget init — too late. In a deployed .app the
-    // embedded dock QQuickWidgets then fail to composite and render BLANK WHITE
-    // (issue: Homebrew build shows white Inspector/Context panels) while a
-    // dev-SDK run happened to still paint. `QSGRendererInterface::setGraphicsApi`
-    // / `QSG_RHI_BACKEND` only take effect if set before the scene graph
-    // initialises, so they belong here, ahead of QApplication.
+    // Choose the software scene graph before Qt initializes the RHI.
+    // Ogre owns the native GL surfaces underneath the QML controls.
     qputenv("QSG_RHI_BACKEND", "software");
     qputenv("QT_QUICK_BACKEND", "software");
 #ifdef ENABLE_MOCAP
-    // Before QApplication: Qt Multimedia's FFmpeg backend probes VA-API during
+    // Before QGuiApplication: Qt Multimedia's FFmpeg backend probes VA-API during
     // integration init; on some Linux/NVIDIA setups that crashes inside
     // QMediaDevices::videoInputs() when the Performance Capture panel expands.
     MocapCameraHints::ensureMultimediaBackendSafe();
 #endif
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
 
-    QApplication a(argc, argv);
-
-#ifdef Q_OS_MACOS
-    // A native QMessageBox (NSAlert) crashes on macOS 27 — see
-    // NativeMessageBoxGuard.h. Route every message box through Qt's widget
-    // implementation; native file/colour dialogs are unaffected.
-    NativeMessageBoxGuard::install(&a);
-#endif
+    QGuiApplication a(argc, argv);
 
     OnnxRuntimeSettings::prepareRuntimeEnvironment();
     (void)OnnxRuntimeSettings::instance();
@@ -359,11 +341,9 @@ int main(int argc, char *argv[])
     // weights into $SNAP_USER_COMMON first so upgrades stop filling the disk.
     AppStorage::migrateHeavyDataFromRevisionScopedStorage();
 
-    a.setStyle(QStyleFactory::create("Fusion"));
     ThemeManager::applySavedThemeFromSettings();
 
     // Sentry crash reporting: show consent dialog on first launch
-    // (requires QApplication to exist for QMessageBox)
     if (SentryReporter::isFirstLaunch()) {
         SentryReporter::showConsentDialog();
     }
@@ -392,59 +372,9 @@ int main(int argc, char *argv[])
     }
 #endif
 
-    // Register QML types
-    qmlRegisterSingletonType<MaterialEditorQML>("MaterialEditorQML", 1, 0, "MaterialEditorQML",
-        [](QQmlEngine *engine, QJSEngine *scriptEngine) -> QObject* {
-            return MaterialEditorQML::qmlInstance(engine, scriptEngine);
-        });
-
-    // Register LLMManager singleton for QML
-    qmlRegisterSingletonType<LLMManager>("MaterialEditorQML", 1, 0, "LLMManager",
-        [](QQmlEngine *engine, QJSEngine *scriptEngine) -> QObject* {
-            return LLMManager::qmlInstance(engine, scriptEngine);
-        });
-
-    qmlRegisterSingletonType<OnnxRuntimeSettings>("MaterialEditorQML", 1, 0, "OnnxRuntimeSettings",
-        [](QQmlEngine *engine, QJSEngine *scriptEngine) -> QObject* {
-            return OnnxRuntimeSettings::qmlInstance(engine, scriptEngine);
-        });
-
-    // Register ModelDownloader singleton for QML
-    qmlRegisterSingletonType<ModelDownloader>("MaterialEditorQML", 1, 0, "ModelDownloader",
-        [](QQmlEngine *engine, QJSEngine *scriptEngine) -> QObject* {
-            return ModelDownloader::qmlInstance(engine, scriptEngine);
-        });
-
-    qmlRegisterSingletonType<AIModelCatalog>("MaterialEditorQML", 1, 0, "AIModelCatalog",
-        [](QQmlEngine *engine, QJSEngine *scriptEngine) -> QObject* {
-            return AIModelCatalog::qmlInstance(engine, scriptEngine);
-        });
-
 #ifdef ENABLE_STABLE_DIFFUSION
-    // Register SDManager singleton for QML
-    qmlRegisterSingletonType<SDManager>("MaterialEditorQML", 1, 0, "SDManager",
-        [](QQmlEngine *engine, QJSEngine *scriptEngine) -> QObject* {
-            return SDManager::qmlInstance(engine, scriptEngine);
-        });
-
-    // Eagerly create SDManager so it scans for models at startup
     SDManager::instance();
 #endif
-
-    // Register QMLMaterialHighlighter for QML use
-    qmlRegisterType<QMLMaterialHighlighter>("MaterialEditorQML", 1, 0, "MaterialHighlighter");
-
-    // Register PropertiesPanelController singleton for QML
-    qmlRegisterSingletonType<PropertiesPanelController>("PropertiesPanel", 1, 0, "PropertiesPanelController",
-        [](QQmlEngine *engine, QJSEngine *scriptEngine) -> QObject* {
-            return PropertiesPanelController::qmlInstance(engine, scriptEngine);
-        });
-
-    // Register ThemeManager singleton for QML
-    qmlRegisterSingletonType<ThemeManager>("ThemeManager", 1, 0, "ThemeManager",
-        [](QQmlEngine *engine, QJSEngine *scriptEngine) -> QObject* {
-            return ThemeManager::qmlInstance(engine, scriptEngine);
-        });
 
     const QStringList launchPaths = AppLaunchHandler::collectGuiLaunchPaths(a.arguments());
     AppLaunchHandler launchHandler;
@@ -452,32 +382,12 @@ int main(int argc, char *argv[])
         return 0;
     launchHandler.startSingleInstanceServer();
 
-    // Buffer OS file requests until MainWindow exists (welcome dialog is modal).
+    // Buffer OS file requests until the editor is ready.
     QStringList queuedLaunchPaths = launchPaths;
     QObject::connect(&launchHandler, &AppLaunchHandler::filesRequested, &a,
                      [&queuedLaunchPaths](const QStringList& paths) {
                          queuedLaunchPaths.append(paths);
                      });
-
-    // Show welcome dialog before creating MainWindow (skip when OS opened a file)
-    QString welcomeOpenFile;
-    bool welcomeNewScene = false;
-    if (launchPaths.isEmpty() && WelcomeDialog::shouldShow()) {
-        WelcomeDialog welcome;
-        // The "try this next" card (E-P5). The manager is a process singleton
-        // MainWindow creates anyway; creating it here only reads local state.
-        auto* gamify = GamificationManager::instance();
-        welcome.setDiscoverySuggestion(gamify->suggestion(), [gamify](const QString& key) {
-            gamify->dismissSuggestion(key);
-        });
-        welcome.exec();
-        if (welcome.userAction() == WelcomeDialog::OpenFile ||
-            welcome.userAction() == WelcomeDialog::OpenRecent) {
-            welcomeOpenFile = welcome.selectedFile();
-        } else if (welcome.userAction() == WelcomeDialog::NewScene) {
-            welcomeNewScene = true;
-        }
-    }
 
     int result = 0;
     try {
@@ -496,10 +406,8 @@ int main(int argc, char *argv[])
             QTimer::singleShot(0, &w, [&w, queuedLaunchPaths]() {
                 w.openLaunchFiles(queuedLaunchPaths);
             });
-        } else if (!welcomeOpenFile.isEmpty()) {
-            QTimer::singleShot(0, &w, [&w, welcomeOpenFile]() {
-                w.loadFile(welcomeOpenFile);
-            });
+        } else if (WelcomeScreenController::instance()->shouldShow()) {
+            WelcomeScreenController::instance()->setVisible(true);
         }
 
         // Start MCP server alongside GUI if requested
@@ -516,13 +424,13 @@ int main(int argc, char *argv[])
 
         result = a.exec();
     } catch (const std::exception& e) {
-        QMessageBox::critical(nullptr, "QtMesh Editor - Startup Error",
+        EditorDialogs::startupMessage("QtMesh Editor - Startup Error",
             QString("QtMesh Editor failed to start:\n\n%1\n\n"
                     "Please ensure your GPU drivers are up to date and OpenGL is available.")
                 .arg(QString::fromStdString(e.what())));
         result = 1;
     } catch (...) {
-        QMessageBox::critical(nullptr, "QtMesh Editor - Startup Error",
+        EditorDialogs::startupMessage("QtMesh Editor - Startup Error",
             "QtMesh Editor failed to start due to an unexpected error.\n\n"
             "Please ensure your GPU drivers are up to date and OpenGL is available.");
         result = 1;

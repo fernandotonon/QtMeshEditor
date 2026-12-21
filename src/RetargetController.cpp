@@ -8,6 +8,7 @@ The MIT License
 -----------------------------------------------------------------------------------
 */
 
+#include "EditorDialogs.h"
 #include "RetargetController.h"
 
 #include "GamificationManager.h"
@@ -18,8 +19,6 @@ The MIT License
 #include "UndoManager.h"
 #include "commands/RetargetAnimationCommand.h"
 
-#include <QApplication>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QSet>
 #include <QStandardPaths>
@@ -38,13 +37,6 @@ RetargetController* RetargetController::s_instance = nullptr;
 namespace {
 constexpr const char* kPreviewAnim = "__qtme_retarget_preview";
 
-QWidget* dialogParent()
-{
-    QApplication::processEvents();
-    QWidget* p = QApplication::activeWindow();
-    if (p) { p->raise(); p->activateWindow(); }
-    return p;
-}
 }  // namespace
 
 RetargetController* RetargetController::instance()
@@ -358,20 +350,20 @@ bool RetargetController::saveBoneMapTo(const QString& path)
 
 bool RetargetController::loadBoneMapFile()
 {
-    const QString path = QFileDialog::getOpenFileName(
-        dialogParent(), QStringLiteral("Load bone map"),
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
+        QStringLiteral("Load bone map"),
         QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
-        QStringLiteral("Bone maps (*.bonemap *.json)"), nullptr, QFileDialog::DontUseNativeDialog);
+        QStringLiteral("Bone maps (*.bonemap *.json)"));
     return !path.isEmpty() && loadBoneMapFrom(path);
 }
 
 bool RetargetController::saveBoneMapFile()
 {
-    QString path = QFileDialog::getSaveFileName(
-        dialogParent(), QStringLiteral("Save bone map"),
+    QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
+        QStringLiteral("Save bone map"),
         QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
             + QStringLiteral("/mapping.bonemap"),
-        QStringLiteral("Bone maps (*.bonemap)"), nullptr, QFileDialog::DontUseNativeDialog);
+        QStringLiteral("Bone maps (*.bonemap)"));
     if (path.isEmpty()) return false;
     if (!path.endsWith(QLatin1String(".bonemap"))) path += QStringLiteral(".bonemap");
     return saveBoneMapTo(path);
@@ -379,11 +371,10 @@ bool RetargetController::saveBoneMapFile()
 
 bool RetargetController::importSourceFile()
 {
-    const QString path = QFileDialog::getOpenFileName(
-        dialogParent(), QStringLiteral("Import animation source"),
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
+        QStringLiteral("Import animation source"),
         QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
-        QStringLiteral("Animated meshes (*.fbx *.glb *.gltf *.dae *.mesh *.bvh);;All files (*)"),
-        nullptr, QFileDialog::DontUseNativeDialog);
+        QStringLiteral("Animated meshes (*.fbx *.glb *.gltf *.dae *.mesh *.bvh);;All files (*)"));
     if (path.isEmpty()) return false;
     const QSet<QString> before(m_entities.begin(), m_entities.end());
     SentryReporter::addBreadcrumb(QStringLiteral("file.import"),

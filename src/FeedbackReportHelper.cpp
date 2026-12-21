@@ -3,9 +3,7 @@
 #include "FeedbackDiagnostics.h"
 #include "SentryReporter.h"
 
-#include <QAbstractButton>
-#include <QMessageBox>
-#include <QPushButton>
+#include "EditorDialogs.h"
 
 namespace {
 
@@ -18,7 +16,7 @@ void FeedbackReportHelper::setOpenFeedbackHandler(OpenFeedbackHandler handler)
     g_openFeedbackHandler = std::move(handler);
 }
 
-bool FeedbackReportHelper::showFailureWithReportOption(QWidget* parent,
+bool FeedbackReportHelper::showFailureWithReportOption(QObject* /*parent*/,
                                                          const QString& title,
                                                          const QString& text,
                                                          const FeedbackPrefill& prefill)
@@ -28,21 +26,11 @@ bool FeedbackReportHelper::showFailureWithReportOption(QWidget* parent,
                                              prefill.errorCode,
                                              prefill.errorMessage);
 
-    QMessageBox box(parent);
-    box.setIcon(QMessageBox::Warning);
-    box.setWindowTitle(title);
-    box.setText(text);
-    box.setStandardButtons(QMessageBox::Ok);
-    QPushButton* reportButton =
-        box.addButton(QObject::tr("Report Problem…"), QMessageBox::ActionRole);
-    if (auto* okButton = qobject_cast<QPushButton*>(box.button(QMessageBox::Ok)))
-        box.setDefaultButton(okButton);
-
     SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
                                   QStringLiteral("Import/export failure shown: %1").arg(title));
 
-    box.exec();
-    if (box.clickedButton() == reportButton) {
+    if (EditorDialogs::choose(nullptr, title, text,
+            {QObject::tr("OK"), QObject::tr("Report Problem…")}) == 1) {
         SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
                                       QStringLiteral("Report Problem chosen after failure"));
         if (g_openFeedbackHandler)

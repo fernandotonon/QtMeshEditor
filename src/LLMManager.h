@@ -66,6 +66,7 @@ public:
     bool isModelLoaded() const;
     bool isLoading() const { return m_isLoading; }
     QString currentModelName() const { return m_currentModelName; }
+    QString currentModelPath() const { return m_currentModelPath; }
     QStringList availableModels() const;
     QList<ModelInfo> getRecommendedModels() const;
 
@@ -198,6 +199,7 @@ private:
 
     QString m_modelsDirectory;
     QString m_currentModelName;
+    QString m_currentModelPath;
     QString m_lastModelName;
     QStringList m_availableModels;
     QList<ModelInfo> m_recommendedModels;

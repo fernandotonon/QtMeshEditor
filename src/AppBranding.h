@@ -6,7 +6,7 @@
 /**
  * @brief Product naming: the display name and the technical name are SEPARATE.
  *
- * "QtMesh Editor" is the product name users see (part of the QtMesh family:
+ * "QtMesh Platform" is the product name users see (part of the QtMesh family:
  * QtMesh Cloud, QtMesh ID, QtMesh Games). "QtMeshEditor" stays the technical
  * identifier everywhere it is persisted or matched: the Qt organization and
  * application names (QSettings, AppData paths, credentials, recent files),
@@ -18,7 +18,7 @@
 namespace AppBranding {
 
 /// What the user reads: titles, headings, dialogs, store listings.
-inline QString displayName() { return QStringLiteral("QtMesh Editor"); }
+inline QString displayName() { return QStringLiteral("QtMesh Platform"); }
 
 /// Persisted / matched identifier. Do not change (see above).
 inline QString technicalName() { return QStringLiteral("QtMeshEditor"); }

@@ -1,7 +1,8 @@
+#include <QWindow>
 #include "SkinWeightController.h"
 
 #include "AnimationControlController.h"
-#include "AnimationWidget.h"
+#include "AnimationOverlays.h"
 #include "BoneNamingMap.h"
 #include "BoneWeightOverlay.h"
 #include "EditModeController.h"
@@ -26,7 +27,11 @@
 #include <OgreSkeleton.h>
 #include <OgreSubMesh.h>
 
+#include <QGuiApplication>
+#ifdef QTMESH_UNIT_TESTS
 #include <QApplication>
+#include <QWidget>
+#endif
 #include <QTimer>
 #include <QUndoCommand>
 
@@ -458,17 +463,16 @@ void SkinWeightController::refreshOverlay()
 /// is reached the way MCPServer does: findChild off a top-level window. A
 /// missing widget/overlay is NORMAL (headless tests, or the heat map toggled
 /// off) and must stay silent — painting never depends on the overlay existing.
-AnimationWidget* SkinWeightController::findAnimationWidget() const
+AnimationOverlays* SkinWeightController::findAnimationWidget() const
 {
-    for (QWidget* top : QApplication::topLevelWidgets())
-    {
-        // The widget may BE a top-level (no parent) or a descendant of one, so
-        // check both. Only descending missed a parentless AnimationWidget.
-        if (auto* w = qobject_cast<AnimationWidget*>(top))
-            return w;
-        if (auto* w = top->findChild<AnimationWidget*>())
-            return w;
-    }
+    for (auto* window : QGuiApplication::topLevelWindows())
+        if (auto* overlays = window->findChild<AnimationOverlays*>())
+            return overlays;
+#ifdef QTMESH_UNIT_TESTS
+    for (auto* top : QApplication::topLevelWidgets())
+        if (auto* overlays = top->findChild<AnimationOverlays*>())
+            return overlays;
+#endif
     return nullptr;
 }
 

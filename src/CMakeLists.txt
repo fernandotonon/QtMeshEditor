@@ -2,8 +2,9 @@
 #  adding the files
 ##############################################################
 
+add_subdirectory(Studio EXCLUDE_FROM_ALL)
+
 set(SRC_FILES
-about.cpp
 AppConsoleLog.cpp
 AppLaunchHandler.cpp
 AnimationBlender.cpp
@@ -12,9 +13,13 @@ CurveEditModel.cpp
 CurveResampler.cpp
 main.cpp
 Manager.cpp
-material.cpp
 MaterialEditorQML.cpp
 mainwindow.cpp
+CanvasWorkflow.cpp
+CanvasWorkspace.cpp
+PlatformShell.cpp
+StudioModelLibrary.cpp
+CanvasPlanner.cpp
 MeshTransform.cpp
 OgreWidget.cpp
 QtInputManager.cpp
@@ -30,16 +35,14 @@ RigOps.cpp
 MeshImporterExporter.cpp
 MeshDracoEncoder.cpp
 EditorViewport.cpp
-ViewportTitleBar.cpp
 RotationGizmo.cpp
 TranslationGizmo.cpp
 ScaleGizmo.cpp
 BevelGizmo.cpp
 TransformOperator.cpp
-PrimitivesWidget.cpp
 PrimitiveObject.cpp
 ViewportGrid.cpp
-AnimationWidget.cpp
+AnimationOverlays.cpp
 SelectionSet.cpp
 LightManager.cpp
 LightRigLibrary.cpp
@@ -59,7 +62,6 @@ SceneLightsCLI.cpp
 AIAgentCLI.cpp
 SelectionBoxObject.cpp
 ObjectItemModel.cpp
-MaterialComboDelegate.cpp
 MaterialHighlighter.cpp
 QMLMaterialHighlighter.cpp
 LLMWorker.cpp
@@ -67,12 +69,10 @@ LLMManager.cpp
 OnnxRuntimeSettings.cpp
 ModelDownloader.cpp
 ModelFetch.cpp
-LLMSettingsWidget.cpp
 MCPServer.cpp
 MCPServerRig.cpp
 MCPServerSceneOps.cpp
 MCPServerAgent.cpp
-MCPSettingsDialog.cpp
 SentryReporter.cpp
 BoneWeightOverlay.cpp
 NormalVisualizer.cpp
@@ -96,7 +96,6 @@ MeshInfoOverlay.cpp
 RTShaderHelper.cpp
 ViewCube/ViewCubeController.cpp
 SDWorker.cpp
-SdCliHelper.cpp
 SDManager.cpp
 UndoManager.cpp
 SubMeshTransform.cpp
@@ -372,32 +371,25 @@ AIToolRouter.cpp
 AIModelCatalog.cpp
 AppStorage.cpp
 WelcomeScreenController.cpp
-WelcomeDialog.cpp
 QtMeshEcosystem.cpp
-EcosystemWidgets.cpp
 QtMeshId.cpp
-QtMeshIdPanel.cpp
 ScanConfig.cpp
 ScanEngine.cpp
 PlatformProfile.cpp
 QtMeshCloudClient.cpp
 CloudCredentialStore.cpp
 CloudUploadPlanner.cpp
-CloudAccountMenuButton.cpp
 DependencyResolver.cpp
 ProjectPackager.cpp
 QtMeshCloudSession.cpp
 GamificationTypes.cpp
 GamificationEventQueue.cpp
 GamificationManager.cpp
-GamificationToast.cpp
-CloudUploadDialog.cpp
 CloudProjectsController.cpp
 CloudDeepLink.cpp
 CloudUploadProgress.cpp
 CloudCLIPipeline.cpp
 FeedbackDiagnostics.cpp
-FeedbackDialog.cpp
 FeedbackPromptController.cpp
 FeedbackReportHelper.cpp
 AssetBrowserController.cpp
@@ -434,13 +426,11 @@ CurveResampler.h
 ConsoleLogSanitize.h
 GlobalDefinitions.h
 Euler.h
-about.h
 AppConsoleLog.h
 AppLaunchHandler.h
 AppSettingsKeys.h
 mainwindow.h
 Manager.h
-material.h
 MaterialEditorQML.h
 MeshTransform.h
 OgreWidget.h
@@ -454,17 +444,16 @@ SkeletonEditor.h
 MeshImporterExporter.h
 MeshDracoEncoder.h
 EditorViewport.h
-ViewportTitleBar.h
+EditorActions.h
 RotationGizmo.h
 TranslationGizmo.h
 ScaleGizmo.h
 BevelGizmo.h
 TransformOperator.h
-PrimitivesWidget.h
 PrimitiveObject.h
 ViewportGrid.h
 ViewportSettingsKeys.h
-AnimationWidget.h
+AnimationOverlays.h
 SelectionSet.h
 LightManager.h
 LightRigLibrary.h
@@ -476,7 +465,6 @@ ShadowController.h
 SceneLightsIO.h
 SelectionBoxObject.h
 ObjectItemModel.h
-MaterialComboDelegate.h
 MaterialHighlighter.h
 QMLMaterialHighlighter.h
 LLMWorker.h
@@ -484,9 +472,7 @@ LLMManager.h
 OnnxRuntimeSettings.h
 ModelDownloader.h
 ModelFetch.h
-LLMSettingsWidget.h
 MCPServer.h
-MCPSettingsDialog.h
 SentryReporter.h
 BoneWeightOverlay.h
 NormalVisualizer.h
@@ -622,8 +608,6 @@ commands/LatticeCommands.h
 MeshValidator.h
 MeshWeldOps.h
 AIChatManager.h
-ClickFocusFilter.h
-NativeMessageBoxGuard.h
 AIAgentManager.h
 AIAgentCLI.h
 AIAgentVerifier.h
@@ -636,11 +620,8 @@ AICapabilityRegistry.h
 AIToolRouter.h
 AIModelCatalog.h
 WelcomeScreenController.h
-WelcomeDialog.h
 QtMeshEcosystem.h
-EcosystemWidgets.h
 QtMeshId.h
-QtMeshIdPanel.h
 AppBranding.h
 ScanConfig.h
 ScanEngine.h
@@ -654,15 +635,12 @@ QtMeshCloudSession.h
 GamificationTypes.h
 GamificationEventQueue.h
 GamificationManager.h
-GamificationToast.h
-CloudUploadDialog.h
 CloudProjectsController.h
 CloudDeepLink.h
 CloudUploadProgress.h
 CloudCLIPipeline.h
 FeedbackPrefill.h
 FeedbackDiagnostics.h
-FeedbackDialog.h
 FeedbackPromptController.h
 FeedbackReportHelper.h
 AssetBrowserController.h
@@ -940,16 +918,15 @@ else()
 endif()
 
 target_link_libraries(${CMAKE_PROJECT_NAME}
+        qtmesh_studio_view
 ${CODEC_ASSIMP_LINK_LIB}
 ${OGRE_LIBRARIES}
 ${ASSIMP_LIBRARIES}
 Qt::Gui
 Qt::Core
-Qt::Widgets
 Qt::Network
 Qt::Qml
 Qt::Quick
-Qt::QuickWidgets
 Qt::QuickControls2
 meshoptimizer
 xatlas
@@ -1218,6 +1195,35 @@ if(BUILD_TESTS)
 
     # Include legacy widget sources that are only exercised by unit tests.
     list(APPEND TEST_SOURCES
+        about.cpp
+        about.h
+        material.cpp
+        material.h
+        PrimitivesWidget.cpp
+        PrimitivesWidget.h
+        AnimationWidget.cpp
+        AnimationWidget.h
+        MaterialComboDelegate.cpp
+        MaterialComboDelegate.h
+        LLMSettingsWidget.cpp
+        LLMSettingsWidget.h
+        MCPSettingsDialog.cpp
+        MCPSettingsDialog.h
+        WelcomeDialog.cpp
+        WelcomeDialog.h
+        EcosystemWidgets.cpp
+        EcosystemWidgets.h
+        QtMeshIdPanel.cpp
+        QtMeshIdPanel.h
+        CloudAccountMenuButton.cpp
+        GamificationToast.cpp
+        GamificationToast.h
+        CloudUploadDialog.cpp
+        CloudUploadDialog.h
+        FeedbackDialog.cpp
+        FeedbackDialog.h
+        ClickFocusFilter.h
+        NativeMessageBoxGuard.h
         ${CMAKE_CURRENT_SOURCE_DIR}/animationcontrolslider.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/animationcontrolslider.h
     )
@@ -1234,6 +1240,13 @@ if(BUILD_TESTS)
     ${VAT_SHADER_RESOURCE_SRCS}
     ${CMAKE_CURRENT_SOURCE_DIR}/test_main.cpp
     )
+    # Use the production CLI when available. Tests-only builds run the
+    # same CLI dispatcher in a child UnitTests process.
+    if(TARGET ${CMAKE_PROJECT_NAME})
+        add_dependencies(UnitTests ${CMAKE_PROJECT_NAME})
+        set_property(SOURCE CanvasWorkflow_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+            QTMESH_CANVAS_EDITOR_PATH="$<TARGET_FILE:${CMAKE_PROJECT_NAME}>")
+    endif()
     target_compile_definitions(UnitTests PRIVATE BATCH_EXPORTER_TEST_SEAM QTMESH_UNIT_TESTS
         "QTMESH_UT_SOURCE_ROOT=\"${CMAKE_SOURCE_DIR}\"")
     # QuadRemesh tests drive the real QuadriFlow helper (same bin/ dir).
@@ -1254,6 +1267,7 @@ if(BUILD_TESTS)
 
     # Link against Google Test libraries (no gtest_main - we provide our own main)
     target_link_libraries(UnitTests
+        qtmesh_studio_view
     gtest
     gmock
     ${CODEC_ASSIMP_LINK_LIB}
@@ -1403,12 +1417,6 @@ if(BUILD_TESTS)
 endif()
 
 
-##############################################################
-#  make sure that UI files will be processed first
-##############################################################
-IF(BUILD_QT_MESH_EDITOR)
-    ADD_DEPENDENCIES(${CMAKE_PROJECT_NAME} ui)
-ENDIF()
 ##############################################################
 #  Install libraries
 ##############################################################

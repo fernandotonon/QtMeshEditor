@@ -392,7 +392,7 @@ public:
     /// If the current selection includes a multi-layer paint session, ask
     /// whether to continue (export stores the flattened composite only).
     /// Returns false when the user cancels.
-    bool confirmFlattenLayersForExport(QWidget* parent) const;
+    bool confirmFlattenLayersForExport() const;
     /// Recompose visible layers and push the composite into the live texture
     /// + embedded cache so mesh export sees painted pixels.
     void flushPaintTextureForExport(Ogre::Entity* entity);

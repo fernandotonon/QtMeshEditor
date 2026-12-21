@@ -1,3 +1,4 @@
+#include "Studio/Project.h"
 #include "AppLaunchHandler.h"
 
 #include "CloudDeepLink.h"
@@ -31,7 +32,7 @@ bool isCliSubcommand(const QString& arg)
         QStringLiteral("retopo"),
         QStringLiteral("skin"), QStringLiteral("rig"), QStringLiteral("facerig"),
         QStringLiteral("segment"), QStringLiteral("lattice"), QStringLiteral("submesh"),
-        QStringLiteral("generate3d"),
+        QStringLiteral("generate3d"), QStringLiteral("generate-image"), QStringLiteral("canvas-plan"), QStringLiteral("canvas-pbr"),
         QStringLiteral("morph"),
         QStringLiteral("nodeanim"), QStringLiteral("ps1"), QStringLiteral("cloud"),
         QStringLiteral("mocap"), QStringLiteral("lipsync"), QStringLiteral("dna"), QStringLiteral("body"), QStringLiteral("character"),
@@ -149,7 +150,7 @@ QStringList AppLaunchHandler::collectGuiLaunchPaths(const QStringList& arguments
         }
 
         const QFileInfo info(arg);
-        if (!isImportableMeshPath(arg))
+        if (!isImportableMeshPath(arg) && !Studio::isProjectPath(arg))
             continue;
         if (!info.exists() || !info.isFile() || !info.isReadable())
             continue;
@@ -222,7 +223,7 @@ void AppLaunchHandler::handleIncomingPaths(const QStringList& paths)
             emit cloudProjectOpenRequested(cloud.ownerSlug, cloud.projectSlug);
             continue;
         }
-        if (!isImportableMeshPath(path))
+        if (!isImportableMeshPath(path) && !Studio::isProjectPath(path))
             continue;
         const QFileInfo info(path);
         if (!info.exists() || !info.isFile())
@@ -251,7 +252,7 @@ bool AppLaunchHandler::eventFilter(QObject* watched, QEvent* event)
             }
         }
         const QString path = openEvent->file();
-        if (!path.isEmpty() && isImportableMeshPath(path)) {
+        if (!path.isEmpty() && (isImportableMeshPath(path) || Studio::isProjectPath(path))) {
             SentryReporter::addBreadcrumb(QStringLiteral("app.launch.file_open"),
                 QStringLiteral("macOS FileOpen: %1").arg(QFileInfo(path).fileName()));
             handleIncomingPaths({QFileInfo(path).absoluteFilePath()});

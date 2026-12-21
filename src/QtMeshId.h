@@ -7,7 +7,6 @@
 
 class QTimer;
 
-class QWidget;
 
 /**
  * @brief The QtMesh ID account as one shared, observable piece of state.
@@ -52,7 +51,8 @@ public:
     /// (Cancel closes it) and returns true when a session was saved. Returns
     /// false at once if a sign-in is already running. Shows the reason when
     /// starting or completing the sign-in fails; a cancel shows nothing.
-    bool signIn(QWidget* parent = nullptr);
+    static QString initialsFromDisplayName(const QString& displayName);
+    bool signIn(QObject* parent = nullptr);
     /// Revokes the session on the server (best effort) and clears it locally.
     void signOut();
 

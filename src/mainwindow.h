@@ -1,11 +1,17 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
-#include <QMainWindow>
-#include <QComboBox>
-#include <QMenu>
-#include <QTableWidget>
-#include <QColorDialog>
+#include <QQuickView>
+#include <QQmlEngine>
+#include <QAction>
+#include <QTimer>
+
+namespace Studio { class Session; }
+class QDragEnterEvent;
+class QDropEvent;
+class EditorMenu;
+struct EditorCommands;
+class AnimationOverlays;
 #include <OgreFrameListener.h>
 #include <OgreMatrix4.h>
 #include <QNetworkAccessManager>
@@ -24,25 +30,17 @@ class EditModeController;
 class EditorModeController;
 class WelcomeScreenController;
 class AssetBrowserController;
-class QQuickWidget;
-class QVBoxLayout;
+class CanvasWorkspace;
 class QQmlApplicationEngine;
-class QPlainTextEdit;
-class QLabel;
-class QToolBar;
+class QTextDocument;
 class QAction;
-class QToolButton;
-class CloudAccountMenuButton;
 class CloudUploadProgress;
 class QtMeshCloudSession;
 struct CloudPackageUploadRequest;
 class OgreWidget;
 
-namespace Ui {
-class MainWindow;
-}
 class EditorViewport;
-class PrimitivesWidget;
+
 class SpaceCamera;
 
 namespace Ogre
@@ -62,20 +60,12 @@ struct ViewportCameraSnapshot {
     bool fromFocusedViewport = false;
 };
 
-class MainWindow : public QMainWindow, public Ogre::FrameListener
+class MainWindow : public QQuickView, public Ogre::FrameListener
 {
     Q_OBJECT
 
 public:
-    /// Pixel height applied to bottom-docked tool widgets (Context Panel,
-    /// Console, Asset Browser, Dope Sheet, Curve Editor) when docked. Floating
-    /// instances expand freely to QWIDGETSIZE_MAX.
-    static constexpr int kDefaultDockedHeight = 180;
-    /// Slightly larger than kDefaultDockedHeight so the dock title bar fits
-    /// without forcing the inner content to shrink.
-    static constexpr int kDefaultDockedMaxHeight = 220;
-
-    explicit MainWindow(QWidget *parent = nullptr);
+    explicit MainWindow(QWindow *parent = nullptr);
     virtual ~MainWindow();
     void importMeshs(const QStringList &_uriList);
     void loadFile(const QString& filePath);
@@ -99,8 +89,13 @@ public:
     ViewportCameraSnapshot queryViewportCamera(bool requireFocus = false) const;
 
     void keyPressEvent(QKeyEvent *event) override;
-    void dropEvent(QDropEvent *event) override;
+    void dropEvent(QDropEvent *event);
     
+signals:
+    void primitiveRequested(const QString& type);
+    void colorRequested(const QString& target, const QColor& initial);
+    void canvasLoaded(QQuickItem* item);
+
 private slots:
     void on_actionImport_triggered();
     void on_actionOpen_Scene_triggered();
@@ -113,16 +108,13 @@ private slots:
     void groupSelected();
     void ungroupSelected();
 
-    void on_actionObjects_Toolbar_toggled(bool arg1);
-    void on_actionTools_Toolbar_toggled(bool arg1);
-    void on_actionMeshEditor_toggled(bool arg1);
     void on_actionExport_Selected_triggered();
 
     void chooseBgColor(void);
 
     void setTransformState(TransformOperator::TransformState newState);
     void createEditorViewport(void);
-    void onWidgetClosing(EditorViewport* const& widget);
+    void onWidgetClosing(EditorViewport* widget);
 
     void on_actionSingle_toggled(bool arg1);
 
@@ -160,25 +152,40 @@ public slots:
     void appendConsoleLine(const QString& line);
 
 public:
-    /// Accessors for the viewport display QActions so per-viewport
-    /// title bars (built by `EditorViewport`) can bind their toolbuttons
-    /// without forcing the whole `Ui::MainWindow` to be public. Each action
-    /// is owned by `ui->menuOptions` (autogen by Qt Designer) and lives for
-    /// the lifetime of MainWindow.
     QAction* actionShowGrid() const;
     QAction* actionShowNormals() const;
     QAction* actionShowMeshInfo() const;
     QAction* actionShowViewCube() const;
     QAction* actionShowLightIcons() const;
     /// Open viewports (per-viewport material preview menu: inherit-from-N).
-    QList<EditorViewport*> editorViewports() const { return mDockWidgetList; }
+    QList<EditorViewport*> editorViewports() const { return m_viewports; }
     Q_INVOKABLE void revealBottomTool(const QString& toolId);
 
 private:
-    Ui::MainWindow *ui;
+    void createWorkspaceSwitch();
+    CanvasWorkspace* createCanvasWorkspace();
+    void setCanvasMode(bool active);
+    bool inCanvasMode() const;
+    bool inEditorMode() const { return m_editorAction && m_editorAction->isChecked(); }
+    Studio::Session *m_studio = nullptr;
+    bool confirmCanvasChanges();
+    CanvasWorkspace* m_canvas = nullptr;
+    Q_INVOKABLE void acceptColor(const QString& target, const QColor& color);
+    Q_INVOKABLE void createPrimitive(const QString& type, const QString& name);
+    void loadEditor();
+    void syncViewports();
+    void setViewportLayout(int count, bool stacked = false);
+    void showMessage(const QString& message, int timeout = 0);
+    QTimer m_messageTimer;
+    bool m_stacked = false;
+    AnimationOverlays* m_animation = nullptr;
+    QMap<QString, QAction*> m_panels;
+    QAction* m_editorAction = nullptr;
+    QAction* m_canvasAction = nullptr;
+    EditorCommands* ui;
 
     Ogre::Root*                 m_pRoot = nullptr;
-    QList<EditorViewport*>      mDockWidgetList;
+    QList<EditorViewport*>      m_viewports;
 
     // Viewport render-loop interval, in ms. The loop used to run at
     // start(0) — a zero-interval QTimer fires as fast as the event loop can
@@ -190,14 +197,11 @@ private:
     static constexpr int kRenderIntervalMs = 16;   // ~60 fps
     QTimer*                     m_pTimer = nullptr;
     // TransformWidget removed — replaced by QML Inspector panel
-    PrimitivesWidget*           m_pPrimitivesWidget = nullptr;
 
     QStringList                 mUriList;
 
     bool                        isPlaying = false;
     QString                     mCurrentPalette;
-    QColorDialog*               customPaletteColorDialog;
-    QColorDialog*               ambientLightColorDialog;
 
     void custom_Palette_Color_Selected(const QColor& color);
 protected:
@@ -207,41 +211,23 @@ protected:
 
     void closeEvent(QCloseEvent *event) override;
     void keyReleaseEvent(QKeyEvent *event) override;
-    void dragEnterEvent(QDragEnterEvent *event) override;
-    void resizeEvent(QResizeEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event);
+
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void initToolBar();
-    /// Paint v2 Slice H (#551): the brush-preset and colour-swatch sections of
-    /// the brush portal. Split out of initToolBar (already ~2000 lines) so this
-    /// slice does not push its cognitive complexity past the Sonar gate.
-    /// `paintSettings`/`paintLay` are the portal's host widget + layout;
-    /// `toggleStyle` is initToolBar's shared checkable-button stylesheet.
-    void buildBrushPresetSection(QWidget* paintSettings, QVBoxLayout* paintLay,
-                                 const QString& toggleStyle);
-    void buildColorSwatchSection(QWidget* paintSettings, QVBoxLayout* paintLay,
-                                 const QString& toggleStyle);
+    Q_INVOKABLE QString localBrushFile(const QUrl& url) const { return url.toLocalFile(); }
     void updateMergeAnimationsButton();
-    const QPalette& darkPalette();
 
     NormalVisualizer* m_normalVisualizer = nullptr;
     LightVisualizer* m_lightVisualizer = nullptr;
     MeshInfoOverlay* m_meshInfoOverlay = nullptr;
     ViewCubeController* m_viewCubeController = nullptr;
     MCPServer* m_mcpServer = nullptr;
-    QQuickWidget* m_propertiesPanel = nullptr;
-    QDockWidget* m_chatDock = nullptr;
-    QDockWidget* m_assetBrowserDock = nullptr;
-    QDockWidget* m_dopeSheetDock = nullptr;
-    QDockWidget* m_curveEditorDock = nullptr;
-    QDockWidget* m_bottomContextDock = nullptr;
-    QDockWidget* m_consoleDock = nullptr;
-    QPlainTextEdit* m_consoleEdit = nullptr;
-    QToolBar* m_modeBarShell = nullptr;
-    QToolBar* m_topBarStretch = nullptr;
-    QQuickWidget* m_modeBar = nullptr;
-    CloudAccountMenuButton* m_cloudAccountControl = nullptr;
+    QTextDocument* m_consoleDocument = nullptr;
+    QList<QAction*> m_railActions;
+    void createToolRail();
     CloudUploadProgress* m_cloudUploadProgress = nullptr;
     QtMeshCloudSession* m_cloudSession = nullptr;
     QAction* m_cloudUploadMenuAction = nullptr;
@@ -251,34 +237,12 @@ private:
     void startCloudPackageUpload(QtMeshCloudSession* session,
                                  const CloudPackageUploadRequest& request);
 
-    /// View menu entries for bottom tabbed docks — checked state follows user
-    /// preference, not QDockWidget::isVisible() (inactive tabs would otherwise
-    /// appear unchecked).
-    QAction* m_contextPanelViewAction = nullptr;
-    QAction* m_consoleViewAction = nullptr;
-
-    QMenu* m_recentFilesMenu = nullptr;
+    EditorMenu* m_recentFilesMenu = nullptr;
     void addToRecentFiles(const QString& filePath);
     void updateRecentFilesMenu();
     void openRecentFile();
 
     WelcomeScreenController* m_welcomeController = nullptr;
-    QQuickWidget* m_welcomeScreen = nullptr;
-    void showWelcomeScreen();
-    void hideWelcomeScreen();
-    void repositionWelcomeScreen();
-
-    QLabel* m_editModeLabel = nullptr;
-    /// Permanent status-bar widget for transient edit-mode hint
-    /// messages (e.g. "Loop cut needs a quad mesh"). A dedicated
-    /// label avoids the every-frame `showMessage()` race that
-    /// `frameEnded()` causes on the status bar's main slot.
-    QLabel* m_editHintLabel = nullptr;
-    void updateEditModeIndicator();
-    void createModeSurfaces();
-    void configureBottomToolDock(QDockWidget* dock);
-    void showBottomToolDock(QDockWidget* dock);
-    void tabifyBottomToolDocks();
     void updateToolRailForMode();
     void setupCloudAccountStatusControl();
     void updateCloudAuthActions();

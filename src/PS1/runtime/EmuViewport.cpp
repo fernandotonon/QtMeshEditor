@@ -6,8 +6,6 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPaintEvent>
-#include <QResizeEvent>
 
 namespace {
 
@@ -73,13 +71,13 @@ EmuViewport::FrameLayout EmuViewport::computeFrameLayout(const QSize &widgetSize
     return layout;
 }
 
-EmuViewport::EmuViewport(QWidget *parent)
-    : QWidget(parent)
+EmuViewport::EmuViewport(QQuickItem *parent)
+    : QQuickPaintedItem(parent)
 {
-    setMinimumSize(320, 240);
-    setAttribute(Qt::WA_OpaquePaintEvent);
-    setFocusPolicy(Qt::StrongFocus);
-    setMouseTracking(false);
+    setAcceptedMouseButtons(Qt::AllButtons);
+    setOpaquePainting(true);
+    setClip(true);
+
 }
 
 void EmuViewport::setFrame(const QImage &frame)
@@ -141,7 +139,7 @@ void EmuViewport::keyPressEvent(QKeyEvent *event)
         event->accept();
         return;
     }
-    QWidget::keyPressEvent(event);
+    QQuickPaintedItem::keyPressEvent(event);
 }
 
 void EmuViewport::keyReleaseEvent(QKeyEvent *event)
@@ -151,13 +149,12 @@ void EmuViewport::keyReleaseEvent(QKeyEvent *event)
         event->accept();
         return;
     }
-    QWidget::keyReleaseEvent(event);
+    QQuickPaintedItem::keyReleaseEvent(event);
 }
 
 void EmuViewport::mousePressEvent(QMouseEvent *event)
 {
-    setFocus(Qt::MouseFocusReason);
-    grabKeyboard();
+    forceActiveFocus(Qt::MouseFocusReason);
     applyMouseButton(event->button(), true);
     event->accept();
 }
@@ -170,39 +167,37 @@ void EmuViewport::mouseReleaseEvent(QMouseEvent *event)
 
 void EmuViewport::focusInEvent(QFocusEvent *event)
 {
-    QWidget::focusInEvent(event);
+    QQuickPaintedItem::focusInEvent(event);
     update();
 }
 
 void EmuViewport::focusOutEvent(QFocusEvent *event)
 {
     PsxJoypadState::resetAll();
-    releaseKeyboard();
-    QWidget::focusOutEvent(event);
+    QQuickPaintedItem::focusOutEvent(event);
     update();
 }
 
-void EmuViewport::paintEvent(QPaintEvent *event)
+void EmuViewport::paint(QPainter *target)
 {
-    Q_UNUSED(event);
-    QPainter painter(this);
-    painter.fillRect(rect(), QColor(16, 16, 16));
+    auto &painter = *target;
+    painter.fillRect(boundingRect().toRect(), QColor(16, 16, 16));
 
     if (m_aspectMode == AspectMode::Display43) {
-        const QRect content = aspectContentArea(size(), m_aspectMode);
+        const QRect content = aspectContentArea(size().toSize(), m_aspectMode);
         if (!content.isEmpty())
             painter.fillRect(content, QColor(8, 8, 8));
     }
 
     if (m_frame.isNull()) {
         painter.setPen(QColor(160, 160, 160));
-        painter.drawText(rect(), Qt::AlignCenter,
+        painter.drawText(boundingRect().toRect(), Qt::AlignCenter,
                          tr("No frame\nClick here, then use keyboard or mouse to control the emulator"));
         return;
     }
 
     const FrameLayout layout =
-        computeFrameLayout(size(), m_frame.size(), m_integerScale, m_smoothFiltering, m_aspectMode);
+        computeFrameLayout(size().toSize(), m_frame.size(), m_integerScale, m_smoothFiltering, m_aspectMode);
     if (layout.target.isEmpty())
         return;
 
@@ -213,7 +208,7 @@ void EmuViewport::paintEvent(QPaintEvent *event)
     painter.drawText(8, 20, tr("FPS: %1").arg(m_fps, 0, 'f', 1));
 
     if (m_showInputHelp) {
-        const bool focused = hasFocus();
+        const bool focused = hasActiveFocus();
         painter.setPen(focused ? QColor(180, 255, 180) : QColor(255, 220, 120));
         const QString help = focused
                                  ? tr("Keyboard/gamepad — Input → Keyboard mapping… to customize")
@@ -221,10 +216,4 @@ void EmuViewport::paintEvent(QPaintEvent *event)
         const QRect helpRect(8, height() - 28, width() - 16, 20);
         painter.drawText(helpRect, Qt::AlignLeft | Qt::AlignVCenter, help);
     }
-}
-
-void EmuViewport::resizeEvent(QResizeEvent *event)
-{
-    QWidget::resizeEvent(event);
-    update();
 }

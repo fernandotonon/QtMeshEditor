@@ -8,6 +8,7 @@ The MIT License
 -----------------------------------------------------------------------------------
 */
 
+#include "EditorDialogs.h"
 #include "VATBakerController.h"
 #include <QJSEngine>
 
@@ -20,12 +21,9 @@ The MIT License
 #include "VATBaker.h"
 #include "VATShaderEmitter.h"
 
-#include <QApplication>
 #include <QDir>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QStandardPaths>
-#include <QWidget>
 
 #include <OgreAnimation.h>
 #include <OgreAnimationState.h>
@@ -500,26 +498,10 @@ QString VATBakerController::chooseOutputDir(const QString& startDir)
     if (seed.isEmpty())
         seed = QDir::homePath();
 
-    // Mirror the MaterialEditorQML::openFileDialog dance: process pending
-    // events + raise the active window before opening the dialog, and
-    // force the Qt-rendered dialog rather than the native one. Native
-    // file dialogs hosted from inside a QQuickWidget have been observed
-    // to silently no-op on macOS — DontUseNativeDialog reliably opens.
-    QApplication::processEvents();
-    QWidget* parent = QApplication::activeWindow();
-    if (parent) {
-        parent->raise();
-        parent->activateWindow();
-    }
-    QApplication::processEvents();
 
-    const QString chosen = QFileDialog::getExistingDirectory(
-        parent,
+    const QString chosen = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Folder,
         QStringLiteral("Choose OpenVAT output folder"),
-        seed,
-        QFileDialog::ShowDirsOnly
-            | QFileDialog::DontUseNativeDialog
-            | QFileDialog::DontUseCustomDirectoryIcons);
+        seed);
 
     SentryReporter::addBreadcrumb("ui.action",
         chosen.isEmpty()

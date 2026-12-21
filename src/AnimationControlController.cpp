@@ -24,7 +24,7 @@
 #include "MotionGenerator.h"
 #include "commands/AddKeyframeCommand.h"
 #include "commands/DeleteKeyframeCommand.h"
-#include <QApplication>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -91,7 +91,7 @@ AnimationControlController::AnimationControlController()
                 refreshBoneList(QString::fromStdString(m_selectedBone));
             });
 
-    connect(qApp, &QApplication::paletteChanged, this, [this]() {
+    connect(qApp, &QGuiApplication::paletteChanged, this, [this]() {
         emit themeChanged();
     });
 
@@ -134,31 +134,31 @@ void AnimationControlController::resumePollTimer()
 // ── Theme colors ──────────────────────────────────────────────────────────────
 
 QColor AnimationControlController::panelColor() const
-    { return QApplication::palette().color(QPalette::Window); }
+    { return QGuiApplication::palette().color(QPalette::Window); }
 
 QColor AnimationControlController::headerColor() const
-    { return QApplication::palette().color(QPalette::Window).darker(110); }
+    { return QGuiApplication::palette().color(QPalette::AlternateBase); }
 
 QColor AnimationControlController::textColor() const
-    { return QApplication::palette().color(QPalette::WindowText); }
+    { return QGuiApplication::palette().color(QPalette::WindowText); }
 
 QColor AnimationControlController::borderColor() const
-    { return QApplication::palette().color(QPalette::Mid); }
+    { return QGuiApplication::palette().color(QPalette::Mid); }
 
 QColor AnimationControlController::inputColor() const
-    { return QApplication::palette().color(QPalette::Base); }
+    { return QGuiApplication::palette().color(QPalette::Base); }
 
 QColor AnimationControlController::highlightColor() const
-    { return QApplication::palette().color(QPalette::Highlight); }
+    { return QGuiApplication::palette().color(QPalette::Highlight); }
 
 QColor AnimationControlController::buttonColor() const
-    { return QApplication::palette().color(QPalette::Button); }
+    { return QGuiApplication::palette().color(QPalette::Button); }
 
 QColor AnimationControlController::buttonTextColor() const
-    { return QApplication::palette().color(QPalette::ButtonText); }
+    { return QGuiApplication::palette().color(QPalette::ButtonText); }
 
 QColor AnimationControlController::disabledTextColor() const
-    { return QApplication::palette().color(QPalette::Disabled, QPalette::WindowText); }
+    { return QGuiApplication::palette().color(QPalette::Disabled, QPalette::WindowText); }
 
 // ── Animation tree ────────────────────────────────────────────────────────────
 

@@ -7,8 +7,8 @@
 
 class OgreWidget;
 class SpaceCamera;
-class QQuickWidget;
-class QWidget;
+class QQuickView;
+
 
 class ViewCubeController : public QObject
 {
@@ -23,7 +23,7 @@ class ViewCubeController : public QObject
     Q_PROPERTY(bool visible READ isVisible NOTIFY visibilityChanged)
 
 public:
-    explicit ViewCubeController(QWidget* mainWindow, QObject* parent = nullptr);
+    explicit ViewCubeController(QObject* mainWindow, QObject* parent = nullptr);
     ~ViewCubeController() override;
 
     static ViewCubeController* qmlInstance(QQmlEngine* engine, QJSEngine* scriptEngine);
@@ -57,7 +57,7 @@ private:
     SpaceCamera* activeCamera() const;
 
     static ViewCubeController* s_instance;
-    QWidget* m_mainWindow = nullptr;
+    QObject* m_mainWindow = nullptr;
 
     qreal m_qw = 1.0;
     qreal m_qx = 0.0;
@@ -65,7 +65,7 @@ private:
     qreal m_qz = 0.0;
     bool m_visible = false;
     QPointer<OgreWidget> m_activeWidget;
-    QQuickWidget* m_cubeWidget = nullptr;
+    QQuickView* m_cubeWidget = nullptr;
 };
 
 #endif // VIEWCUBECONTROLLER_H

@@ -226,7 +226,7 @@ public:
     Q_INVOKABLE void selectNodeByName(const QString& name);
     Q_INVOKABLE bool canReparentNode(const QString& nodeName, const QString& newParentName);
     Q_INVOKABLE bool reparentNode(const QString& nodeName, const QString& newParentName);
-    void setAnimationWidget(class AnimationWidget* widget) { mAnimationWidget = widget; }
+    void setAnimationWidget(class AnimationOverlays* widget) { mAnimationWidget = widget; }
 
     // Skeleton (bone/skeleton viz — independent of animation clips).
     // Returns one entry per selected entity that HAS a skeleton, regardless of
@@ -258,15 +258,9 @@ public:
     /// Rebuild skeleton/weight viewport overlays after bone CRUD.
     Q_INVOKABLE void refreshSkeletonOverlays(const QString& entityName);
 
-    /// Give the Inspector's hosting QQuickWidget WIDGET-level focus. QML text
-    /// inputs inside a QQuickWidget lose keyboard routing when the app window
-    /// deactivates: on return, the QQuickWidget still believes its item has
-    /// activeFocus, so clicking the same input is a no-op while key events go
-    /// to whichever QWidget holds focus (the viewport). Text-input MouseAreas
-    /// call this before forceActiveFocus(). The widget is registered by
-    /// MainWindow after the panel is created.
+    /// Return keyboard focus from the native Ogre surface to the QML window
+    /// before an Inspector input calls forceActiveFocus().
     Q_INVOKABLE void focusPanel();
-    void setPanelWidget(QWidget* widget);
     /// Rest-pose ghost overlay (#557) across active skeleton debug instances.
     void setRestPoseGhostVisible(bool show);
     Q_INVOKABLE bool renameAnimation(const QString& entityName, const QString& oldName, const QString& newName);
@@ -356,8 +350,7 @@ private:
 
     SceneTreeModel* mSceneTreeModel = nullptr;
     bool mPlaying = false;
-    class AnimationWidget* mAnimationWidget = nullptr;
-    QPointer<QWidget> mPanelWidget;   ///< the hosting QQuickWidget (focusPanel)
+    class AnimationOverlays* mAnimationWidget = nullptr;
     QString m_draggedNodeName;
 };
 
