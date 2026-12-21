@@ -204,7 +204,7 @@ export default function DocsApp() {
 
           <section className={s.section} id="workspace-canvas">
             <h2 className={s.sectionTitle}>Canvas · Build an animated character</h2>
-            <p className={s.para}>Choose <strong>Templates → Animated character - TRELLIS</strong>. Edit the full-body prompt and run the final Export GLB card. The graph generates an image, reconstructs a mesh with TRELLIS.2, and rigs it. Kimodo creates walk, run, idle, and jump clips on the same skeleton.</p>
+            <p className={s.para}>Choose <strong>Templates → Animated character - TRELLIS</strong>. Edit the full-body prompt. On the final <strong>Export model</strong> card, keep <strong>GLB</strong> selected and run the workflow. The graph generates an image, reconstructs a mesh with TRELLIS.2, and rigs it. Kimodo creates walk, run, idle, and jump clips on the same skeleton.</p>
             <p className={s.para}>Install the image, reconstruction, rigging, and motion models separately before running the template. Open the exported GLB in Editor to check the skin weights and motion. See the <a href="https://github.com/fernandotonon/QtMeshEditor/blob/master/docs/agentic-canvas.md">Canvas guide</a> for individual steps and reusable workflows.</p>
           </section>
 
