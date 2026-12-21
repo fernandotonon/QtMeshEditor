@@ -38,7 +38,7 @@ export const hero = {
   title: 'Create, refine, and animate 3D assets.',
   subtitle:
     'Hands-on editing, specialized AI models, and production tools in one open-source editor.',
-  ctaPrimary: 'Download QtMesh Editor',
+  ctaPrimary: 'Download QtMesh Platform',
   ctaSecondary: 'View on GitHub',
   ctaDocs: 'Documentation'
 };
