@@ -13,6 +13,7 @@ The MIT License
 #include <cmath>
 #include <map>
 #include <set>
+#include <unordered_map>
 #include <tuple>
 
 namespace ClothSim {
@@ -113,7 +114,48 @@ Result simulate(const Cloth& cloth, const std::vector<Collider>& colliders, cons
         }
     }
 
+    // Self collision: particles closer than `selfD` (and not joined by a constraint) are pushed apart.
+    float selfD = 0.0f;
+    std::set<std::pair<int, int>> constrained;
+    if (s.selfCollision) {
+        double sum = 0.0;
+        int cnt = 0;
+        for (const Constraint& c : cons) { constrained.insert({std::min(c.a, c.b), std::max(c.a, c.b)}); sum += c.rest; ++cnt; }
+        selfD = s.selfDistance > 0.0f ? s.selfDistance : (cnt ? float(sum / cnt) * 0.5f : 0.0f);
+        if (!(selfD > 0.0f)) selfD = 0.0f;
+    }
     std::vector<Vector3> vel(n, Vector3::ZERO), pred(n);
+    auto selfCollide = [&]() {
+        if (selfD <= 0.0f) return;
+        std::unordered_map<uint64_t, std::vector<int>> grid;
+        grid.reserve(n * 2);
+        auto cell = [&](const Vector3& p, int ax) { return int(std::floor((&p.x)[ax] / selfD)); };
+        auto hash = [](int x, int y, int z) {
+            return (uint64_t(uint32_t(x)) * 73856093ull) ^ (uint64_t(uint32_t(y)) * 19349663ull) ^ (uint64_t(uint32_t(z)) * 83492791ull);
+        };
+        for (size_t i = 0; i < n; ++i) grid[hash(cell(pred[i], 0), cell(pred[i], 1), cell(pred[i], 2))].push_back(int(i));
+        const float d2 = selfD * selfD;
+        for (size_t i = 0; i < n; ++i) {
+            const int cx = cell(pred[i], 0), cy = cell(pred[i], 1), cz = cell(pred[i], 2);
+            for (int dx = -1; dx <= 1; ++dx) for (int dy = -1; dy <= 1; ++dy) for (int dz = -1; dz <= 1; ++dz) {
+                const auto it = grid.find(hash(cx + dx, cy + dy, cz + dz));
+                if (it == grid.end()) continue;
+                for (int j : it->second) {
+                    if (j <= int(i)) continue;
+                    if (constrained.count({int(i), j})) continue;
+                    Vector3 d = pred[i] - pred[size_t(j)];
+                    const float l2 = d.squaredLength();
+                    if (l2 >= d2 || l2 < 1e-18f) continue;
+                    const float wa = pin[i] ? 0.0f : 1.0f, wb = pin[size_t(j)] ? 0.0f : 1.0f;
+                    if (wa + wb == 0.0f) continue;
+                    const float len = std::sqrt(l2), push = (selfD - len) / (wa + wb);
+                    d /= len;
+                    pred[i] += d * (push * wa);
+                    pred[size_t(j)] -= d * (push * wb);
+                }
+            }
+        }
+    };
     const float dt = 1.0f / (s.fps * float(s.substeps));
     const Vector3 acc = s.gravity + s.wind;
     std::vector<float> lambda(cons.size());
@@ -147,6 +189,7 @@ Result simulate(const Cloth& cloth, const std::vector<Collider>& colliders, cons
                     pred[size_t(c.a)] += d * (dl * wa);
                     pred[size_t(c.b)] -= d * (dl * wb);
                 }
+                if (s.selfCollision) selfCollide();
                 for (size_t i = 0; i < n; ++i) {
                     if (pin[i]) continue;
                     for (const Collider& col : colliders) resolve(col, pred[i], s.thickness);

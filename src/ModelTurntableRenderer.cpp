@@ -1,5 +1,6 @@
 #include "ModelTurntableRenderer.h"
 
+#include "CameraObjects.h"
 #include "CurveObjects.h"
 #include "GlobalDefinitions.h"
 #include "Manager.h"
@@ -809,10 +810,11 @@ bool ModelTurntableRenderer::renderShots(const QList<Ogre::Entity *> &entities, 
         }
       }
     }
-    ~GridGuard() { if (node) node->setVisible(wasVisible); CurveObjects::setOverlaysVisible(true); }
+    ~GridGuard() { if (node) node->setVisible(wasVisible); CurveObjects::setOverlaysVisible(true); CameraObjects::setGizmosVisible(true); }
     GridGuard(const GridGuard &) = delete;
     GridGuard &operator=(const GridGuard &) = delete;
   } gridGuard;
+  CameraObjects::setGizmosVisible(false);
   CurveObjects::setOverlaysVisible(false); // curve overlays are editing aids, not part of the picture
 
   outFrames->reserve(frameCount);

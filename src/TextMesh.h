@@ -53,6 +53,7 @@ struct ExtrudeOptions {
     float depth = 0.2f;        ///< total thickness (z from +depth/2 to -depth/2)
     bool center = false;       ///< centre the text on x/y
     float smoothAngleDeg = 50.0f; ///< side-wall normals are averaged across corners flatter than this
+    float bevel = 0.0f;        ///< 45-degree chamfer width on the front and back edges (0 = square; clamped below depth/2)
 };
 struct MeshResult {
     EditableSubMesh mesh;
@@ -64,6 +65,12 @@ MeshResult extrude(const std::vector<Contour>& contours, const ExtrudeOptions& o
 
 /// Convenience: outlinesFromText + extrude.
 MeshResult textToMesh(const QString& text, const QString& family, float size, const ExtrudeOptions& options = {});
+
+/// Bend a text mesh (reading along +X, up +Y, thickness +Z) along a polyline: x becomes the arc length from the
+/// path start (+ `startOffset`), y the "up" offset (+Y projected perpendicular to the tangent) and z the offset along
+/// tangent x up (the text front). Past either end the path continues straight. Normals are rotated with the frame.
+/// False + error when the path has fewer than 2 distinct points.
+bool bendAlongPath(EditableSubMesh& mesh, const std::vector<Ogre::Vector3>& path, float startOffset, QString* error);
 
 /// Signed area (positive = counter-clockwise).
 float signedArea(const Contour& c);

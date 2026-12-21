@@ -10,16 +10,22 @@ The MIT License
 #include "DccToolsController.h"
 
 #include "CameraObjects.h"
+#include "EditorDialogs.h"
+#include "TexturePaintController.h"
 #include "CurveObjects.h"
 #include "MCPServer.h"
 #include "Manager.h"
+#include "UndoManager.h"
 #include "SelectionSet.h"
 #include "SentryReporter.h"
 
 #include <OgreEntity.h>
+#include <OgreSceneManager.h>
 #include <OgreSceneNode.h>
 
 #include <QDir>
+#include <QFileInfo>
+#include <QJsonDocument>
 #include <QJsonArray>
 #include <QStandardPaths>
 
@@ -86,7 +92,21 @@ bool DccToolsController::run(const QString& tool, const QVariantMap& args)
     m_busy = true;
     emit busyChanged();
     SentryReporter::addBreadcrumb("ui.action", QStringLiteral("dcc_tools %1").arg(tool));
+    m_progress = 0.0;
+    m_progressLabel = tool;
+    emit progressChanged();
+    // Long tools (bake) report through toolProgress and pump the event loop, so the bar moves and Stop works.
+    m_progressConn = connect(m_server.data(), &MCPServer::toolProgress, this,
+                             [this](const QString&, const QString& stage, int done, int total) {
+        m_progress = total > 0 ? std::clamp(double(done) / double(total), 0.0, 1.0) : -1.0;
+        m_progressLabel = stage;
+        emit progressChanged();
+    });
     const QJsonObject result = m_server->callTool(tool, QJsonObject::fromVariantMap(args));
+    disconnect(m_progressConn);
+    m_progress = -1.0;
+    m_progressLabel.clear();
+    emit progressChanged();
     m_busy = false;
     emit busyChanged();
 
@@ -94,10 +114,39 @@ bool DccToolsController::run(const QString& tool, const QVariantMap& args)
     const QJsonArray content = result.value("content").toArray();
     if (!content.isEmpty()) text = content.first().toObject().value("text").toString();
     const bool error = result.value("isError").toBool();
-    // Keep the status to one readable block: a bake returns a long JSON file list.
+    if (tool == QLatin1String("bake_maps") && !error) {
+        // Remember the images so the panel can preview them (single bake: "written"; pairs: groups[].written).
+        const QJsonObject o = QJsonDocument::fromJson(text.toUtf8()).object();
+        QStringList files;
+        for (const QJsonValue& v : o.value("written").toArray()) files << v.toString();
+        for (const QJsonValue& g : o.value("groups").toArray())
+            for (const QJsonValue& v : g.toObject().value("written").toArray()) files << v.toString();
+        m_bakedFiles = files;
+        emit bakedFilesChanged();
+    }
     if (text.size() > 600) text = text.left(600) + QStringLiteral(" ...");
     setStatus(text.isEmpty() ? (error ? QStringLiteral("Failed") : QStringLiteral("Done")) : text, error);
     return !error;
+}
+
+QString DccToolsController::pickFolder(const QString& title, const QString& initial) const
+{
+    const QString chosen = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Folder, title, initial);
+    return chosen.isEmpty() ? initial : chosen;
+}
+
+void DccToolsController::cancelRunning()
+{
+    if (m_server && m_busy) m_server->requestToolCancel();
+}
+
+bool DccToolsController::importBakedAsPaintLayer(const QString& path)
+{
+    QString err;
+    const int idx = TexturePaintController::instance()->importImageAsLayer(path, QString(), &err);
+    setStatus(idx >= 0 ? tr("Imported %1 as paint layer %2").arg(QFileInfo(path).fileName()).arg(idx)
+                       : tr("Could not import: %1").arg(err), idx < 0);
+    return idx >= 0;
 }
 
 QVariantMap DccToolsController::frameSelection() const
@@ -154,6 +203,37 @@ bool DccToolsController::createDefaultCurve()
     return run(QStringLiteral("create_curve"),
                {{"name", uniqueName(QStringLiteral("Curve"), curveNames())},
                 {"points", parsePoints(QStringLiteral("0,0,0; 2,1,0; 4,0,2; 6,1,0"))}});
+}
+
+bool DccToolsController::appendCurvePoint(const QString& curveName)
+{
+    Manager* m = Manager::getSingletonPtr();
+    if (!m || !m->hasSceneNode(curveName)) return false;
+    Ogre::SceneNode* node = m->getSceneMgr()->getSceneNode(curveName.toStdString());
+    CurveObjects::Curve before, after;
+    if (!CurveObjects::get(node, &before) || before.points.empty()) return false;
+    after = before;
+    Ogre::Vector3 step(1, 0, 0);
+    if (before.points.size() >= 2) step = before.points.back() - before.points[before.points.size() - 2];
+    if (step.squaredLength() < 1e-8f) step = Ogre::Vector3(1, 0, 0);
+    after.points.push_back(before.points.back() + step);
+    UndoManager::getSingleton()->push(new CurveObjects::EditCommand(curveName, before, after));
+    emit statusChanged();
+    return true;
+}
+
+bool DccToolsController::removeLastCurvePoint(const QString& curveName)
+{
+    Manager* m = Manager::getSingletonPtr();
+    if (!m || !m->hasSceneNode(curveName)) return false;
+    Ogre::SceneNode* node = m->getSceneMgr()->getSceneNode(curveName.toStdString());
+    CurveObjects::Curve before, after;
+    if (!CurveObjects::get(node, &before) || before.points.size() <= 2) return false;
+    after = before;
+    after.points.pop_back();
+    UndoManager::getSingleton()->push(new CurveObjects::EditCommand(curveName, before, after));
+    emit statusChanged();
+    return true;
 }
 
 QVariantList DccToolsController::circleProfile(double radius, int segments) const

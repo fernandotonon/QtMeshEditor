@@ -2534,6 +2534,7 @@ void EditModeController::setSoftSelectionEnabled(bool enabled)
             QString("Soft selection %1").arg(enabled ? "enabled" : "disabled"));
         emit softSelectionChanged();
         updateSelectionOverlay();
+        setProportionalEnabled(enabled); // ONE switch: soft selection IS proportional editing now
     }
 }
 
@@ -2543,6 +2544,7 @@ void EditModeController::setSoftSelectionRadius(double radius)
         m_softSelectionRadius = radius;
         emit softSelectionChanged();
         updateSelectionOverlay();
+        setProportionalRadius(radius);
     }
 }
 
@@ -2552,6 +2554,7 @@ void EditModeController::setSoftSelectionFalloff(int falloff)
         m_softSelectionFalloff = falloff;
         emit softSelectionChanged();
         updateSelectionOverlay();
+        setProportionalFalloff(falloff == 0 ? QStringLiteral("linear") : QStringLiteral("smooth"));
     }
 }
 
@@ -4598,6 +4601,7 @@ void EditModeController::setProportionalEnabled(bool on)
     m_propEnabled = on;
     emit modelingSettingsChanged();
     updateSelectionOverlay();
+    setSoftSelectionEnabled(on);
 }
 void EditModeController::setProportionalRadius(double r)
 {
@@ -4606,6 +4610,7 @@ void EditModeController::setProportionalRadius(double r)
     m_propRadius = r;
     emit modelingSettingsChanged();
     updateSelectionOverlay();
+    setSoftSelectionRadius(r);
 }
 void EditModeController::setProportionalFalloff(const QString& f)
 {
@@ -4613,6 +4618,8 @@ void EditModeController::setProportionalFalloff(const QString& f)
     if (!ModelingOps::falloffFromId(f, &tmp) || f == m_propFalloff) return;
     m_propFalloff = f;
     emit modelingSettingsChanged();
+    if (f == QLatin1String("linear")) setSoftSelectionFalloff(0);
+    else if (f == QLatin1String("smooth")) setSoftSelectionFalloff(1);
 }
 void EditModeController::setProportionalConnectedOnly(bool on)
 {

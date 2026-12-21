@@ -10,10 +10,17 @@ The MIT License
 #include "CurveObjects.h"
 
 #include "Manager.h"
+#include "OgreWidget.h"
+#include "SelectionSet.h"
+#include "SpaceCamera.h"
+#include "UndoManager.h"
+#include "SculptController.h"
 #include "ProceduralTools.h"
 #include "SentryReporter.h"
 
+#include <OgreCamera.h>
 #include <OgreManualObject.h>
+#include <OgreRay.h>
 #include <OgreMaterialManager.h>
 #include <OgreSceneManager.h>
 #include <OgreSceneNode.h>
@@ -196,5 +203,144 @@ void setOverlaysVisible(bool visible)
         if (sm && sm->hasSceneNode(o)) sm->getSceneNode(o)->setVisible(visible);
     }
 }
+
+
+EditCommand::EditCommand(const QString& name, Curve before, Curve after, bool alreadyApplied)
+    : QUndoCommand(QStringLiteral("Edit curve %1").arg(name)), mName(name), mBefore(std::move(before)), mAfter(std::move(after)),
+      mSkipFirstRedo(alreadyApplied) {}
+void EditCommand::redo()
+{
+    if (mSkipFirstRedo) { mSkipFirstRedo = false; return; }
+    apply(mAfter);
+}
+void EditCommand::undo() { apply(mBefore); }
+void EditCommand::apply(const Curve& c)
+{
+    Manager* m = Manager::getSingletonPtr();
+    if (!m || !m->hasSceneNode(mName)) return;
+    QString e;
+    set(m->getSceneMgr()->getSceneNode(mName.toStdString()), c, &e);
+}
+
+// --------------------------------------------------------------- viewport gizmo
+
+namespace Gizmo {
+namespace {
+struct DragState {
+    bool active = false;
+    QString name;
+    int index = -1;
+    Curve before;
+    Ogre::Vector3 planePoint = Ogre::Vector3::ZERO; ///< world position of the grabbed point at press
+    Ogre::Vector3 planeNormal = Ogre::Vector3::UNIT_Z;
+    Ogre::Vector3 grabOffset = Ogre::Vector3::ZERO; ///< world offset between the press ray hit and the point
+};
+DragState g;
+
+bool cameraRay(OgreWidget* widget, const QPoint& pos, Ogre::Ray* ray, Ogre::Camera** camOut)
+{
+    auto* sc = widget ? widget->getSpaceCamera() : nullptr;
+    Ogre::Camera* cam = sc ? sc->getCamera() : nullptr;
+    if (!cam) return false;
+    int vw = 0, vh = 0;
+    widget->pixelSizeForCameraPicking(vw, vh);
+    if (vw <= 0 || vh <= 0) return false;
+    *ray = cam->getCameraToViewportRay(float(pos.x()) / vw, float(pos.y()) / vh);
+    if (camOut) *camOut = cam;
+    return true;
+}
+
+bool hitPlane(const Ogre::Ray& ray, const Ogre::Vector3& point, const Ogre::Vector3& normal, Ogre::Vector3* out)
+{
+    const float denom = ray.getDirection().dotProduct(normal);
+    if (std::fabs(denom) < 1e-6f) return false;
+    const float t = (point - ray.getOrigin()).dotProduct(normal) / denom;
+    if (t < 0) return false;
+    *out = ray.getOrigin() + ray.getDirection() * t;
+    return true;
+}
+} // namespace
+
+Ogre::SceneNode* selectedCurve()
+{
+    auto* sel = SelectionSet::getSingleton();
+    if (!sel) return nullptr;
+    for (Ogre::SceneNode* n : sel->getNodesSelectionList())
+        if (n && isCurve(n)) return n;
+    return nullptr;
+}
+
+bool dragging() { return g.active; }
+
+bool pointWorld(const QString& name, int index, Ogre::Vector3* out)
+{
+    Manager* m = Manager::getSingletonPtr();
+    if (!m || !m->hasSceneNode(name)) return false;
+    Ogre::SceneNode* n = m->getSceneMgr()->getSceneNode(name.toStdString());
+    Curve c;
+    if (!get(n, &c) || index < 0 || index >= int(c.points.size())) return false;
+    *out = n->_getFullTransform() * c.points[size_t(index)];
+    return true;
+}
+
+bool beginDrag(OgreWidget* widget, const QPoint& pos)
+{
+    Ogre::SceneNode* node = selectedCurve();
+    Ogre::Ray ray;
+    Ogre::Camera* cam = nullptr;
+    Curve c;
+    if (!node || !get(node, &c) || !cameraRay(widget, pos, &ray, &cam)) return false;
+    const Ogre::Affine3 xf = node->_getFullTransform();
+    int best = -1;
+    double bestD = 144.0; // 12 px
+    for (size_t i = 0; i < c.points.size(); ++i) {
+        QPoint sp;
+        if (!SculptController::worldToScreen(widget, xf * c.points[i], &sp)) continue;
+        const double dx = sp.x() - pos.x(), dy = sp.y() - pos.y();
+        if (dx * dx + dy * dy < bestD) { bestD = dx * dx + dy * dy; best = int(i); }
+    }
+    if (best < 0) return false;
+    g = DragState();
+    g.active = true;
+    g.name = QString::fromStdString(node->getName());
+    g.index = best;
+    g.before = c;
+    g.planePoint = xf * c.points[size_t(best)];
+    g.planeNormal = cam->getRealDirection();
+    Ogre::Vector3 hitP;
+    g.grabOffset = hitPlane(ray, g.planePoint, g.planeNormal, &hitP) ? (g.planePoint - hitP) : Ogre::Vector3::ZERO;
+    return true;
+}
+
+void updateDrag(OgreWidget* widget, const QPoint& pos)
+{
+    if (!g.active) return;
+    Manager* m = Manager::getSingletonPtr();
+    if (!m || !m->hasSceneNode(g.name)) { g = DragState(); return; }
+    Ogre::SceneNode* node = m->getSceneMgr()->getSceneNode(g.name.toStdString());
+    Ogre::Ray ray;
+    Ogre::Vector3 hitP;
+    if (!cameraRay(widget, pos, &ray, nullptr) || !hitPlane(ray, g.planePoint, g.planeNormal, &hitP)) return;
+    Curve c = g.before;
+    c.points[size_t(g.index)] = node->_getFullTransform().inverse() * (hitP + g.grabOffset);
+    QString e;
+    set(node, c, &e);
+}
+
+void endDrag()
+{
+    if (!g.active) return;
+    Manager* m = Manager::getSingletonPtr();
+    if (m && m->hasSceneNode(g.name)) {
+        Curve after;
+        if (get(m->getSceneMgr()->getSceneNode(g.name.toStdString()), &after)
+            && (after.points[size_t(g.index)] - g.before.points[size_t(g.index)]).squaredLength() > 1e-12f) {
+            SentryReporter::addBreadcrumb(QStringLiteral("scene.curve.drag"), QStringLiteral("point %1").arg(g.index));
+            UndoManager::getSingleton()->push(new EditCommand(g.name, g.before, after, /*alreadyApplied=*/true));
+        }
+    }
+    g = DragState();
+}
+} // namespace Gizmo
 
 } // namespace CurveObjects

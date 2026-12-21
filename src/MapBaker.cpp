@@ -470,7 +470,12 @@ Result bake(const Mesh& low, const Mesh& high, const std::vector<MapType>& maps,
     CornerTangents mikk;
     if (opt.tangents == TangentBasis::Mikk) mikk = mikkTangents(low, opt.averageNormals);
     r.tangentsUsed = mikk.ok ? TangentBasis::Mikk : TangentBasis::Uv;
+    const int progressStep = std::max(1, nTri / 100);
     for (int tri = 0; tri < nTri; ++tri) {
+        if (opt.progress && tri % progressStep == 0 && !opt.progress(0.95f * float(tri) / float(nTri))) {
+            r.error = QStringLiteral("cancelled");
+            return r;
+        }
         const uint32_t ia = low.indices[size_t(tri) * 3], ib = low.indices[size_t(tri) * 3 + 1],
                        ic = low.indices[size_t(tri) * 3 + 2];
         // UV -> pixel space (V up in UV, row 0 at the top of the image).
@@ -551,6 +556,7 @@ Result bake(const Mesh& low, const Mesh& high, const std::vector<MapType>& maps,
 
     std::vector<std::vector<float>*> bufs;
     for (auto& kv : buf) bufs.push_back(&kv.second);
+    if (opt.progress) opt.progress(0.97f);
     dilate(bufs, cov, N, N, std::max(0, opt.paddingPixels));
 
     for (auto& kv : buf) {

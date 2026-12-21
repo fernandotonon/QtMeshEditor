@@ -14,7 +14,7 @@
 
 class EditableMesh;
 class OgreWidget;
-namespace Ogre { class Entity; class Mesh; }
+namespace Ogre { class Entity; class Mesh; class ManualObject; class SceneNode; }
 
 /**
  * Viewport sculpt brushes (epic #821 T6a, the interactive half). QML_SINGLETON (`PropertiesPanel 1.0`).
@@ -75,6 +75,10 @@ public:
     int strokePoints(OgreWidget* widget, const std::vector<QPoint>& screenPoints, const std::vector<Ogre::Vector3>& worldPoints,
                      QString* error);
 
+    /// Brush ring under the cursor (armed, no stroke running). `clearHover` hides it.
+    void updateHover(OgreWidget* widget, const QPoint& pos);
+    void clearHover();
+
     /// World position -> widget pixels (false when behind the camera).
     static bool worldToScreen(OgreWidget* widget, const Ogre::Vector3& world, QPoint* out);
 
@@ -87,7 +91,9 @@ private:
     static SculptController* m_pSingleton;
 
     Ogre::Entity* selectedEntity(QString* why = nullptr) const;
-    bool hit(OgreWidget* widget, const QPoint& pos, Ogre::Vector3* localHit, Ogre::Vector3* localDir) const;
+    bool hit(OgreWidget* widget, const QPoint& pos, const EditableMesh* mesh, Ogre::Vector3* localHit, Ogre::Vector3* localDir,
+             Ogre::Vector3* localNormal = nullptr) const;
+    void drawRing(Ogre::Entity* entity, const Ogre::Vector3& localCenter, const Ogre::Vector3& localNormal, float localRadius);
     void dab(const Ogre::Vector3& center, const Ogre::Vector3& delta);
     void flush();
     void setStatus(const QString& s) { m_status = s; emit changed(); }
@@ -98,6 +104,13 @@ private:
     QString m_falloff = QStringLiteral("smooth");
     QString m_mirror = QStringLiteral("off");
     QString m_status;
+
+    // brush ring + hover geometry
+    Ogre::ManualObject* m_ring = nullptr;
+    Ogre::SceneNode* m_ringNode = nullptr;
+    std::unique_ptr<EditableMesh> m_hoverMesh;
+    const Ogre::Mesh* m_hoverIdentity = nullptr;
+    float m_hoverDiagonal = 1.0f;
 
     // stroke state
     bool m_strokeActive = false;

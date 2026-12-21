@@ -16,6 +16,7 @@ The MIT License
 // render_camera_sequence, create_curve, create_sweep, create_text, edit_mesh_op).
 
 #include <QJsonObject>
+#include <QMetaObject>
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
@@ -36,6 +37,9 @@ class DccToolsController : public QObject
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QStringList selectedEntities READ selectedEntities NOTIFY selectionChanged)
     Q_PROPERTY(QStringList cameraNames READ cameraNames NOTIFY statusChanged)
+    Q_PROPERTY(double progress READ progress NOTIFY progressChanged)        ///< 0..1, -1 = idle
+    Q_PROPERTY(QString progressLabel READ progressLabel NOTIFY progressChanged)
+    Q_PROPERTY(QStringList bakedFiles READ bakedFiles NOTIFY bakedFilesChanged) ///< images written by the last bake
     Q_PROPERTY(QStringList curveNames READ curveNames NOTIFY statusChanged)
 
 public:
@@ -52,6 +56,16 @@ public:
     QStringList selectedEntities() const;
     QStringList cameraNames() const;
     QStringList curveNames() const;
+    double progress() const { return m_progress; }
+    QString progressLabel() const { return m_progressLabel; }
+    QStringList bakedFiles() const { return m_bakedFiles; }
+
+    /// Folder chooser (the editor's QML dialog); returns the chosen folder, or `initial` when cancelled.
+    Q_INVOKABLE QString pickFolder(const QString& title, const QString& initial) const;
+    /// Stop a running long tool (bake).
+    Q_INVOKABLE void cancelRunning();
+    /// Import a baked image as a new Paint v2 layer on the active texture-paint session.
+    Q_INVOKABLE bool importBakedAsPaintLayer(const QString& path);
 
     /// Run an MCP tool with `args`. Returns true on success; `status` carries the result text or the error.
     Q_INVOKABLE bool run(const QString& tool, const QVariantMap& args);
@@ -66,6 +80,10 @@ public:
 
     /// Add > Curve: an editable curve with a unique name and four starter control points.
     Q_INVOKABLE bool createDefaultCurve();
+
+    /// Curve editing helpers for the Curves section (undoable): extend the curve past its last point, drop the last point.
+    Q_INVOKABLE bool appendCurvePoint(const QString& curveName);
+    Q_INVOKABLE bool removeLastCurvePoint(const QString& curveName);
 
     /// A closed circular profile [[x,y],...] for sweeping a pipe along a curve.
     Q_INVOKABLE QVariantList circleProfile(double radius, int segments) const;
@@ -85,6 +103,8 @@ signals:
     void statusChanged();
     void busyChanged();
     void selectionChanged();
+    void progressChanged();
+    void bakedFilesChanged();
 
 private:
     explicit DccToolsController(QObject* parent = nullptr);
@@ -95,6 +115,10 @@ private:
     QString m_status;
     bool m_statusIsError = false;
     bool m_busy = false;
+    double m_progress = -1.0;
+    QString m_progressLabel;
+    QStringList m_bakedFiles;
+    QMetaObject::Connection m_progressConn;
 };
 
 #endif

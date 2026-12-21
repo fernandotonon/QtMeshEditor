@@ -40,7 +40,7 @@ void usage()
         "  ragdoll: [--entity NAME] [--ground-height H] [--ground-angle DEG] [--total-mass KG] [--limit-scale S]\n"
         "           -> skeletal clip on the rig; -o rig.glb\n"
         "  cloth:   [--entity NAME] [--pin 0,1,5-8 | --pin-top 0.02] [--sphere cx,cy,cz,r]... [--ground H] [--wind x,y,z]\n"
-        "           [--stretch-compliance C] [--bend-compliance C]\n"
+        "           [--stretch-compliance C] [--bend-compliance C] [--self-collision [--self-distance D]]\n"
         "           -o <dir>  (--bake vat, the default: OpenVAT mesh-anim texture set)\n"));
 }
 
@@ -111,6 +111,8 @@ int run(int argc, char* argv[])
         if (a == "--pin-top" && val(&v)) { spec["pin_top"] = v.toDouble(); continue; }
         if (a == "--stretch-compliance" && val(&v)) { spec["stretch_compliance"] = v.toDouble(); continue; }
         if (a == "--bend-compliance" && val(&v)) { spec["bend_compliance"] = v.toDouble(); continue; }
+        if (a == "--self-collision") { spec["self_collision"] = true; continue; }
+        if (a == "--self-distance" && val(&v)) { spec["self_distance"] = v.toDouble(); continue; }
         if (a == "--sphere" && val(&v)) {
             const QJsonArray n = vec(v);
             if (n.size() != 4) { CLIPipeline::writeCliError(QStringLiteral("Error: --sphere needs cx,cy,cz,r\n")); return 2; }

@@ -229,6 +229,26 @@ Outcome runRagdoll(const QJsonObject& spec)
         bones.push_back(rb);
     }
     Ragdoll::Config cfg;
+    if (!spec.value("ignore_clip_range").toBool(false)) {
+        // Range actually used by the rig's own clips: 16 samples per animation, rotation away from rest per bone.
+        cfg.observedAngle.assign(order.size(), 0.0f);
+        for (unsigned short ai = 0; ai < skel->getNumAnimations(); ++ai) {
+            Ogre::Animation* a = skel->getAnimation(ai);
+            if (!a || a->getName() == spec.value("clip").toString(QStringLiteral("Ragdoll")).toStdString()) continue;
+            for (int k = 0; k <= 16; ++k) {
+                skel->reset(true);
+                a->apply(skel, a->getLength() * float(k) / 16.0f);
+                for (size_t bi = 0; bi < order.size(); ++bi) {
+                    const Quaternion d = order[bi]->getInitialOrientation().Inverse() * order[bi]->getOrientation();
+                    Ogre::Radian ang; Vector3 ax;
+                    Quaternion q = d; if (q.w < 0) q = Quaternion(-q.w, -q.x, -q.y, -q.z);
+                    q.ToAngleAxis(ang, ax);
+                    cfg.observedAngle[bi] = std::max(cfg.observedAngle[bi], ang.valueRadians());
+                }
+            }
+        }
+        skel->reset(true);
+    }
     cfg.totalMass = num(spec, "total_mass", cfg.totalMass);
     cfg.limitScale = num(spec, "limit_scale", cfg.limitScale);
     Ragdoll::Rig rig = Ragdoll::build(bones, cfg);
@@ -331,6 +351,8 @@ Outcome runCloth(const QJsonObject& spec)
     cs.substeps = spec.value("substeps").toInt(cs.substeps);
     cs.stretchCompliance = num(spec, "stretch_compliance", cs.stretchCompliance);
     cs.bendCompliance = num(spec, "bend_compliance", cs.bendCompliance);
+    cs.selfCollision = spec.value("self_collision").toBool(false);
+    cs.selfDistance = num(spec, "self_distance", 0.0f);
     if (spec.contains("gravity") && !vec3(spec.value("gravity"), &cs.gravity)) return fail(QStringLiteral("'gravity' must be [x,y,z]"));
     if (spec.contains("wind") && !vec3(spec.value("wind"), &cs.wind)) return fail(QStringLiteral("'wind' must be [x,y,z]"));
     const ClothSim::Result r = ClothSim::simulate(cloth, colliders, cs);

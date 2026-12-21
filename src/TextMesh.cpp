@@ -19,6 +19,7 @@ The MIT License
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 
 namespace TextMesh {
 
@@ -288,6 +289,7 @@ MeshResult extrude(const std::vector<Contour>& contours, const ExtrudeOptions& o
         shift = Vector2(-(lo.x + hi.x) * 0.5f, -(lo.y + hi.y) * 0.5f);
     }
     const float zf = o.depth * 0.5f, zb = -o.depth * 0.5f;
+    const float bevel = std::clamp(o.bevel, 0.0f, o.depth * 0.49f);
     EditableSubMesh& m = r.mesh;
     auto addVertex = [&](const Vector3& p, const Vector3& n, const Ogre::Vector2& uv) {
         EditableVertex v;
@@ -297,18 +299,6 @@ MeshResult extrude(const std::vector<Contour>& contours, const ExtrudeOptions& o
         return uint32_t(m.vertices.size() - 1);
     };
     auto addTri = [&](uint32_t a, uint32_t b, uint32_t c) { EditableTriangle t; t.indices[0] = a; t.indices[1] = b; t.indices[2] = c; m.triangles.push_back(t); };
-
-    // caps: one vertex per triangulation point per side
-    std::vector<uint32_t> front(tri.points.size()), back(tri.points.size());
-    for (size_t i = 0; i < tri.points.size(); ++i) {
-        const Vector2 p = tri.points[i] + shift;
-        front[i] = addVertex(Vector3(p.x, p.y, zf), Vector3(0, 0, 1), p);
-        back[i] = addVertex(Vector3(p.x, p.y, zb), Vector3(0, 0, -1), p);
-    }
-    for (size_t i = 0; i + 2 < tri.indices.size(); i += 3) {
-        addTri(front[tri.indices[i]], front[tri.indices[i + 1]], front[tri.indices[i + 2]]);
-        addTri(back[tri.indices[i]], back[tri.indices[i + 2]], back[tri.indices[i + 1]]);
-    }
 
     // walls: re-derive oriented contours (outer CCW, holes CW) so the outward normal is always (dy, -dx)
     std::vector<Contour> oriented;
@@ -330,6 +320,41 @@ MeshResult extrude(const std::vector<Contour>& contours, const ExtrudeOptions& o
             oriented.push_back(cs[i]);
         }
     }
+    // bevel: inset every contour vertex along its miter so the front/back caps shrink by `bevel`
+    auto key = [](const Vector2& p) { return std::make_pair(int64_t(std::llround(double(p.x) * 1e4)), int64_t(std::llround(double(p.y) * 1e4))); };
+    std::map<std::pair<int64_t, int64_t>, Vector2> inset;
+    if (bevel > 0.0f) {
+        for (const Contour& c : oriented) {
+            const size_t n = c.size();
+            for (size_t i = 0; i < n; ++i) {
+                const Vector2 dp = c[i] - c[(i + n - 1) % n], dn = c[(i + 1) % n] - c[i];
+                Vector2 np(dp.y, -dp.x), nn(dn.y, -dn.x);
+                if (np.length() > 1e-12f) np = np / np.length();
+                if (nn.length() > 1e-12f) nn = nn / nn.length();
+                Vector2 m = np + nn;
+                const float ml = m.length();
+                m = ml > 1e-9f ? m / ml : nn;
+                const float k = bevel / std::max(0.5f, m.x * nn.x + m.y * nn.y); // miter, limited to 2x
+                inset[key(c[i])] = c[i] - m * k;
+            }
+        }
+    }
+    auto capPos = [&](const Vector2& p) {
+        const auto it = inset.find(key(p));
+        return it == inset.end() ? p : it->second;
+    };
+    // caps: one vertex per triangulation point per side
+    std::vector<uint32_t> front(tri.points.size()), back(tri.points.size());
+    for (size_t i = 0; i < tri.points.size(); ++i) {
+        const Vector2 p = capPos(tri.points[i]) + shift;
+        front[i] = addVertex(Vector3(p.x, p.y, zf), Vector3(0, 0, 1), p);
+        back[i] = addVertex(Vector3(p.x, p.y, zb), Vector3(0, 0, -1), p);
+    }
+    for (size_t i = 0; i + 2 < tri.indices.size(); i += 3) {
+        addTri(front[tri.indices[i]], front[tri.indices[i + 1]], front[tri.indices[i + 2]]);
+        addTri(back[tri.indices[i]], back[tri.indices[i + 2]], back[tri.indices[i + 1]]);
+    }
+
     const float cosSmooth = std::cos(o.smoothAngleDeg * 3.14159265f / 180.0f);
     for (const Contour& c : oriented) {
         const size_t n = c.size();
@@ -354,12 +379,31 @@ MeshResult extrude(const std::vector<Contour>& contours, const ExtrudeOptions& o
             };
             const Vector2 na = smooth(prev), nb = smooth(next);
             const float len = (b - a).length();
-            const uint32_t af = addVertex(Vector3(a.x, a.y, zf), Vector3(na.x, na.y, 0), Vector2(run, zf));
-            const uint32_t ab = addVertex(Vector3(a.x, a.y, zb), Vector3(na.x, na.y, 0), Vector2(run, zb));
-            const uint32_t bb = addVertex(Vector3(b.x, b.y, zb), Vector3(nb.x, nb.y, 0), Vector2(run + len, zb));
-            const uint32_t bf = addVertex(Vector3(b.x, b.y, zf), Vector3(nb.x, nb.y, 0), Vector2(run + len, zf));
-            addTri(af, ab, bb);
-            addTri(af, bb, bf);
+            if (bevel <= 0.0f) {
+                const uint32_t af = addVertex(Vector3(a.x, a.y, zf), Vector3(na.x, na.y, 0), Vector2(run, zf));
+                const uint32_t ab = addVertex(Vector3(a.x, a.y, zb), Vector3(na.x, na.y, 0), Vector2(run, zb));
+                const uint32_t bb = addVertex(Vector3(b.x, b.y, zb), Vector3(nb.x, nb.y, 0), Vector2(run + len, zb));
+                const uint32_t bf = addVertex(Vector3(b.x, b.y, zf), Vector3(nb.x, nb.y, 0), Vector2(run + len, zf));
+                addTri(af, ab, bb);
+                addTri(af, bb, bf);
+            } else {
+                // rings, front to back: inset @ zf, edge @ zf-bevel, edge @ zb+bevel, inset @ zb
+                const Vector2 ai = capPos(c[i]) + shift, bi = capPos(c[(i + 1) % n]) + shift;
+                const float zA = zf - bevel, zB = zb + bevel, inv = 0.70710678f;
+                auto nrm = [&](const Vector2& w, float z) { return Vector3(w.x * inv, w.y * inv, z * inv); };
+                auto band = [&](const Vector2& p0, float z0, const Vector3& n0a, const Vector2& p1, float z1, const Vector3& n1a,
+                                const Vector2& q0, float w0, const Vector3& n0b, const Vector2& q1, float w1, const Vector3& n1b) {
+                    const uint32_t v00 = addVertex(Vector3(p0.x, p0.y, z0), n0a, Vector2(run, z0));
+                    const uint32_t v10 = addVertex(Vector3(p1.x, p1.y, z1), n1a, Vector2(run + len, z1));
+                    const uint32_t v11 = addVertex(Vector3(q1.x, q1.y, w1), n1b, Vector2(run + len, w1));
+                    const uint32_t v01 = addVertex(Vector3(q0.x, q0.y, w0), n0b, Vector2(run, w0));
+                    addTri(v00, v01, v11);
+                    addTri(v00, v11, v10);
+                };
+                band(ai, zf, nrm(na, 1.0f), bi, zf, nrm(nb, 1.0f), a, zA, nrm(na, 1.0f), b, zA, nrm(nb, 1.0f));      // front chamfer
+                band(a, zA, Vector3(na.x, na.y, 0), b, zA, Vector3(nb.x, nb.y, 0), a, zB, Vector3(na.x, na.y, 0), b, zB, Vector3(nb.x, nb.y, 0)); // wall
+                band(a, zB, nrm(na, -1.0f), b, zB, nrm(nb, -1.0f), ai, zb, nrm(na, -1.0f), bi, zb, nrm(nb, -1.0f)); // back chamfer
+            }
             run += len;
         }
     }
@@ -371,6 +415,46 @@ MeshResult textToMesh(const QString& text, const QString& family, float size, co
     const Outlines o = outlinesFromText(text, family, size);
     if (!o.ok()) { MeshResult r; r.error = o.error.isEmpty() ? QStringLiteral("no outlines") : o.error; return r; }
     return extrude(o.contours, options);
+}
+
+bool bendAlongPath(EditableSubMesh& mesh, const std::vector<Vector3>& pathIn, float startOffset, QString* error)
+{
+    std::vector<Vector3> path;
+    for (const Vector3& p : pathIn)
+        if (path.empty() || (p - path.back()).squaredLength() > 1e-12f) path.push_back(p);
+    if (path.size() < 2) { if (error) *error = QStringLiteral("the path needs at least 2 distinct points"); return false; }
+    std::vector<float> arc(path.size(), 0.0f);
+    for (size_t i = 1; i < path.size(); ++i) arc[i] = arc[i - 1] + (path[i] - path[i - 1]).length();
+    struct Frame { Vector3 pos, t, up, front; };
+    auto frameAt = [&](float s) {
+        size_t seg;
+        float u;
+        if (s <= 0.0f) { seg = 0; u = s / (arc[1] - arc[0]); }
+        else if (s >= arc.back()) { seg = path.size() - 2; u = 1.0f + (s - arc.back()) / (arc.back() - arc[path.size() - 2]); }
+        else {
+            seg = size_t(std::upper_bound(arc.begin(), arc.end(), s) - arc.begin()) - 1;
+            seg = std::min(seg, path.size() - 2);
+            u = (s - arc[seg]) / (arc[seg + 1] - arc[seg]);
+        }
+        Frame f;
+        f.t = path[seg + 1] - path[seg];
+        f.t.normalise();
+        f.pos = path[seg] + (path[seg + 1] - path[seg]) * u;
+        Vector3 up = Vector3::UNIT_Y - f.t * Vector3::UNIT_Y.dotProduct(f.t);
+        if (up.squaredLength() < 1e-6f) up = Vector3::UNIT_Z - f.t * Vector3::UNIT_Z.dotProduct(f.t); // path runs vertically
+        up.normalise();
+        f.up = up;
+        f.front = f.t.crossProduct(f.up);
+        return f;
+    };
+    for (EditableVertex& v : mesh.vertices) {
+        const Frame f = frameAt(v.position.x + startOffset);
+        const Vector3 p = v.position, n = v.normal;
+        v.position = f.pos + f.up * p.y + f.front * p.z;
+        v.normal = f.t * n.x + f.up * n.y + f.front * n.z;
+        v.normal.normalise();
+    }
+    return true;
 }
 
 } // namespace TextMesh

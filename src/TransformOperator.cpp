@@ -34,6 +34,7 @@
 #include "EditModeController.h"
 #include "SkinWeightController.h"
 #include "SculptController.h"
+#include "CurveObjects.h"
 #include "LatticeController.h"
 #include "AnimGeneratorManager.h"
 #include "AutoRigController.h"
@@ -1404,6 +1405,10 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
         }
 
         if (mTransformState == TS_SELECT) {
+            if (CurveObjects::Gizmo::beginDrag(m_pActiveWidget, e->pos())) {
+                mCurveDragActive = true;
+                return; // a control point of the selected curve owns the click
+            }
             if (auto* sculpt = SculptController::instance(); sculpt && sculpt->enabled()
                 && sculpt->beginStroke(m_pActiveWidget, e->pos())) {
                 mSculptDragActive = sculpt->strokeActive();
@@ -1701,10 +1706,16 @@ void TransformOperator::mouseMoveEvent(QMouseEvent *e)
         lat->updateHover(m_pActiveWidget, e->pos());
     }
 
+    if (mCurveDragActive && (e->buttons() & Qt::LeftButton) && m_pActiveWidget) {
+        CurveObjects::Gizmo::updateDrag(m_pActiveWidget, e->pos());
+        return;
+    }
     if (mSculptDragActive && (e->buttons() & Qt::LeftButton) && m_pActiveWidget) {
         SculptController::instance()->updateStroke(m_pActiveWidget, e->pos());
         return;
     }
+    if (auto* sculpt = SculptController::instance(); sculpt && sculpt->enabled() && m_pActiveWidget && !mSculptDragActive)
+        sculpt->updateHover(m_pActiveWidget, e->pos());
 
     // Skel Slice D (#558): weight-paint drag / hover readout. Deliberately NOT
     // gated on edit mode — this is an Animation-mode feature.
@@ -2298,6 +2309,11 @@ void TransformOperator::mouseReleaseEvent(QMouseEvent *e)
                 lat->selectPointsInRect(m_pActiveWidget, box, additive);
             }
         }
+        return;
+    }
+    if (mCurveDragActive && e->button() == Qt::LeftButton) {
+        CurveObjects::Gizmo::endDrag();
+        mCurveDragActive = false;
         return;
     }
     if (mSculptDragActive && e->button() == Qt::LeftButton) {

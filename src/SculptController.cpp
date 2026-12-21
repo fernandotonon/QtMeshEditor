@@ -2,6 +2,7 @@
 
 #include "EditModeController.h"
 #include "EditableMesh.h"
+#include "Manager.h"
 #include "ModelingOps.h"
 #include "OgreWidget.h"
 #include "SelectionSet.h"
@@ -12,7 +13,9 @@
 
 #include <OgreCamera.h>
 #include <OgreEntity.h>
+#include <OgreManualObject.h>
 #include <OgreMesh.h>
+#include <OgreSceneManager.h>
 #include <OgreRay.h>
 #include <OgreSceneNode.h>
 
@@ -61,10 +64,13 @@ bool SculptController::setEnabled(bool on)
 {
     if (on == m_enabled) return true;
     if (on) {
+        // Sculpt lives in the Edit workflow: arming it leaves vertex editing (which owns the vertex buffers).
+        if (auto* edit = EditModeController::instance(); edit && edit->isEditModeActive()) edit->exitEditMode(true);
         QString why;
         if (!selectedEntity(&why)) { setStatus(why); return false; }
-    } else if (m_strokeActive) {
-        endStroke();
+    } else {
+        if (m_strokeActive) endStroke();
+        clearHover();
     }
     m_enabled = on;
     SentryReporter::addBreadcrumb(QStringLiteral("mesh.sculpt.toggle"), on ? QStringLiteral("on") : QStringLiteral("off"));
@@ -115,12 +121,13 @@ bool SculptController::worldToScreen(OgreWidget* widget, const Ogre::Vector3& wo
     return true;
 }
 
-bool SculptController::hit(OgreWidget* widget, const QPoint& pos, Ogre::Vector3* localHit, Ogre::Vector3* localDir) const
+bool SculptController::hit(OgreWidget* widget, const QPoint& pos, const EditableMesh* mesh, Ogre::Vector3* localHit,
+                           Ogre::Vector3* localDir, Ogre::Vector3* localNormal) const
 {
     auto* sc = widget ? widget->getSpaceCamera() : nullptr;
     Ogre::Camera* cam = sc ? sc->getCamera() : nullptr;
     Ogre::Entity* entity = selectedEntity();
-    if (!cam || !entity || !m_mesh || !entity->getParentSceneNode()) return false;
+    if (!cam || !entity || !mesh || !entity->getParentSceneNode()) return false;
     int vw = 0, vh = 0;
     widget->pixelSizeForCameraPicking(vw, vh);
     if (vw <= 0 || vh <= 0) return false;
@@ -130,7 +137,8 @@ bool SculptController::hit(OgreWidget* widget, const QPoint& pos, Ogre::Vector3*
     Ogre::Vector3 d = inv * (ray.getOrigin() + ray.getDirection()) - o;
     d.normalise();
     float best = std::numeric_limits<float>::max();
-    for (const auto& sm : m_mesh->subMeshes()) {
+    Ogre::Vector3 bestN = Ogre::Vector3::UNIT_Y;
+    for (const auto& sm : mesh->subMeshes()) {
         for (const auto& t : sm.triangles) {
             const Ogre::Vector3& a = sm.vertices[t.indices[0]].position;
             const Ogre::Vector3& b = sm.vertices[t.indices[1]].position;
@@ -146,12 +154,13 @@ bool SculptController::hit(OgreWidget* widget, const QPoint& pos, Ogre::Vector3*
             const float v = d.dotProduct(q) * inv;
             if (v < 0 || u + v > 1) continue;
             const float tt = e2.dotProduct(q) * inv;
-            if (tt > 1e-6f && tt < best) best = tt;
+            if (tt > 1e-6f && tt < best) { best = tt; bestN = e1.crossProduct(e2); }
         }
     }
     if (best == std::numeric_limits<float>::max()) return false;
     *localHit = o + d * best;
     *localDir = d;
+    if (localNormal) { bestN.normalise(); if (bestN.dotProduct(d) > 0) bestN = -bestN; *localNormal = bestN; }
     return true;
 }
 
@@ -177,7 +186,7 @@ bool SculptController::beginStroke(OgreWidget* widget, const QPoint& pos)
     }
     m_radiusLocal = std::max(1e-5f, float(m_radius) * (mx - mn).length());
     Ogre::Vector3 h, dir;
-    if (!hit(widget, pos, &h, &dir)) { m_mesh.reset(); return true; } // armed: swallow a click that misses the mesh
+    if (!hit(widget, pos, m_mesh.get(), &h, &dir)) { m_mesh.reset(); return true; } // armed: swallow a click that misses the mesh
     m_strokeActive = true;
     m_dabs = 0;
     m_grabLast = m_lastDab = h;
@@ -246,7 +255,7 @@ void SculptController::updateStroke(OgreWidget* widget, const QPoint& pos)
         m_grabLast = p;
         return;
     }
-    if (!hit(widget, pos, &h, &dir)) return;
+    if (!hit(widget, pos, m_mesh.get(), &h, &dir)) return;
     if ((h - m_lastDab).length() < 0.25f * m_radiusLocal) return; // dab spacing
     m_lastDab = h;
     dab(h, Ogre::Vector3::ZERO);
@@ -274,6 +283,7 @@ void SculptController::endStroke()
     }
     SentryReporter::addBreadcrumb(QStringLiteral("mesh.sculpt.stroke"), QStringLiteral("end dabs=%1").arg(m_dabs));
     m_mesh.reset();
+    m_hoverMesh.reset(); // the geometry changed: reload on the next hover
 }
 
 int SculptController::strokePoints(OgreWidget* widget, const std::vector<QPoint>& screenPoints,
@@ -300,4 +310,68 @@ int SculptController::strokePoints(OgreWidget* widget, const std::vector<QPoint>
     const int dabs = m_dabs;
     endStroke();
     return dabs;
+}
+
+
+// ---------------------------------------------------------------- brush ring
+
+void SculptController::clearHover()
+{
+    if (m_ring) m_ring->setVisible(false);
+    m_hoverMesh.reset();
+}
+
+void SculptController::updateHover(OgreWidget* widget, const QPoint& pos)
+{
+    if (!m_enabled || m_strokeActive) { if (m_ring) m_ring->setVisible(false); return; }
+    Ogre::Entity* entity = selectedEntity();
+    if (!entity || !entity->getParentSceneNode()) { clearHover(); return; }
+    if (!m_hoverMesh || m_hoverIdentity != entity->getMesh().get()) {
+        auto mesh = std::make_unique<EditableMesh>();
+        if (!mesh->loadFromEntity(entity)) { clearHover(); return; }
+        m_hoverMesh = std::move(mesh);
+        m_hoverIdentity = entity->getMesh().get();
+        Ogre::Vector3 mn(1e30f), mx(-1e30f);
+        for (const auto& sm : m_hoverMesh->subMeshes())
+            for (const auto& v : sm.vertices) { mn.makeFloor(v.position); mx.makeCeil(v.position); }
+        m_hoverDiagonal = (mx - mn).length();
+    }
+    Ogre::Vector3 h, dir, n;
+    if (!hit(widget, pos, m_hoverMesh.get(), &h, &dir, &n)) { if (m_ring) m_ring->setVisible(false); return; }
+    drawRing(entity, h, n, float(m_radius) * m_hoverDiagonal);
+}
+
+void SculptController::drawRing(Ogre::Entity* entity, const Ogre::Vector3& localCenter, const Ogre::Vector3& localNormal, float localRadius)
+{
+    Ogre::SceneManager* sm = Manager::getSingleton()->getSceneMgr();
+    if (!sm || !entity->getParentSceneNode()) return;
+    const Ogre::Affine3 xf = entity->getParentSceneNode()->_getFullTransform();
+    const Ogre::Vector3 c = xf * localCenter;
+    Ogre::Vector3 nw = xf.linear() * localNormal;
+    nw.normalise();
+    const Ogre::Vector3 sc = entity->getParentSceneNode()->_getDerivedScale();
+    const float r = localRadius * (sc.x + sc.y + sc.z) / 3.0f;
+    Ogre::Vector3 u = nw.crossProduct(std::fabs(nw.y) < 0.9f ? Ogre::Vector3::UNIT_Y : Ogre::Vector3::UNIT_X);
+    u.normalise();
+    const Ogre::Vector3 v = nw.crossProduct(u);
+    if (!m_ring) {
+        const std::string name = "Unnamed_SculptBrushRing";
+        if (sm->hasManualObject(name)) sm->destroyManualObject(name);
+        m_ring = sm->createManualObject(name);
+        m_ring->setQueryFlags(0);
+        m_ring->setRenderQueueGroup(Ogre::RENDER_QUEUE_OVERLAY);
+        m_ringNode = sm->getRootSceneNode()->createChildSceneNode("Unnamed_SculptBrushRingNode");
+        m_ringNode->attachObject(m_ring);
+    }
+    m_ring->clear();
+    m_ring->begin("BaseWhiteNoLighting", Ogre::RenderOperation::OT_LINE_STRIP);
+    const Ogre::ColourValue col(1.0f, 0.85f, 0.2f, 1.0f);
+    const float lift = 0.002f * r;
+    for (int i = 0; i <= 64; ++i) {
+        const float a = float(i) / 64.0f * 6.2831853f;
+        m_ring->position(c + nw * lift + (u * std::cos(a) + v * std::sin(a)) * r);
+        m_ring->colour(col);
+    }
+    m_ring->end();
+    m_ring->setVisible(true);
 }

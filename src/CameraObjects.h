@@ -32,6 +32,7 @@ The MIT License
 #include <vector>
 
 namespace Ogre { class Entity; class SceneNode; }
+class OgreWidget;
 
 namespace CameraObjects {
 
@@ -85,6 +86,18 @@ bool setLens(Ogre::SceneNode* node, const Lens& lens, QString* error);
 QStringList cameraNames();
 /// The shot a camera node currently sees (its derived transform, so parents and animation count).
 Shot shotOf(const Ogre::SceneNode* node);
+
+/// Viewport gizmo: a frustum pyramid (+ up marker) drawn on a child node of every camera object, hidden for renders.
+void refreshGizmo(Ogre::SceneNode* node);
+/// Destroy the camera node and its gizmo (undo of a creation). The gizmo objects are named, so a plain node destroy would leak them.
+void remove(const QString& name);
+void setGizmosVisible(bool visible);
+
+/// "Look through camera": point the widget's viewport camera at the camera object's shot (position, direction, lens).
+/// The first call remembers the previous view; `exitLookThrough` restores it. Roll is not carried (the orbit rig has none).
+bool lookThrough(OgreWidget* widget, const QString& cameraName, QString* error);
+bool exitLookThrough(OgreWidget* widget);
+QString lookThroughName();
 
 struct SequenceOptions {
     int width = 640;

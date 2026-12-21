@@ -15,7 +15,7 @@ The MIT License
 // this when Bullet's softbody quality disappoints, and it keeps the cloth path
 // dependency-free and deterministic. Stretch = edge distance constraints,
 // bend = distance across the shared edge of two triangles, collision against
-// spheres / planes / capsules, pinned vertices. No self collision.
+// spheres / planes / capsules, pinned vertices, optional self collision.
 
 #include <OgreVector3.h>
 #include <QString>
@@ -51,6 +51,8 @@ struct Settings {
     float damping = 0.01f;               ///< velocity loss per substep (0..1)
     float friction = 0.3f;               ///< tangential velocity loss on contact (0..1)
     float thickness = 0.01f;             ///< collision skin
+    bool selfCollision = false;          ///< particles of different parts of the cloth push each other apart
+    float selfDistance = 0.0f;           ///< minimum particle spacing (0 = half the mean edge length)
 };
 
 struct Result {

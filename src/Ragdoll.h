@@ -12,7 +12,7 @@ The MIT License
 
 // Ragdoll from a rig (epic #821, Track 4B): one capsule per significant bone,
 // joints between a bone and its nearest bodied ancestor with limits taken from
-// a per-role table, and the inverse mapping from simulated bodies back to per-
+// a per-role table widened by the motion range observed in the rig's own clips, and the inverse mapping from simulated bodies back to per-
 // bone LOCAL poses so the bake can be written as a skeletal clip. Pure data.
 
 #include "PhysicsSim.h"
@@ -40,6 +40,11 @@ struct Config {
     float radiusRatio = 0.22f;     ///< capsule radius as a fraction of the bone length (clamped)
     float totalMass = 70.0f;       ///< split over the bodies by capsule volume
     float limitScale = 1.0f;       ///< multiplies every joint's swing / twist range
+    /// Per bone (same order as the bone list, may be empty): the largest rotation angle (radians) of the bone's LOCAL
+    /// orientation away from its rest orientation across the rig's own animation clips. A joint's range is the
+    /// per-role table widened to cover 1.2x of what the artists' clips actually do, so a ragdoll never
+    /// snaps a pose that the rig is known to reach (name-based roles alone guess wrong on unusual rigs).
+    std::vector<float> observedAngle;
 };
 
 struct Rig {

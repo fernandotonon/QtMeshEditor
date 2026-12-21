@@ -22,6 +22,7 @@ The MIT License
 #include <OgreVector2.h>
 #include <OgreVector3.h>
 #include <QImage>
+#include <functional>
 #include <QString>
 #include <QStringList>
 #include <cstdint>
@@ -71,6 +72,8 @@ struct Options {
     bool averageNormals = true; ///< interpolate low vertex normals (anti-skew); false = face normal
     bool flipGreen = false;     ///< DirectX (+Y down) normal maps
     bool keepFloat = false;     ///< also return the un-quantised float RGBA (Result::floatMaps), for EXR output
+    /// Optional progress hook, fraction 0..1 (called about 100 times). Returning false cancels the bake (Result::error = "cancelled").
+    std::function<bool(float)> progress;
 };
 
 struct Result {

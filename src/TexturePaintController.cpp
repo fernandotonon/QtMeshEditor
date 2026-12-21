@@ -923,6 +923,27 @@ ProjectionPainter::Options TexturePaintController::projectionOptions() const
     return opts;
 }
 
+int TexturePaintController::importImageAsLayer(const QString& path, const QString& name, QString* error)
+{
+    auto fail = [&](const QString& m) { if (error) *error = m; return -1; };
+    if (!hasActiveSession()) return fail(tr("no texture paint session (enable texture paint on a mesh first)"));
+    QImage img(path);
+    if (img.isNull()) return fail(tr("could not read the image '%1'").arg(path));
+    const int w = m_buffer.width(), h = m_buffer.height();
+    if (w <= 0 || h <= 0) return fail(tr("the paint buffer is empty"));
+    img = img.convertToFormat(QImage::Format_RGBA8888);
+    if (img.width() != w || img.height() != h) img = img.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    TexturePaintBuffer layer(w, h);
+    for (int y = 0; y < h; ++y)
+        std::memcpy(layer.data().data() + size_t(y) * size_t(w) * 4, img.constScanLine(y), size_t(w) * 4);
+    layer.markDirty(0, 0, w, h);
+    const QString layerName = name.isEmpty() ? QFileInfo(path).completeBaseName() : name;
+    SentryReporter::addBreadcrumb(QStringLiteral("paint.bake.import_layer"), layerName);
+    const int idx = commitProjectedLayer(layer, layerName);
+    if (idx < 0) return fail(tr("could not add the layer"));
+    return idx;
+}
+
 int TexturePaintController::commitProjectedLayer(const TexturePaintBuffer& projected,
                                                  const QString& name)
 {

@@ -11,6 +11,10 @@ The MIT License
 // MCP tools for the DCC-parity epic (#821): boolean_meshes (T2), bake_maps (T1).
 
 #include "MCPServer.h"
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <memory>
 
 #include "CameraObjects.h"
 #include "CurveObjects.h"
@@ -102,6 +106,15 @@ QJsonObject MCPServer::toolBakeMaps(const QJsonObject& args)
     if (args.contains("cage")) opt.cageDistance = float(args.value("cage").toDouble());
     if (args.contains("ao_samples")) opt.aoSamples = args.value("ao_samples").toInt(opt.aoSamples);
     if (args.value("directx").toBool()) opt.flipGreen = true;
+    // Progress + Stop for the GUI: toolProgress drives the panel's bar, the pump keeps the window painting (~20 Hz).
+    m_toolCancelRequested = false;
+    auto clock = std::make_shared<QElapsedTimer>();
+    clock->start();
+    opt.progress = [this, clock](float f) {
+        emit toolProgress(QStringLiteral("bake_maps"), QStringLiteral("baking"), int(f * 100.0f), 100);
+        if (clock->elapsed() >= 50) { clock->restart(); QCoreApplication::processEvents(QEventLoop::AllEvents, 10); }
+        return !m_toolCancelRequested;
+    };
     if (args.contains("tangents")) {
         const QString k = args.value("tangents").toString().toLower();
         if (k == "uv") opt.tangents = MapBaker::TangentBasis::Uv;
@@ -197,6 +210,7 @@ public:
                 if (!m->hasSceneNode(n)) continue;
                 Ogre::SceneNode* node = m->getSceneMgr()->getSceneNode(n.toStdString());
                 if (CurveObjects::isCurve(node)) CurveObjects::remove(n); // also drops the overlay objects
+                else if (CameraObjects::isCamera(node)) CameraObjects::remove(n); // and the frustum gizmo
                 else m->destroySceneNode(node);
             }
         mNames.clear();
@@ -459,8 +473,21 @@ QJsonObject MCPServer::toolCreateText(const QJsonObject& args)
     TextMesh::ExtrudeOptions eo;
     eo.depth = float(args.value("depth").toDouble(0.2));
     eo.center = args.value("center").toBool(true);
-    const TextMesh::MeshResult r = TextMesh::textToMesh(text, args.value("font").toString(), float(args.value("size").toDouble(1.0)), eo);
+    eo.bevel = float(args.value("bevel").toDouble(0.0));
+    if (!(eo.bevel >= 0.0f) || !std::isfinite(eo.bevel)) return makeErrorResult("Error: 'bevel' must be >= 0");
+    const QString curveName = args.value("along_curve").toString();
+    if (!curveName.isEmpty()) eo.center = false; // the curve places the text: x = distance along the path
+    TextMesh::MeshResult r = TextMesh::textToMesh(text, args.value("font").toString(), float(args.value("size").toDouble(1.0)), eo);
     if (!r.ok()) return makeErrorResult("Error: " + r.error);
+    if (!curveName.isEmpty()) {
+        Manager* mgr = Manager::getSingleton();
+        if (!mgr->hasSceneNode(curveName)) return makeErrorResult(QStringLiteral("Error: no curve named '%1'").arg(curveName));
+        Ogre::SceneNode* cn = mgr->getSceneMgr()->getSceneNode(curveName.toStdString());
+        if (!CurveObjects::isCurve(cn)) return makeErrorResult(QStringLiteral("Error: '%1' is not a curve object").arg(curveName));
+        QString berr;
+        if (!TextMesh::bendAlongPath(r.mesh, CurveObjects::sampleWorld(cn), float(args.value("curve_offset").toDouble(0.0)), &berr))
+            return makeErrorResult("Error: " + berr);
+    }
     return createFromSubMesh(this, r.mesh, args.value("name").toString("Text"), args.value("material").toString(), /*recomputeNormals=*/false);
 }
 
@@ -478,24 +505,6 @@ bool curveFromArgs(const QJsonObject& args, CurveObjects::Curve* c, QString* err
     return CurveObjects::validate(*c, err);
 }
 
-class SetCurveCommand : public QUndoCommand
-{
-public:
-    SetCurveCommand(const QString& name, CurveObjects::Curve before, CurveObjects::Curve after)
-        : QUndoCommand(QStringLiteral("Edit curve %1").arg(name)), mName(name), mBefore(std::move(before)), mAfter(std::move(after)) {}
-    void redo() override { apply(mAfter); }
-    void undo() override { apply(mBefore); }
-private:
-    void apply(const CurveObjects::Curve& c)
-    {
-        Manager* m = Manager::getSingletonPtr();
-        if (!m || !m->hasSceneNode(mName)) return;
-        QString e;
-        CurveObjects::set(m->getSceneMgr()->getSceneNode(mName.toStdString()), c, &e);
-    }
-    QString mName;
-    CurveObjects::Curve mBefore, mAfter;
-};
 } // namespace
 
 QJsonObject MCPServer::toolCreateCurve(const QJsonObject& args)
@@ -532,7 +541,7 @@ QJsonObject MCPServer::toolSetCurvePoints(const QJsonObject& args)
     after = before;
     QString err;
     if (!curveFromArgs(args, &after, &err)) return makeErrorResult("Error: " + err);
-    UndoManager::getSingleton()->push(new SetCurveCommand(name, before, after));
+    UndoManager::getSingleton()->push(new CurveObjects::EditCommand(name, before, after));
     return makeSuccessResult(json(QJsonObject{{"curve", name}, {"points", int(after.points.size())}, {"closed", after.closed}}));
 }
 
@@ -568,6 +577,23 @@ QJsonObject MCPServer::toolSculptSetBrush(const QJsonObject& args)
     return makeSuccessResult(json(QJsonObject{{"enabled", sc->enabled()}, {"mode", sc->mode()}, {"radius", sc->radius()},
                                               {"strength", sc->strength()}, {"falloff", sc->falloff()}, {"mirror_axis", sc->mirrorAxis()},
                                               {"can_sculpt", sc->canSculpt()}}));
+}
+
+QJsonObject MCPServer::toolLookThroughCamera(const QJsonObject& args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "look_through_camera");
+    auto* top = TransformOperator::getSingleton();
+    OgreWidget* widget = top ? top->getActiveWidget() : nullptr;
+    if (!widget && m_mainWindow) widget = m_mainWindow->findChild<OgreWidget*>();
+    if (!widget) return makeErrorResult("Error: no active viewport (look-through needs the GUI)");
+    if (args.contains("enabled") && !args.value("enabled").toBool()) {
+        const bool was = CameraObjects::exitLookThrough(widget);
+        return makeSuccessResult(json(QJsonObject{{"looking_through", ""}, {"restored", was}}));
+    }
+    const QString name = args.value("camera").toString();
+    QString err;
+    if (!CameraObjects::lookThrough(widget, name, &err)) return makeErrorResult("Error: " + err);
+    return makeSuccessResult(json(QJsonObject{{"looking_through", name}}));
 }
 
 QJsonObject MCPServer::toolSculptStroke(const QJsonObject& args)
@@ -702,12 +728,15 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
          {"static", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}}, {"description", "rigid: name substrings that stay fixed"}}},
          {"shape", str("rigid: box|sphere|capsule|hull")}, {"ground", QJsonObject{{"description", "rigid/cloth: true or a height adds a floor"}}},
          {"ground_height", number("ragdoll floor height")}, {"ground_angle", number("ragdoll floor tilt, degrees about Z")},
-         {"total_mass", number("ragdoll total mass in kg")}, {"limit_scale", number("ragdoll joint range multiplier")},
+         {"total_mass", number("ragdoll total mass in kg")}, {"ignore_clip_range", boolean("ragdoll: do not widen joint limits to the range the rig's own clips use")},
+         {"limit_scale", number("ragdoll joint range multiplier")},
          {"pin", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "cloth: pinned vertex indices"}}},
          {"pin_top", number("cloth: pin the top fraction of the mesh")},
          {"colliders", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "object"}}}, {"description", "cloth: {type:sphere|capsule|plane,...}"}}},
          {"wind", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "cloth wind acceleration [x,y,z]"}}},
-         {"stretch_compliance", number("cloth stretch softness (0 = rigid)")}, {"bend_compliance", number("cloth bend softness")}},
+         {"stretch_compliance", number("cloth stretch softness (0 = rigid)")}, {"bend_compliance", number("cloth bend softness")},
+         {"self_collision", boolean("cloth: particles of different parts push each other apart (default false)")},
+         {"self_distance", number("cloth self collision spacing (0 = half the mean edge length)")}},
         {"mode"});
     add("create_lathe",
         "Create a new mesh by revolving a profile about the Y axis. profile = [[radius, height], ...] bottom to top (radius >= 0), angle 360 closes the ring. Undoable.",
@@ -761,7 +790,10 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
         "'\\n' starts a new line. Undoable.",
         {{"text", str("The text (max 2000 characters)")}, {"font", str("Font family (default: the system sans-serif)")},
          {"size", number("Height of one em in scene units (default 1)")}, {"depth", number("Extrusion thickness (default 0.2)")},
-         {"center", boolean("Centre the text on the origin (default true)")}, {"name", str("Node name (default Text)")}, {"material", str("Material name")}},
+         {"bevel", number("45-degree chamfer width on the front/back edges (default 0 = square; clamped below depth/2)")},
+         {"along_curve", str("Curve object to bend the text along (x becomes distance along the path, up stays +Y); the mesh is created in world space")},
+         {"curve_offset", number("Distance along the curve where the text starts (default 0)")},
+         {"center", boolean("Centre the text on the origin (default true; ignored with along_curve)")}, {"name", str("Node name (default Text)")}, {"material", str("Material name")}},
         {"text"});
     add("create_curve",
         "Create an editable curve object (Catmull-Rom through the points, drawn in the viewport). It can be moved like any node and is a path for create_sweep {path_curve}. Undoable.",
@@ -799,6 +831,10 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
         "camera. The brush must be armed (sculpt_set_brush {enabled:true}). One undo step.",
         {{"points", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "array"}}}, {"description", "[[px,py], ...] in viewport pixels"}}},
          {"world_points", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "array"}}}, {"description", "[[x,y,z], ...] world positions"}}}}, {});
+    add("look_through_camera",
+        "Look through a camera object in the active viewport (position, direction and lens of the shot; roll is not carried). "
+        "enabled:false restores the previous view.",
+        {{"camera", str("Camera object name")}, {"enabled", boolean("false = leave the camera view and restore the previous one")}}, {});
     add("list_curves", "List the curve objects with their control points.", {}, {});
     add("bake_maps",
         "Bake high-poly detail onto a low-poly mesh (which needs UVs): writes one PNG (or EXR) per requested map into output_dir. "

@@ -12,9 +12,15 @@ The MIT License
 #include "Manager.h"
 #include "ModelTurntableRenderer.h"
 #include "NodeAnimationManager.h"
+#include "OgreWidget.h"
+#include "SpaceCamera.h"
 #include "SentryReporter.h"
 
 #include <OgreAnimationState.h>
+#include <OgreCamera.h>
+#include <OgreManualObject.h>
+#include <OgreMaterialManager.h>
+#include <OgreTechnique.h>
 #include <OgreEntity.h>
 #include <OgreRoot.h>
 #include <OgreSceneManager.h>
@@ -156,6 +162,7 @@ Ogre::SceneNode* createCamera(const QString& name, const Ogre::Vector3& position
     node->setOrientation(lookAt(position, target));
     node->getUserObjectBindings().setUserAny(kTag, Ogre::Any(true));
     storeLens(node, lens);
+    refreshGizmo(node);
     SentryReporter::addBreadcrumb("scene.camera.create", name);
     return node;
 }
@@ -182,6 +189,139 @@ bool setLens(Ogre::SceneNode* node, const Lens& lens, QString* error)
     if (!isCamera(node)) { if (error) *error = QStringLiteral("not a camera object"); return false; }
     if (!validateLens(lens, error)) return false;
     storeLens(node, lens);
+    refreshGizmo(node);
+    return true;
+}
+
+// ---- viewport gizmo + look-through -------------------------------------------------------------
+
+namespace {
+const std::string kGizmoPrefix = "Unnamed_CameraGizmo_"; // "Unnamed_" keeps it out of the scene tree
+constexpr const char* kGizmoMat = "Camera/Gizmo";
+
+Ogre::SceneManager* sceneMgr() { return Manager::getSingletonPtr() ? Manager::getSingleton()->getSceneMgr() : nullptr; }
+
+void destroyGizmo(const std::string& camName)
+{
+    Ogre::SceneManager* sm = sceneMgr();
+    if (!sm) return;
+    const std::string node = kGizmoPrefix + camName, obj = "CameraGizmoLines_" + camName;
+    if (sm->hasSceneNode(node)) {
+        Ogre::SceneNode* n = sm->getSceneNode(node);
+        n->detachAllObjects();
+        if (n->getParent()) n->getParent()->removeChild(n);
+        sm->destroySceneNode(n);
+    }
+    if (sm->hasManualObject(obj)) sm->destroyManualObject(obj);
+}
+
+// "Look through camera" bookkeeping: the view to restore.
+struct LookState {
+    bool active = false;
+    QString name;
+    Ogre::Vector3 target, cam;
+    Ogre::Quaternion orient = Ogre::Quaternion::IDENTITY;
+    Ogre::Radian fov;
+    float nearClip = 0.1f, farClip = 1000.0f;
+};
+LookState gLook;
+} // namespace
+
+void refreshGizmo(Ogre::SceneNode* node)
+{
+    Ogre::SceneManager* sm = sceneMgr();
+    if (!sm || !isCamera(node)) return;
+    const std::string name = node->getName();
+    destroyGizmo(name);
+    auto& mm = Ogre::MaterialManager::getSingleton();
+    if (!mm.getByName(kGizmoMat)) {
+        Ogre::MaterialPtr mat = mm.create(kGizmoMat, Ogre::ResourceGroupManager::INTERNAL_RESOURCE_GROUP_NAME);
+        Ogre::Pass* pass = mat->getTechnique(0)->getPass(0);
+        pass->setLightingEnabled(false);
+        pass->setVertexColourTracking(Ogre::TVC_DIFFUSE);
+        pass->setDepthCheckEnabled(false);
+        pass->setDepthWriteEnabled(false);
+        pass->setLineWidth(1.5f);
+    }
+    Lens lens;
+    lensOf(node, &lens);
+    const float d = 0.8f; // frustum depth in node units
+    const float hh = d * std::tan(lens.fovYDeg * 0.5f * 3.14159265f / 180.0f), hw = hh * (16.0f / 9.0f);
+    const Ogre::Vector3 apex(0, 0, 0), a(-hw, hh, -d), b(hw, hh, -d), c(hw, -hh, -d), e(-hw, -hh, -d);
+    Ogre::SceneNode* overlay = sm->createSceneNode(kGizmoPrefix + name);
+    node->addChild(overlay);
+    Ogre::ManualObject* o = sm->createManualObject("CameraGizmoLines_" + name);
+    o->setQueryFlags(0);
+    o->setRenderQueueGroup(Ogre::RENDER_QUEUE_OVERLAY - 1);
+    o->begin(kGizmoMat, Ogre::RenderOperation::OT_LINE_LIST);
+    const Ogre::ColourValue col(0.55f, 0.85f, 1.0f, 1.0f);
+    auto seg = [&](const Ogre::Vector3& p, const Ogre::Vector3& q) { o->position(p); o->colour(col); o->position(q); o->colour(col); };
+    seg(apex, a); seg(apex, b); seg(apex, c); seg(apex, e);
+    seg(a, b); seg(b, c); seg(c, e); seg(e, a);
+    const Ogre::Vector3 t1(-hw * 0.3f, hh * 1.05f, -d), t2(hw * 0.3f, hh * 1.05f, -d), t3(0, hh * 1.4f, -d); // "up" triangle
+    seg(t1, t2); seg(t2, t3); seg(t3, t1);
+    o->end();
+    overlay->attachObject(o);
+}
+
+void remove(const QString& name)
+{
+    destroyGizmo(name.toStdString());
+    Manager* m = Manager::getSingletonPtr();
+    if (m && m->hasSceneNode(name)) m->destroySceneNode(m->getSceneMgr()->getSceneNode(name.toStdString()));
+}
+
+void setGizmosVisible(bool visible)
+{
+    Ogre::SceneManager* sm = sceneMgr();
+    if (!sm) return;
+    for (const QString& n : cameraNames()) {
+        const std::string g = kGizmoPrefix + n.toStdString();
+        if (sm->hasSceneNode(g)) sm->getSceneNode(g)->setVisible(visible);
+    }
+}
+
+QString lookThroughName() { return gLook.active ? gLook.name : QString(); }
+
+bool lookThrough(OgreWidget* widget, const QString& cameraName, QString* error)
+{
+    auto fail = [&](const QString& m) { if (error) *error = m; return false; };
+    SpaceCamera* sc = widget ? widget->getSpaceCamera() : nullptr;
+    Ogre::Camera* cam = sc ? sc->getCamera() : nullptr;
+    Manager* mgr = Manager::getSingletonPtr();
+    if (!cam) return fail(QStringLiteral("no active viewport"));
+    if (!mgr || !mgr->hasSceneNode(cameraName)) return fail(QStringLiteral("no camera named '%1'").arg(cameraName));
+    Ogre::SceneNode* node = mgr->getSceneMgr()->getSceneNode(cameraName.toStdString());
+    if (!isCamera(node)) return fail(QStringLiteral("'%1' is not a camera object").arg(cameraName));
+    if (!gLook.active) {
+        sc->getViewportPose(gLook.target, gLook.cam, gLook.orient);
+        gLook.fov = cam->getFOVy();
+        gLook.nearClip = cam->getNearClipDistance();
+        gLook.farClip = cam->getFarClipDistance();
+        gLook.active = true;
+    }
+    gLook.name = cameraName;
+    const Shot shot = shotOf(node);
+    const Ogre::Vector3 forward = shot.orientation * Ogre::Vector3::NEGATIVE_UNIT_Z;
+    sc->applyViewportPose(shot.position + forward * 5.0f, shot.position, Ogre::Quaternion::IDENTITY);
+    cam->setFOVy(Ogre::Degree(shot.lens.fovYDeg));
+    cam->setNearClipDistance(shot.lens.nearClip);
+    cam->setFarClipDistance(shot.lens.farClip);
+    SentryReporter::addBreadcrumb("scene.camera.look_through", cameraName);
+    return true;
+}
+
+bool exitLookThrough(OgreWidget* widget)
+{
+    if (!gLook.active) return false;
+    gLook.active = false;
+    SpaceCamera* sc = widget ? widget->getSpaceCamera() : nullptr;
+    Ogre::Camera* cam = sc ? sc->getCamera() : nullptr;
+    if (!cam) return false;
+    sc->applyViewportPose(gLook.target, gLook.cam, gLook.orient);
+    cam->setFOVy(gLook.fov);
+    cam->setNearClipDistance(gLook.nearClip);
+    cam->setFarClipDistance(gLook.farClip);
     return true;
 }
 

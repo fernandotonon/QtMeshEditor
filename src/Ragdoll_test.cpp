@@ -106,3 +106,27 @@ TEST(Ragdoll, FallsToTheGroundAndStaysInOnePieceAndLimbsKeepTheirLengths)
         EXPECT_NEAR(local[i].position.length(), (bones[i].position - bones[size_t(bones[i].parent)].position).length(), 0.03f) << bones[i].name.toStdString();
 }
 #endif
+
+TEST(Ragdoll, JointRangeIsWidenedToWhatTheRigsClipsActuallyDo)
+{
+    const std::vector<Bone> bones = humanoid();
+    Config plain;
+    const Rig base = build(bones, plain);
+    Config observed;
+    observed.observedAngle.assign(bones.size(), 0.0f);
+    int upperArm = -1;
+    for (size_t i = 0; i < bones.size(); ++i) if (bones[i].name == "mixamorig:LeftArm") upperArm = int(i);
+    ASSERT_GE(upperArm, 0);
+    observed.observedAngle[size_t(upperArm)] = 2.0f; // the clips raise the arm 2 rad
+    const Rig wide = build(bones, observed);
+    ASSERT_TRUE(base.ok() && wide.ok());
+    auto swing = [&](const Rig& r) {
+        for (const auto& j : r.joints) if (j.name == "mixamorig:LeftArm") return j.swing1;
+        return -1.0f;
+    };
+    EXPECT_NEAR(swing(base), 1.2f, 1e-4f);
+    EXPECT_NEAR(swing(wide), 2.4f, 1e-4f); // 2.0 * 1.2
+    // a bone the clips never move keeps its table range
+    auto neck = [&](const Rig& r) { for (const auto& j : r.joints) if (j.name == "mixamorig:Neck") return j.swing1; return -1.0f; };
+    EXPECT_NEAR(neck(wide), neck(base), 1e-5f);
+}

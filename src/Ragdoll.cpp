@@ -145,7 +145,13 @@ Rig build(const std::vector<Bone>& bones, const Config& cfg)
         j.anchor = bones[size_t(bone)].position;
         const Vector3 dir = (segEnd[size_t(bone)] - bones[size_t(bone)].position).normalisedCopy();
         const Role role = roleOfBone(bones[size_t(bone)].name);
-        const Limits lim = limitsFor(role);
+        Limits lim = limitsFor(role);
+        const float observed = size_t(bone) < cfg.observedAngle.size() ? cfg.observedAngle[size_t(bone)] * 1.2f : 0.0f;
+        if (!lim.hinge && observed > 0.0f) {
+            lim.swing1 = std::max(lim.swing1, std::min(observed, 3.0f));
+            lim.swing2 = std::max(lim.swing2, std::min(observed, 3.0f));
+            lim.twist = std::max(lim.twist, std::min(observed * 0.6f, 3.0f));
+        }
         if (lim.hinge) {
             // Bend axis = perpendicular to the plane of the parent and child segments.
             const Vector3 parentDir = (bones[size_t(bone)].position - bones[size_t(p)].position).normalisedCopy();
@@ -155,7 +161,7 @@ Rig build(const std::vector<Bone>& bones, const Config& cfg)
             axis.normalise();
             j.type = PhysicsSim::JointType::Hinge;
             j.axis = axis;
-            j.low = -0.05f; j.high = 2.4f * std::clamp(cfg.limitScale, 0.1f, 2.0f);
+            j.low = -0.05f; j.high = std::max(2.4f, std::min(observed, 2.9f)) * std::clamp(cfg.limitScale, 0.1f, 2.0f);
         } else {
             j.type = PhysicsSim::JointType::ConeTwist;
             j.axis = dir;

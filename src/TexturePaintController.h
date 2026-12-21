@@ -374,6 +374,10 @@ public:
     QStringList blendModeNames() const;
 
     Q_INVOKABLE int addPaintLayer(const QString& name = QString());
+    /// Load an image file (a baked AO / curvature / normal map ...) as a NEW paint layer scaled to the session's
+    /// texture size (one undo step). Returns the layer index, -1 without a session or on an unreadable file;
+    /// `error` (optional) says why.
+    int importImageAsLayer(const QString& path, const QString& name = QString(), QString* error = nullptr);
     Q_INVOKABLE void deletePaintLayer(int index);
     Q_INVOKABLE int duplicatePaintLayer(int index);
     Q_INVOKABLE void movePaintLayerUp(int index);

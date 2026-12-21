@@ -347,6 +347,7 @@ private:
     // These drive TexturePaintController in the RUNNING editor (main thread,
     // no BlockingQueuedConnection), unlike paint_bake which is file-in/file-out.
     QJsonObject toolPaintAddLayer(const QJsonObject &args);
+    QJsonObject toolPaintImportLayer(const QJsonObject &args);
     QJsonObject toolPaintDeleteLayer(const QJsonObject &args);
     QJsonObject toolPaintReorderLayer(const QJsonObject &args);
     QJsonObject toolPaintMergeDown(const QJsonObject &args);
@@ -573,6 +574,7 @@ private:
     QJsonObject toolEditModeSet(const QJsonObject &args);
     QJsonObject toolSculptSetBrush(const QJsonObject &args);
     QJsonObject toolSculptStroke(const QJsonObject &args);
+    QJsonObject toolLookThroughCamera(const QJsonObject &args);
     QJsonObject toolListCameras(const QJsonObject &args);
     QJsonObject toolRenderCameraSequence(const QJsonObject &args);
     void appendDccToolDefs(QJsonArray &tools);

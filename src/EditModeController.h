@@ -570,6 +570,13 @@ public:
     QString proportionalFalloff() const { return m_propFalloff; }
     void setProportionalFalloff(const QString& f);
     bool proportionalConnectedOnly() const { return m_propConnected; }
+    /// Thickness the Inset rail button / panel uses, and the wall thickness of Solidify (0 = automatic).
+    Q_PROPERTY(double insetThickness READ insetThickness WRITE setInsetThickness NOTIFY modelingSettingsChanged)
+    Q_PROPERTY(double solidifyThickness READ solidifyThickness WRITE setSolidifyThickness NOTIFY modelingSettingsChanged)
+    double insetThickness() const { return m_insetThickness; }
+    double solidifyThickness() const { return m_solidifyThickness; }
+    void setInsetThickness(double t) { t = std::max(1e-6, t); if (t != m_insetThickness) { m_insetThickness = t; emit modelingSettingsChanged(); } }
+    void setSolidifyThickness(double t) { t = std::max(0.0, t); if (t != m_solidifyThickness) { m_solidifyThickness = t; emit modelingSettingsChanged(); } }
     void setProportionalConnectedOnly(bool on);
     /// Translate the selected vertices by (dx,dy,dz) in mesh-local space, honouring the
     /// proportional-editing and symmetry settings. One undo step. Returns vertices moved.
@@ -1317,6 +1324,7 @@ public:
     bool m_liveDrag = false;
     QString m_propFalloff = QStringLiteral("smooth");
     bool m_propConnected = false;
+    double m_insetThickness = 0.1, m_solidifyThickness = 0.0;
 
 private:
 

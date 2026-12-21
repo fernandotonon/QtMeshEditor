@@ -19,11 +19,14 @@ The MIT License
 // which sweep / scatter use as their path.
 
 #include <OgreVector3.h>
+#include <QUndoCommand>
 #include <QString>
 #include <QStringList>
 #include <vector>
 
 namespace Ogre { class SceneNode; }
+class OgreWidget;
+class QPoint;
 
 namespace CurveObjects {
 
@@ -50,6 +53,33 @@ QStringList names();
 std::vector<Ogre::Vector3> sampleWorld(const Ogre::SceneNode* node);
 /// Show/hide every curve overlay (renderers hide them for captures).
 void setOverlaysVisible(bool visible);
+
+/// Undoable curve edit (before/after document), shared by MCP `set_curve_points` and the viewport gizmo.
+class EditCommand : public QUndoCommand
+{
+public:
+    EditCommand(const QString& name, Curve before, Curve after, bool alreadyApplied = false);
+    void redo() override;
+    void undo() override;
+private:
+    void apply(const Curve& c);
+    QString mName;
+    Curve mBefore, mAfter;
+    bool mSkipFirstRedo;
+};
+
+/// Viewport control-point gizmo (#821): with a curve node selected, drag its control points in the camera plane.
+/// One drag = one undo step (`CurveObjects::EditCommand`).
+namespace Gizmo {
+Ogre::SceneNode* selectedCurve();
+/// Press: picks the nearest control point within 12 px. False = nothing hit (the click falls through).
+bool beginDrag(OgreWidget* widget, const QPoint& pos);
+void updateDrag(OgreWidget* widget, const QPoint& pos);
+void endDrag();
+bool dragging();
+/// World position of control point `index` of curve `name` (for tests / pixel targeting); false when missing.
+bool pointWorld(const QString& name, int index, Ogre::Vector3* out);
+} // namespace Gizmo
 
 } // namespace CurveObjects
 

@@ -134,3 +134,25 @@ TEST(PhysicsCLI, ArgumentGates)
     EXPECT_EQ(run({"qtmesh", "sim", "a.glb", "--mode", "cloth", "--pin", "x", "-o", "/tmp/x"}), 2);
     EXPECT_EQ(run({"qtmesh", "sim", "/nonexistent/a.glb", "--mode", "rigid", "-o", "/tmp/x"}), 1);
 }
+
+TEST(ClothSim, SelfCollisionKeepsAFallingLayerAboveAPinnedOne)
+{
+    // Two stacked, unconnected triangles: A is pinned, B starts 2 cm above it and falls through it
+    // unless the particles of the two parts repel each other.
+    Cloth c;
+    const Vector3 q[3] = {{0, 0, 0}, {1, 0, 0}, {0, 0, 1}};
+    for (int layer = 0; layer < 2; ++layer)
+        for (const Vector3& p : q) c.positions.push_back(p + Vector3(0, layer * 0.02f, 0));
+    c.indices = {0, 1, 2, 3, 4, 5};
+    c.pinned = {0, 1, 2};
+    Settings s;
+    s.frames = 40;
+    s.thickness = 0.0f;
+    const Result off = simulate(c, {}, s);
+    s.selfCollision = true;
+    s.selfDistance = 0.05f;
+    const Result on = simulate(c, {}, s);
+    ASSERT_TRUE(off.ok() && on.ok());
+    EXPECT_LT(off.frames.back()[3].y, -0.1f);   // fell through the pinned layer
+    EXPECT_GT(on.frames.back()[3].y, 0.04f);    // held above it (~ selfDistance)
+}

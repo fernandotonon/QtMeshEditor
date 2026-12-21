@@ -841,6 +841,7 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("edit_mode_set"), &MCPServer::toolEditModeSet},
         {QStringLiteral("sculpt_set_brush"), &MCPServer::toolSculptSetBrush},
         {QStringLiteral("sculpt_stroke"), &MCPServer::toolSculptStroke},
+        {QStringLiteral("look_through_camera"), &MCPServer::toolLookThroughCamera},
         {QStringLiteral("list_cameras"), &MCPServer::toolListCameras},
         {QStringLiteral("render_camera_sequence"), &MCPServer::toolRenderCameraSequence},
         {QStringLiteral("split_submesh"), &MCPServer::toolSplitSubmesh},
@@ -855,6 +856,7 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("paint_set_enabled"), &MCPServer::toolPaintSetEnabled},
         {QStringLiteral("paint_list_layers"), &MCPServer::toolPaintListLayers},
         {QStringLiteral("paint_add_layer"), &MCPServer::toolPaintAddLayer},
+        {QStringLiteral("paint_import_layer"), &MCPServer::toolPaintImportLayer},
         {QStringLiteral("paint_delete_layer"), &MCPServer::toolPaintDeleteLayer},
         {QStringLiteral("paint_reorder_layer"), &MCPServer::toolPaintReorderLayer},
         {QStringLiteral("paint_merge_down"), &MCPServer::toolPaintMergeDown},
@@ -9179,6 +9181,19 @@ QJsonObject MCPServer::toolPaintAddLayer(const QJsonObject &args)
     return paintOkResult(ctrl, QString("Added layer at index %1").arg(idx));
 }
 
+QJsonObject MCPServer::toolPaintImportLayer(const QJsonObject &args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "paint_import_layer");
+    QString err;
+    auto* ctrl = paintCtrlWithSession(err);
+    if (!ctrl) return makeErrorResult(QString("Error: %1").arg(err));
+    const QString path = args.value("path").toString();
+    if (path.isEmpty()) return makeErrorResult("Error: 'path' is required");
+    const int idx = ctrl->importImageAsLayer(path, args.value("name").toString(), &err);
+    if (idx < 0) return makeErrorResult(QString("Error: %1").arg(err));
+    return paintOkResult(ctrl, QString("Imported %1 as layer %2").arg(path).arg(idx));
+}
+
 QJsonObject MCPServer::toolPaintDeleteLayer(const QJsonObject &args)
 {
     SentryReporter::addBreadcrumb("ai.tool_call", "paint_delete_layer");
@@ -15485,6 +15500,16 @@ QJsonArray MCPServer::buildToolsList()
             appendTool("paint_add_layer",
                        "Add an empty paint layer above the active one." + liveNote,
                        props, QJsonArray{});
+        }
+        {
+            QJsonObject props;
+            props["path"] = QJsonObject{{"type", "string"},
+                {"description", "Image file to import (e.g. a map written by bake_maps); scaled to the session's texture size."}};
+            props["name"] = QJsonObject{{"type", "string"}, {"description", "Optional layer name (default: the file name)."}};
+            QJsonArray req; req.append("path");
+            appendTool("paint_import_layer",
+                       "Import an image (a baked AO / curvature / normal map ...) as a NEW paint layer above the active one; one undo step." + liveNote,
+                       props, req);
         }
         {
             QJsonObject props;

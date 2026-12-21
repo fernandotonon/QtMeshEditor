@@ -100,7 +100,14 @@ Column {
         Hint { text: "Select the LOW-poly mesh (needs UVs) first and the HIGH-poly mesh second, or bake every <name>_low / <name>_high pair in the scene." }
         Lbl { text: "Low: " + (dcc.firstSel || "-") + "    High: " + (dcc.secondSel || "-") }
         Row2 { label: "Maps"; Field { id: bakeMaps; anchors.fill: parent; text: "normal,ao,height" } }
-        Row2 { label: "Folder"; Field { id: bakeDir; anchors.fill: parent; text: DccToolsController.defaultOutputDir("QtMeshEditor_maps") } }
+        Row2 {
+            label: "Folder"
+            Row {
+                anchors.fill: parent; spacing: 4
+                Field { id: bakeDir; width: parent.width - 30; height: parent.height; text: DccToolsController.defaultOutputDir("QtMeshEditor_maps") }
+                Btn { label: "..."; width: 26; onClicked: bakeDir.text = DccToolsController.pickFolder("Folder for the baked maps", bakeDir.text) }
+            }
+        }
         Row2 { label: "Size"; ComboBox { id: bakeRes; anchors.fill: parent; font.pixelSize: 11; model: ["512", "1024", "2048", "4096"]; currentIndex: 1 } }
         Row2 { label: "Format"; ComboBox { id: bakeFmt; anchors.fill: parent; font.pixelSize: 11; model: ["png", "exr"] } }
         Row {
@@ -118,6 +125,27 @@ Column {
                 onClicked: DccToolsController.run("bake_maps", {"groups": true,
                     "maps": DccToolsController.splitList(bakeMaps.text), "output_dir": bakeDir.text,
                     "resolution": parseInt(bakeRes.currentText), "format": bakeFmt.currentText})
+            }
+        }
+    }
+
+    // Progress + preview of the last bake
+    Column {
+        visible: dcc.tool === "bake" && (DccToolsController.progress >= 0 || DccToolsController.bakedFiles.length > 0)
+        width: parent.width; spacing: 4
+        Row {
+            visible: DccToolsController.progress >= 0
+            spacing: 6; width: parent.width
+            ProgressBar { width: parent.width - 60; value: Math.max(0, DccToolsController.progress); indeterminate: DccToolsController.progress < 0 }
+            Btn { label: "Stop"; width: 48; onClicked: DccToolsController.cancelRunning() }
+        }
+        Repeater {
+            model: DccToolsController.progress < 0 ? DccToolsController.bakedFiles : []
+            Column {
+                width: parent.width; spacing: 2
+                Lbl { text: modelData.split("/").pop() }
+                Image { width: Math.min(parent.width, 160); height: width; fillMode: Image.PreserveAspectFit; cache: false; source: "file://" + modelData }
+                Btn { label: "Use as paint layer"; onClicked: DccToolsController.importBakedAsPaintLayer(modelData) }
             }
         }
     }
@@ -165,6 +193,15 @@ Column {
             label: "Render"
             ComboBox { id: camPick; anchors.fill: parent; font.pixelSize: 11; model: DccToolsController.cameraNames }
         }
+        Row {
+            spacing: 4
+            Btn {
+                label: "Look through"
+                enabled: camPick.currentText !== "" && !DccToolsController.busy
+                onClicked: DccToolsController.run("look_through_camera", {"camera": camPick.currentText})
+            }
+            Btn { label: "Exit camera view"; onClicked: DccToolsController.run("look_through_camera", {"enabled": false}) }
+        }
         Row2 { label: "FPS"; Field { id: camFps; anchors.fill: parent; text: "24"; validator: IntValidator { bottom: 1; top: 120 } } }
         Row2 { label: "Folder"; Field { id: camDir; anchors.fill: parent; text: DccToolsController.defaultOutputDir("QtMeshEditor_sequence") } }
         Btn {
@@ -199,6 +236,17 @@ Column {
             }
         }
         Row2 { label: "Curve"; ComboBox { id: curvePick; anchors.fill: parent; font.pixelSize: 11; model: DccToolsController.curveNames } }
+        Row {
+            spacing: 4
+            Btn {
+                label: "Select to edit in viewport"
+                enabled: curvePick.currentText !== "" && !DccToolsController.busy
+                onClicked: DccToolsController.run("select_entity", {"name": curvePick.currentText})
+            }
+            Btn { label: "+ Point"; enabled: curvePick.currentText !== ""; onClicked: DccToolsController.appendCurvePoint(curvePick.currentText) }
+            Btn { label: "- Point"; enabled: curvePick.currentText !== ""; onClicked: DccToolsController.removeLastCurvePoint(curvePick.currentText) }
+        }
+        Hint { text: "With a curve selected, drag its control points in the viewport (camera plane). One drag = one undo step." }
         Row2 { label: "Radius"; Field { id: sweepR; anchors.fill: parent; text: "0.15"; validator: DoubleValidator { bottom: 0.001; top: 100 } } }
         Btn {
             label: "Sweep a pipe along the curve"
@@ -217,11 +265,17 @@ Column {
         Row2 { label: "Font"; Field { id: txtFont; anchors.fill: parent; placeholderText: "system default" } }
         Row2 { label: "Size"; Field { id: txtSize; anchors.fill: parent; text: "1"; validator: DoubleValidator { bottom: 0.01; top: 1000 } } }
         Row2 { label: "Depth"; Field { id: txtDepth; anchors.fill: parent; text: "0.2"; validator: DoubleValidator { bottom: 0.001; top: 1000 } } }
+        Row2 { label: "Bevel"; Field { id: txtBevel; anchors.fill: parent; text: "0"; validator: DoubleValidator { bottom: 0; top: 1000 } } }
+        Row2 {
+            label: "On curve"
+            ComboBox { id: txtCurve; anchors.fill: parent; font.pixelSize: 11; model: [""].concat(DccToolsController.curveNames) }
+        }
         Btn {
             label: "Create text"; accent: true
             enabled: txt.text.trim() !== "" && !DccToolsController.busy
             onClicked: DccToolsController.run("create_text", {"text": txt.text.replace(/\\n/g, "\n"), "font": txtFont.text,
-                "size": parseFloat(txtSize.text) || 1, "depth": parseFloat(txtDepth.text) || 0.2})
+                "size": parseFloat(txtSize.text) || 1, "depth": parseFloat(txtDepth.text) || 0.2,
+                "bevel": parseFloat(txtBevel.text) || 0, "along_curve": txtCurve.currentText})
         }
     }
 
@@ -301,12 +355,18 @@ Column {
         width: parent.width; spacing: 4
         Hint { text: "Edit Mode operations on the current selection (Tab to enter Edit Mode, then select faces / loops). Each is one undo step." }
         Lbl { text: EditModeController.editModeActive ? "Edit Mode: " + EditModeController.selectedFaceCount + " faces, " + EditModeController.selectedVertexCount + " verts selected" : "Not in Edit Mode" }
-        Row2 { label: "Thickness"; Field { id: modThick; anchors.fill: parent; text: "0.1" } }
+        Row2 { label: "Inset"; Field { anchors.fill: parent; text: EditModeController.insetThickness.toString()
+            validator: DoubleValidator { bottom: 0.000001; top: 1000 }
+            onEditingFinished: EditModeController.insetThickness = parseFloat(text) || 0.1 } }
+        Row2 { label: "Wall"; Field { anchors.fill: parent; text: EditModeController.solidifyThickness.toString()
+            placeholderText: "0 = auto"
+            validator: DoubleValidator { bottom: 0; top: 1000 }
+            onEditingFinished: EditModeController.solidifyThickness = parseFloat(text) || 0 } }
         Row {
             spacing: 4
-            Btn { label: "Inset"; enabled: EditModeController.editModeActive; onClicked: EditModeController.insetSelection(parseFloat(modThick.text) || 0.1, 0, false) }
-            Btn { label: "Inset each"; enabled: EditModeController.editModeActive; onClicked: EditModeController.insetSelection(parseFloat(modThick.text) || 0.1, 0, true) }
-            Btn { label: "Solidify"; enabled: EditModeController.editModeActive; onClicked: EditModeController.solidifyMesh(parseFloat(modThick.text) || 0) }
+            Btn { label: "Inset"; enabled: EditModeController.editModeActive; onClicked: EditModeController.insetSelection(EditModeController.insetThickness, 0, false) }
+            Btn { label: "Inset each"; enabled: EditModeController.editModeActive; onClicked: EditModeController.insetSelection(EditModeController.insetThickness, 0, true) }
+            Btn { label: "Solidify"; enabled: EditModeController.editModeActive; onClicked: EditModeController.solidifyMesh(EditModeController.solidifyThickness) }
         }
         Btn { label: "Bridge edge loops"; enabled: EditModeController.editModeActive; onClicked: EditModeController.bridgeSelectedLoops(1) }
         Row2 {
@@ -325,24 +385,7 @@ Column {
                 onActivated: EditModeController.symmetryAxis = currentIndex - 1
             }
         }
-        CheckBox {
-            text: "Proportional editing (wheel resizes radius while dragging)"
-            font.pixelSize: 11
-            checked: EditModeController.proportionalEnabled
-            onToggled: EditModeController.proportionalEnabled = checked
-        }
-        Row2 {
-            label: "Radius"
-            Slider { anchors.fill: parent; from: 0.05; to: 5; value: EditModeController.proportionalRadius; onMoved: EditModeController.proportionalRadius = value }
-        }
-        Row2 {
-            label: "Falloff"
-            ComboBox {
-                anchors.fill: parent; font.pixelSize: 11; model: ["smooth", "sphere", "linear", "sharp"]
-                currentIndex: Math.max(0, model.indexOf(EditModeController.proportionalFalloff))
-                onActivated: EditModeController.proportionalFalloff = currentText
-            }
-        }
+        Hint { text: "Proportional editing = the Soft Selection checkbox, radius and falloff in Edit Mode Tools (one setting). Geodesic and mirror options:" }
         CheckBox {
             text: "Connected only (geodesic)"
             font.pixelSize: 11

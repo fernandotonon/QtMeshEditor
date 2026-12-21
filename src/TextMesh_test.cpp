@@ -204,3 +204,61 @@ TEST(TextMesh, OutlinesFromTextArgumentGates)
     EXPECT_FALSE(outlinesFromText(QString(5000, 'a'), "", 1.0f).ok());
 }
 
+
+TEST(TextMesh, BevelledExtrudeStaysClosedAndLosesCornerVolume)
+{
+    ExtrudeOptions eo;
+    eo.depth = 0.5f;
+    eo.bevel = 0.1f;
+    const MeshResult r = extrude({rect(0, 0, 4, 4), rect(1, 1, 3, 3, false)}, eo);
+    ASSERT_TRUE(r.ok()) << r.error.toStdString();
+    float volume = 0;
+    EXPECT_TRUE(closedAndOriented(r.mesh, &volume));
+    EXPECT_GT(volume, 0.0f);
+    EXPECT_LT(volume, 12.0f * 0.5f);          // the chamfers remove material
+    EXPECT_GT(volume, 12.0f * 0.5f * 0.85f);  // ...but only a little
+    for (const EditableVertex& v : r.mesh.vertices) EXPECT_NEAR(v.normal.length(), 1.0f, 1e-3f);
+}
+
+TEST(TextMesh, BevelIsClampedBelowHalfTheDepth)
+{
+    ExtrudeOptions eo;
+    eo.depth = 0.2f;
+    eo.bevel = 5.0f;
+    const MeshResult r = extrude({rect(0, 0, 4, 4)}, eo);
+    ASSERT_TRUE(r.ok());
+    float volume = 0;
+    EXPECT_TRUE(closedAndOriented(r.mesh, &volume));
+}
+
+TEST(TextMesh, BendAlongPathMapsXToArcLengthAndKeepsUp)
+{
+    ExtrudeOptions eo;
+    eo.depth = 0.2f;
+    MeshResult r = extrude({rect(0, 0, 2, 1)}, eo);
+    ASSERT_TRUE(r.ok());
+    // quarter turn: path along +X for 2 units then along -Z
+    std::vector<Ogre::Vector3> path = {{0, 0, 0}, {2, 0, 0}, {2, 0, -2}};
+    QString err;
+    ASSERT_TRUE(bendAlongPath(r.mesh, path, 0.0f, &err)) << err.toStdString();
+    float maxY = -1e9f, minX = 1e9f;
+    for (const EditableVertex& v : r.mesh.vertices) {
+        maxY = std::max(maxY, v.position.y);
+        minX = std::min(minX, v.position.x);
+        EXPECT_NEAR(v.normal.length(), 1.0f, 1e-3f);
+    }
+    EXPECT_NEAR(maxY, 1.0f, 1e-4f); // up stays +Y on a ground-plane path
+    EXPECT_NEAR(minX, 0.0f, 0.11f);
+    // x == 2 is the corner: the end of the text lands at (2, y, 0) +- thickness
+    float volume = 0;
+    EXPECT_TRUE(closedAndOriented(r.mesh, &volume));
+    EXPECT_GT(volume, 0.0f);
+}
+
+TEST(TextMesh, BendAlongPathRejectsADegeneratePath)
+{
+    MeshResult r = extrude({rect(0, 0, 2, 1)}, ExtrudeOptions{});
+    QString err;
+    EXPECT_FALSE(bendAlongPath(r.mesh, {{0, 0, 0}, {0, 0, 0}}, 0.0f, &err));
+    EXPECT_FALSE(err.isEmpty());
+}

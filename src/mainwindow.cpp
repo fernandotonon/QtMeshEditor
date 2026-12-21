@@ -1490,14 +1490,13 @@ void MainWindow::initToolBar()
     m_railActions.append(subdivideAction);
     subdivideAction->setObjectName("modeEditSubdivideAction");
 
-    // Modeling shortcuts (#821 T3). Thickness / symmetry / proportional settings live in the
-    // Edit Mode "Modeling" section; these use its defaults (inset 0.1, solidify auto).
+    // Modeling shortcuts (#821 T3). Thickness / mirror settings live in the Edit Mode "Modeling" section.
     auto insetAction = new QAction(this);
     insetAction->setText(QStringLiteral("\u25A3"));  // white square containing black small square
     insetAction->setToolTip(tr("Inset selected faces (thickness: Modeling section)"));
     connect(insetAction, &QAction::triggered, this, []() {
         SentryReporter::addBreadcrumb("ui.action", "Toolbar: Inset");
-        EditModeController::instance()->insetSelection(0.1, 0.0, false);
+        EditModeController::instance()->insetSelection(EditModeController::instance()->insetThickness(), 0.0, false);
     });
     m_railActions.append(insetAction);
     insetAction->setObjectName("modeEditInsetAction");
@@ -1514,10 +1513,10 @@ void MainWindow::initToolBar()
 
     auto solidifyAction = new QAction(this);
     solidifyAction->setText(QStringLiteral("\u25A4"));  // square with horizontal fill
-    solidifyAction->setToolTip(tr("Solidify: give the mesh wall thickness (automatic thickness)"));
+    solidifyAction->setToolTip(tr("Solidify: give the mesh wall thickness (Modeling section; 0 = automatic)"));
     connect(solidifyAction, &QAction::triggered, this, []() {
         SentryReporter::addBreadcrumb("ui.action", "Toolbar: Solidify");
-        EditModeController::instance()->solidifyMesh(0.0);
+        EditModeController::instance()->solidifyMesh(EditModeController::instance()->solidifyThickness());
     });
     m_railActions.append(solidifyAction);
     solidifyAction->setObjectName("modeEditSolidifyAction");
@@ -1655,7 +1654,7 @@ void MainWindow::initToolBar()
     // the Object-mode "Sculpt Brush" section.
     auto sculptAction = new QAction(this);
     sculptAction->setText(QStringLiteral("\u270E"));  // lower right pencil
-    sculptAction->setToolTip(tr("Sculpt brush: drag over the selected static mesh (settings in Sculpt Brush)"));
+    sculptAction->setToolTip(tr("Sculpt brush: drag over the selected static mesh (settings in the Sculpt Brush section)"));
     sculptAction->setCheckable(true);
     connect(sculptAction, &QAction::triggered, this, [sculptAction]() {
         SentryReporter::addBreadcrumb("ui.action", "Toolbar: Sculpt");
@@ -1665,7 +1664,11 @@ void MainWindow::initToolBar()
         sculptAction->setChecked(SculptController::instance()->enabled());
     });
     m_railActions.append(sculptAction);
-    sculptAction->setObjectName("modeObjectSculptAction");
+    sculptAction->setObjectName("modeEditSculptAction");
+    // Entering vertex editing owns the vertex buffers: the brush disarms.
+    connect(EditModeController::instance(), &EditModeController::editModeChanged, this, []() {
+        if (EditModeController::instance()->isEditModeActive()) SculptController::instance()->setEnabled(false);
+    });
 
     // Wand (smart-select) toolbar button. Lives directly under the
     // paint brush so the user can swap between "paint" and "magic-
@@ -3000,6 +3003,8 @@ void MainWindow::updateToolRailForMode()
         const QString name = action->objectName();
         if (name.startsWith(QStringLiteral("modeObject"))) {
             action->setVisible(objectMode);
+        } else if (name == QStringLiteral("modeEditSculptAction")) {
+            action->setVisible(editMode); // sculpting works on the selected mesh, with or without vertex editing
         } else if (name.startsWith(QStringLiteral("modeEdit"))) {
             action->setVisible(editMode && EditModeController::instance()->isEditModeActive());
         } else if (name.startsWith(QStringLiteral("modeAnimation"))) {

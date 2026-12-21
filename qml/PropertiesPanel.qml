@@ -934,7 +934,7 @@ Rectangle {
 
             CollapsibleSection {
                 title: "Sculpt Brush"
-                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, DccToolsController.selectedEntities.length >= 1)
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.EditMode, DccToolsController.selectedEntities.length >= 1)
                 expanded: false
 
                 Component.onCompleted: content = dccSculptComponent
@@ -6444,7 +6444,7 @@ Rectangle {
                         onClicked: { editToolsCol.softSelOn = !editToolsCol.softSelOn; EditModeController.softSelectionEnabled = editToolsCol.softSelOn }
                     }
                 }
-                Text { text: "Soft Selection"; font.pixelSize: 11; color: PropertiesPanelController.textColor; anchors.verticalCenter: parent.verticalCenter }
+                Text { text: "Soft Selection (proportional editing)"; font.pixelSize: 11; color: PropertiesPanelController.textColor; anchors.verticalCenter: parent.verticalCenter }
             }
 
             // Soft selection radius slider
