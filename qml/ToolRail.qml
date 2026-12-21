@@ -14,6 +14,7 @@ Rectangle {
     // to the tool icon, opened from its corner arrow / right click. Content is loaded lazily and kept.
     Popup {
         id: portalPopup
+        objectName: "brushPortalPopup"
         property Item anchorItem
         property string kind
         popupType: Popup.Window
