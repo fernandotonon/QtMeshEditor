@@ -1,13 +1,15 @@
 import QtQuick
 import QtQuick.Controls
 import PropertiesPanel 1.0
+import "qrc:/menus"
 import ThemeManager 1.0
 
 Column {
     id: treeNode
+    SystemPalette { id: treeColors }
 
     property var nodeIndex
-    property var treeModel
+    property var treeModel: null
     property int indentLevel: 0
 
     property bool expanded: false  // All nodes start collapsed to avoid loading full subtree
@@ -617,20 +619,18 @@ Column {
 
                 delegate: Rectangle {
                     width: matFilteredList.width
-                    height: 20
-                    color: matDelegateMouse.containsMouse
-                           ? PropertiesPanelController.highlightColor
-                           : "transparent"
+                    height: 28
+                    color: matDelegateMouse.containsMouse ? treeColors.light : treeColors.base
+                    border.color: matDelegateMouse.containsMouse ? treeColors.accent : "transparent"
 
                     Text {
                         anchors.left: parent.left
                         anchors.leftMargin: 6
                         anchors.verticalCenter: parent.verticalCenter
                         text: modelData
-                        color: matDelegateMouse.containsMouse
-                               ? "white"
-                               : PropertiesPanelController.textColor
-                        font.pixelSize: 10
+                        width: parent.width - 12
+                        color: treeColors.text
+                        font.pixelSize: 12
                         elide: Text.ElideRight
                     }
 

@@ -16,7 +16,7 @@
 #include "ShadowController.h"
 #include "mainwindow.h"
 
-// These tests exercise QWidget event handlers and Ogre frame callbacks directly.
+// These tests exercise QWindow event handlers and Ogre frame callbacks directly.
 #define protected public
 #include "OgreWidget.h"
 #include "SkinWeightController.h"
@@ -130,7 +130,7 @@ TEST_F(OgreWidgetTest, PaintEngineAndFrameCallbacksReturnExpectedValues)
 {
     Ogre::FrameEvent event{};
 
-    EXPECT_EQ(widget->paintEngine(), nullptr);
+    EXPECT_NE(widget->winId(), 0u);
     EXPECT_TRUE(widget->frameStarted(event));
     EXPECT_TRUE(widget->frameRenderingQueued(event));
     EXPECT_TRUE(widget->frameEnded(event));

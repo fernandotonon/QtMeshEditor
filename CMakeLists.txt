@@ -13,7 +13,7 @@ cmake_minimum_required(VERSION 3.25.0)
 cmake_policy(SET CMP0005 NEW)
 cmake_policy(SET CMP0048 NEW) # manages project version
 
-project(QtMeshEditor VERSION 3.77.0 LANGUAGES C CXX)
+project(QtMeshEditor VERSION 4.0.0 LANGUAGES C CXX)
 message(STATUS "Building QtMeshEditor version ${PROJECT_VERSION}")
 
 set(QTMESHEDITOR_VERSION_STRING "\"${PROJECT_VERSION}\"")
@@ -106,15 +106,13 @@ endif()
 
 #Find Qt Packages
 find_package(QT NAMES Qt6)
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets Gui QuickWidgets Quick Qml QmlModels QmlMeta Test Network QuickControls2)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Quick Qml QmlModels QmlMeta Network QuickControls2)
 
 message("Found Qt (${QT_VERSION_MAJOR})")
 
 SET (QTLIBLIST
     Qt${QT_VERSION_MAJOR}Gui
     Qt${QT_VERSION_MAJOR}Core
-    Qt${QT_VERSION_MAJOR}Widgets
-    Qt${QT_VERSION_MAJOR}QuickWidgets
     Qt${QT_VERSION_MAJOR}Quick
     Qt${QT_VERSION_MAJOR}Qml
     Qt${QT_VERSION_MAJOR}QmlModels
@@ -137,6 +135,7 @@ ENDFOREACH(qtlib)
 option(BUILD_TESTS "Build the unity tests" OFF)
 
 if(BUILD_TESTS)
+    find_package(Qt6 REQUIRED COMPONENTS Widgets QuickWidgets Test)
     include(FetchContent)
     FetchContent_Declare(
       googletest
@@ -706,7 +705,9 @@ add_custom_target(readMeFile SOURCES README.md)
 ##############################################################
 #  Processing Subdirs
 ##############################################################
-ADD_SUBDIRECTORY(ui_files)
+if(BUILD_TESTS)
+    add_subdirectory(ui_files)
+endif()
 ADD_SUBDIRECTORY(src)
 ADD_SUBDIRECTORY(media)
 ADD_SUBDIRECTORY(profiles)

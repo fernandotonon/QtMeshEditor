@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import PropertiesPanel 1.0
+import EditorMode 1.0
 
 // ── DCC Tools (epic #821) ────────────────────────────────────────────────────
 // One panel for the DCC-parity tools: boolean, bake maps, physics baking,
@@ -14,7 +15,7 @@ Column {
     width: parent ? parent.width : 300
     spacing: 6
 
-    readonly property var tools: ["Boolean", "Bake maps", "Physics", "Camera", "Curve / sweep", "3D text", "Remesh", "Sculpt"]
+    readonly property var tools: ["Boolean", "Bake maps", "Physics", "Camera", "Curve / sweep", "3D text", "Remesh", "Sculpt", "Modeling"]
     readonly property var selected: DccToolsController.selectedEntities
     readonly property string firstSel: selected.length > 0 ? selected[0] : ""
     readonly property string secondSel: selected.length > 1 ? selected[1] : ""
@@ -301,6 +302,62 @@ Column {
             }
         }
         Hint { visible: SculptController.status !== ""; text: SculptController.status }
+    }
+
+    // ---------------------------------------------------------------- Modeling
+    Column {
+        visible: toolBox.currentIndex === 8
+        width: parent.width; spacing: 4
+        Hint { text: "Edit Mode operations on the current selection (Tab to enter Edit Mode, then select faces / loops). Each is one undo step." }
+        Lbl { text: EditorModeController.editModeActive ? "Edit Mode: " + EditorModeController.selectedFaceCount + " faces, " + EditorModeController.selectedVertexCount + " verts selected" : "Not in Edit Mode" }
+        Row2 { label: "Thickness"; Field { id: modThick; anchors.fill: parent; text: "0.1" } }
+        Row {
+            spacing: 4
+            Btn { label: "Inset"; enabled: EditorModeController.editModeActive; onClicked: EditorModeController.insetSelection(parseFloat(modThick.text) || 0.1, 0, false) }
+            Btn { label: "Inset each"; enabled: EditorModeController.editModeActive; onClicked: EditorModeController.insetSelection(parseFloat(modThick.text) || 0.1, 0, true) }
+            Btn { label: "Solidify"; enabled: EditorModeController.editModeActive; onClicked: EditorModeController.solidifyMesh(parseFloat(modThick.text) || 0) }
+        }
+        Btn { label: "Bridge edge loops"; enabled: EditorModeController.editModeActive; onClicked: EditorModeController.bridgeSelectedLoops(1) }
+        Row2 {
+            label: "Symmetrize"
+            ComboBox {
+                id: symAxis; anchors.fill: parent; font.pixelSize: 11
+                model: ["+X to -X", "-X to +X", "+Y to -Y", "-Y to +Y", "+Z to -Z", "-Z to +Z"]
+                onActivated: EditorModeController.symmetrizeMesh(Math.floor(currentIndex / 2), currentIndex % 2 === 0)
+            }
+        }
+        Row2 {
+            label: "Mirror edit"
+            ComboBox {
+                anchors.fill: parent; font.pixelSize: 11; model: ["off", "X", "Y", "Z"]
+                currentIndex: EditorModeController.symmetryAxis + 1
+                onActivated: EditorModeController.symmetryAxis = currentIndex - 1
+            }
+        }
+        CheckBox {
+            text: "Proportional editing (wheel resizes radius while dragging)"
+            font.pixelSize: 11
+            checked: EditorModeController.proportionalEnabled
+            onToggled: EditorModeController.proportionalEnabled = checked
+        }
+        Row2 {
+            label: "Radius"
+            Slider { anchors.fill: parent; from: 0.05; to: 5; value: EditorModeController.proportionalRadius; onMoved: EditorModeController.proportionalRadius = value }
+        }
+        Row2 {
+            label: "Falloff"
+            ComboBox {
+                anchors.fill: parent; font.pixelSize: 11; model: ["smooth", "sphere", "linear", "sharp"]
+                currentIndex: Math.max(0, model.indexOf(EditorModeController.proportionalFalloff))
+                onActivated: EditorModeController.proportionalFalloff = currentText
+            }
+        }
+        CheckBox {
+            text: "Connected only (geodesic)"
+            font.pixelSize: 11
+            checked: EditorModeController.proportionalConnectedOnly
+            onToggled: EditorModeController.proportionalConnectedOnly = checked
+        }
     }
 
     // ------------------------------------------------------------------ Status

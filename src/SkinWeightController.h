@@ -19,7 +19,7 @@
 #include <memory>
 #include <vector>
 
-class AnimationWidget;
+class AnimationOverlays;
 class BoneWeightOverlay;
 
 namespace Ogre {
@@ -209,7 +209,7 @@ private:
     /// Heat-map overlay for the painted entity, or nullptr when absent.
     BoneWeightOverlay* findOverlay() const;
     /// The AnimationWidget that owns the weight overlays, or nullptr.
-    AnimationWidget* findAnimationWidget() const;
+    AnimationOverlays* findAnimationWidget() const;
 
     bool m_enabled = false;
     int  m_brushMode = 0;

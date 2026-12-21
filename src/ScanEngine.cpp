@@ -16,7 +16,6 @@
 #include <QRegularExpression>
 #include <QTemporaryFile>
 #include <QTextStream>
-#include <QWidget>
 
 #include <assimp/Importer.hpp>
 #include <assimp/scene.h>
@@ -24,6 +23,7 @@
 
 #include "SentryReporter.h"
 #include "Manager.h"
+#include "OgrePrimarySurface.h"
 #include "SelectionSet.h"
 #include "MeshImporterExporter.h"
 #include "AnimationMerger.h"
@@ -43,7 +43,7 @@
 #include "PS1/PS1PLY.h"
 #include "PS1/PS1TMD.h"
 #include "PS1/PS1RSD.h"
-#include "TestHelpers.h"
+#include "HeadlessMaterials.h"
 
 #include <algorithm>
 #include <atomic>
@@ -262,40 +262,7 @@ bool ensureOgreHeadlessQuiet()
     }
 
     try {
-        Manager::getSingleton();
-        // ScanEngine runs inside CLI/GUI processes where Qt is already initialized,
-        // but Ogre still needs a render target for hardware buffers to exist.
-        auto* root = Manager::getSingleton()->getRoot();
-        if (root) {
-            try {
-                if (root->getRenderTarget("ScanHidden") || root->getRenderTarget("CLIHidden") || root->getRenderTarget("TestHidden"))
-                    return true;
-            } catch (...) {
-                // ignore
-            }
-        }
-
-        static QWidget* hiddenWidget = nullptr;
-        if (!hiddenWidget) {
-            hiddenWidget = new QWidget();
-            hiddenWidget->setAttribute(Qt::WA_DontShowOnScreen);
-            hiddenWidget->resize(1, 1);
-            hiddenWidget->show();
-        }
-
-        try {
-            Ogre::NameValuePairList params;
-            params["externalWindowHandle"] = Ogre::StringConverter::toString(
-                static_cast<unsigned long>(hiddenWidget->winId()));
-#ifdef Q_OS_MACOS
-            params["macAPI"] = "cocoa";
-            params["macAPICocoaUseNSView"] = "true";
-#endif
-            Manager::getSingleton()->getRoot()->createRenderWindow(
-                "ScanHidden", 1, 1, false, &params);
-        } catch (...) {
-            return false;
-        }
+        OgrePrimarySurface::ensure(Manager::getSingleton(), "ScanHidden");
         return true;
     } catch (...) {
         return false;

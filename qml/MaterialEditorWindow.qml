@@ -2,9 +2,11 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import MaterialEditorQML 1.0
+import "qrc:/menus"
 
 ApplicationWindow {
     id: window
+    EditorPalette { id: materialColors }
     // Slice I redesign: single-pane Form-or-Script toggle + form sub-
     // tabs means we no longer need a giant window. Default to a
     // compact 780x680 which fits comfortably on a 13" laptop screen
@@ -107,78 +109,6 @@ ApplicationWindow {
             color: parent.enabled ? buttonTextColor : disabledTextColor
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
-        }
-    }
-
-    // Themed ComboBox - simplified approach
-    component ThemedComboBox: ComboBox {
-        id: themedCombo
-        
-        background: Rectangle {
-            color: panelColor
-            border.color: borderColor
-            border.width: 1
-            radius: 4
-        }
-        contentItem: Text {
-            text: themedCombo.displayText
-            font: themedCombo.font
-            color: textColor
-            verticalAlignment: Text.AlignVCenter
-            leftPadding: 8
-            rightPadding: 30
-        }
-        indicator: Text {
-            x: themedCombo.width - width - 8
-            y: themedCombo.topPadding + (themedCombo.availableHeight - height) / 2
-            text: "▼"
-            color: textColor
-            font.pointSize: 8
-        }
-        
-        popup: Popup {
-            y: themedCombo.height - 1
-            width: themedCombo.width
-            implicitHeight: contentItem.implicitHeight
-            padding: 1
-            
-            background: Rectangle {
-                color: panelColor
-                border.color: borderColor
-                border.width: 1
-                radius: 4
-            }
-            
-            contentItem: ListView {
-                clip: true
-                implicitHeight: contentHeight
-                model: themedCombo.delegateModel
-                currentIndex: themedCombo.highlightedIndex
-                ScrollIndicator.vertical: ScrollIndicator { 
-                    active: true
-                }
-            }
-        }
-        
-        delegate: ItemDelegate {
-            width: themedCombo.width
-            height: 30
-            
-            contentItem: Text {
-                text: modelData || ""
-                color: textColor
-                font.pointSize: 11
-                elide: Text.ElideRight
-                verticalAlignment: Text.AlignVCenter
-                leftPadding: 8
-            }
-            
-            background: Rectangle {
-                color: parent.hovered ? highlightColor : panelColor
-                radius: 2
-                border.color: parent.hovered ? borderColor : "transparent"
-                border.width: 1
-            }
         }
     }
 
@@ -481,7 +411,7 @@ ApplicationWindow {
                                     text: index + 1
                                     font.family: "monospace"
                                     font.pointSize: 10
-                                    color: Qt.darker(textColor, 1.5)
+                                    color: materialColors.placeholderText
                                     anchors.right: parent.right
                                     anchors.rightMargin: 8
                                     anchors.verticalCenter: parent.verticalCenter
@@ -792,55 +722,55 @@ ApplicationWindow {
                             ToolTip.text: "Insert template code"
                             onClicked: templateMenu.open()
                             
-                            Menu {
+                            ThemedMenu {
                                 id: templateMenu
                                 y: parent.height
                                 
-                                MenuItem {
+                                ThemedMenuItem {
                                     text: "Basic Material"
                                     onTriggered: {
                                         materialTextArea.text = "material MaterialName\n{\n    technique\n    {\n        pass\n        {\n            ambient 0.5 0.5 0.5 1.0\n            diffuse 1.0 1.0 1.0 1.0\n            specular 0.0 0.0 0.0 1.0\n        }\n    }\n}"
                                     }
                                 }
                                 
-                                MenuItem {
+                                ThemedMenuItem {
                                     text: "Textured Material"
                                     onTriggered: {
                                         materialTextArea.text = "material TexturedMaterial\n{\n    technique\n    {\n        pass\n        {\n            texture_unit\n            {\n                texture diffuse.png\n                filtering linear linear none\n            }\n        }\n    }\n}"
                                     }
                                 }
                                 
-                                MenuItem {
+                                ThemedMenuItem {
                                     text: "Transparent Material"
                                     onTriggered: {
                                         materialTextArea.text = "material TransparentMaterial\n{\n    technique\n    {\n        pass\n        {\n            scene_blend alpha_blend\n            depth_write off\n            \n            ambient 1.0 1.0 1.0 0.5\n            diffuse 1.0 1.0 1.0 0.5\n        }\n    }\n}"
                                     }
                                 }
                                 
-                                MenuItem {
+                                ThemedMenuItem {
                                     text: "Normal Map Material"
                                     onTriggered: {
                                         materialTextArea.text = "material NormalMapMaterial\n{\n    technique\n    {\n        pass\n        {\n            ambient 0.2 0.2 0.2 1.0\n            diffuse 0.8 0.8 0.8 1.0\n            specular 0.5 0.5 0.5 32.0\n            \n            texture_unit\n            {\n                texture diffuse.png\n            }\n            \n            texture_unit normal_map\n            {\n                texture normal.png\n            }\n        }\n    }\n}"
                                     }
                                 }
 
-                                MenuSeparator {}
+                                ThemedMenuSeparator {}
 
-                                MenuItem {
+                                ThemedMenuItem {
                                     text: "PBR — Metallic-Roughness"
                                     onTriggered: {
                                         materialTextArea.text = "material PbrMetallicRoughness\n{\n    technique\n    {\n        pass\n        {\n            ambient 0.25 0.25 0.25 1.0\n            diffuse 0.8 0.8 0.8 1.0\n            specular 0.5 0.5 0.5 1.0 40.0\n            lighting on\n\n            // 6 canonical PBR slots — drop your maps in here.\n            // Slice F's PBR shader looks up these names.\n            texture_unit albedo     { }\n            texture_unit normal_map { }\n            texture_unit metallic   { }\n            texture_unit roughness  { }\n            texture_unit ao         { }\n            texture_unit emissive   { }\n        }\n    }\n}"
                                     }
                                 }
 
-                                MenuItem {
+                                ThemedMenuItem {
                                     text: "PBR — Specular-Glossiness"
                                     onTriggered: {
                                         materialTextArea.text = "material PbrSpecularGlossiness\n{\n    technique\n    {\n        pass\n        {\n            ambient 0.25 0.25 0.25 1.0\n            diffuse 0.8 0.8 0.8 1.0\n            specular 0.8 0.8 0.8 1.0 60.0\n            lighting on\n\n            // 6 canonical PBR slots — 'metallic'/'roughness' are reused\n            // as 'specular'/'glossiness' under this workflow.\n            texture_unit albedo     { }\n            texture_unit normal_map { }\n            texture_unit metallic   { }\n            texture_unit roughness  { }\n            texture_unit ao         { }\n            texture_unit emissive   { }\n        }\n    }\n}"
                                     }
                                 }
 
-                                MenuItem {
+                                ThemedMenuItem {
                                     text: "PBR — Unlit"
                                     onTriggered: {
                                         materialTextArea.text = "material PbrUnlit\n{\n    technique\n    {\n        pass\n        {\n            lighting off\n            diffuse 1.0 1.0 1.0 1.0\n\n            // Albedo is the final colour. Other slots are kept so the\n            // PBR slot layout stays consistent with the lit templates.\n            texture_unit albedo     { }\n            texture_unit normal_map { }\n            texture_unit metallic   { }\n            texture_unit roughness  { }\n            texture_unit ao         { }\n            texture_unit emissive   { }\n        }\n    }\n}"
@@ -903,8 +833,8 @@ ApplicationWindow {
                                     text: LLMManager.isLoading ? "Loading..." :
                                           LLMManager.modelLoaded ? LLMManager.currentModelName : "No model"
                                     font.pointSize: 9
-                                    color: LLMManager.modelLoaded ? "#4CAF50" :
-                                           LLMManager.isLoading ? "#FF9800" : "#9E9E9E"
+                                    color: LLMManager.modelLoaded ? materialColors.readyText :
+                                           LLMManager.isLoading ? materialColors.pendingText : materialColors.placeholderText
                                 }
 
                                 Rectangle {
@@ -913,8 +843,8 @@ ApplicationWindow {
                                     radius: 6
                                     color: aiStatusIndicator.isGenerating ? "orange" :
                                            aiStatusIndicator.hasError ? "red" :
-                                           LLMManager.modelLoaded ? "#4CAF50" :
-                                           LLMManager.isLoading ? "#FF9800" : "#9E9E9E"
+                                           LLMManager.modelLoaded ? materialColors.readyText :
+                                           LLMManager.isLoading ? materialColors.pendingText : materialColors.placeholderText
 
                                     SequentialAnimation on opacity {
                                         running: aiStatusIndicator.isGenerating || LLMManager.isLoading
@@ -949,8 +879,8 @@ ApplicationWindow {
                             Rectangle {
                                 Layout.fillWidth: true
                                 height: 36
-                                color: "#FFF3E0"
-                                border.color: "#FF9800"
+                                color: materialColors.pendingFill
+                                border.color: materialColors.pendingText
                                 border.width: 1
                                 radius: 4
                                 visible: !LLMManager.modelLoaded && !LLMManager.isLoading
@@ -962,7 +892,7 @@ ApplicationWindow {
 
                                     Text {
                                         text: "No AI model loaded."
-                                        color: "#E65100"
+                                        color: materialColors.pendingText
                                         font.pointSize: 10
                                     }
 

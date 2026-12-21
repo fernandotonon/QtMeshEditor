@@ -12,13 +12,9 @@ import HdrEnvironment 1.0
 
 Rectangle {
     id: root
+    EditorPalette { id: toolColors }
     color: PropertiesPanelController.panelColor
 
-    readonly property int inspectorTab: EditorModeController.InspectorTab
-    readonly property int sceneTab: EditorModeController.SceneTab
-    readonly property int modeToolsTab: EditorModeController.ModeToolsTab
-    readonly property int historyTab: EditorModeController.HistoryTab
-    property int currentTab: 0
     property bool showAllModeTools: false
     property var bottomToolHost: null
 
@@ -233,7 +229,7 @@ Rectangle {
         onValueChanged: iifInput.text = String(value)
         width: 56; height: 22; radius: 3
         color: PropertiesPanelController.inputColor
-        border.color: iifInput.activeFocus ? PropertiesPanelController.highlightColor
+        border.color: iifInput.activeFocus ? toolColors.accent
                                            : PropertiesPanelController.borderColor
         Accessible.role: Accessible.SpinBox
         Accessible.name: accessibleLabel
@@ -346,27 +342,13 @@ Rectangle {
             bottomToolHost.revealBottomTool(toolId)
     }
 
-    function showModeToolsForMode(mode) {
-        return EditorModeController.modeHasModeTools(mode)
-    }
-
-    function defaultTabForMode(mode) {
-        return EditorModeController.defaultInspectorTabForMode(mode)
-    }
-
-    function shouldKeepExplicitTab(tab) {
-        return EditorModeController.shouldKeepExplicitInspectorTab(tab)
-    }
-
     function modeToolMatches(mode) {
         return EditorModeController.modeToolMatchesCurrentMode(
             mode, root.showAllModeTools, EditorModeController.currentMode)
     }
 
     function modeToolSectionVisible(mode, available) {
-        return root.currentTab === root.modeToolsTab
-            && available
-            && root.modeToolMatches(mode)
+        return available && root.modeToolMatches(mode)
     }
 
     function targetAccent(kind) {
@@ -384,40 +366,13 @@ Rectangle {
     Connections {
         target: EditorModeController
         function onModeChanged() {
-            // Don't yank the user away from Scene (1) or History (3) when
-            // they're explicitly browsing those tabs. Only retarget the
-            // Inspector/Mode-Tools pair, which are the mode-aware ones.
-            if (root.shouldKeepExplicitTab(root.currentTab))
-                return
-            root.currentTab = root.defaultTabForMode(EditorModeController.currentMode)
-            // Switching modes resets the Mode-Tools filter back to "Current"
-            // so each mode lands on its own tools by default. A sticky "All"
-            // would silently survive a mode change and contradict the
-            // "current-mode tools" default the filter advertises.
             root.showAllModeTools = false
+            toolsScroll.contentItem.contentY = 0
         }
     }
 
-    // On load, honor the current mode's default tab (e.g. Object mode → Mode
-    // Tools now that it has tools). Without this the panel always started on the
-    // Inspector tab because onModeChanged only fires on a subsequent mode switch.
-    //
-    // DEFERRED via Qt.callLater: assigning currentTab inside Component.onCompleted
-    // runs during QQmlObjectCreator::finalize, and the resulting binding cascade
-    // (section visibility -> CollapsibleSection content Loaders) triggers NESTED
-    // component instantiation mid-finalize. Under Mesa/Xvfb that reliably
-    // SIGSEGV'd the SECOND MainWindow constructed in-process
-    // (MainWindowTest/MCPServerTest, signal 11 — confirmed by the crashHandler
-    // backtrace: finalize -> bound signal -> StoreNameSloppy -> QQuickLoader
-    // qt_metacall -> QQmlIncubator -> create). Deferring moves the tab flip to
-    // the next event-loop turn, after creation has fully settled.
-    Component.onCompleted: {
-        Qt.callLater(function() {
-            root.currentTab = root.defaultTabForMode(EditorModeController.currentMode)
-        })
-    }
-
     ScrollView {
+        id: toolsScroll
         anchors.fill: parent
         clip: true
 
@@ -425,69 +380,10 @@ Rectangle {
             width: root.width
             spacing: 0
 
-            // ---- Top-level Inspector Tabs ----
             Rectangle {
                 width: parent.width
-                height: 38
+                height: 34
                 color: PropertiesPanelController.headerColor
-
-                Row {
-                    anchors.fill: parent
-                    anchors.margins: 5
-                    spacing: 3
-
-                    Repeater {
-                        // Bind label order to the canonical InspectorTabId enum
-                        // values exposed by EditorModeController. Don't rely on
-                        // the Repeater's implicit `index` to map tabs — that
-                        // would silently couple this array's order to the C++
-                        // enum order and break every `sectionVisible` binding
-                        // if anyone reordered either.
-                        model: [
-                            { label: "Inspector",  id: root.inspectorTab  },
-                            { label: "Scene",      id: root.sceneTab      },
-                            { label: "Mode Tools", id: root.modeToolsTab  },
-                            { label: "History",    id: root.historyTab    }
-                        ]
-
-                        Rectangle {
-                            width: Math.max(66, (parent.width - 9) / 4)
-                            height: 28
-                            radius: 4
-                            color: root.currentTab === modelData.id
-                                ? PropertiesPanelController.highlightColor
-                                : tabMouse.containsMouse
-                                  ? Qt.lighter(PropertiesPanelController.panelColor, 1.2)
-                                  : PropertiesPanelController.panelColor
-                            border.color: PropertiesPanelController.borderColor
-                            border.width: 1
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: modelData.label
-                                color: PropertiesPanelController.textColor
-                                font.pixelSize: 10
-                                font.bold: root.currentTab === modelData.id
-                                elide: Text.ElideRight
-                            }
-
-                            MouseArea {
-                                id: tabMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.currentTab = modelData.id
-                            }
-                        }
-                    }
-                }
-            }
-
-            Rectangle {
-                width: parent.width
-                height: visible ? 34 : 0
-                visible: root.currentTab === root.modeToolsTab
-                color: Qt.darker(PropertiesPanelController.headerColor, 1.08)
 
                 RowLayout {
                     anchors.fill: parent
@@ -514,19 +410,16 @@ Rectangle {
                             width: Math.max(54, filterLabel.implicitWidth + 16)
                             height: 22
                             radius: 4
-                            color: root.showAllModeTools === modelData.all
-                                ? PropertiesPanelController.highlightColor
-                                : filterMouse.containsMouse
-                                  ? Qt.lighter(PropertiesPanelController.panelColor, 1.2)
-                                  : PropertiesPanelController.panelColor
-                            border.color: PropertiesPanelController.borderColor
+                            readonly property bool selected: root.showAllModeTools === modelData.all
+                            color: selected || filterMouse.containsMouse ? toolColors.light : toolColors.button
+                            border.color: selected ? toolColors.accent : toolColors.mid
                             border.width: 1
 
                             Text {
                                 id: filterLabel
                                 anchors.centerIn: parent
                                 text: modelData.label
-                                color: PropertiesPanelController.textColor
+                                color: parent.selected ? toolColors.accent : toolColors.text
                                 font.pixelSize: 10
                                 font.bold: root.showAllModeTools === modelData.all
                             }
@@ -613,6 +506,34 @@ Rectangle {
                 }
             }
 
+            // ---- Transform ----
+            CollapsibleSection {
+                objectName: "transformTools"
+                title: PropertiesPanelController.transformTargetLabel
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, PropertiesPanelController.hasSelection)
+
+                Component.onCompleted: content = transformComponent
+            }
+
+            // ---- Snap Settings ----
+            CollapsibleSection {
+                objectName: "snapTools"
+                title: "Snap Settings"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, true)
+                expanded: false
+
+                Component.onCompleted: content = snapSettingsComponent
+            }
+
+            // ---- Primitive Parameters ----
+            CollapsibleSection {
+                objectName: "primitiveTools"
+                title: "Primitive: " + PropertiesPanelController.primitiveType
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, PropertiesPanelController.hasPrimitive)
+
+                Component.onCompleted: content = primitiveComponent
+            }
+
             // ---- Edit Mode Tools ----
             CollapsibleSection {
                 title: "Edit Mode Tools"
@@ -642,8 +563,7 @@ Rectangle {
             // ---- AI: Image → 3D (epic #764, Object mode) ----
             CollapsibleSection {
                 title: "AI: Image → 3D"
-                sectionVisible: root.currentTab === root.modeToolsTab
-                    && MeshGenController.available
+                sectionVisible: MeshGenController.available
                     && root.modeToolMatches(EditorModeController.ObjectMode)
                 expanded: false
 
@@ -746,8 +666,7 @@ Rectangle {
             // case where you'd want to author weights before animating.
             CollapsibleSection {
                 title: "Skinning"
-                sectionVisible: root.currentTab === root.modeToolsTab
-                    && root.modeToolMatches(EditorModeController.AnimationMode)
+                sectionVisible: root.modeToolMatches(EditorModeController.AnimationMode)
                     && SkinWeightsController.hasSkinnedSelection
                 // Auto-expand once weight painting is on, so the brush modes
                 // and utilities are visible instead of hidden behind a
@@ -772,8 +691,7 @@ Rectangle {
                 // case, since the Scene tree selects nodes. The controller
                 // resolves the same entity via getResolvedEntities(), so the
                 // gate and the capture target stay consistent.
-                sectionVisible: root.currentTab === root.modeToolsTab
-                    && root.modeToolMatches(EditorModeController.AnimationMode)
+                sectionVisible: root.modeToolMatches(EditorModeController.AnimationMode)
                     && PropertiesPanelController.hasMeshInSelection
                 expanded: false
 
@@ -806,8 +724,7 @@ Rectangle {
             CollapsibleSection {
                 id: riggingSection
                 title: "Rigging"
-                sectionVisible: root.currentTab === root.modeToolsTab
-                    && root.modeToolMatches(EditorModeController.AnimationMode)
+                sectionVisible: root.modeToolMatches(EditorModeController.AnimationMode)
                     && AutoRigController.hasRiggableSelection
                 expanded: false
 
@@ -832,8 +749,7 @@ Rectangle {
             // per-bone transforms, etc.).
             CollapsibleSection {
                 title: "Skeleton"
-                sectionVisible: root.currentTab === root.modeToolsTab
-                    && root.modeToolMatches(EditorModeController.AnimationMode)
+                sectionVisible: root.modeToolMatches(EditorModeController.AnimationMode)
                     && PropertiesPanelController.hasSkeletonSelection
                 expanded: false
 
@@ -873,47 +789,6 @@ Rectangle {
                 onExpandedChanged: updateUvEditEmbedded()
 
                 Component.onCompleted: content = uvEditComponent
-            }
-
-            // "Workspace Panels" group removed (#517 UX — inspector was too
-            // packed). The Dope Sheet + Curve Editor now open by default and
-            // all three docks (incl. Asset Browser) stay toggleable from the
-            // top View menu.
-
-            // ---- Scene Outliner ----
-            CollapsibleSection {
-                title: "Scene"
-                sectionVisible: root.currentTab === root.sceneTab
-                expanded: true
-
-                Component.onCompleted: content = sceneOutlinerComponent
-            }
-
-            // ---- Transform ----
-            CollapsibleSection {
-                title: PropertiesPanelController.transformTargetLabel
-                sectionVisible: root.currentTab === root.inspectorTab
-                    && PropertiesPanelController.hasSelection
-
-                Component.onCompleted: content = transformComponent
-            }
-
-            // ---- Snap Settings ----
-            CollapsibleSection {
-                title: "Snap Settings"
-                sectionVisible: root.currentTab === root.inspectorTab
-                expanded: false
-
-                Component.onCompleted: content = snapSettingsComponent
-            }
-
-            // ---- Primitive Parameters ----
-            CollapsibleSection {
-                title: "Primitive: " + PropertiesPanelController.primitiveType
-                sectionVisible: root.currentTab === root.inspectorTab
-                    && PropertiesPanelController.hasPrimitive
-
-                Component.onCompleted: content = primitiveComponent
             }
 
             // ---- Animations ----
@@ -1137,186 +1012,6 @@ Rectangle {
                 Component.onCompleted: content = validationComponent
             }
 
-            // ---- Undo History ----
-            CollapsibleSection {
-                title: "Undo History"
-                sectionVisible: root.currentTab === root.historyTab
-                expanded: true
-
-                Component.onCompleted: content = undoHistoryComponent
-            }
-        }
-    }
-
-    // ---- Scene Outliner Content ----
-    Component {
-        id: sceneOutlinerComponent
-
-        Column {
-            id: outlinerColumn
-            width: parent ? parent.width : 200
-
-            property var treeModel: PropertiesPanelController.sceneTreeModel
-            property int nodeCount: treeModel ? treeModel.rowCount() : 0
-            property bool delegatesActive: true
-
-            // Scene header — clear all, reparent to root
-            RowLayout {
-                width: outlinerColumn.width
-                height: 24
-                spacing: 6
-
-                Text {
-                    text: "\u25A1 Scene (Root)"
-                    color: PropertiesPanelController.textColor
-                    font.pixelSize: 11
-                    font.bold: true
-                    leftPadding: 4
-                    Layout.alignment: Qt.AlignVCenter
-                }
-
-                Item { Layout.fillWidth: true; Layout.minimumHeight: 1 }
-
-                Rectangle {
-                    visible: outlinerColumn.nodeCount > 0
-                    implicitWidth: 22
-                    implicitHeight: 22
-                    radius: 3
-                    color: clearSceneMa.containsMouse ? PropertiesPanelController.highlightColor : PropertiesPanelController.headerColor
-                    border.color: PropertiesPanelController.borderColor
-                    border.width: 1
-                    Layout.alignment: Qt.AlignVCenter
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: "\uD83D\uDDD1"
-                        font.pixelSize: 13
-                        color: PropertiesPanelController.textColor
-                    }
-                    MouseArea {
-                        id: clearSceneMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: PropertiesPanelController.clearSceneTreeAllNodes()
-                    }
-                }
-
-                Rectangle {
-                    visible: PropertiesPanelController.selectionName !== "" &&
-                             PropertiesPanelController.canReparentNode(PropertiesPanelController.selectionName, "root")
-                    implicitWidth: toRootText.implicitWidth + 10
-                    implicitHeight: 18
-                    radius: 3
-                    color: toRootMa.containsMouse ? PropertiesPanelController.highlightColor : PropertiesPanelController.headerColor
-                    border.color: PropertiesPanelController.borderColor
-                    border.width: 1
-                    Layout.alignment: Qt.AlignVCenter
-                    Text {
-                        id: toRootText
-                        anchors.centerIn: parent
-                        text: "\u2191 to Root"
-                        color: PropertiesPanelController.textColor
-                        font.pixelSize: 9
-                    }
-                    MouseArea {
-                        id: toRootMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: PropertiesPanelController.reparentNode(PropertiesPanelController.selectionName, "root")
-                    }
-                }
-            }
-
-            Column {
-                width: outlinerColumn.width
-                spacing: 6
-
-                Row {
-                    width: parent.width
-                    height: 26
-                    spacing: 6
-
-                Rectangle {
-                    width: Math.min(parent.width - 8, mergeAnimLabel.implicitWidth + 16)
-                    height: 22
-                    radius: 3
-                    anchors.verticalCenter: parent.verticalCenter
-                    opacity: PropertiesPanelController.mergeAnimationsEnabled ? 1.0 : 0.45
-                    color: mergeAnimMa.containsMouse && PropertiesPanelController.mergeAnimationsEnabled
-                        ? PropertiesPanelController.highlightColor
-                        : PropertiesPanelController.headerColor
-                    border.color: PropertiesPanelController.borderColor
-                    border.width: 1
-
-                    Text {
-                        id: mergeAnimLabel
-                        anchors.centerIn: parent
-                        text: "Merge animations"
-                        color: PropertiesPanelController.textColor
-                        font.pixelSize: 10
-                    }
-                    MouseArea {
-                        id: mergeAnimMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        enabled: PropertiesPanelController.mergeAnimationsEnabled
-                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ForbiddenCursor
-                        onClicked: PropertiesPanelController.triggerMergeAnimations()
-                    }
-                }
-                }  // end of inner Row holding the Merge button
-
-            }
-
-            Repeater {
-                model: outlinerColumn.nodeCount
-
-                Loader {
-                    active: outlinerColumn.delegatesActive
-                    width: outlinerColumn.width
-                    source: "qrc:/PropertiesPanel/SceneTreeNode.qml"
-                    onLoaded: {
-                        item.nodeIndex = outlinerColumn.treeModel.index(index, 0)
-                        item.treeModel = outlinerColumn.treeModel
-                        item.indentLevel = 0
-                        item.width = Qt.binding(function() { return outlinerColumn.width })
-                        if (item.refreshSelected)
-                            item.refreshSelected()
-                    }
-                }
-            }
-
-            // SceneOps (#623): surface a refused operation ("cannot remove the
-            // only submesh", skeleton mismatch, ...) instead of failing silently.
-            Text {
-                id: sceneOpsError
-                visible: text.length > 0
-                width: outlinerColumn.width
-                wrapMode: Text.WordWrap
-                color: "#e0805a"
-                font.pixelSize: 10
-                Timer { id: sceneOpsErrorTimer; interval: 6000; onTriggered: sceneOpsError.text = "" }
-            }
-            Connections {
-                target: outlinerColumn.treeModel
-                ignoreUnknownSignals: true
-                function onOperationFailed(message) {
-                    sceneOpsError.text = message
-                    sceneOpsErrorTimer.restart()
-                }
-            }
-
-            Connections {
-                target: outlinerColumn.treeModel
-                function onModelReset() {
-                    outlinerColumn.delegatesActive = false
-                    outlinerColumn.nodeCount = outlinerColumn.treeModel
-                        ? outlinerColumn.treeModel.rowCount() : 0
-                    Qt.callLater(function() { outlinerColumn.delegatesActive = true })
-                }
-            }
         }
     }
 
@@ -1912,7 +1607,7 @@ Rectangle {
             Text {
                 visible: animToolsCol.lastResultText !== ""
                 text: animToolsCol.lastResultText
-                color: animToolsCol.lastOk ? "#60c060" : "#e06060"
+                color: animToolsCol.lastOk ? toolColors.readyText : toolColors.errorText
                 font.pixelSize: 10
                 wrapMode: Text.Wrap
                 width: parent.width - 16
@@ -1922,7 +1617,7 @@ Rectangle {
             Text {
                 visible: VATBakerController.lastWarning !== ""
                 text: "⚠ " + VATBakerController.lastWarning
-                color: "#e0c060"
+                color: toolColors.pendingText
                 font.pixelSize: 10
                 wrapMode: Text.Wrap
                 width: parent.width - 16
@@ -1958,7 +1653,7 @@ Rectangle {
                 color: retargetMa.containsMouse
                     ? PropertiesPanelController.highlightColor
                     : PropertiesPanelController.headerColor
-                border.color: retargetBtn.activeFocus ? PropertiesPanelController.highlightColor
+                border.color: retargetBtn.activeFocus ? toolColors.accent
                                                       : PropertiesPanelController.borderColor
                 activeFocusOnTab: true
                 Accessible.role: Accessible.Button
@@ -2110,80 +1805,9 @@ Rectangle {
             // PropertiesPanelController palette — same look as ThemedComboBox, but
             // inlined because the Themed* wrappers blank this dynamically-loaded
             // panel). Used for the Resolution + Model dropdowns below.
-            component InspectorComboBox: ComboBox {
-                id: cbRoot
+            component InspectorComboBox: ThemedComboBox {
                 height: 26
                 font.pixelSize: 11
-                delegate: ItemDelegate {
-                    id: cbItem
-                    width: cbRoot.width
-                    implicitHeight: 22
-                    padding: 0; leftPadding: 6; rightPadding: 6
-                    contentItem: Text {
-                        text: modelData
-                        color: PropertiesPanelController.textColor
-                        font: cbRoot.font
-                        elide: Text.ElideRight
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    highlighted: cbRoot.highlightedIndex === index
-                    background: Rectangle {
-                        color: cbItem.highlighted ? PropertiesPanelController.highlightColor
-                                                  : "transparent"
-                    }
-                }
-                indicator: Canvas {
-                    id: cbArrow
-                    x: cbRoot.width - width - cbRoot.rightPadding
-                    y: cbRoot.topPadding + (cbRoot.availableHeight - height) / 2
-                    width: 9; height: 5; contextType: "2d"
-                    Connections { target: cbRoot; function onPressedChanged() { cbArrow.requestPaint() } }
-                    onPaint: {
-                        context.reset()
-                        context.moveTo(0, 0); context.lineTo(width, 0); context.lineTo(width / 2, height)
-                        context.closePath()
-                        context.fillStyle = PropertiesPanelController.textColor
-                        context.fill()
-                    }
-                }
-                contentItem: Text {
-                    leftPadding: 6
-                    rightPadding: cbRoot.indicator.width + cbRoot.spacing + 4
-                    text: cbRoot.displayText
-                    font: cbRoot.font
-                    color: PropertiesPanelController.textColor
-                    verticalAlignment: Text.AlignVCenter
-                    elide: Text.ElideRight
-                }
-                background: Rectangle {
-                    implicitWidth: 120; implicitHeight: 26
-                    color: PropertiesPanelController.inputColor
-                    border.color: cbRoot.visualFocus ? PropertiesPanelController.highlightColor
-                                                     : PropertiesPanelController.borderColor
-                    border.width: cbRoot.visualFocus ? 2 : 1
-                    radius: 3
-                }
-                popup: Popup {
-                    popupType: Popup.Window
-                    y: cbRoot.height
-                    width: cbRoot.width
-                    implicitHeight: Math.min(contentItem.implicitHeight + 2, 240)
-                    padding: 1
-                    contentItem: ListView {
-                        clip: true
-                        implicitHeight: contentHeight
-                        model: cbRoot.delegateModel
-                        currentIndex: cbRoot.highlightedIndex
-                        highlightFollowsCurrentItem: false
-                        ScrollIndicator.vertical: ScrollIndicator { }
-                    }
-                    background: Rectangle {
-                        color: PropertiesPanelController.inputColor
-                        border.color: PropertiesPanelController.borderColor
-                        border.width: 1
-                        radius: 3
-                    }
-                }
             }
 
             Text {
@@ -2309,7 +1933,7 @@ Rectangle {
                 width: parent.width - 16
                 visible: text.length > 0
                 property bool isError: false
-                color: isError ? "#e08080" : PropertiesPanelController.textColor
+                color: isError ? toolColors.errorText : PropertiesPanelController.textColor
                 font.pixelSize: 10
                 wrapMode: TextEdit.WordWrap
                 text: ""
@@ -3352,7 +2976,7 @@ Rectangle {
                 width: parent.width - 16
                 wrapMode: TextEdit.Wrap
                 visible: text.length > 0
-                color: "#d9a441"
+                color: toolColors.pendingText
                 font.pixelSize: 10
                 text: ""
                 readOnly: true
@@ -4164,7 +3788,7 @@ Rectangle {
                     width: parent.width
                     wrapMode: Text.Wrap
                     visible: poseKeysCol.itemCount >= 2 && poseKeysCol.timesError() !== ""
-                    color: "#e57373"
+                    color: toolColors.errorText
                     font.pixelSize: 10
                     text: poseKeysCol.timesError()
                 }
@@ -5338,7 +4962,7 @@ Rectangle {
                 wrapMode: Text.Wrap
                 font.pixelSize: 10
                 text: root.rigStatus
-                color: root.rigStatusError ? "#cc4444" : "#3a8c3a"
+                color: root.rigStatusError ? toolColors.errorText : toolColors.readyText
             }
         }
     }
@@ -5559,7 +5183,7 @@ Rectangle {
                     color: skelBoneSelectorMouse.pressed ? Qt.darker(PropertiesPanelController.inputColor, 1.2)
                          : skelBoneSelectorMouse.containsMouse ? Qt.lighter(PropertiesPanelController.inputColor, 1.1)
                          : PropertiesPanelController.inputColor
-                    border.color: skelBoneSelector.dropdownOpen ? PropertiesPanelController.highlightColor
+                    border.color: skelBoneSelector.dropdownOpen ? toolColors.accent
                                                                 : PropertiesPanelController.borderColor
                     border.width: 1
 
@@ -6016,7 +5640,7 @@ Rectangle {
                         color: BoneDisplayController.boneLayerBits.charAt(index) === "1"
                                ? PropertiesPanelController.highlightColor
                                : PropertiesPanelController.inputColor
-                        border.color: activeFocus ? PropertiesPanelController.highlightColor
+                        border.color: activeFocus ? toolColors.accent
                                                   : PropertiesPanelController.borderColor
                         Keys.onPressed: function(event) {
                             if (!BoneDisplayController.hasBone) return
@@ -6063,7 +5687,7 @@ Rectangle {
                         color: BoneDisplayController.visibleLayerBits.charAt(index) === "1"
                                ? PropertiesPanelController.highlightColor
                                : PropertiesPanelController.inputColor
-                        border.color: activeFocus ? PropertiesPanelController.highlightColor
+                        border.color: activeFocus ? toolColors.accent
                                                   : PropertiesPanelController.borderColor
                         Keys.onPressed: function(event) {
                             if (event.key !== Qt.Key_Space && event.key !== Qt.Key_Return
@@ -6124,7 +5748,7 @@ Rectangle {
                 wrapMode: Text.Wrap
                 visible: BoneDisplayController.groupError.length > 0
                 text: BoneDisplayController.groupError
-                color: "#e07070"
+                color: toolColors.errorText
                 font.pixelSize: 10
             }
             Repeater {
@@ -6487,7 +6111,7 @@ Rectangle {
                 wrapMode: Text.Wrap
                 font.pixelSize: 10
                 text: root.boneEditStatus
-                color: root.boneEditError ? "#cc4444" : "#3a8c3a"
+                color: root.boneEditError ? toolColors.errorText : toolColors.readyText
             }
         }
     }
@@ -6741,7 +6365,7 @@ Rectangle {
                 visible: editToolsCol.selectByPartStatus.length > 0
                          && !EditModeController.segmentBusy
                 text: editToolsCol.selectByPartStatus
-                color: editToolsCol.selectByPartError ? "#e06c6c"
+                color: editToolsCol.selectByPartError ? toolColors.errorText
                                                        : PropertiesPanelController.textColor
                 font.pixelSize: 9; opacity: 0.85
                 width: parent.width - 16
@@ -7053,7 +6677,7 @@ Rectangle {
                 width: parent.width - 16
                 visible: EditModeController.hasValidationWarnings
                 text: "\u26A0 " + EditModeController.degenerateTriangleCount + " degenerate triangle(s)"
-                color: "#e0a030"; font.pixelSize: 11; font.bold: true
+                color: toolColors.pendingText; font.pixelSize: 11; font.bold: true
                 wrapMode: Text.Wrap
             }
 
@@ -7076,7 +6700,7 @@ Rectangle {
                 width: parent.width - 16
                 visible: EditModeController.editModeActive && !EditModeController.hasValidationWarnings
                 text: "\u2714 No degenerate triangles"
-                color: "#60c060"; font.pixelSize: 10
+                color: toolColors.readyText; font.pixelSize: 10
             }
         }
     }
@@ -8150,7 +7774,7 @@ Rectangle {
                 text: texPaintCol.hasSession
                     ? ("Active texture: " + texPaintCol.sessionRes + "\u00d7" + texPaintCol.sessionRes)
                     : "No texture session \u2014 enable paint or click \"Create / Attach Texture\"."
-                color: texPaintCol.hasSession ? "#60c060" : PropertiesPanelController.textColor
+                color: texPaintCol.hasSession ? toolColors.readyText : PropertiesPanelController.textColor
                 font.pixelSize: 10
                 opacity: texPaintCol.hasSession ? 1.0 : 0.7
                 wrapMode: Text.Wrap
@@ -8249,7 +7873,7 @@ Rectangle {
                             ? Qt.darker(PropertiesPanelController.highlightColor, 1.2)
                             : (layerRowMa.containsMouse ? Qt.lighter(PropertiesPanelController.panelColor, 1.3)
                                                         : PropertiesPanelController.headerColor)
-                        border.color: modelData.active ? PropertiesPanelController.highlightColor
+                        border.color: modelData.active ? toolColors.accent
                                                        : PropertiesPanelController.borderColor
 
                         Row {
@@ -8772,11 +8396,10 @@ Rectangle {
                         width: (parent.width - 8) / 3
                         height: 24
                         radius: 3
-                        color: PropertiesPanelController.pivotMode === modelData.mode
-                            ? PropertiesPanelController.highlightColor
-                            : PropertiesPanelController.inputColor
+                        readonly property bool selected: PropertiesPanelController.pivotMode === modelData.mode
+                        color: selected ? toolColors.light : toolColors.button
                         border.width: 1
-                        border.color: PropertiesPanelController.borderColor
+                        border.color: selected ? toolColors.accent : toolColors.mid
 
                         Text {
                             anchors.centerIn: parent
@@ -10031,19 +9654,19 @@ Rectangle {
                 width: parent.width - 16
                 wrapMode: Text.Wrap
                 font.pixelSize: 10
-                color: "#60c060"
+                color: toolColors.readyText
                 text: ""
 
                 Connections {
                     target: MeshLodController
                     function onGenerationSucceeded(levels) {
-                        lodFeedback.color = "#60c060"
+                        lodFeedback.color = toolColors.readyText
                         lodFeedback.text = levels < 0
                             ? "Auto LOD applied."
                             : levels + " LOD level(s) generated."
                     }
                     function onExportSucceeded(count, directory) {
-                        lodFeedback.color = "#60c060"
+                        lodFeedback.color = toolColors.readyText
                         lodFeedback.text = count + " LOD file(s) saved to " + directory
                     }
                     function onError(msg) {
@@ -10258,7 +9881,7 @@ Rectangle {
             Connections {
                 target: PartOpsController
                 function onSplitFinished(status, isError) {
-                    partOpsSplitFeedback.color = isError ? "#e06060" : "#60c060"
+                    partOpsSplitFeedback.color = isError ? toolColors.errorText : toolColors.readyText
                     partOpsSplitFeedback.text = status
                 }
                 function onSelectionChanged() {
@@ -10471,7 +10094,7 @@ Rectangle {
                 wrapMode: TextEdit.WordWrap
                 visible: LatticeController.statusText.length > 0
                 text: LatticeController.statusText
-                color: LatticeController.statusIsError ? "#e06060" : PropertiesPanelController.textColor
+                color: LatticeController.statusIsError ? toolColors.errorText : PropertiesPanelController.textColor
                 font.pixelSize: 10
                 opacity: LatticeController.statusIsError ? 1.0 : 0.7
                 // Selectable so a failure message can be COPIED — see mgStatus.
@@ -10637,11 +10260,11 @@ Rectangle {
             Connections {
                 target: PartOpsController
                 function onExplodeFinished(status, isError) {
-                    partOpsEjFeedback.color = isError ? "#e06060" : "#60c060"
+                    partOpsEjFeedback.color = isError ? toolColors.errorText : toolColors.readyText
                     partOpsEjFeedback.text = status
                 }
                 function onJoinFinished(status, isError) {
-                    partOpsEjFeedback.color = isError ? "#e06060" : "#60c060"
+                    partOpsEjFeedback.color = isError ? toolColors.errorText : toolColors.readyText
                     partOpsEjFeedback.text = status
                 }
                 function onSelectionChanged() {
@@ -10709,7 +10332,7 @@ Rectangle {
                     decimateFeedback.text = ""
                 }
                 function onApplied(before, after) {
-                    decimateFeedback.color = "#60c060"
+                    decimateFeedback.color = toolColors.readyText
                     decimateFeedback.text = "Decimated: " + before.toLocaleString() +
                                             " → " + after.toLocaleString() + " triangles"
                 }
@@ -10838,7 +10461,7 @@ Rectangle {
                 width: parent.width - 16
                 wrapMode: Text.Wrap
                 font.pixelSize: 10
-                color: "#60c060"
+                color: toolColors.readyText
                 text: ""
             }
         }
@@ -13210,7 +12833,7 @@ Rectangle {
                 id: presetFeedback
                 width: presetsRoot.width - 16
                 wrapMode: Text.Wrap; font.pixelSize: 10
-                color: "#60c060"; text: ""
+                color: toolColors.readyText; text: ""
 
                 Connections {
                     target: MaterialPresetLibrary
@@ -13314,7 +12937,7 @@ Rectangle {
                     color: folderBrowseMouse.containsMouse || activeFocus
                         ? Qt.lighter(PropertiesPanelController.inputColor, 1.3)
                         : PropertiesPanelController.inputColor
-                    border.color: activeFocus ? PropertiesPanelController.highlightColor
+                    border.color: activeFocus ? toolColors.accent
                                               : PropertiesPanelController.borderColor
                     border.width: 1
                     Text {
@@ -13343,7 +12966,7 @@ Rectangle {
                 color: browserMouse.containsMouse || activeFocus
                     ? Qt.lighter(PropertiesPanelController.controlBgColor, 1.08)
                     : PropertiesPanelController.controlBgColor
-                border.color: activeFocus ? PropertiesPanelController.highlightColor
+                border.color: activeFocus ? toolColors.accent
                                           : PropertiesPanelController.borderColor
                 border.width: 1
                 Text {
@@ -13428,7 +13051,7 @@ Rectangle {
 
                         Text {
                             text: modelData.severity === "error" ? "\u2718" : "\u26A0"
-                            color: modelData.severity === "error" ? "#e05050" : "#e0a030"
+                            color: modelData.severity === "error" ? "#e05050" : toolColors.pendingText
                             font.pixelSize: 13
                             anchors.verticalCenter: parent.verticalCenter
                         }
@@ -13459,7 +13082,7 @@ Rectangle {
                         assetScanFeedback.text = msg
                     }
                     function onScanFinished(ok, message) {
-                        assetScanFeedback.color = ok ? "#60c060" : "#c06060"
+                        assetScanFeedback.color = ok ? toolColors.readyText : "#c06060"
                         assetScanFeedback.text = message
                     }
                 }
@@ -13516,9 +13139,9 @@ Rectangle {
                                 : modelData.type === "info" ? "\u2139"
                                 : "\u2714"
                             color: modelData.type === "error" ? "#e05050"
-                                 : modelData.type === "warning" ? "#e0a030"
+                                 : modelData.type === "warning" ? toolColors.pendingText
                                  : modelData.type === "info" ? "#5090d0"
-                                 : "#60c060"
+                                 : toolColors.readyText
                             font.pixelSize: 13
                             anchors.verticalCenter: parent.verticalCenter
                         }
@@ -13592,12 +13215,12 @@ Rectangle {
             Text {
                 id: fixFeedback
                 width: parent.width - 16; wrapMode: Text.Wrap
-                font.pixelSize: 10; color: "#60c060"; text: ""
+                font.pixelSize: 10; color: toolColors.readyText; text: ""
 
                 Connections {
                     target: MeshValidator
                     function onFixApplied(msg) {
-                        fixFeedback.color = "#60c060"
+                        fixFeedback.color = toolColors.readyText
                         fixFeedback.text = msg
                     }
                     function onError(msg) {
@@ -13616,24 +13239,31 @@ Rectangle {
         }
     }
 
+    // External panels lay out their controls against the full width of the loader.
+    // Give them the same inset as the inline tool sections, leaving headers full width.
+    component PaddedToolPanel: Column {
+        property alias source: panel.source
+        width: parent ? parent.width : 300
+        padding: 8
+
+        Loader {
+            id: panel
+            width: Math.max(0, parent.width - parent.leftPadding - parent.rightPadding)
+        }
+    }
+
     // ---- Animation Control Content (keyframe editor) ----
     Component {
         id: animControlComponent
 
-        Loader {
-            width: parent ? parent.width : 300
-            source: "qrc:/AnimationControl/AnimationControlPanel.qml"
-        }
+        PaddedToolPanel { source: "qrc:/AnimationControl/AnimationControlPanel.qml" }
     }
 
     // ---- Node Transform Animation Content (#517, own group) ----
     Component {
         id: nodeAnimComponent
 
-        Loader {
-            width: parent ? parent.width : 300
-            source: "qrc:/AnimationControl/NodeAnimationPanel.qml"
-        }
+        PaddedToolPanel { source: "qrc:/AnimationControl/NodeAnimationPanel.qml" }
     }
 
     // ---- DCC Tools content (epic #821) ----
@@ -13650,60 +13280,42 @@ Rectangle {
     Component {
         id: generatorsComponent
 
-        Loader {
-            width: parent ? parent.width : 300
-            source: "qrc:/AnimationControl/GeneratorsPanel.qml"
-        }
+        PaddedToolPanel { source: "qrc:/AnimationControl/GeneratorsPanel.qml" }
     }
 
     // ---- Animation constraints content (#525) ----
     Component {
         id: constraintsComponent
 
-        Loader {
-            width: parent ? parent.width : 300
-            source: "qrc:/AnimationControl/ConstraintsPanel.qml"
-        }
+        PaddedToolPanel { source: "qrc:/AnimationControl/ConstraintsPanel.qml" }
     }
 
     // ---- MetaHuman body correctives content (epic #1095) ----
     Component {
         id: dnaCorrectivesComponent
 
-        Loader {
-            width: parent ? parent.width : 300
-            source: "qrc:/AnimationControl/DnaCorrectivesPanel.qml"
-        }
+        PaddedToolPanel { source: "qrc:/AnimationControl/DnaCorrectivesPanel.qml" }
     }
 
     // ---- Character generator ----
     Component {
         id: characterGeneratorComponent
 
-        Loader {
-            width: parent ? parent.width : 300
-            source: "qrc:/AnimationControl/CharacterGeneratorPanel.qml"
-        }
+        PaddedToolPanel { source: "qrc:/AnimationControl/CharacterGeneratorPanel.qml" }
     }
 
     // ---- Motion graph content (#526) ----
     Component {
         id: motionGraphComponent
 
-        Loader {
-            width: parent ? parent.width : 300
-            source: "qrc:/AnimationControl/MotionGraphPanel.qml"
-        }
+        PaddedToolPanel { source: "qrc:/AnimationControl/MotionGraphPanel.qml" }
     }
 
     // ---- Pose Library Content (#521, own group) ----
     Component {
         id: poseLibraryComponent
 
-        Loader {
-            width: parent ? parent.width : 300
-            source: "qrc:/AnimationControl/PoseLibraryPanel.qml"
-        }
+        PaddedToolPanel { source: "qrc:/AnimationControl/PoseLibraryPanel.qml" }
     }
 
     // ---- Animation Content ----
@@ -13875,7 +13487,7 @@ Rectangle {
                 text: "Experimental: QtMesh T2M is our own model, trained on Kimodo, CMU and CC0 motion. It is much smaller "
                       + "and faster than Kimodo (about 740 MB, seconds per clip), so it is intended for lower-end machines; "
                       + "expect lower quality. One prompt per clip, up to 5 s; root motion is estimated from the feet."
-                color: "#d9a441"; font.pixelSize: 9
+                color: toolColors.pendingText; font.pixelSize: 9
             }
             InspectorButton {
                 visible: t2mBackendRow.isT2M && !KimodoController.t2mReady && !KimodoController.busy
@@ -13910,7 +13522,7 @@ Rectangle {
             Rectangle {
                 width: parent.width - 16; height: 52; radius: 3
                 color: PropertiesPanelController.inputColor
-                border.color: kimodoPromptIn.activeFocus ? PropertiesPanelController.highlightColor
+                border.color: kimodoPromptIn.activeFocus ? toolColors.accent
                                                           : PropertiesPanelController.borderColor
                 TextEdit {
                     id: kimodoPromptIn
@@ -14012,7 +13624,7 @@ Rectangle {
                 width: parent.width - 16; wrapMode: Text.Wrap
                 text: KimodoController.busy && KimodoController.stage.length > 0
                       ? (t2mBackendRow.isT2M ? "QtMesh T2M: " : "Kimodo: ") + KimodoController.stage + "…" : KimodoController.status
-                color: KimodoController.lastOk ? PropertiesPanelController.textColor : "#e06c6c"
+                color: KimodoController.lastOk ? PropertiesPanelController.textColor : toolColors.errorText
                 font.pixelSize: 10
             }
             Text {
@@ -14143,7 +13755,7 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                 }
 
-                ComboBox {
+                ThemedComboBox {
                     id: speedCombo
                     width: 72; height: 26
                     anchors.verticalCenter: parent.verticalCenter
@@ -14255,7 +13867,7 @@ Rectangle {
                         spacing: 6
                         width: parent.width
 
-                        ComboBox {
+                        ThemedComboBox {
                             id: animAPicker
                             width: (parent.width - 12) / 2
                             height: 24
@@ -14275,7 +13887,7 @@ Rectangle {
                             font.pixelSize: 11
                         }
 
-                        ComboBox {
+                        ThemedComboBox {
                             id: animBPicker
                             width: (parent.width - 12) / 2
                             height: 24
@@ -14323,7 +13935,7 @@ Rectangle {
                         spacing: 6
                         width: parent.width
 
-                        ComboBox {
+                        ThemedComboBox {
                             id: modeCombo
                             width: 100; height: 24
                             model: ["Mix", "Additive", "Override"]
@@ -14495,7 +14107,7 @@ Rectangle {
                                         id: animEdit; visible: false; width: 100
                                         color: PropertiesPanelController.textColor; font.pixelSize: 11
                                         anchors.verticalCenter: parent.verticalCenter; selectByMouse: true
-                                        Rectangle { anchors.fill: parent; anchors.margins: -2; z: -1; color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.highlightColor; border.width: 1; radius: 2 }
+                                        Rectangle { anchors.fill: parent; anchors.margins: -2; z: -1; color: PropertiesPanelController.inputColor; border.color: toolColors.accent; border.width: 1; radius: 2 }
                                         onEditingFinished: { if (text.length > 0 && text !== modelData.name) PropertiesPanelController.renameAnimation(grp.entity, modelData.name, text); visible = false }
                                         Keys.onEscapePressed: visible = false
                                     }
@@ -14513,7 +14125,7 @@ Rectangle {
                                         Text {
                                             anchors.centerIn: parent; visible: !trashBtn.confirming
                                             text: "🗑"; font.pixelSize: 12
-                                            color: trashMouse.containsMouse ? "#e06c6c"
+                                            color: trashMouse.containsMouse ? toolColors.errorText
                                                  : PropertiesPanelController.textColor
                                         }
                                         MouseArea {
@@ -14527,7 +14139,7 @@ Rectangle {
                                             anchors.centerIn: parent; spacing: 4
                                             visible: trashBtn.confirming
                                             Text {
-                                                text: "✓"; color: "#e06c6c"; font.pixelSize: 13; font.bold: true
+                                                text: "✓"; color: toolColors.errorText; font.pixelSize: 13; font.bold: true
                                                 MouseArea { anchors.fill: parent; anchors.margins: -3
                                                     cursorShape: Qt.PointingHandCursor
                                                     onClicked: {
@@ -15064,7 +14676,7 @@ Rectangle {
                            ? Qt.rgba(PropertiesPanelController.textColor.r,
                                      PropertiesPanelController.textColor.g,
                                      PropertiesPanelController.textColor.b, 0.75)
-                           : "#e06c6c"
+                           : toolColors.errorText
                     Connections {
                         target: LipsyncController
                         function onFinished(ok, message) {
@@ -15703,7 +15315,7 @@ Rectangle {
                             color: Qt.rgba(PropertiesPanelController.highlightColor.r,
                                            PropertiesPanelController.highlightColor.g,
                                            PropertiesPanelController.highlightColor.b, 0.25)
-                            border.color: PropertiesPanelController.highlightColor
+                            border.color: toolColors.accent
                             border.width: 1
                             radius: 2
                         }
@@ -15840,7 +15452,7 @@ Rectangle {
                                 anchors.margins: -2
                                 z: -1
                                 color: PropertiesPanelController.inputColor
-                                border.color: PropertiesPanelController.highlightColor
+                                border.color: toolColors.accent
                                 border.width: 1
                                 radius: 2
                             }
@@ -15941,163 +15553,6 @@ Rectangle {
                     }  // morphRowItem (drag/drop wrapper)
                 }
             }
-        }
-    }
-
-    // ---- Undo History Content ----
-    Component {
-        id: undoHistoryComponent
-
-        Column {
-            width: parent ? parent.width : 200
-            spacing: 0
-
-            property var historyEntries: PropertiesPanelController.undoHistory
-            property int currentIndex: PropertiesPanelController.undoIndex
-
-            // Empty state
-            Text {
-                visible: historyEntries.length === 0
-                text: "No undo history"
-                color: Qt.darker(PropertiesPanelController.textColor, 1.4)
-                font.pixelSize: 11
-                font.italic: true
-                padding: 8
-            }
-
-            // "Clean State" entry (index 0 — before any command)
-            Rectangle {
-                visible: historyEntries.length > 0
-                width: parent.width
-                height: 26
-                color: currentIndex === 0 ? PropertiesPanelController.highlightColor
-                                          : historyCleanMouse.containsMouse ? Qt.lighter(PropertiesPanelController.panelColor, 1.15)
-                                          : "transparent"
-
-                Row {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 8
-                    spacing: 6
-
-                    Text {
-                        text: currentIndex === 0 ? "\u25B6" : ""
-                        color: currentIndex === 0 ? "white" : PropertiesPanelController.textColor
-                        font.pixelSize: 9
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-
-                    Text {
-                        text: "Initial State"
-                        color: currentIndex === 0 ? "white" : Qt.darker(PropertiesPanelController.textColor, 1.2)
-                        font.pixelSize: 11
-                        font.italic: true
-                    }
-                }
-
-                MouseArea {
-                    id: historyCleanMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: PropertiesPanelController.undoToIndex(0)
-                }
-            }
-
-            // Command entries
-            Repeater {
-                model: historyEntries
-
-                Rectangle {
-                    required property var modelData
-                    required property int index
-
-                    width: parent ? parent.width : 200
-                    height: 26
-                    color: {
-                        var isActive = (index < currentIndex)
-                        var isCurrent = (index === currentIndex - 1)
-                        if (isCurrent) return PropertiesPanelController.highlightColor
-                        if (historyEntryMouse.containsMouse) return Qt.lighter(PropertiesPanelController.panelColor, 1.15)
-                        if (!isActive) return Qt.darker(PropertiesPanelController.panelColor, 1.05)
-                        return "transparent"
-                    }
-
-                    Row {
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: parent.left
-                        anchors.leftMargin: 8
-                        spacing: 6
-
-                        Text {
-                            text: (index === currentIndex - 1) ? "\u25B6" : ""
-                            color: (index === currentIndex - 1) ? "white" : PropertiesPanelController.textColor
-                            font.pixelSize: 9
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-
-                        Text {
-                            text: modelData.text || ("Command " + (index + 1))
-                            color: {
-                                var isActive = (index < currentIndex)
-                                var isCurrent = (index === currentIndex - 1)
-                                if (isCurrent) return "white"
-                                if (!isActive) return Qt.darker(PropertiesPanelController.textColor, 1.4)
-                                return PropertiesPanelController.textColor
-                            }
-                            font.pixelSize: 11
-                        }
-                    }
-
-                    MouseArea {
-                        id: historyEntryMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: PropertiesPanelController.undoToIndex(index + 1)
-                    }
-                }
-            }
-
-            // Separator
-            Rectangle {
-                visible: historyEntries.length > 0
-                width: parent.width
-                height: 1
-                color: PropertiesPanelController.borderColor
-            }
-
-            // Clear History button
-            Rectangle {
-                visible: historyEntries.length > 0
-                width: parent.width - 16
-                height: 26
-                anchors.horizontalCenter: parent.horizontalCenter
-                radius: 3
-                color: clearHistoryMouse.pressed ? Qt.darker(PropertiesPanelController.headerColor, 1.2)
-                     : clearHistoryMouse.containsMouse ? Qt.lighter(PropertiesPanelController.headerColor, 1.2)
-                     : PropertiesPanelController.headerColor
-                border.color: PropertiesPanelController.borderColor
-                border.width: 1
-
-                Text {
-                    anchors.centerIn: parent
-                    text: "Clear History"
-                    color: PropertiesPanelController.textColor
-                    font.pixelSize: 11
-                }
-
-                MouseArea {
-                    id: clearHistoryMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: PropertiesPanelController.clearUndoHistory()
-                }
-            }
-
-            // Bottom padding
-            Item { width: 1; height: 8 }
         }
     }
 

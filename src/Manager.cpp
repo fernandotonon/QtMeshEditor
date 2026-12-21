@@ -27,7 +27,7 @@ THE SOFTWARE.
 */
 
 #include <QCoreApplication>
-#include <QMessageBox>
+#include "EditorDialogs.h"
 #include <QStandardPaths>
 #include <QDir>
 
@@ -147,6 +147,9 @@ Manager::Manager(MainWindow* parent):
 }
 Manager::~Manager()
 {
+    if (auto* hdr = HDREnvironmentManager::getSingletonPtr())
+        hdr->releaseRenderResources();
+
     // Clean up viewport grid first
     if(m_pViewportGrid)
     {
@@ -940,9 +943,7 @@ void Manager::initRoot()
     }
     catch (std::logic_error const& le)
     {
-        QMessageBox mBox;
-        mBox.setText(le.what());
-        mBox.exec();
+        EditorDialogs::startupMessage("QtMesh Editor", le.what());
     }
 }
 
@@ -988,9 +989,7 @@ void Manager::initSceneMgr()
 
     if (!mSceneMgr)
     {
-        QMessageBox mBox;
-        mBox.setText(QStringLiteral("Error: Failed to create SceneManager"));
-        mBox.exec();
+        EditorDialogs::startupMessage("QtMesh Editor", QStringLiteral("Error: Failed to create SceneManager"));
     }
 }
 

@@ -1,3 +1,4 @@
+#include "EditorDialogs.h"
 #include "MocapController.h"
 
 #ifdef ENABLE_MOCAP
@@ -56,13 +57,10 @@
 #include <QPen>
 #endif
 
-#include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
-#include <QFileDialog>
 #include <QGuiApplication>
 #include <QPermissions>
-#include <QWidget>
 
 namespace {
 MocapController* s_instance = nullptr;
@@ -1231,18 +1229,10 @@ QString MocapController::openVideoDialog()
 {
     // Non-native dialog (matches the codebase convention — avoids the macOS
     // native panel stealing focus from the Ogre window).
-    if (QWidget* activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
-    const QString file = QFileDialog::getOpenFileName(
-        QApplication::activeWindow(),
+    const QString file = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         tr("Select a video file"),
         QDir::currentPath(),
-        tr("Video files (*.mp4 *.mov *.m4v *.avi *.mkv *.webm);;All files (*)"),
-        nullptr,
-        QFileDialog::DontUseNativeDialog);
+        tr("Video files (*.mp4 *.mov *.m4v *.avi *.mkv *.webm);;All files (*)"));
     return file;
 }
 
@@ -2437,18 +2427,10 @@ void MocapController::finishVideoRead()
 
 QStringList MocapController::pickPoseImages()
 {
-    if (QWidget* activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
-    QStringList files = QFileDialog::getOpenFileNames(
-        QApplication::activeWindow(),
+    QStringList files = EditorDialogs::select(nullptr, EditorDialogs::Selection::Multiple,
         tr("Select pose images (one per keyframe)"),
         QDir::currentPath(),
-        tr("Images (*.png *.jpg *.jpeg *.bmp);;All files (*)"),
-        nullptr,
-        QFileDialog::DontUseNativeDialog);
+        tr("Images (*.png *.jpg *.jpeg *.bmp);;All files (*)"));
     QCollator collator;
     collator.setNumericMode(true);
     collator.setCaseSensitivity(Qt::CaseInsensitive);

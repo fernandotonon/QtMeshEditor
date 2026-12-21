@@ -5,15 +5,9 @@
 #include <QImage>
 #include <QSortFilterProxyModel>
 #include <QString>
-#include <QWidget>
 
 #include "PS1CapturedAssets.h"
 
-class QLabel;
-class QLineEdit;
-class QListView;
-class QTabWidget;
-class QToolButton;
 
 /**
  * Asset browser kinds (#426). The browser uses one model per kind so
@@ -73,6 +67,7 @@ class PS1ExtractedAssetModel : public QAbstractListModel
 public:
     explicit PS1ExtractedAssetModel(ExtractedAssetKind kind, QObject *parent = nullptr);
 
+    QHash<int, QByteArray> roleNames() const override;
     void setTiles(QVector<ExtractedAssetTile> tiles);
     const QVector<ExtractedAssetTile> &tiles() const { return m_tiles; }
 
@@ -104,10 +99,10 @@ class PS1ExtractedAssetFilter : public QSortFilterProxyModel
 public:
     explicit PS1ExtractedAssetFilter(QObject *parent = nullptr);
 
-    void setShowTextured(bool show);
-    void setShowColoredOnly(bool show);
-    void setShowInstanced(bool show);
-    void setSearchText(const QString &text);
+    Q_INVOKABLE void setShowTextured(bool show);
+    Q_INVOKABLE void setShowColoredOnly(bool show);
+    Q_INVOKABLE void setShowInstanced(bool show);
+    Q_INVOKABLE void setSearchText(const QString &text);
 
 protected:
     bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override;
@@ -119,77 +114,10 @@ private:
     QString m_searchText;
 };
 
-/**
- * Extracted Asset Browser dock body (#426). Three QListViews in icon mode
- * (Meshes / Textures / Materials), each with its own model + filter proxy.
- * Drag-and-drop a mesh tile into the editor viewport → emits
- * `instantiateMesh(meshIndex, assetId)` so the session window can clone
- * the Ogre mesh and create a permanent SceneNode.
- *
- * Thumbnail generation:
- * - Textures: directly from `CapturedAssetSet::textureImages`.
- * - Materials: same image as textures (PS1 materials are mostly tpage +
- *   tint), with a small color swatch overlay for solid materials.
- * - Meshes: software-rendered icon (triangle count badge + colored swatch)
- *   until offscreen Ogre rendering lands as a follow-up. The icon API is
- *   the same so the future renderer is a drop-in replacement.
- */
-class PS1ExtractedAssetBrowser : public QWidget
-{
-    Q_OBJECT
 
-public:
-    explicit PS1ExtractedAssetBrowser(PS1CapturedAssets *store, QWidget *parent = nullptr);
+namespace PS1ExtractedAssetBrowser {
+QVector<ExtractedAssetTile> buildTilesForKind(const CapturedAssetSet &set, ExtractedAssetKind kind);
+QImage placeholderThumbnail(const QString &caption, const QColor &accent);
+}
 
-    void refreshHeader();
-
-    /** Test/UI accessors. */
-    QListView *meshView() const { return m_meshView; }
-    QListView *textureView() const { return m_textureView; }
-    QListView *materialView() const { return m_materialView; }
-    PS1ExtractedAssetModel *meshModel() const { return m_meshModel; }
-    PS1ExtractedAssetModel *textureModel() const { return m_textureModel; }
-    PS1ExtractedAssetModel *materialModel() const { return m_materialModel; }
-
-signals:
-    /** Fires on double-click on a mesh tile or on a successful drag-drop
-     *  out to a drop target — the session window listens and clones the
-     *  Ogre mesh into a fresh SceneNode (#426 acceptance criterion:
-     *  "Drag-and-drop creates a permanent entity"). */
-    void instantiateMesh(int meshIndex, const QString &assetId);
-
-public:
-    /** Pure-data helper used by both the live UI path and unit tests.
-     *  Exposed publicly so tests can exercise tile construction without
-     *  needing a live QWidget tree. */
-    static QVector<ExtractedAssetTile>
-    buildTilesForKind(const CapturedAssetSet &set, ExtractedAssetKind kind);
-
-private slots:
-    void onCaptureSetChanged();
-    void onMeshActivated(const QModelIndex &index);
-
-private:
-    void rebuildModels();
-    static QImage placeholderThumbnail(const QString &caption, const QColor &accent);
-
-    PS1CapturedAssets *m_store = nullptr;
-    QTabWidget *m_tabs = nullptr;
-    QLabel *m_countsLabel = nullptr;
-    QLineEdit *m_searchEdit = nullptr;
-    QToolButton *m_chipTextured = nullptr;
-    QToolButton *m_chipColored = nullptr;
-    QToolButton *m_chipInstanced = nullptr;
-
-    QListView *m_meshView = nullptr;
-    QListView *m_textureView = nullptr;
-    QListView *m_materialView = nullptr;
-    PS1ExtractedAssetModel *m_meshModel = nullptr;
-    PS1ExtractedAssetModel *m_textureModel = nullptr;
-    PS1ExtractedAssetModel *m_materialModel = nullptr;
-    PS1ExtractedAssetFilter *m_meshFilter = nullptr;
-    PS1ExtractedAssetFilter *m_textureFilter = nullptr;
-    PS1ExtractedAssetFilter *m_materialFilter = nullptr;
-};
-
-#endif // PS1EXTRACTEDASSETBROWSER_H
+#endif

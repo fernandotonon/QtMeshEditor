@@ -145,16 +145,6 @@ bool EditorModeController::modeHasModeTools(int mode) const
         || mode == ValidationMode;
 }
 
-int EditorModeController::defaultInspectorTabForMode(int mode) const
-{
-    return modeHasModeTools(mode) ? ModeToolsTab : InspectorTab;
-}
-
-bool EditorModeController::shouldKeepExplicitInspectorTab(int tab) const
-{
-    return tab == SceneTab || tab == HistoryTab;
-}
-
 bool EditorModeController::modeToolMatches(int sectionMode, bool showAllModeTools) const
 {
     return modeToolMatchesCurrentMode(

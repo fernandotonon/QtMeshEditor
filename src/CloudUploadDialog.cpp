@@ -176,30 +176,8 @@ PackageMetadata CloudUploadDialog::buildManifestForUpload(const QString& mainAss
                                                           const QString& projectName,
                                                           const QJsonObject& scanSummary)
 {
-    const QString mainCanonical = QFileInfo(mainAssetPath).absoluteFilePath();
-    QSet<QString> selected;
-    for (const QString& path : selectedAbsolutePaths)
-        selected.insert(QFileInfo(path).absoluteFilePath());
-
-    QStringList extras;
-    for (const QString& path : selected) {
-        if (path != mainCanonical)
-            extras.append(path);
-    }
-    PackageMetadata metadata =
-        ProjectPackager::buildManifest(mainAssetPath, extras, projectName);
-    metadata.files.erase(
-        std::remove_if(metadata.files.begin(), metadata.files.end(),
-                       [&](const PackageEntry& entry) {
-                           return !selected.contains(entry.absolutePath);
-                       }),
-        metadata.files.end());
-    metadata.totalSize = 0;
-    for (const PackageEntry& entry : metadata.files)
-        metadata.totalSize += entry.size;
-    if (!scanSummary.isEmpty())
-        metadata.scanSummary = scanSummary;
-    return metadata;
+    return ProjectPackager::buildManifestForUpload(mainAssetPath, selectedAbsolutePaths,
+                                                   projectName, scanSummary);
 }
 
 QStringList CloudUploadDialog::selectedAbsolutePaths() const

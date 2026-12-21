@@ -34,6 +34,10 @@ public:
                                          const QStringList& explicitExtras,
                                          const QString& projectName);
 
+    static PackageMetadata buildManifestForUpload(const QString& mainAssetPath,
+        const QStringList& selectedAbsolutePaths, const QString& projectName,
+        const QJsonObject& scanSummary = {});
+
     static QJsonObject toJson(const PackageMetadata& metadata);
 
     /// Returns true when no absolute paths, usernames, or drive letters leak into JSON.

@@ -1,3 +1,4 @@
+#include "EditorDialogs.h"
 #include "MeshGenController.h"
 
 #include "GamificationManager.h"
@@ -26,8 +27,7 @@
 
 #include <QBuffer>
 #include <QByteArray>
-#include <QApplication>
-#include <QFileDialog>
+#include <QGuiApplication>
 #include <QDateTime>
 #include <QDir>
 
@@ -180,10 +180,9 @@ void MeshGenController::downloadModels(int quality)
 void MeshGenController::selectImage()
 {
     if (m_busy) return;
-    const QString path = QFileDialog::getOpenFileName(
-        nullptr, tr("Select an image to reconstruct in 3D"), QString(),
-        tr("Images (*.png *.jpg *.jpeg *.bmp *.webp)"),
-        nullptr, QFileDialog::DontUseNativeDialog);
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
+        tr("Select an image to reconstruct in 3D"), QString(),
+        tr("Images (*.png *.jpg *.jpeg *.bmp *.webp)"));
     if (path.isEmpty()) return;
     applySelectedImage(path);
 }
@@ -341,22 +340,9 @@ QString MeshGenController::saveSelectedImageInteractive()
     const QString suggested =
         QDir(startDir.isEmpty() ? QDir::homePath() : startDir)
             .filePath(suggestedImageFileName());
-    // Same recipe as MaterialEditorQML::openFileDialog — a dialog opened
-    // from a QQuickWidget context with a null parent and the NATIVE backend
-    // silently fails to appear on macOS (the button looks dead). Pump the
-    // queue, raise/activate the real window, parent to it, and use Qt's own
-    // dialog.
-    QApplication::processEvents();
-    if (QWidget* activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
-    const QString dest = QFileDialog::getSaveFileName(
-        QApplication::activeWindow(), tr("Save Source Image"), suggested,
-        tr("PNG image (*.png);;All files (*)"), nullptr,
-        QFileDialog::DontUseNativeDialog
-            | QFileDialog::DontUseCustomDirectoryIcons);
+    const QString dest = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
+        tr("Save Source Image"), suggested,
+        tr("PNG image (*.png);;All files (*)"));
     if (dest.isEmpty()) return {};          // cancelled — not an error
     // Return the path actually WRITTEN: saveSelectedImageAs appends .png to a
     // suffix-less name, so returning the raw dialog result would hand callers
@@ -600,10 +586,9 @@ void MeshGenController::pickImageAndGenerate(int resolution, bool removeBackgrou
                                              int quality, const QVariantMap& options)
 {
     if (m_busy) return;
-    const QString path = QFileDialog::getOpenFileName(
-        nullptr, tr("Select an image to reconstruct in 3D"), QString(),
-        tr("Images (*.png *.jpg *.jpeg *.bmp *.webp)"),
-        nullptr, QFileDialog::DontUseNativeDialog);
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
+        tr("Select an image to reconstruct in 3D"), QString(),
+        tr("Images (*.png *.jpg *.jpeg *.bmp *.webp)"));
     if (path.isEmpty()) return;
     generate(path, resolution, removeBackground, quality, options);
 }
@@ -1246,7 +1231,7 @@ QString MeshGenController::selectedMeshName() const
 
 QString MeshGenController::pickGuideFile()
 {
-    return QFileDialog::getOpenFileName(
-        nullptr, tr("Choose a shape-guide mesh"), QString(),
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
+        tr("Choose a shape-guide mesh"), QString(),
         tr("Meshes (*.obj *.glb *.gltf *.fbx *.dae *.mesh *.ply *.stl);;All files (*)"));
 }

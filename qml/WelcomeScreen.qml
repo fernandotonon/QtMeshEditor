@@ -6,6 +6,7 @@ import PropertiesPanel 1.0
 
 Rectangle {
     id: root
+    SystemPalette { id: welcomeColors }
     color: "#c0000000"  // semi-transparent dark overlay
     visible: WelcomeScreenController.visible
 
@@ -54,7 +55,7 @@ Rectangle {
                 Layout.alignment: Qt.AlignHCenter
 
                 Text {
-                    text: "QtMesh Editor"
+                    text: "QtMesh Platform"
                     color: PropertiesPanelController.textColor
                     font.pixelSize: 22
                     font.bold: true
@@ -63,7 +64,7 @@ Rectangle {
 
                 Text {
                     text: WelcomeScreenController.tagline
-                    color: PropertiesPanelController.highlightColor
+                    color: welcomeColors.accent
                     font.pixelSize: 13
                     font.bold: true
                     Layout.alignment: Qt.AlignHCenter
@@ -71,7 +72,7 @@ Rectangle {
 
                 Text {
                     text: "Open-source 3D creation and asset pipeline"
-                    color: Qt.darker(PropertiesPanelController.textColor, 1.4)
+                    color: welcomeColors.placeholderText
                     font.pixelSize: 12
                     Layout.alignment: Qt.AlignHCenter
                 }
@@ -125,7 +126,7 @@ Rectangle {
                         Text {
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
-                            color: Qt.darker(PropertiesPanelController.textColor, 1.4)
+                            color: welcomeColors.placeholderText
                             font.pixelSize: 11
                             text: {
                                 switch (accountBar.state_) {
@@ -162,7 +163,7 @@ Rectangle {
                         delegate: Text {
                             required property var modelData
                             text: modelData.label
-                            color: PropertiesPanelController.highlightColor
+                            color: welcomeColors.accent
                             font.pixelSize: 12
                             font.bold: modelData.act === "signin"
                             font.underline: linkMA.containsMouse || activeFocus
@@ -263,7 +264,7 @@ Rectangle {
 
                 Text {
                     text: "Recent Files"
-                    color: Qt.darker(PropertiesPanelController.textColor, 1.3)
+                    color: welcomeColors.placeholderText
                     font.pixelSize: 11
                     font.bold: true
                     font.capitalization: Font.AllUppercase
@@ -297,7 +298,7 @@ Rectangle {
                             }
                             Text {
                                 text: modelData
-                                color: Qt.darker(PropertiesPanelController.textColor, 1.6)
+                                color: welcomeColors.placeholderText
                                 font.pixelSize: 10
                                 elide: Text.ElideLeft
                                 Layout.maximumWidth: 200
@@ -325,7 +326,7 @@ Rectangle {
             // ---- Feature Tips ----
             Text {
                 text: "Quick Tips"
-                color: Qt.darker(PropertiesPanelController.textColor, 1.3)
+                color: welcomeColors.placeholderText
                 font.pixelSize: 11
                 font.bold: true
                 font.capitalization: Font.AllUppercase
@@ -363,7 +364,7 @@ Rectangle {
                         }
                         Text {
                             text: "Describe changes in natural language. Open from the toolbar or AI menu."
-                            color: Qt.darker(PropertiesPanelController.textColor, 1.4)
+                            color: welcomeColors.placeholderText
                             font.pixelSize: 10
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
@@ -397,7 +398,7 @@ Rectangle {
                         }
                         Text {
                             text: "Q Select, W Move, E Rotate, R Scale, F Frame, X Toggle space."
-                            color: Qt.darker(PropertiesPanelController.textColor, 1.4)
+                            color: welcomeColors.placeholderText
                             font.pixelSize: 10
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
@@ -431,7 +432,7 @@ Rectangle {
                         }
                         Text {
                             text: "Use 'qtmesh' for batch ops: convert, validate, LOD, animations."
-                            color: Qt.darker(PropertiesPanelController.textColor, 1.4)
+                            color: welcomeColors.placeholderText
                             font.pixelSize: 10
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
@@ -449,7 +450,7 @@ Rectangle {
                 implicitHeight: suggestionCol.implicitHeight + 20
                 radius: 6
                 color: PropertiesPanelController.headerColor
-                border.color: PropertiesPanelController.highlightColor
+                border.color: welcomeColors.accent
                 border.width: 1
 
                 ColumnLayout {
@@ -479,7 +480,7 @@ Rectangle {
                         // Rotate to another suggestion
                         Text {
                             text: "↻"
-                            color: Qt.darker(PropertiesPanelController.textColor, 1.4)
+                            color: welcomeColors.placeholderText
                             font.pixelSize: 13
                             MouseArea {
                                 anchors.fill: parent
@@ -492,7 +493,7 @@ Rectangle {
                         // Dismiss this suggestion permanently
                         Text {
                             text: "✕"
-                            color: Qt.darker(PropertiesPanelController.textColor, 1.4)
+                            color: welcomeColors.placeholderText
                             font.pixelSize: 12
                             MouseArea {
                                 anchors.fill: parent
@@ -508,7 +509,7 @@ Rectangle {
 
                     Text {
                         text: suggestionCard.suggestion ? suggestionCard.suggestion.blurb : ""
-                        color: Qt.darker(PropertiesPanelController.textColor, 1.4)
+                        color: welcomeColors.placeholderText
                         font.pixelSize: 10
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
@@ -526,8 +527,8 @@ Rectangle {
             RowLayout {
                 Layout.fillWidth: true
                 Text {
-                    text: "Made with QtMesh Editor"
-                    color: Qt.darker(PropertiesPanelController.textColor, 1.3)
+                    text: "Made with QtMesh Platform"
+                    color: welcomeColors.placeholderText
                     font.pixelSize: 11
                     font.bold: true
                     font.capitalization: Font.AllUppercase
@@ -536,7 +537,7 @@ Rectangle {
                 Text {
                     id: exploreLink
                     text: "Explore QtMesh Games \u2192"
-                    color: PropertiesPanelController.highlightColor
+                    color: welcomeColors.accent
                     font.pixelSize: 12
                     font.bold: true
                     font.underline: exploreMA.containsMouse || activeFocus
@@ -604,7 +605,7 @@ Rectangle {
                             }
                             Text {
                                 text: modelData.platform
-                                color: Qt.darker(PropertiesPanelController.textColor, 1.5)
+                                color: welcomeColors.placeholderText
                                 font.pixelSize: 10
                             }
                         }
@@ -621,7 +622,7 @@ Rectangle {
 
             Text {
                 text: "Platforms: " + WelcomeScreenController.platformsSummary
-                color: Qt.darker(PropertiesPanelController.textColor, 1.4)
+                color: welcomeColors.placeholderText
                 font.pixelSize: 10
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
@@ -646,7 +647,7 @@ Rectangle {
 
                     contentItem: Text {
                         text: dontShowCheckbox.text
-                        color: Qt.darker(PropertiesPanelController.textColor, 1.3)
+                        color: welcomeColors.placeholderText
                         font.pixelSize: 11
                         leftPadding: dontShowCheckbox.indicator.width + 6
                         verticalAlignment: Text.AlignVCenter

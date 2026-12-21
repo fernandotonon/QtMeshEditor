@@ -26,6 +26,11 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/material.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MaterialEditorQML.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/mainwindow.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/PlatformShell.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/StudioModelLibrary.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CanvasWorkspace.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CanvasWorkflow.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CanvasPlanner.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshTransform.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/OgreWidget.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/QtInputManager.cpp
@@ -42,7 +47,6 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshImporterExporter.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshDracoEncoder.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/EditorViewport.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ViewportTitleBar.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/RotationGizmo.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/TranslationGizmo.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ScaleGizmo.cpp
@@ -52,6 +56,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PrimitivesWidget.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PrimitiveObject.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ViewportGrid.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AnimationOverlays.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AnimationWidget.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SelectionSet.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/LightManager.cpp
@@ -98,7 +103,6 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBoolean_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SDManager.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SDWorker.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/SdCliHelper.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SentryReporter.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BoneWeightOverlay.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/NormalVisualizer.cpp
@@ -559,7 +563,6 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/PS1GeometryInspectorPanel.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/PS1RipMeshBuilder.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/PS1RipGamepadBridge.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/PS1RipInputSettingsDialog.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/PS1RipLegalityDialog.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/PS1RipManager.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/PS1RipSessionWindow.cpp
@@ -577,7 +580,6 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/RipperHooks.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/TextureDecoder.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/VramSnapshot.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/VramViewerWidget.cpp
         )
     endif()
 
@@ -603,7 +605,7 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshImporterExporter.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshDracoEncoder.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/EditorViewport.h
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ViewportTitleBar.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/EditorActions.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/RotationGizmo.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/TranslationGizmo.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ScaleGizmo.h
@@ -613,6 +615,7 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PrimitivesWidget.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PrimitiveObject.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ViewportGrid.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AnimationOverlays.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AnimationWidget.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SelectionSet.h
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/LightManager.h
@@ -909,7 +912,7 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
     if(QTMESH_DEFINE_DEBUG)
         target_compile_definitions(qtmesh_test_common PRIVATE DEBUG)
     endif()
-    target_link_libraries(qtmesh_test_common PUBLIC ${TEST_SUPPORT_LIBRARIES})
+    target_link_libraries(qtmesh_test_common PUBLIC qtmesh_studio_view ${TEST_SUPPORT_LIBRARIES})
 
     if(WIN32)
         target_link_libraries(qtmesh_test_common PUBLIC advapi32)

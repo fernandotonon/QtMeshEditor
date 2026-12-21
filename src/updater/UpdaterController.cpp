@@ -5,7 +5,6 @@
 #include "UpdaterWorker.h"
 #include "AppSettingsKeys.h"
 
-#include <QApplication>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -463,7 +462,7 @@ void UpdaterController::openUpdateDialog()
 void UpdaterController::checkForUpdates()
 {
     refreshInstallFlavor();
-    m_currentVersion = QApplication::applicationVersion();
+    m_currentVersion = QGuiApplication::applicationVersion();
     emit currentVersionChanged();
     setError(QString());
 
@@ -573,7 +572,7 @@ void UpdaterController::installUpdate()
 
     UpdaterTelemetry::breadcrumb(QStringLiteral("updater.install.relaunch"),
                                   QStringLiteral("version=%1").arg(m_latestVersion));
-    QApplication::quit();
+    QGuiApplication::quit();
 }
 
 void UpdaterController::beginDownloadIfNeeded(bool userInitiated)

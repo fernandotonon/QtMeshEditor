@@ -1,3 +1,4 @@
+#include "EditorDialogs.h"
 #include "TexturePaintController.h"
 
 #include "TextureInpaint.h"
@@ -35,7 +36,7 @@
 #include <OgreEntity.h>
 #include <OgreSceneNode.h>
 
-#include <QApplication>
+#include <QGuiApplication>
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QPainter>
@@ -52,19 +53,15 @@
 #include <QSet>
 #include <QTimer>
 #include <QByteArray>
-#include <QColorDialog>
 #include <QDir>
 #include <QDateTime>
 #include <QStandardPaths>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QImage>
 #include <QRandomGenerator>
 #include <QUndoCommand>
 #include <QUrl>
 #include <QVariantMap>
-#include <QWidget>
-#include <QMessageBox>
 #include <QtMath>
 
 #include <OgreCamera.h>
@@ -1104,27 +1101,19 @@ bool TexturePaintController::projectFromPhoto(const QString& path)
 
 void TexturePaintController::chooseStencilImage()
 {
-    QApplication::processEvents();
-    const QString path = QFileDialog::getOpenFileName(
-        QApplication::activeWindow(),
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         QStringLiteral("Choose stencil image"),
         QDir::currentPath(),
-        QStringLiteral("Image files (*.png *.jpg *.jpeg *.tga *.bmp);;All files (*)"),
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+        QStringLiteral("Image files (*.png *.jpg *.jpeg *.tga *.bmp);;All files (*)"));
     if (!path.isEmpty()) setStencilImagePath(path);
 }
 
 bool TexturePaintController::chooseAndProjectPhoto()
 {
-    QApplication::processEvents();
-    const QString path = QFileDialog::getOpenFileName(
-        QApplication::activeWindow(),
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         QStringLiteral("Project photo onto mesh"),
         QDir::currentPath(),
-        QStringLiteral("Image files (*.png *.jpg *.jpeg *.tga *.bmp);;All files (*)"),
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+        QStringLiteral("Image files (*.png *.jpg *.jpeg *.tga *.bmp);;All files (*)"));
     if (path.isEmpty()) return false;
     return projectFromPhoto(path);
 }
@@ -1153,14 +1142,10 @@ bool TexturePaintController::beginDecal(const QString& imagePath)
 
 bool TexturePaintController::beginDecalInteractive()
 {
-    QApplication::processEvents();
-    const QString path = QFileDialog::getOpenFileName(
-        QApplication::activeWindow(),
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         QStringLiteral("Choose decal image"),
         QDir::currentPath(),
-        QStringLiteral("Image files (*.png *.jpg *.jpeg *.tga *.bmp);;All files (*)"),
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+        QStringLiteral("Image files (*.png *.jpg *.jpeg *.tga *.bmp);;All files (*)"));
     if (path.isEmpty()) return false;
     return beginDecal(path);
 }
@@ -1725,19 +1710,7 @@ void TexturePaintController::openRampEditor()
             m_rampEditorWindow = obj;
             if (auto* w = qobject_cast<QQuickWindow*>(obj)) {
                 w->setModality(Qt::ApplicationModal);
-                QWindow* parentWindow = nullptr;
-                if (auto* aw = QApplication::activeWindow())
-                    parentWindow = aw->windowHandle();
-                if (!parentWindow) {
-                    for (QWidget* tw : QApplication::topLevelWidgets()) {
-                        if (tw && tw->isVisible() && tw->windowHandle()) {
-                            parentWindow = tw->windowHandle();
-                            break;
-                        }
-                    }
-                }
-                if (parentWindow)
-                    w->setTransientParent(parentWindow);
+                w->setTransientParent(EditorDialogs::parentWindow(EditorDialogs::editorWindow));
                 connect(w, &QQuickWindow::closing, this,
                     [this, w, engine]() {
                         if (m_rampEditorWindow != w) return;
@@ -4334,15 +4307,10 @@ QString TexturePaintController::savePaintBufferInteractive()
             "Texture paint: save dialog skipped (no session)");
         return QString();
     }
-    QApplication::processEvents();
-    QWidget* parent = QApplication::activeWindow();
-    const QString path = QFileDialog::getSaveFileName(
-        parent,
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
         QStringLiteral("Save painted texture"),
         QDir::currentPath() + "/paint.png",
-        QStringLiteral("PNG image (*.png);;JPEG image (*.jpg *.jpeg);;TGA image (*.tga);;BMP image (*.bmp)"),
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+        QStringLiteral("PNG image (*.png);;JPEG image (*.jpg *.jpeg);;TGA image (*.tga);;BMP image (*.bmp)"));
     if (path.isEmpty()) return QString();
     if (!savePaintBuffer(path)) {
         SentryReporter::addBreadcrumb("ui.action",
@@ -4358,13 +4326,7 @@ void TexturePaintController::pickBrushColorInteractive()
 {
     auto* em = EditModeController::instance();
     if (!em) return;
-    // DontUseNativeDialog: native pickers deadlock / freeze against Ogre's
-    // GL surface on Linux (and occasionally macOS). Same fix as the
-    // background-color picker in MainWindow.
-    QWidget* parent = QApplication::activeWindow();
-    const QColor picked = QColorDialog::getColor(
-        em->vertexPaintColor(), parent, QStringLiteral("Brush color"),
-        QColorDialog::ShowAlphaChannel | QColorDialog::DontUseNativeDialog);
+    const QColor picked = EditorDialogs::color(em->vertexPaintColor(), QStringLiteral("Brush color"), true);
     if (picked.isValid())
         em->setVertexPaintColor(picked);
 }
@@ -4434,15 +4396,10 @@ QString TexturePaintController::bakeToOriginalFile()
 
 QString TexturePaintController::loadPaintBufferInteractive()
 {
-    QApplication::processEvents();
-    QWidget* parent = QApplication::activeWindow();
-    const QString path = QFileDialog::getOpenFileName(
-        parent,
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         QStringLiteral("Load texture into paint buffer"),
         QDir::currentPath(),
-        QStringLiteral("Image files (*.png *.jpg *.jpeg *.tga *.bmp);;All files (*)"),
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+        QStringLiteral("Image files (*.png *.jpg *.jpeg *.tga *.bmp);;All files (*)"));
     if (path.isEmpty()) return QString();
     if (!loadPaintBuffer(path)) {
         SentryReporter::addBreadcrumb("ui.action",
@@ -5456,11 +5413,8 @@ QString TexturePaintController::bakePbrSet(const QString& targetId,
 
 QString TexturePaintController::chooseBakeOutputDir()
 {
-    // DontUseNativeDialog matches the other texture-export pickers in this
-    // project (see MaterialEditorQML::chooseTextureExportPath).
-    return QFileDialog::getExistingDirectory(
-        nullptr, tr("Bake PBR set to folder"), QString(),
-        QFileDialog::ShowDirsOnly | QFileDialog::DontUseNativeDialog);
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Folder,
+        tr("Bake PBR set to folder"), QString());
 }
 
 QString TexturePaintController::bakePreviewUrl(const QString& targetId, int index,
@@ -7853,7 +7807,7 @@ QImage TexturePaintController::snapshotLayerImage(int index) const
     return view.copy();
 }
 
-bool TexturePaintController::confirmFlattenLayersForExport(QWidget* parent) const
+bool TexturePaintController::confirmFlattenLayersForExport() const
 {
     if (layerCount() <= 1 || !hasActiveSession() || !m_sessionEntity)
         return true;
@@ -7891,7 +7845,7 @@ bool TexturePaintController::confirmFlattenLayersForExport(QWidget* parent) cons
     if (!includesPaintSession)
         return true;
 
-    if (!parent)
+    if (!EditorDialogs::editorWindow)
         return true;
 
     const QString msg = tr(
@@ -7902,15 +7856,14 @@ bool TexturePaintController::confirmFlattenLayersForExport(QWidget* parent) cons
         "Continue export?")
                             .arg(layerCount());
 
-    const auto choice = QMessageBox::warning(parent, tr("Flatten Texture Layers?"), msg,
-                                QMessageBox::Ok | QMessageBox::Cancel,
-                                QMessageBox::Ok);
+    const bool choice = EditorDialogs::choose(nullptr, tr("Flatten Texture Layers?"), msg,
+        {tr("OK"), tr("Cancel")}) == 0;
     SentryReporter::addBreadcrumb(
         QStringLiteral("ui.action"),
-        choice == QMessageBox::Ok
+        choice
             ? QStringLiteral("Export flatten layers confirmed (%1 layers)").arg(layerCount())
             : QStringLiteral("Export flatten layers cancelled (%1 layers)").arg(layerCount()));
-    return choice == QMessageBox::Ok;
+    return choice;
 }
 
 void TexturePaintController::flushPaintTextureForExport(Ogre::Entity* entity)

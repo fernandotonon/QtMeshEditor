@@ -1,10 +1,10 @@
+#include "EditorDialogs.h"
 #include "UvUnwrapController.h"
 #include "GamificationManager.h"
 #include "UvUnwrap.h"
 #include "SelectionSet.h"
 #include "SentryReporter.h"
 
-#include <QFileDialog>
 
 #include <Ogre.h>
 #include <OgreEntity.h>
@@ -154,7 +154,6 @@ QString UvUnwrapController::chooseOutputPath()
         "STL (*.stl);;"
         "PLY (*.ply)");
 
-    return QFileDialog::getSaveFileName(nullptr,
-        QStringLiteral("Save Unwrapped Mesh"), suggestedName, filter,
-        nullptr, QFileDialog::DontUseNativeDialog);
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
+        QStringLiteral("Save Unwrapped Mesh"), suggestedName, filter);
 }

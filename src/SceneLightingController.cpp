@@ -1,3 +1,4 @@
+#include "EditorDialogs.h"
 #include "SceneLightingController.h"
 #include <QJSEngine>
 
@@ -10,8 +11,6 @@
 #include "commands/LightCommands.h"
 #include "mainwindow.h"
 
-#include <QMessageBox>
-#include <QWidget>
 
 #include <QFileInfo>
 
@@ -90,15 +89,10 @@ void SceneLightingController::setReplaceExistingLights(bool replace)
     emit replaceExistingLightsChanged();
 }
 
-bool SceneLightingController::confirmReplaceExisting(QWidget* parent) const
+bool SceneLightingController::confirmReplaceExisting() const
 {
-    const QMessageBox::StandardButton answer = QMessageBox::question(
-        parent,
-        QObject::tr("Replace existing lights?"),
-        QObject::tr("Apply the preset rig and remove all current user lights?"),
-        QMessageBox::Yes | QMessageBox::No,
-        QMessageBox::Yes);
-    return answer == QMessageBox::Yes;
+    return EditorDialogs::confirm(nullptr, tr("Replace existing lights?"),
+        tr("Apply the preset rig and remove all current user lights?"));
 }
 
 void SceneLightingController::maybeLoadSuggestedHdri(const QString& hdriName)
@@ -128,9 +122,8 @@ void SceneLightingController::applyRig(const QString& rigId, bool replaceExistin
     if (!lights)
         return;
 
-    QWidget* parent = Manager::getSingletonPtr() ? Manager::getSingleton()->getMainWindow() : nullptr;
     if (replaceExisting && !lights->lights().isEmpty()
-        && !confirmReplaceExisting(parent))
+        && !confirmReplaceExisting())
     {
         return;
     }
@@ -140,7 +133,7 @@ void SceneLightingController::applyRig(const QString& rigId, bool replaceExistin
     {
         if (!result.error.isEmpty())
         {
-            QMessageBox::warning(parent,
+            EditorDialogs::notify(nullptr,
                                  QObject::tr("Light rig"),
                                  result.error);
         }

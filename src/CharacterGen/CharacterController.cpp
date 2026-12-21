@@ -1,3 +1,4 @@
+#include "EditorDialogs.h"
 #include "CharacterController.h"
 
 #include "CharacterAssets.h"
@@ -11,9 +12,7 @@
 #include "../SentryReporter.h"
 #include "../UndoManager.h"
 
-#include <QApplication>
 #include <QColor>
-#include <QColorDialog>
 #include <QFileInfo>
 #include <QSettings>
 #include <QBuffer>
@@ -265,8 +264,7 @@ QString CharacterController::skinColourHex(const QString& name) const
 }
 QString CharacterController::pickColour(const QString& initial) const
 {
-    const QColor c = QColorDialog::getColor(QColor(initial), QApplication::activeWindow(), QStringLiteral("Colour"),
-                                            QColorDialog::DontUseNativeDialog);
+    const QColor c = EditorDialogs::color(QColor(initial), QStringLiteral("Colour"));
     return c.isValid() ? c.name() : QString();
 }
 QStringList CharacterController::eyeNames() const { return CharacterGen::colourNames(CharacterGen::ColourKind::Eye); }
