@@ -97,6 +97,9 @@ bool formatFromId(const QString& id, Format* out)
 bool writeMaps(const MapBaker::Result& result, const QString& dir, const QString& stem, Format format,
                QStringList* written, QString* error)
 {
+    // The stem is joined into an output path: a name carrying a separator or ".." must never leave `dir`.
+    if (stem.isEmpty() || stem.contains(QLatin1Char('/')) || stem.contains(QLatin1Char('\\')) || stem.contains(QLatin1String("..")))
+        { *error = QStringLiteral("invalid output name '%1'").arg(stem); return false; }
     if (!QDir().mkpath(dir)) { *error = QStringLiteral("cannot create %1").arg(dir); return false; }
     for (const auto& kv : result.maps) {
         const QString ext = format == Format::Exr ? QStringLiteral("exr") : QStringLiteral("png");

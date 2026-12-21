@@ -47,7 +47,7 @@ TEST(ScanBake, ValidateRejectsBadSettings)
     s = normalAo(); s.resolution = 4;
     EXPECT_FALSE(ScanBake::validate(s).isEmpty());
     s = normalAo(); s.maps = {"all"};
-    EXPECT_FALSE(ScanBake::validate(s).isEmpty()) << "'all' is expanded by the CLI/config layer, not by validate";
+    EXPECT_TRUE(ScanBake::validate(s).isEmpty()) << "'all' is accepted and expanded by planPairs";
 }
 
 TEST(ScanBake, PairsFilesByNameWithinADirectoryAndFlagsMissingMaps)

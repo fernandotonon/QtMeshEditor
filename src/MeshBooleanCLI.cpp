@@ -30,7 +30,14 @@ int run(int argc, char* argv[])
         if (a == "boolean" || a == "--cli") continue;
         if (a == "--op" && i + 1 < argc) { opArg = QString(argv[++i]); continue; }
         if ((a == "-o" || a == "--output") && i + 1 < argc) { out = QString(argv[++i]); continue; }
-        if (!a.startsWith('-')) { (aPath.isEmpty() ? aPath : bPath) = a; continue; }
+        if (!a.startsWith('-')) {
+            if (!aPath.isEmpty() && !bPath.isEmpty()) {
+                CLIPipeline::writeCliError(QStringLiteral("Error: boolean takes exactly two inputs, got an extra '%1'\n").arg(a));
+                return 2;
+            }
+            (aPath.isEmpty() ? aPath : bPath) = a;
+            continue;
+        }
     }
     MeshBoolean::Op op;
     if (aPath.isEmpty() || bPath.isEmpty() || out.isEmpty() || !MeshBoolean::opFromId(opArg, &op)) {

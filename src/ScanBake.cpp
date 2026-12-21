@@ -25,6 +25,7 @@ namespace ScanBake {
 QString validate(const Settings& s)
 {
     for (const QString& m : s.maps) {
+        if (m.trimmed().compare(QLatin1String("all"), Qt::CaseInsensitive) == 0) continue;   // expanded in planPairs
         MapBaker::MapType t;
         if (!MapBaker::mapFromId(m, &t)) return QStringLiteral("unknown bake map '%1' (try: %2)").arg(m, MapBaker::allMapIds().join(','));
     }
@@ -68,7 +69,12 @@ Plan planPairs(const QStringList& files, const Settings& s)
         for (const MapBaker::NameGroup& g : pairing.groups) {
             Pair p;
             p.base = g.base;
-            p.outDir = s.outputDir.isEmpty() ? it.key() : QDir(s.outputDir).absolutePath();
+            // A shared output folder must not let two same-named pairs from different source folders overwrite each other.
+            QString outDir = s.outputDir.isEmpty() ? it.key() : QDir(s.outputDir).absolutePath();
+            if (!s.outputDir.isEmpty() && byDir.size() > 1)
+                outDir = QDir(outDir).filePath(QStringLiteral("%1_%2").arg(QFileInfo(it.key()).fileName())
+                                                   .arg(qHash(it.key()) & 0xffffff, 6, 16, QLatin1Char('0')));
+            p.outDir = outDir;
             qint64 newest = 0;
             for (int i : g.low) { p.lowFiles << names[size_t(i)]; newest = std::max(newest, QFileInfo(names[size_t(i)]).lastModified().toMSecsSinceEpoch()); }
             for (int i : g.high) { p.highFiles << names[size_t(i)]; newest = std::max(newest, QFileInfo(names[size_t(i)]).lastModified().toMSecsSinceEpoch()); }
