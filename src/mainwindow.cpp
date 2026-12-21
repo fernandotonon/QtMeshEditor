@@ -1540,7 +1540,7 @@ void MainWindow::initToolBar()
     // Loop cut: edge mode only — pick one edge, the op walks the
     // perpendicular ring of quads and bisects each one.
     auto loopCutAction = new QAction(this);
-    loopCutAction->setText(QStringLiteral("\u2551"));  // ‖ double vertical line — "loop"
+    loopCutAction->setText(QStringLiteral("\u25EB"));  // ◫ square with a vertical cut — "loop cut"
     loopCutAction->setToolTip(tr("Loop Cut (Ctrl+R) — bisect quads perpendicular to the selected edge"));
     connect(loopCutAction, &QAction::triggered, this, []() {
         SentryReporter::addBreadcrumb("ui.action", "Toolbar: Loop Cut");
@@ -1551,7 +1551,7 @@ void MainWindow::initToolBar()
 
     // UV seam mark/clear (edge mode — issue #462).
     auto markSeamAction = new QAction(this);
-    markSeamAction->setText(QStringLiteral("\u2502"));  // │ seam line
+    markSeamAction->setText(QStringLiteral("\u2691"));  // ⚑ flag: mark
     markSeamAction->setToolTip(tr("Mark UV Seam on selected edges"));
     connect(markSeamAction, &QAction::triggered, this, []() {
         SentryReporter::addBreadcrumb("ui.action", "Toolbar: Mark UV Seam");
@@ -1561,7 +1561,7 @@ void MainWindow::initToolBar()
     markSeamAction->setObjectName("modeEditMarkSeamAction");
 
     auto clearSeamAction = new QAction(this);
-    clearSeamAction->setText(QStringLiteral("\u2500"));  // ─ clear seam
+    clearSeamAction->setText(QStringLiteral("\u2690"));  // ⚐ empty flag: clear
     clearSeamAction->setToolTip(tr("Clear UV Seam on selected edges"));
     connect(clearSeamAction, &QAction::triggered, this, []() {
         SentryReporter::addBreadcrumb("ui.action", "Toolbar: Clear UV Seam");
@@ -3017,6 +3017,8 @@ void MainWindow::updateToolRailForMode()
             action->setVisible(animationMode);
         } else if (name.startsWith(QStringLiteral("modeValidation"))) {
             action->setVisible(validationMode);
+        } else if (name == QStringLiteral("modeAnyAiChatAction")) {
+            action->setVisible(!editMode); // Edit mode has many tools of its own; the chat stays one click away elsewhere
         } else if (name.startsWith(QStringLiteral("modeAny"))) {
             action->setVisible(true);
         }

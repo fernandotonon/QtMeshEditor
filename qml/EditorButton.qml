@@ -28,9 +28,14 @@ Button {
     Accessible.name: hint
     Accessible.checkable: !!command && command.checkable
     Accessible.checked: active
-    ToolTip.visible: hovered && hint.length > 0
-    ToolTip.delay: 550
-    ToolTip.text: hint
+    // The viewport is a native window drawn above the QML overlay layer, so a plain (in-scene) tooltip is hidden
+    // behind it: give the tooltip its own top-level window.
+    ToolTip {
+        visible: control.hovered && control.hint.length > 0
+        delay: 550
+        text: control.hint
+        popupType: Popup.Window
+    }
     onClicked: if (submenu) menu.popup(0, height); else if (command) command.trigger()
     implicitWidth: Math.max(compact ? 22 : 32, label.implicitWidth + 2 * labelPadding)
     implicitHeight: compact ? 20 : 30
