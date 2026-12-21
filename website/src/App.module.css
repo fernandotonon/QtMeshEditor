@@ -173,7 +173,7 @@
 .heroMedia video {
   display: block;
   width: 100%;
-  aspect-ratio: 1.48;
+  aspect-ratio: 16 / 9;
   object-fit: contain;
   background: #161816;
 }
@@ -718,10 +718,6 @@
   .heroSubtitle {
     max-width: 58ch;
   }
-  .heroMedia img,
-  .heroMedia video {
-    aspect-ratio: 1.6;
-  }
   .heroMedia figcaption {
     flex-direction: row;
   }
@@ -763,7 +759,7 @@
     flex-direction: column;
   }
 }
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .siteHeader {
     flex-wrap: wrap;
     padding-top: 1rem;
@@ -869,7 +865,7 @@
     grid-column: 1/-1;
   }
 }
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .gameShowcase {
     grid-template-columns: 1fr;
   }

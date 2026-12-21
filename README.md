@@ -3,7 +3,15 @@
 
 **QtMesh 4.0** combines three workspaces in one application. Edit and animate 3D assets in **Editor**, build reusable local workflows in **Canvas**, and produce multilingual video in **Studio**. The QtMeshEditor executable, settings and repository name stay the same.
 
-**[QtMesh Studio](docs/studio/README.md)** creates narrated videos from storyboards, 3D renders and Canvas images. Select Studio beside Editor and Canvas.
+[Watch the 34-second platform tour](https://editor.qtmesh.dev/#editor) · [Download QtMesh Platform](https://github.com/fernandotonon/QtMeshEditor/releases/latest)
+
+Use the workspace switcher in the main toolbar to move between projects.
+
+| Workspace | Start here |
+| --- | --- |
+| [Editor](https://editor.qtmesh.dev/docs.html#workspace-editor) | Open a model, inspect the scene, adjust skin weights, and preview animation clips. |
+| [Canvas](docs/agentic-canvas.md) | Choose **Animated character - TRELLIS** to build a rigged GLB with walk, run, idle, and jump animations. Model files are installed separately. |
+| [Studio](docs/studio/README.md) | Create a `.qtstudio` project, generate and approve takes, then export a narrated video in multiple languages. |
 
 **Open 3D files from your OS** — after install, double-click `.fbx`, `.glb`, `.gltf`, `.obj`, `.dae`, `.stl`, `.ply`, `.mesh`, and PS1 `.rsd`/`.tmd` in Finder, Explorer, or your Linux file manager (or use **Open With**). QtMesh Editor loads the model in the running window; a second launch focuses the existing instance instead of spawning another process. Portable Windows ZIP users can run `bin/scripts/register-windows-file-associations.ps1` to register handlers without admin rights.
 

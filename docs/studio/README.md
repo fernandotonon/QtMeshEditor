@@ -1,6 +1,6 @@
 # QtMesh Studio
 
-Studio creates a narrated video from a storyboard. It shares the application with Editor and Canvas. Start in the upper right with **Studio → New**. You can also pass an existing project path directly to the QtMeshEditor executable. Use a new filename ending in `.qtstudio` in a writable folder.
+Studio creates a narrated video from a storyboard. It shares the application with Editor and Canvas. Use the main toolbar to select **Studio → New**. You can also pass an existing project path directly to the QtMeshEditor executable. Use a new filename ending in `.qtstudio` in a writable folder.
 
 Choose [local video models and 3D camera options](video.md) for Wan text-to-video, image-to-video or an Ogre turntable. FFmpeg is still the default. If Blender is installed, choose **Blender Cycles** to render an animated scene or model directly into a take.
 
