@@ -499,7 +499,7 @@ function App() {
           <a
             className={styles.brand}
             href="#editor"
-            aria-label="QtMesh Editor home"
+            aria-label="QtMesh Platform home"
           >
             <svg width="30" height="34" viewBox="0 0 30 34" aria-hidden="true">
               <path
@@ -516,11 +516,11 @@ function App() {
               />
             </svg>
             <span>
-              QtMesh <strong>Editor</strong>
+              QtMesh <strong>Platform</strong>
             </span>
           </a>
           <nav className={styles.navigation} aria-label="Main navigation">
-            <a href="#workflows">Workflows</a>
+            <a href="#workspaces">Workspaces</a>
             <a href="#ecosystem">Ecosystem</a>
             <a href={links.docs}>Docs</a>
             <a href={links.github} target="_blank" rel="noreferrer">
@@ -539,26 +539,26 @@ function App() {
             className={styles.hero}
           >
             <div className={styles.heroCopy}>
-              <p className={styles.kicker}>Open-source 3D creation</p>
+              <p className={styles.kicker}>QtMesh Platform 4.0</p>
               <h1 className={styles.heroTitle}>
-                Make it yours.
+                Build a world.
                 <br />
-                <span>Bring it to life.</span>
+                <span>Tell its story.</span>
               </h1>
               <p className={styles.heroSubtitle}>
-                Create, refine, and animate 3D assets. Hands-on editing,
-                specialized AI models, and production tools in one open-source
-                editor.
+                Build an animated character in Canvas, refine it in Editor,
+                and cut a narrated film in Studio. All three workspaces
+                share one open-source desktop app.
               </p>
               <div className={styles.ctaRow}>
                 <button
                   className={`${styles.ctaButton} ${styles.ctaButtonPrimary}`}
                   onClick={handleOpenInstallPortal}
                 >
-                  Download QtMesh Editor
+                  Download QtMesh Platform
                 </button>
-                <a className={styles.textLink} href="#workflows">
-                  Explore the workflows
+                <a className={styles.textLink} href="#workspaces">
+                  Explore the workspaces
                 </a>
               </div>
               <p className={styles.platformLine}>
@@ -567,29 +567,57 @@ function App() {
             </div>
             <figure className={styles.heroMedia}>
               <div className={styles.mediaToolbar}>
-                <span>QTMESH EDITOR</span>
-                <span>Performance capture</span>
+                <span>QTMESH PLATFORM</span>
+                <span>34 sec · 720p</span>
               </div>
-              <DemoVideo
-                src="./media/capture.mp4"
-                poster="./media/capture.webp"
-                label="Face and body captured from one video, playing together inside QtMesh Editor"
-              />
+              <video
+                src="./media/platform-4.mp4"
+                poster="./media/platform-4.jpg"
+                aria-label="QtMesh Platform demo featuring Canvas, Editor and Studio"
+                controls
+                playsInline
+                preload="none"
+              >
+                <track kind="captions" src="./media/platform-4-en.vtt" srcLang="en" label="English" />
+                <track kind="captions" src="./media/platform-4-pt-BR.vtt" srcLang="pt-BR" label="Português (Brasil)" />
+                <a href="./media/platform-4.mp4">Download the QtMesh Platform demo</a>
+              </video>
               <figcaption>
-                <span>Face, hands, and body. One performance.</span>
-                <a href="#mixamo">Explore animation</a>
+                <span>Captions · English / Português (Brasil)</span>
+                <a href={`${links.github}/releases/download/4.0.0/QtMesh-Platform-4.mp4`}>Download 1080p</a>
               </figcaption>
             </figure>
           </header>
           <div
             className={styles.capabilityStrip}
-            aria-label="Editor capabilities"
+            aria-label="Platform capabilities"
           >
             <span>Mesh & material editing</span>
             <span>Local AI workflows</span>
-            <span>Rigging & animation</span>
+            <span>Video & narration</span>
             <span>CLI & automation</span>
           </div>
+
+          <Section
+            id="workspaces"
+            eyebrow="QtMesh Platform"
+            title="Choose your workspace"
+            subtitle="Start with an existing asset, a prompt, or a script. Switch workspaces from the main toolbar."
+          >
+            <div className={styles.ecosystemGrid}>
+              {[
+                ['Editor', 'Inspect a mesh, paint vertex colors, adjust skin weights, and preview animations in Ogre3D.', 'Open a model'],
+                ['Canvas', 'Connect image generation, TRELLIS.2 reconstruction, rigging, and four motion clips in one reusable workflow.', 'Build a character'],
+                ['Studio', 'Arrange shots, compare takes, and export the same film with different voices and subtitles.', 'Make a first cut'],
+              ].map(([name, detail, action]) => (
+                <article key={name}>
+                  <h3>QtMesh {name}</h3>
+                  <p>{detail}</p>
+                  <a className={styles.textLink} href={`${links.docs}#workspace-${name.toLowerCase()}`}>{action}</a>
+                </article>
+              ))}
+            </div>
+          </Section>
 
           <Section
             id="workflows"
@@ -759,19 +787,18 @@ function App() {
           <Section
             id="ecosystem"
             eyebrow="The QtMesh ecosystem"
-            title="Made here. Connected beyond the editor."
-            subtitle="The editor, connected services, and games built with the tools share the same foundation."
+            title="Beyond the desktop"
+            subtitle="Explore the platform, connected services, and games built with QtMesh."
           >
             <div className={styles.ecosystemGrid}>
               <article className={styles.ecosystemEditor}>
                 <p className={styles.productLabel}>CREATE</p>
-                <h3>QtMesh Editor</h3>
+                <h3>QtMesh Platform</h3>
                 <p>
-                  Your desktop workspace for 3D assets, animation, and
-                  automation.
+                  Desktop tools for 3D editing, visual workflows, and video production.
                 </p>
                 <a className={styles.textLink} href="#install">
-                  Get the editor
+                  Get the platform
                 </a>
               </article>
               <article>
@@ -987,7 +1014,7 @@ function App() {
             id="install"
             eyebrow="Start creating"
             title="Your next asset starts here."
-            subtitle="Download QtMesh Editor for Windows, macOS, or Linux. Choose a release binary or your preferred package manager."
+            subtitle="Download QtMesh Platform for Windows, macOS, or Linux. Choose a release binary or your preferred package manager."
           >
             <div className={styles.installPortalEntryActions}>
               <button
@@ -1044,7 +1071,7 @@ function App() {
 
         <footer className={styles.footer}>
           <div className={styles.footerInner}>
-            <p>QtMesh Editor</p>
+            <p>QtMesh Platform</p>
             <div className={styles.footerLinks}>
               {footerLinks.map((item) => (
                 <a

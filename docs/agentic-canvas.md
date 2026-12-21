@@ -1,6 +1,6 @@
 # Agentic Canvas
 
-Click **Canvas** next to **Editor** at the top right of the main window. Click **Editor** to return to your scene. Switching keeps the scene and workflow open for the session. Both choices are also available in the **Workspace** menu.
+Select **Canvas** in the main toolbar. Switch to **Editor** to inspect a model or **Studio** to assemble a video. Switching keeps the scene and workflow open for the session.
 
 ## Build and run
 
