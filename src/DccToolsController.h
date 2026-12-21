@@ -60,6 +60,13 @@ public:
     /// Camera tab's "Frame selection". Empty map when nothing is selected.
     Q_INVOKABLE QVariantMap frameSelection() const;
 
+    /// Add > Camera: a camera object with a unique name that frames the first selected mesh
+    /// (or a default front view of the origin when nothing is selected).
+    Q_INVOKABLE bool createCameraFramingSelection();
+
+    /// Add > Curve: an editable curve with a unique name and four starter control points.
+    Q_INVOKABLE bool createDefaultCurve();
+
     /// A closed circular profile [[x,y],...] for sweeping a pipe along a curve.
     Q_INVOKABLE QVariantList circleProfile(double radius, int segments) const;
 

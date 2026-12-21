@@ -42,7 +42,16 @@ Outlines outlinesFromText(const QString& text, const QString& family, float size
     if (text.trimmed().isEmpty()) { out.error = QStringLiteral("text is empty"); return out; }
     if (!(size > 0.0f) || !std::isfinite(size)) { out.error = QStringLiteral("size must be > 0"); return out; }
     if (text.size() > 2000) { out.error = QStringLiteral("text is too long (max 2000 characters)"); return out; }
-    QFont font(family.isEmpty() ? QStringLiteral("Sans Serif") : family);
+    // The platform's generic "Sans Serif" is a variable system UI font on macOS whose outlines
+    // overlap (the triangulator then fails on "Hello"), so an empty family picks a classic face.
+#if defined(Q_OS_MACOS)
+    const QString defaultFamily = QStringLiteral("Helvetica");
+#elif defined(Q_OS_WIN)
+    const QString defaultFamily = QStringLiteral("Arial");
+#else
+    const QString defaultFamily = QStringLiteral("DejaVu Sans");
+#endif
+    QFont font(family.isEmpty() ? defaultFamily : family);
     // Work at a large pixel size and scale down: the outline is flattened in font units, so detail is kept.
     constexpr double kEm = 200.0;
     font.setPixelSize(int(kEm));

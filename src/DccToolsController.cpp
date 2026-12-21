@@ -125,6 +125,37 @@ QVariantMap DccToolsController::frameSelection() const
     return out;
 }
 
+namespace {
+QString uniqueName(const QString& base, const QStringList& taken)
+{
+    for (int i = 1;; ++i) {
+        const QString n = base + QString::number(i);
+        if (!taken.contains(n)) return n;
+    }
+}
+} // namespace
+
+bool DccToolsController::createCameraFramingSelection()
+{
+    const QVariantMap f = frameSelection();
+    QVariantMap a{{"name", uniqueName(QStringLiteral("Camera"), cameraNames())}};
+    if (f.contains("position")) {
+        a["position"] = f.value("position");
+        a["target"] = f.value("target");
+    } else {
+        a["position"] = QVariantList{0.0, 3.0, 8.0};
+        a["target"] = QVariantList{0.0, 0.0, 0.0};
+    }
+    return run(QStringLiteral("create_camera"), a);
+}
+
+bool DccToolsController::createDefaultCurve()
+{
+    return run(QStringLiteral("create_curve"),
+               {{"name", uniqueName(QStringLiteral("Curve"), curveNames())},
+                {"points", parsePoints(QStringLiteral("0,0,0; 2,1,0; 4,0,2; 6,1,0"))}});
+}
+
 QVariantList DccToolsController::circleProfile(double radius, int segments) const
 {
     QVariantList out;

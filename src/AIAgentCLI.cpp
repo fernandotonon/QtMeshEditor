@@ -110,6 +110,8 @@ int benchRun(const QStringList& args)
         else if (args[i] == "--timeout" && i + 1 < args.size()) timeoutSec = args[++i].toInt();
     }
     QString error;
+    // scene cases call create_primitive/get_scene_info, which need a live Ogre scene
+    if (!CLIPipeline::initOgreHeadless()) { errLine(QStringLiteral("cannot initialise the headless renderer")); return 1; }
     if (!loadModel(model, &error)) { errLine(error); return 1; }
     MCPServer server;
     AIAgentManager::kill();

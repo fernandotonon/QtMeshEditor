@@ -3,7 +3,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import PropertiesPanel 1.0
-import EditorMode 1.0
 
 // ── DCC Tools (epic #821) ────────────────────────────────────────────────────
 // One panel for the DCC-parity tools: boolean, bake maps, physics baking,
@@ -15,7 +14,9 @@ Column {
     width: parent ? parent.width : 300
     spacing: 6
 
-    readonly property var tools: ["Boolean", "Bake maps", "Physics", "Camera", "Curve / sweep", "3D text", "Remesh", "Sculpt", "Modeling"]
+    // Which tool this instance shows: boolean | bake | physics | camera | curve | text | remesh | sculpt | modeling.
+    // PropertiesPanel / the Add menu instantiate one section per tool in the mode where it belongs.
+    property string tool: ""
     readonly property var selected: DccToolsController.selectedEntities
     readonly property string firstSel: selected.length > 0 ? selected[0] : ""
     readonly property string secondSel: selected.length > 1 ? selected[1] : ""
@@ -75,19 +76,9 @@ Column {
         Item { id: holder; width: dcc.width - 70; height: 24 }
     }
 
-    Row {
-        spacing: 4
-        Lbl { width: 62; text: "Tool" }
-        ComboBox {
-            id: toolBox
-            width: dcc.width - 70; height: 24; font.pixelSize: 11
-            model: dcc.tools
-        }
-    }
-
     // ---------------------------------------------------------------- Boolean
     Column {
-        visible: toolBox.currentIndex === 0
+        visible: dcc.tool === "boolean"
         width: parent.width; spacing: 4
         Hint { text: "Select two meshes: the FIRST selected receives the result, the second is the cutter (left in place)." }
         Lbl { text: "A: " + (dcc.firstSel || "-") + "    B: " + (dcc.secondSel || "-") }
@@ -104,7 +95,7 @@ Column {
 
     // -------------------------------------------------------------- Bake maps
     Column {
-        visible: toolBox.currentIndex === 1
+        visible: dcc.tool === "bake"
         width: parent.width; spacing: 4
         Hint { text: "Select the LOW-poly mesh (needs UVs) first and the HIGH-poly mesh second, or bake every <name>_low / <name>_high pair in the scene." }
         Lbl { text: "Low: " + (dcc.firstSel || "-") + "    High: " + (dcc.secondSel || "-") }
@@ -133,7 +124,7 @@ Column {
 
     // ---------------------------------------------------------------- Physics
     Column {
-        visible: toolBox.currentIndex === 2
+        visible: dcc.tool === "physics"
         width: parent.width; spacing: 4
         Hint { text: "Simulate and BAKE the result as an animation clip (no runtime physics). Rigid: every mesh in the scene falls onto the floor; Ragdoll / Cloth use the selected mesh." }
         Row2 { label: "Mode"; ComboBox { id: simMode; anchors.fill: parent; font.pixelSize: 11; model: ["rigid", "ragdoll", "cloth"] } }
@@ -157,7 +148,7 @@ Column {
 
     // ----------------------------------------------------------------- Camera
     Column {
-        visible: toolBox.currentIndex === 3
+        visible: dcc.tool === "camera"
         width: parent.width; spacing: 4
         Hint { text: "Camera objects are scene nodes: animate them with node keyframes, then render the shot as a PNG sequence." }
         Row2 { label: "Name"; Field { id: camName; anchors.fill: parent; text: "Camera1" } }
@@ -186,7 +177,7 @@ Column {
 
     // ------------------------------------------------------------ Curve/sweep
     Column {
-        visible: toolBox.currentIndex === 4
+        visible: dcc.tool === "curve"
         width: parent.width; spacing: 4
         Hint { text: "Points as x,y,z separated by ';'. A curve is an editable object; sweep a round profile along it to make a pipe / rail / cable." }
         Row2 { label: "Name"; Field { id: curveName; anchors.fill: parent; text: "Curve1" } }
@@ -219,7 +210,7 @@ Column {
 
     // -------------------------------------------------------------------- Text
     Column {
-        visible: toolBox.currentIndex === 5
+        visible: dcc.tool === "text"
         width: parent.width; spacing: 4
         Hint { text: "Extruded 3D text from any installed font (holes in B, 8, @ are handled). Use \\n for a new line." }
         Row2 { label: "Text"; Field { id: txt; anchors.fill: parent; text: "Hello" } }
@@ -236,7 +227,7 @@ Column {
 
     // ------------------------------------------------------------------ Remesh
     Column {
-        visible: toolBox.currentIndex === 6
+        visible: dcc.tool === "remesh"
         width: parent.width; spacing: 4
         Hint { text: "Voxel remesh rebuilds the selected static mesh as one closed manifold surface (UVs are dropped: re-unwrap afterwards). Higher resolution = more triangles." }
         Lbl { text: "Mesh: " + (dcc.firstSel || "- (select one)") }
@@ -258,7 +249,7 @@ Column {
 
     // ------------------------------------------------------------------ Sculpt
     Column {
-        visible: toolBox.currentIndex === 7
+        visible: dcc.tool === "sculpt"
         width: parent.width; spacing: 4
         Hint { text: "Arm the brush, then left-drag over the selected mesh (static meshes only, Object mode). One drag = one undo step. Grab drags the surface along the screen." }
         Lbl { text: "Mesh: " + (dcc.firstSel || "- (select one)") }
@@ -306,57 +297,57 @@ Column {
 
     // ---------------------------------------------------------------- Modeling
     Column {
-        visible: toolBox.currentIndex === 8
+        visible: dcc.tool === "modeling"
         width: parent.width; spacing: 4
         Hint { text: "Edit Mode operations on the current selection (Tab to enter Edit Mode, then select faces / loops). Each is one undo step." }
-        Lbl { text: EditorModeController.editModeActive ? "Edit Mode: " + EditorModeController.selectedFaceCount + " faces, " + EditorModeController.selectedVertexCount + " verts selected" : "Not in Edit Mode" }
+        Lbl { text: EditModeController.editModeActive ? "Edit Mode: " + EditModeController.selectedFaceCount + " faces, " + EditModeController.selectedVertexCount + " verts selected" : "Not in Edit Mode" }
         Row2 { label: "Thickness"; Field { id: modThick; anchors.fill: parent; text: "0.1" } }
         Row {
             spacing: 4
-            Btn { label: "Inset"; enabled: EditorModeController.editModeActive; onClicked: EditorModeController.insetSelection(parseFloat(modThick.text) || 0.1, 0, false) }
-            Btn { label: "Inset each"; enabled: EditorModeController.editModeActive; onClicked: EditorModeController.insetSelection(parseFloat(modThick.text) || 0.1, 0, true) }
-            Btn { label: "Solidify"; enabled: EditorModeController.editModeActive; onClicked: EditorModeController.solidifyMesh(parseFloat(modThick.text) || 0) }
+            Btn { label: "Inset"; enabled: EditModeController.editModeActive; onClicked: EditModeController.insetSelection(parseFloat(modThick.text) || 0.1, 0, false) }
+            Btn { label: "Inset each"; enabled: EditModeController.editModeActive; onClicked: EditModeController.insetSelection(parseFloat(modThick.text) || 0.1, 0, true) }
+            Btn { label: "Solidify"; enabled: EditModeController.editModeActive; onClicked: EditModeController.solidifyMesh(parseFloat(modThick.text) || 0) }
         }
-        Btn { label: "Bridge edge loops"; enabled: EditorModeController.editModeActive; onClicked: EditorModeController.bridgeSelectedLoops(1) }
+        Btn { label: "Bridge edge loops"; enabled: EditModeController.editModeActive; onClicked: EditModeController.bridgeSelectedLoops(1) }
         Row2 {
             label: "Symmetrize"
             ComboBox {
                 id: symAxis; anchors.fill: parent; font.pixelSize: 11
                 model: ["+X to -X", "-X to +X", "+Y to -Y", "-Y to +Y", "+Z to -Z", "-Z to +Z"]
-                onActivated: EditorModeController.symmetrizeMesh(Math.floor(currentIndex / 2), currentIndex % 2 === 0)
+                onActivated: EditModeController.symmetrizeMesh(Math.floor(currentIndex / 2), currentIndex % 2 === 0)
             }
         }
         Row2 {
             label: "Mirror edit"
             ComboBox {
                 anchors.fill: parent; font.pixelSize: 11; model: ["off", "X", "Y", "Z"]
-                currentIndex: EditorModeController.symmetryAxis + 1
-                onActivated: EditorModeController.symmetryAxis = currentIndex - 1
+                currentIndex: EditModeController.symmetryAxis + 1
+                onActivated: EditModeController.symmetryAxis = currentIndex - 1
             }
         }
         CheckBox {
             text: "Proportional editing (wheel resizes radius while dragging)"
             font.pixelSize: 11
-            checked: EditorModeController.proportionalEnabled
-            onToggled: EditorModeController.proportionalEnabled = checked
+            checked: EditModeController.proportionalEnabled
+            onToggled: EditModeController.proportionalEnabled = checked
         }
         Row2 {
             label: "Radius"
-            Slider { anchors.fill: parent; from: 0.05; to: 5; value: EditorModeController.proportionalRadius; onMoved: EditorModeController.proportionalRadius = value }
+            Slider { anchors.fill: parent; from: 0.05; to: 5; value: EditModeController.proportionalRadius; onMoved: EditModeController.proportionalRadius = value }
         }
         Row2 {
             label: "Falloff"
             ComboBox {
                 anchors.fill: parent; font.pixelSize: 11; model: ["smooth", "sphere", "linear", "sharp"]
-                currentIndex: Math.max(0, model.indexOf(EditorModeController.proportionalFalloff))
-                onActivated: EditorModeController.proportionalFalloff = currentText
+                currentIndex: Math.max(0, model.indexOf(EditModeController.proportionalFalloff))
+                onActivated: EditModeController.proportionalFalloff = currentText
             }
         }
         CheckBox {
             text: "Connected only (geodesic)"
             font.pixelSize: 11
-            checked: EditorModeController.proportionalConnectedOnly
-            onToggled: EditorModeController.proportionalConnectedOnly = checked
+            checked: EditModeController.proportionalConnectedOnly
+            onToggled: EditModeController.proportionalConnectedOnly = checked
         }
     }
 

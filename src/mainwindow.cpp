@@ -1184,6 +1184,24 @@ void MainWindow::initToolBar()
     addPrimitiveMenu->addAction(pAddRoundedBox);
     addPrimitiveMenu->addAction(pAddSpring);
 
+    // Scene objects of the DCC-parity epic (#821): created here, edited in their own mode sections.
+    addPrimitiveMenu->addSeparator();
+    auto pAddText = addPrimitiveMenu->addAction(tr("3D Text…"));
+    auto pAddCurve = addPrimitiveMenu->addAction(tr("Curve"));
+    auto pAddCamera = addPrimitiveMenu->addAction(tr("Camera (frames selection)"));
+    connect(pAddText, &QAction::triggered, this, [this]() {
+        SentryReporter::addBreadcrumb("ui.action", "Add: 3D Text");
+        EditorDialogs::open(this, "EditorText");
+    });
+    connect(pAddCurve, &QAction::triggered, this, []() {
+        SentryReporter::addBreadcrumb("ui.action", "Add: Curve");
+        DccToolsController::instance()->createDefaultCurve();
+    });
+    connect(pAddCamera, &QAction::triggered, this, []() {
+        SentryReporter::addBreadcrumb("ui.action", "Add: Camera");
+        DccToolsController::instance()->createCameraFramingSelection();
+    });
+
     // Blockouts: rough shapes built from boxes (houses, vehicles, props, a
     // humanoid). Plain editable meshes; select one and use it as the shape
     // guide of an image-to-3D generation (AI: Image -> 3D, TRELLIS.2).
@@ -1472,6 +1490,38 @@ void MainWindow::initToolBar()
     m_railActions.append(subdivideAction);
     subdivideAction->setObjectName("modeEditSubdivideAction");
 
+    // Modeling shortcuts (#821 T3). Thickness / symmetry / proportional settings live in the
+    // Edit Mode "Modeling" section; these use its defaults (inset 0.1, solidify auto).
+    auto insetAction = new QAction(this);
+    insetAction->setText(QStringLiteral("\u25A3"));  // white square containing black small square
+    insetAction->setToolTip(tr("Inset selected faces (thickness: Modeling section)"));
+    connect(insetAction, &QAction::triggered, this, []() {
+        SentryReporter::addBreadcrumb("ui.action", "Toolbar: Inset");
+        EditModeController::instance()->insetSelection(0.1, 0.0, false);
+    });
+    m_railActions.append(insetAction);
+    insetAction->setObjectName("modeEditInsetAction");
+
+    auto bridgeAction = new QAction(this);
+    bridgeAction->setText(QStringLiteral("\u2550"));  // double horizontal line
+    bridgeAction->setToolTip(tr("Bridge two selected edge loops"));
+    connect(bridgeAction, &QAction::triggered, this, []() {
+        SentryReporter::addBreadcrumb("ui.action", "Toolbar: Bridge");
+        EditModeController::instance()->bridgeSelectedLoops(1);
+    });
+    m_railActions.append(bridgeAction);
+    bridgeAction->setObjectName("modeEditBridgeAction");
+
+    auto solidifyAction = new QAction(this);
+    solidifyAction->setText(QStringLiteral("\u25A4"));  // square with horizontal fill
+    solidifyAction->setToolTip(tr("Solidify: give the mesh wall thickness (automatic thickness)"));
+    connect(solidifyAction, &QAction::triggered, this, []() {
+        SentryReporter::addBreadcrumb("ui.action", "Toolbar: Solidify");
+        EditModeController::instance()->solidifyMesh(0.0);
+    });
+    m_railActions.append(solidifyAction);
+    solidifyAction->setObjectName("modeEditSolidifyAction");
+
     // Fill: vertex mode (3-4+ verts → triangle / fan) or edge mode (closed
     // boundary loop → fan-triangulated cap, useful for capping holes).
     auto fillAction = new QAction(this);
@@ -1600,6 +1650,22 @@ void MainWindow::initToolBar()
 
     m_railActions.append(vertexPaintAction);
     vertexPaintAction->setObjectName("modeMaterialPaintBrushAction");
+
+    // Sculpt brush (#821 T6a): a viewport tool, so it lives on the rail; brush settings are in
+    // the Object-mode "Sculpt Brush" section.
+    auto sculptAction = new QAction(this);
+    sculptAction->setText(QStringLiteral("\u270E"));  // lower right pencil
+    sculptAction->setToolTip(tr("Sculpt brush: drag over the selected static mesh (settings in Sculpt Brush)"));
+    sculptAction->setCheckable(true);
+    connect(sculptAction, &QAction::triggered, this, [sculptAction]() {
+        SentryReporter::addBreadcrumb("ui.action", "Toolbar: Sculpt");
+        SculptController::instance()->setEnabled(sculptAction->isChecked());
+    });
+    connect(SculptController::instance(), &SculptController::changed, this, [sculptAction]() {
+        sculptAction->setChecked(SculptController::instance()->enabled());
+    });
+    m_railActions.append(sculptAction);
+    sculptAction->setObjectName("modeObjectSculptAction");
 
     // Wand (smart-select) toolbar button. Lives directly under the
     // paint brush so the user can swap between "paint" and "magic-
