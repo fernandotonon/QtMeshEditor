@@ -10,53 +10,94 @@ Rectangle {
     color: colors.window
     implicitWidth: 44
 
-    Loader {
-        id: brushLoader
-        active: false
-        source: "BrushSettings.qml"
+    // Portal popup shared by the tools with settings (paint brush, sculpt brush): a top-level popup window next
+    // to the tool icon, opened from its corner arrow / right click. Content is loaded lazily and kept.
+    Popup {
+        id: portalPopup
+        property Item anchorItem
+        property string kind
+        popupType: Popup.Window
+        parent: anchorItem
+        x: anchorItem ? anchorItem.width + 6 : 0
+        y: 0
+        width: kind === "paint" ? 346 : 330
+        height: Math.min(kind === "paint" ? 680 : sculptBody.implicitHeight + 20, Screen.desktopAvailableHeight - 80)
+        padding: 6
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        // A popup window does not inherit the app's dark palette: pass it down so labels, fields and checkboxes
+        // are legible (they came out black on dark).
+        palette {
+            window: colors.window; windowText: colors.windowText
+            base: colors.base; text: colors.text
+            button: colors.button; buttonText: colors.buttonText
+            highlight: colors.highlight; highlightedText: colors.highlightedText
+            light: colors.light; mid: colors.mid; dark: colors.dark
+            placeholderText: Qt.rgba(colors.text.r, colors.text.g, colors.text.b, 0.5)
+            toolTipBase: colors.toolTipBase; toolTipText: colors.toolTipText
+        }
+        background: Rectangle { color: colors.window; border.color: colors.mid; radius: 6 }
+        contentItem: Item {
+            Loader {
+                id: paintBody
+                anchors.fill: parent
+                active: portalPopup.kind === "paint"
+                source: "BrushSettings.qml"
+            }
+            Loader {
+                id: sculptBody
+                width: parent.width
+                active: portalPopup.kind === "sculpt"
+                source: "qrc:/AnimationControl/DccToolSection.qml"
+                onLoaded: item.tool = "sculpt"
+            }
+        }
+        function show(item, what) {
+            anchorItem = item
+            kind = what
+            open()
+        }
     }
-    onVisibleChanged: if (!visible && brushLoader.item) brushLoader.item.hide()
+    onVisibleChanged: if (!visible) portalPopup.close()
     Flickable {
         anchors { top: parent.top; bottom: account.top; left: parent.left; right: parent.right; margins: 3 }
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         contentHeight: tools.height
         contentWidth: width
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        // Only take pointer events when there is something to scroll: the invisible bar used to swallow clicks on the
+        // right third of every tool button (including the portal arrow).
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; enabled: size < 1.0 }
         Column {
             id: tools
             width: parent.width
             spacing: 3
             Repeater {
                 model: railTools
-                delegate: Column {
+                delegate: Item {
                     required property var modelData
                     width: tools.width
+                    height: visible ? 34 : 0
                     visible: !!modelData.command && modelData.command.visible
                     EditorButton {
+                        id: toolButton
+                        anchors.fill: parent
                         command: modelData.command
-                        width: parent.width
-                        height: 34
                         railTool: true
                         imageUrl: enabled ? modelData.image : modelData.disabledImage
                         glyph: text.length === 1
                         submenu: modelData.submenu
+                        portal: objectName === "modeMaterialPaintBrushAction" || objectName === "modeEditSculptAction"
+                        onPortalRequested: portalPopup.show(toolButton, objectName === "modeEditSculptAction" ? "sculpt" : "paint")
                         iconSize: objectName === "modeObjectPrimitiveAction" ? 27 : 19
                     }
-                    EditorButton {
-                        visible: modelData.command?.objectName === "modeMaterialPaintBrushAction"
-                        hint: qsTr("Brush settings")
-                        onClicked: {
-                            brushLoader.active = true
-                            brushLoader.item.show()
-                            brushLoader.item.raise()
-                            brushLoader.item.requestActivate()
-                        }
-                        objectName: modelData.command?.objectName === "modeMaterialPaintBrushAction" ? "brushSettings" : ""
-                        railTool: true
-                        text: "•••"
-                        compact: true
-                        width: parent.width
+                    // The corner arrow is a SIBLING of the button (a child never got the click: the button owns its pointer).
+                    MouseArea {
+                        visible: toolButton.portal
+                        z: 10
+                        anchors { right: parent.right; bottom: parent.bottom }
+                        width: 18; height: 18
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: toolButton.portalRequested()
                     }
                 }
             }

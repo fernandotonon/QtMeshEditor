@@ -49,8 +49,6 @@ void SculptController::kill()
 
 Ogre::Entity* SculptController::selectedEntity(QString* why) const
 {
-    auto* edit = EditModeController::instance();
-    if (edit && edit->isEditModeActive()) { if (why) *why = tr("Leave Edit Mode to sculpt."); return nullptr; }
     auto* sel = SelectionSet::getSingleton();
     const QList<Ogre::Entity*> ents = sel ? sel->getResolvedEntities() : QList<Ogre::Entity*>();
     if (ents.size() != 1 || !ents.first() || !ents.first()->getMesh()) { if (why) *why = tr("Select exactly one mesh to sculpt."); return nullptr; }
@@ -64,10 +62,12 @@ bool SculptController::setEnabled(bool on)
 {
     if (on == m_enabled) return true;
     if (on) {
-        // Sculpt lives in the Edit workflow: arming it leaves vertex editing (which owns the vertex buffers).
-        if (auto* edit = EditModeController::instance(); edit && edit->isEditModeActive()) edit->exitEditMode(true);
         QString why;
         if (!selectedEntity(&why)) { setStatus(why); return false; }
+        // Sculpt lives in the Edit workflow: arming it leaves vertex editing (which owns the vertex buffers) but the
+        // UI stays in Edit mode, so flag it armed BEFORE the exit (EditorModeController checks enabled()).
+        m_enabled = true;
+        if (auto* edit = EditModeController::instance(); edit && edit->isEditModeActive()) edit->exitEditMode(true);
     } else {
         if (m_strokeActive) endStroke();
         clearHover();

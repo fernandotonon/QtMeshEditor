@@ -9,6 +9,9 @@ Button {
     property bool active: !!command && command.checked
     property string hint: command ? command.toolTip : text
     property var submenu
+    // A "portal": settings panel opened from the tool icon's corner arrow (or a right click), 3.x style.
+    property bool portal: false
+    signal portalRequested()
     readonly property bool dropdown: !!submenu
     EditorMenu { id: menu; commands: control.submenu }
     property bool compact: false
@@ -77,6 +80,11 @@ Button {
         text: "▾"
         font.pixelSize: 10
         color: control.railTool ? control.iconColor : buttonColors.buttonText
-        visible: control.dropdown
+        visible: control.dropdown || control.portal
+    }
+    TapHandler {
+        enabled: control.portal
+        acceptedButtons: Qt.RightButton
+        onTapped: control.portalRequested()
     }
 }

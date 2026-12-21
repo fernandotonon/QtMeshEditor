@@ -1,4 +1,5 @@
 #include "EditorModeController.h"
+#include "SculptController.h"
 
 #include "EditModeController.h"
 #include "SentryReporter.h"
@@ -176,7 +177,8 @@ void EditorModeController::syncFromEditMode()
         // setModeInternal already refreshes the status text via
         // edit->modeLabel() when entering EditMode, so don't double-set it.
         setModeInternal(EditMode, false);
-    } else if (m_currentMode == EditMode) {
+    } else if (m_currentMode == EditMode && !SculptController::instance()->enabled()) {
+        // (arming the sculpt brush leaves vertex editing but stays in the Edit workflow)
         // setModeInternal sets status text to "Object mode" here too.
         setModeInternal(ObjectMode, false);
     }

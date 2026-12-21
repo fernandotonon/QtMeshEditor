@@ -308,7 +308,7 @@ Column {
     Column {
         visible: dcc.tool === "sculpt"
         width: dcc.contentWidth; spacing: 4
-        Hint { text: "Arm the brush, then left-drag over the selected mesh (static meshes only, Object mode). One drag = one undo step. Grab drags the surface along the screen." }
+        Hint { text: "Arm the brush, then left-drag over the selected mesh (static meshes only; works from Edit mode). One drag = one undo step. Grab drags the surface along the screen." }
         Lbl { text: "Mesh: " + (dcc.firstSel || "- (select one)") }
         Btn {
             label: SculptController.enabled ? "Brush ARMED - click to disarm" : "Arm sculpt brush"
