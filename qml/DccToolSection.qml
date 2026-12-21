@@ -13,6 +13,9 @@ Column {
     id: dcc
     width: parent ? parent.width : 300
     spacing: 6
+    // Breathing room between the section border and the controls.
+    leftPadding: 10; rightPadding: 10; topPadding: 8; bottomPadding: 8
+    readonly property real contentWidth: width - leftPadding - rightPadding
 
     // Which tool this instance shows: boolean | bake | physics | camera | curve | text | remesh | sculpt | modeling.
     // PropertiesPanel / the Add menu instantiate one section per tool in the mode where it belongs.
@@ -61,7 +64,7 @@ Column {
     }
 
     component Hint: Text {
-        width: dcc.width - 8
+        width: dcc.contentWidth - 8
         wrapMode: Text.Wrap
         opacity: 0.75
         color: PropertiesPanelController.textColor
@@ -73,13 +76,13 @@ Column {
         default property alias content: holder.data
         spacing: 4
         Lbl { width: 62; text: parent.label }
-        Item { id: holder; width: dcc.width - 70; height: 24 }
+        Item { id: holder; width: dcc.contentWidth - 70; height: 24 }
     }
 
     // ---------------------------------------------------------------- Boolean
     Column {
         visible: dcc.tool === "boolean"
-        width: parent.width; spacing: 4
+        width: dcc.contentWidth; spacing: 4
         Hint { text: "Select two meshes: the FIRST selected receives the result, the second is the cutter (left in place)." }
         Lbl { text: "A: " + (dcc.firstSel || "-") + "    B: " + (dcc.secondSel || "-") }
         Row2 {
@@ -96,7 +99,7 @@ Column {
     // -------------------------------------------------------------- Bake maps
     Column {
         visible: dcc.tool === "bake"
-        width: parent.width; spacing: 4
+        width: dcc.contentWidth; spacing: 4
         Hint { text: "Select the LOW-poly mesh (needs UVs) first and the HIGH-poly mesh second, or bake every <name>_low / <name>_high pair in the scene." }
         Lbl { text: "Low: " + (dcc.firstSel || "-") + "    High: " + (dcc.secondSel || "-") }
         Row2 { label: "Maps"; Field { id: bakeMaps; anchors.fill: parent; text: "normal,ao,height" } }
@@ -132,7 +135,7 @@ Column {
     // Progress + preview of the last bake
     Column {
         visible: dcc.tool === "bake" && (DccToolsController.progress >= 0 || DccToolsController.bakedFiles.length > 0)
-        width: parent.width; spacing: 4
+        width: dcc.contentWidth; spacing: 4
         Row {
             visible: DccToolsController.progress >= 0
             spacing: 6; width: parent.width
@@ -153,7 +156,7 @@ Column {
     // ---------------------------------------------------------------- Physics
     Column {
         visible: dcc.tool === "physics"
-        width: parent.width; spacing: 4
+        width: dcc.contentWidth; spacing: 4
         Hint { text: "Simulate and BAKE the result as an animation clip (no runtime physics). Rigid: every mesh in the scene falls onto the floor; Ragdoll / Cloth use the selected mesh." }
         Row2 { label: "Mode"; ComboBox { id: simMode; anchors.fill: parent; font.pixelSize: 11; model: ["rigid", "ragdoll", "cloth"] } }
         Row2 { label: "Frames"; Field { id: simFrames; anchors.fill: parent; text: "90"; validator: IntValidator { bottom: 2; top: 2000 } } }
@@ -177,7 +180,7 @@ Column {
     // ----------------------------------------------------------------- Camera
     Column {
         visible: dcc.tool === "camera"
-        width: parent.width; spacing: 4
+        width: dcc.contentWidth; spacing: 4
         Hint { text: "Camera objects are scene nodes: animate them with node keyframes, then render the shot as a PNG sequence." }
         Row2 { label: "Name"; Field { id: camName; anchors.fill: parent; text: "Camera1" } }
         Row2 { label: "FOV"; Field { id: camFov; anchors.fill: parent; text: "45"; validator: DoubleValidator { bottom: 5; top: 150 } } }
@@ -215,7 +218,7 @@ Column {
     // ------------------------------------------------------------ Curve/sweep
     Column {
         visible: dcc.tool === "curve"
-        width: parent.width; spacing: 4
+        width: dcc.contentWidth; spacing: 4
         Hint { text: "Points as x,y,z separated by ';'. A curve is an editable object; sweep a round profile along it to make a pipe / rail / cable." }
         Row2 { label: "Name"; Field { id: curveName; anchors.fill: parent; text: "Curve1" } }
         Row2 { label: "Points"; Field { id: curvePts; anchors.fill: parent; text: "0,0,0; 2,1,0; 4,0,2; 6,1,0" } }
@@ -259,7 +262,7 @@ Column {
     // -------------------------------------------------------------------- Text
     Column {
         visible: dcc.tool === "text"
-        width: parent.width; spacing: 4
+        width: dcc.contentWidth; spacing: 4
         Hint { text: "Extruded 3D text from any installed font (holes in B, 8, @ are handled). Use \\n for a new line." }
         Row2 { label: "Text"; Field { id: txt; anchors.fill: parent; text: "Hello" } }
         Row2 { label: "Font"; Field { id: txtFont; anchors.fill: parent; placeholderText: "system default" } }
@@ -282,7 +285,7 @@ Column {
     // ------------------------------------------------------------------ Remesh
     Column {
         visible: dcc.tool === "remesh"
-        width: parent.width; spacing: 4
+        width: dcc.contentWidth; spacing: 4
         Hint { text: "Voxel remesh rebuilds the selected static mesh as one closed manifold surface (UVs are dropped: re-unwrap afterwards). Higher resolution = more triangles." }
         Lbl { text: "Mesh: " + (dcc.firstSel || "- (select one)") }
         Row2 { label: "Cells"; Field { id: voxRes; anchors.fill: parent; text: "96"; validator: IntValidator { bottom: 16; top: 512 } } }
@@ -304,7 +307,7 @@ Column {
     // ------------------------------------------------------------------ Sculpt
     Column {
         visible: dcc.tool === "sculpt"
-        width: parent.width; spacing: 4
+        width: dcc.contentWidth; spacing: 4
         Hint { text: "Arm the brush, then left-drag over the selected mesh (static meshes only, Object mode). One drag = one undo step. Grab drags the surface along the screen." }
         Lbl { text: "Mesh: " + (dcc.firstSel || "- (select one)") }
         Btn {
@@ -352,7 +355,7 @@ Column {
     // ---------------------------------------------------------------- Modeling
     Column {
         visible: dcc.tool === "modeling"
-        width: parent.width; spacing: 4
+        width: dcc.contentWidth; spacing: 4
         Hint { text: "Edit Mode operations on the current selection (Tab to enter Edit Mode, then select faces / loops). Each is one undo step." }
         Lbl { text: EditModeController.editModeActive ? "Edit Mode: " + EditModeController.selectedFaceCount + " faces, " + EditModeController.selectedVertexCount + " verts selected" : "Not in Edit Mode" }
         Row2 { label: "Inset"; Field { anchors.fill: parent; text: EditModeController.insetThickness.toString()
@@ -397,7 +400,7 @@ Column {
     // ------------------------------------------------------------------ Status
     Text {
         visible: DccToolsController.status !== ""
-        width: dcc.width - 8
+        width: dcc.contentWidth - 8
         wrapMode: Text.Wrap
         font.pixelSize: 10
         color: DccToolsController.statusIsError ? "#e06060" : PropertiesPanelController.textColor
