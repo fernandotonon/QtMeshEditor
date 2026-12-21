@@ -2040,9 +2040,11 @@ void MainWindow::initToolBar()
     //    non-empty selection.
     auto refreshTopoButtons = [extrudeAction, bevelAction, knifeAction, mergeAction, deleteAction,
                                subdivideAction, fillAction, loopCutAction, markSeamAction, clearSeamAction,
-                               convertToQuadsAction]() {
+                               convertToQuadsAction, insetAction]() {
         auto* c = EditModeController::instance();
         const bool active = c->isEditModeActive();
+        // Inset only makes sense on faces; a live session keeps it enabled so the button can still commit.
+        insetAction->setEnabled(active && ((c->selectionMode() == 2 && c->selectedFaceCount() > 0) || c->insetSessionActive()));
         extrudeAction->setVisible(active);
         bevelAction->setVisible(active);
         knifeAction->setVisible(active);
