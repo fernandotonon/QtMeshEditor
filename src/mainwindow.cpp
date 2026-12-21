@@ -4457,7 +4457,7 @@ void MainWindow::createPrimitive(const QString& type, const QString& name)
         {tr("Tube"), &PrimitiveObject::createTube},
         {tr("Capsule"), &PrimitiveObject::createCapsule},
         {tr("IcoSphere"), &PrimitiveObject::createIcoSphere},
-        {tr("RoundedBox"), &PrimitiveObject::createRoundedBox},
+        {tr("Rounded Box"), &PrimitiveObject::createRoundedBox}, // the menu action text
         {tr("Spring"), &PrimitiveObject::createSpring},
     };
     if (auto create = creators.value(type)) {
