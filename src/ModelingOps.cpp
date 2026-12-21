@@ -610,6 +610,9 @@ Result weightedNormals(EditableSubMesh& sm, NormalWeight weight)
     const std::vector<int> weld = weldIds(sm);
     std::vector<Vector3> acc(sm.vertices.size(), Vector3::ZERO);
     std::map<int, Vector3> byWeld;
+    // Ogre::Vector3's default constructor leaves the members uninitialised, so map::operator[] would hand back
+    // garbage on platforms whose heap is not zeroed (it only looked fine on macOS): seed every slot explicitly.
+    for (int id : weld) byWeld.emplace(id, Vector3::ZERO);
     for (size_t t = 0; t < sm.triangles.size(); ++t)
         for (int k = 0; k < 3; ++k) byWeld[weld[sm.triangles[t].indices[k]]] += cornerNormal(sm, t, k, weight);
     for (size_t i = 0; i < sm.vertices.size(); ++i) setNormal(sm.vertices[i], byWeld[weld[i]]);
@@ -651,6 +654,8 @@ Result autoSmooth(EditableSubMesh& sm, float angleDeg, NormalWeight weight)
     // One vertex per (original index, group).
     std::map<std::pair<unsigned, int>, unsigned> made;
     std::map<int, Vector3> groupNormal;
+    for (size_t t = 0; t < nTri; ++t)
+        for (int k = 0; k < 3; ++k) groupNormal.emplace(find(int(t * 3) + k), Vector3::ZERO);   // see weightedNormals
     for (size_t t = 0; t < nTri; ++t)
         for (int k = 0; k < 3; ++k) groupNormal[find(int(t * 3) + k)] += cornerNormal(sm, t, k, weight);
     std::vector<EditableVertex> out;

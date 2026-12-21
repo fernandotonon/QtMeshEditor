@@ -125,8 +125,11 @@ std::vector<float> frameTimes(float start, float end, float fps, int maxFrames)
     std::vector<float> t;
     if (!(fps > 0.0f) || !std::isfinite(fps)) fps = 24.0f;
     const double span = std::max(0.0, double(end) - double(start));
-    const int n = std::clamp(int(std::floor(span * double(fps) + 1e-6)) + 1, 1, std::max(1, maxFrames));
+    const double steps = std::min(std::floor(span * double(fps) + 1e-6), double(std::max(1, maxFrames) - 1));
+    const int n = int(steps) + 1;
     for (int i = 0; i < n; ++i) t.push_back(float(double(start) + double(i) / double(fps)));
+    // The requested final time is part of the sequence (a key at end=1.1 must be sampled), unless the cap cut it short.
+    if (n < maxFrames && span > 0.0 && double(t.back()) < double(end) - 1e-6) t.push_back(end);
     return t;
 }
 
@@ -395,10 +398,13 @@ bool renderSequence(const QList<Ogre::Entity*>& entities, const std::function<bo
     if (!(o.fps > 0.0f) || o.fps > 240.0f) return fail(QStringLiteral("fps must be between 0 and 240"));
 
     // Node clips reset the nodes they drive to their initial state when applied; put every node back as it was.
-    struct NodeSnap { Ogre::SceneNode* node; Ogre::Vector3 pos, scale; Ogre::Quaternion rot; };
+    struct NodeSnap { std::string name; Ogre::Vector3 pos, scale; Ogre::Quaternion rot; };
     std::vector<NodeSnap> nodeSnaps;
     std::function<void(Ogre::SceneNode*)> collect = [&](Ogre::SceneNode* n) {
-        nodeSnaps.push_back({n, n->getPosition(), n->getScale(), n->getOrientation()});
+        // The renderer owns (and re-creates, e.g. when the resolution changes) its own rig nodes: never snapshot those,
+        // and look the others up by NAME when restoring so a node destroyed meanwhile cannot be written through.
+        if (n->getName().rfind("ModelTurntable", 0) == 0) return;
+        nodeSnaps.push_back({n->getName(), n->getPosition(), n->getScale(), n->getOrientation()});
         for (Ogre::Node* c : n->getChildren())
             if (auto* sn = dynamic_cast<Ogre::SceneNode*>(c)) collect(sn);
     };
@@ -480,7 +486,11 @@ bool renderSequence(const QList<Ogre::Entity*>& entities, const std::function<bo
         for (const StateSnap& s : es.all) { s.st->setEnabled(s.enabled); s.st->setLoop(s.loop); s.st->setTimePosition(s.time); }
         es.e->removeSoftwareAnimationRequest(true);
     }
-    for (const NodeSnap& n : nodeSnaps) { n.node->setPosition(n.pos); n.node->setScale(n.scale); n.node->setOrientation(n.rot); }
+    for (const NodeSnap& n : nodeSnaps) {
+        if (!sm->hasSceneNode(n.name)) continue;
+        Ogre::SceneNode* node = sm->getSceneNode(n.name);
+        node->setPosition(n.pos); node->setScale(n.scale); node->setOrientation(n.rot);
+    }
     sm->getRootSceneNode()->_update(true, false);
     if (!ok && !shotError.isEmpty() && error) *error = shotError;
     return ok;

@@ -99,6 +99,8 @@ TEST(CameraObjects, FrameTimes)
     EXPECT_EQ(frameTimes(2.0f, 2.0f, 24.0f).size(), 1u);   // a still
     EXPECT_EQ(frameTimes(3.0f, 1.0f, 24.0f).size(), 1u);   // reversed range does not go negative
     EXPECT_EQ(frameTimes(0.0f, 1000.0f, 24.0f, 50).size(), 50u); // capped
+    { auto t2 = frameTimes(0.0f, 1.1f, 24.0f); EXPECT_NEAR(t2.back(), 1.1f, 1e-5f); }   // the requested end is sampled
+    EXPECT_EQ(frameTimes(0.0f, 1.0e9f, 24.0f, 5).size(), 5u);                          // no int overflow on huge spans
     EXPECT_EQ(frameTimes(0.0f, 1.0f, 0.0f).size(), 25u);   // bad fps falls back to 24
 }
 

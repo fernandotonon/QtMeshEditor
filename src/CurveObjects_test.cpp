@@ -65,8 +65,8 @@ protected:
     void TearDown() override
     {
         if (!mgr) return;
-        remove("curvetest_a");
-        remove("curvetest_b");
+        CurveObjects::remove(QStringLiteral("curvetest_a"));
+        CurveObjects::remove(QStringLiteral("curvetest_b"));
     }
     Manager* mgr = nullptr;
 };
@@ -112,7 +112,7 @@ TEST_F(CurveObjectsSceneTest, CreateEditAndRemove)
     EXPECT_FALSE(mgr->getSceneMgr()->getSceneNode("Unnamed_CurveOverlay_curvetest_a")->getAttachedObject(0)->isVisible());
     setOverlaysVisible(true);
 
-    remove("curvetest_a");
+    CurveObjects::remove(QStringLiteral("curvetest_a"));
     EXPECT_FALSE(mgr->hasSceneNode("curvetest_a"));
     EXPECT_FALSE(mgr->getSceneMgr()->hasManualObject("CurveLine_curvetest_a"));
     EXPECT_FALSE(names().contains("curvetest_a"));
