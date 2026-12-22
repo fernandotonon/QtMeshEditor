@@ -257,6 +257,26 @@ qtmesh vat face.glb --mode morph --encoding exr -o out/                # keyed m
 
 ---
 
+#### Optional Meshy image-to-3D
+
+```bash
+qtmesh generate3d photo.png --backend meshy -o model.glb
+qtmesh generate3d photo.png --backend meshy --no-color -o mesh-only.glb
+```
+
+Set `MESHY_API_KEY` in the environment (or `ai/meshyApiKey` in Qt settings).
+In MCP, use `generate_mesh_from_image` with `backend: "meshy"` and an
+`image_path`; set `bake_texture: false` for mesh only. An omitted MCP
+`output` loads the result into the current scene.
+
+This backend uploads the image to [Meshy v2](https://docs.meshy.ai/en/api/v2/image-to-3d)
+and uses credits from your Meshy account. It requests the `latest` geometry
+model and returns a textured GLB by default. To request Meshy remeshing, set
+`--target-tris` (MCP: `target_tris`) to 100–300,000; local game presets do not
+apply. The default backend remains local and does not upload your image.
+
+---
+
 ### 🎨 Paint Tools
 
 ZBrush-style polypaint and **full PBR channel** texture painting — Base Color,

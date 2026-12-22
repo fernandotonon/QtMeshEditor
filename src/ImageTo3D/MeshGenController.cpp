@@ -1044,6 +1044,7 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
                     case MeshGenPredictor::Stage::Refine:  name = "refine";  break;
                     case MeshGenPredictor::Stage::Bake:    name = "bake";    break;
                     case MeshGenPredictor::Stage::Color:   name = "color";   break;
+                    case MeshGenPredictor::Stage::Remote:  break;
                 }
                 if (name) post(QString::fromLatin1(name), done, total);
             }
