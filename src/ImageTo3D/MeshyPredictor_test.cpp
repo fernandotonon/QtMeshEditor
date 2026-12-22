@@ -203,7 +203,11 @@ TEST_F(MeshyPredictorTest, MeshOnlyUsesEnvUrlAndKeyBeforeSettings)
     EXPECT_TRUE(result.error.contains("HTTP 401"));
     ASSERT_EQ(requests.size(), 1);
     EXPECT_EQ(requests.first().headers.value("authorization"), "Bearer env-test-only-key");
-    EXPECT_EQ(requests.first().headers.value("user-agent"), "QtMeshEditor/4.0.0");
+#ifdef QTMESHEDITOR_VERSION
+    EXPECT_EQ(requests.first().headers.value("user-agent"), "QtMeshEditor/" QTMESHEDITOR_VERSION);
+#else
+    EXPECT_EQ(requests.first().headers.value("user-agent"), "QtMeshEditor");
+#endif
     const auto body = QJsonDocument::fromJson(requests.first().body).object();
     EXPECT_TRUE(body.value("should_texture").isBool());
     EXPECT_FALSE(body.value("should_texture").toBool());
@@ -246,6 +250,11 @@ TEST_F(MeshyPredictorTest, CanCancelFromProgressBeforeAnyFurtherPollOrDownload)
 TEST_F(MeshyPredictorTest, RateLimitedPollWaitsAndRetriesOnlyTheGet)
 {
     opts.meshyTimeoutMs = 5000;
+    QStringList submitted;
+    opts.meshyTaskCreated = [&](const QString& id) {
+        EXPECT_EQ(requests.size(), 1);
+        submitted.append(id);
+    };
     replies = {
         {202, R"({"id":"task-123","status":"PENDING"})"},
         {429, "slow down", "Retry-After: 1\r\n"},
@@ -255,6 +264,7 @@ TEST_F(MeshyPredictorTest, RateLimitedPollWaitsAndRetriesOnlyTheGet)
     elapsed.start();
     const auto result = MeshyPredictor::predict(image, opts);
     ASSERT_TRUE(result.ok) << result.error.toStdString();
+    EXPECT_EQ(submitted, QStringList{QStringLiteral("task-123")});
     EXPECT_GE(elapsed.elapsed(), 1000);
     ASSERT_EQ(requests.size(), 4);
     EXPECT_EQ(requests[0].method, "POST");

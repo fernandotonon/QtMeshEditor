@@ -14747,6 +14747,11 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     opts.removeDegenerates = removeDegenerates;
     opts.textureSize     = textureSize;
     opts.backend         = backend;
+    if (useMeshy) {
+        opts.meshyTaskCreated = [](const QString& id) {
+            cliWrite(QStringLiteral("Meshy task: %1\n").arg(id));
+        };
+    }
     opts.flowSteps       = flowSteps;
     opts.guidanceScale   = guidance;
     opts.seed            = seed;
@@ -14858,9 +14863,6 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     MeshGenPredictor::Result res = MeshGenPredictor::predict(
         image, MeshGenPredictor::encoderModelPath(quality),
         MeshGenPredictor::decoderModelPath(), opts, progress);
-    // Print before handling failures, including local conversion or write errors.
-    if (!res.meshyTaskId.isEmpty())
-        cliWrite(QStringLiteral("Meshy task: %1\n").arg(res.meshyTaskId));
     if (!res.ok) {
         err() << "Error: image-to-3D failed: " << res.error << Qt::endl;
         return 1;

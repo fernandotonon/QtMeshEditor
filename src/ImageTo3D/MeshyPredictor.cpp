@@ -102,7 +102,11 @@ MeshGenPredictor::Result MeshyPredictor::predict(const QImage& image,
     }
 
     const QString version = QCoreApplication::applicationVersion();
-    const QByteArray userAgent = "QtMeshEditor/" + (version.isEmpty() ? QByteArray("4.0.0") : version.toUtf8());
+    QByteArray userAgent = "QtMeshEditor";
+    if (!version.isEmpty()) userAgent += "/" + version.toUtf8();
+#ifdef QTMESHEDITOR_VERSION
+    else userAgent += "/" QTMESHEDITOR_VERSION;
+#endif
     QNetworkAccessManager network;
     QElapsedTimer clock;
     clock.start();
@@ -178,6 +182,7 @@ MeshGenPredictor::Result MeshyPredictor::predict(const QImage& image,
         || id.contains(QLatin1Char('/')) || id.contains(QLatin1Char('\\')))
         return fail(QStringLiteral("Meshy: create response did not contain a valid task ID."));
     result.meshyTaskId = id;
+    if (opts.meshyTaskCreated) opts.meshyTaskCreated(id);
     const QUrl taskUrl = endpoint(QStringLiteral("/openapi/v2/tasks/") + id);
     for (;;) {
         const QString status = task.value("status").toString();

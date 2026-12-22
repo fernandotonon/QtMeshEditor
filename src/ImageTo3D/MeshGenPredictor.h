@@ -239,6 +239,7 @@ public:
         // ShapeGuide::kTripoSGGuideDefaultTriangles when that is 0).
         bool    guideFromTripoSG = false;
         int     guideTripoSGResolution = 384;
+        std::function<void(const QString&)> meshyTaskCreated;
         QString meshyApiKey;
         QString meshyBaseUrl;
         int meshyPollIntervalMs = 5000;
