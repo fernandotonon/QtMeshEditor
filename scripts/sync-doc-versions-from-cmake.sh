@@ -33,6 +33,7 @@ fi
 
 DOC_FILES=(
   "$ROOT/README.md"
+  "$ROOT/TECHNICAL_REFERENCE.md"
   "$ROOT/website/src/hooks/useQtmeshActionRef.js"
 )
 
