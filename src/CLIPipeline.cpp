@@ -8454,6 +8454,7 @@ int CLIPipeline::cmdScan(int argc, char* argv[])
     QString fixMeshArg;
     QString bakeArg, bakeDirArg, bakeFormatArg, bakeTangentsArg;
     int bakeResolutionArg = 0;
+    bool bakeResolutionSupplied = false;
     int maxMeshesOverride = -1;
     int minMeshesOverride = -1;
     int maxMaterialsOverride = -1;
@@ -8557,7 +8558,7 @@ int CLIPipeline::cmdScan(int argc, char* argv[])
         if (parseResult == ParseValueResult::Matched) { bakeDirArg = value; continue; }
         parseResult = parseValueArg(arg, "--bake-resolution", i, value);
         if (parseResult == ParseValueResult::Error) return 2;
-        if (parseResult == ParseValueResult::Matched) { bakeResolutionArg = value.toInt(); continue; }
+        if (parseResult == ParseValueResult::Matched) { bool okRes = false; bakeResolutionArg = value.toInt(&okRes); if (!okRes) bakeResolutionArg = -1; bakeResolutionSupplied = true; continue; }
         parseResult = parseValueArg(arg, "--bake-format", i, value);
         if (parseResult == ParseValueResult::Error) return 2;
         if (parseResult == ParseValueResult::Matched) { bakeFormatArg = value; continue; }
@@ -8855,7 +8856,10 @@ int CLIPipeline::cmdScan(int argc, char* argv[])
         config.bakeRun = true;
     }
     if (!bakeDirArg.isEmpty()) config.bakeDir = bakeDirArg;
-    if (bakeResolutionArg > 0) config.bakeResolution = bakeResolutionArg;
+    if (bakeResolutionSupplied) {
+        if (bakeResolutionArg < 16 || bakeResolutionArg > 8192) { err() << "Error: --bake-resolution must be an integer 16..8192" << Qt::endl; return 2; }
+        config.bakeResolution = bakeResolutionArg;
+    }
     if (!bakeFormatArg.isEmpty()) config.bakeFormat = bakeFormatArg;
     if (!bakeTangentsArg.isEmpty()) config.bakeTangents = bakeTangentsArg;
     if (!config.bakeMaps.isEmpty()) {

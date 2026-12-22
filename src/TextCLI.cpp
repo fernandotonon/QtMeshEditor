@@ -39,7 +39,8 @@ int run(int argc, char* argv[])
         const QString a(argv[i]);
         auto val = [&](QString* d) { if (i + 1 < argc) { *d = QString(argv[++i]); return true; } return false; };
         QString v;
-        if (a == "text" || a == "--cli") continue;
+        if (i == 1 && (a == "text" || a == "--cli")) continue;
+        if (i == 2 && a == "text" && QString(argv[1]) == QLatin1String("--cli")) continue;
         if (a == "-o" || a == "--output") { val(&out); continue; }
         if (a == "--font") { val(&font); continue; }
         if (a == "--material") { val(&material); continue; }

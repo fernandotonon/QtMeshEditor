@@ -217,6 +217,7 @@ bool DccToolsController::appendCurvePoint(const QString& curveName)
     if (before.points.size() >= 2) step = before.points.back() - before.points[before.points.size() - 2];
     if (step.squaredLength() < 1e-8f) step = Ogre::Vector3(1, 0, 0);
     after.points.push_back(before.points.back() + step);
+    if (!CurveObjects::validate(after, nullptr)) return false;   // e.g. the point cap: do not push a no-op undo step
     UndoManager::getSingleton()->push(new CurveObjects::EditCommand(curveName, before, after));
     emit statusChanged();
     return true;
@@ -231,6 +232,7 @@ bool DccToolsController::removeLastCurvePoint(const QString& curveName)
     if (!CurveObjects::get(node, &before) || before.points.size() <= 2) return false;
     after = before;
     after.points.pop_back();
+    if (!CurveObjects::validate(after, nullptr)) return false;   // e.g. a closed curve needs 3 points
     UndoManager::getSingleton()->push(new CurveObjects::EditCommand(curveName, before, after));
     emit statusChanged();
     return true;

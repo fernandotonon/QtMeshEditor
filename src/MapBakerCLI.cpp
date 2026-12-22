@@ -191,6 +191,7 @@ GroupBakeResult bakeGroups(const std::vector<Ogre::Entity*>& entities, const std
         if (!r.ok()) { gb.error = r.error; out.groups.push_back(gb); continue; }
         gb.texelsCovered = r.texelsCovered;
         gb.texelsHit = r.texelsHit;
+        if (r.texelsHit == 0) { gb.error = QStringLiteral("no ray reached the high mesh (nothing written)"); out.groups.push_back(gb); continue; }
         if (!writeMaps(r, dir, g.base, format, &gb.written, &err)) gb.error = err;
         out.groups.push_back(gb);
     }
@@ -324,6 +325,7 @@ int run(int argc, char* argv[])
     const MapBaker::Result r = MapBaker::bake(low, high, maps, opt);
     if (!r.ok()) { err() << "bake failed: " << r.error << "\n"; err().flush(); return 1; }
 
+    if (r.texelsHit == 0) { err() << "bake failed: no ray reached the high mesh (nothing written)\n"; err().flush(); return 1; }
     const QString stem = prefix.isEmpty() ? QFileInfo(lowPath).completeBaseName() : prefix;
     QStringList writtenList;
     if (!writeMaps(r, outDir, stem, format, &writtenList, &error)) { err() << error << "\n"; err().flush(); return 1; }

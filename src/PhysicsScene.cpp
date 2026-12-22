@@ -340,8 +340,12 @@ Outcome runCloth(const QJsonObject& spec)
         else return fail(QStringLiteral("collider type must be sphere, capsule or plane"));
         colliders.push_back(col);
     }
-    if (spec.value("ground").isDouble()) {
-        ClothSim::Collider g; g.type = ClothSim::Collider::Type::Plane; g.normal = Vector3(0, 1, 0); g.offset = float(spec.value("ground").toDouble());
+    if (spec.value("ground").isDouble() || spec.value("ground").toBool(false)) {
+        // `ground: true` = a floor just under the cloth (like rigid mode), a number = that height
+        float floorY = 0.0f;
+        if (spec.value("ground").isDouble()) floorY = float(spec.value("ground").toDouble());
+        else { float lo = 1e9f; for (const auto& p : cloth.positions) lo = std::min(lo, p.y); floorY = lo - 0.02f - 1.0f; }
+        ClothSim::Collider g; g.type = ClothSim::Collider::Type::Plane; g.normal = Vector3(0, 1, 0); g.offset = floorY;
         colliders.push_back(g);
     }
 

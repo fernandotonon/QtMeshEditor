@@ -1660,8 +1660,10 @@ void MainWindow::initToolBar()
     sculptAction->setText(QStringLiteral("\u270E"));  // lower right pencil
     sculptAction->setToolTip(tr("Sculpt brush: drag over the selected static mesh (settings in the Sculpt Brush section)"));
     sculptAction->setCheckable(true);
-    connect(sculptAction, &QAction::triggered, this, [sculptAction]() {
+    connect(sculptAction, &QAction::triggered, this, [this, sculptAction]() {
         SentryReporter::addBreadcrumb("ui.action", "Toolbar: Sculpt");
+        // The brush only takes presses in the Select tool: leave Translate/Rotate/Scale when arming it.
+        if (sculptAction->isChecked()) setTransformState(TransformOperator::TS_SELECT);
         SculptController::instance()->setEnabled(sculptAction->isChecked());
     });
     connect(SculptController::instance(), &SculptController::changed, this, [sculptAction]() {

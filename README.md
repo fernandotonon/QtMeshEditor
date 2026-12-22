@@ -151,7 +151,7 @@ Same commands locally, in Docker, or in CI:
 # Scan a directory for asset issues
 qtmesh scan ./assets --fail-on warning
 qtmesh scan ./assets --json --report report.json
-qtmesh scan ./assets --bake normal,ao --bake-resolution 2048   # bake every <name>_low / <name>_high FILE pair whose maps are missing or older (without --bake: reported only)
+qtmesh scan ./assets --bake normal,ao --bake-resolution 2048   # bake every <name>_low / <name>_high FILE pair whose maps are missing or older (report-only checks need `bake: {maps: [normal], run: false}` in qtmesh.yml, or `--bake normal --dry-run`; without any of them the bake pass is skipped)
 
 # Inspect a mesh
 qtmesh info model.fbx --json

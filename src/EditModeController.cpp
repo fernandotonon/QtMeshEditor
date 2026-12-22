@@ -2538,6 +2538,10 @@ void EditModeController::setSoftSelectionEnabled(bool enabled)
             QString("Soft selection %1").arg(enabled ? "enabled" : "disabled"));
         emit softSelectionChanged();
         updateSelectionOverlay();
+        if (enabled) {   // bring the proportional settings in line first so the heat map and the drag agree
+            setProportionalRadius(m_softSelectionRadius);
+            setProportionalFalloff(m_softSelectionFalloff == 0 ? QStringLiteral("linear") : QStringLiteral("smooth"));
+        }
         setProportionalEnabled(enabled); // ONE switch: soft selection IS proportional editing now
     }
 }
@@ -2554,10 +2558,11 @@ void EditModeController::setSoftSelectionRadius(double radius)
 
 void EditModeController::setSoftSelectionFalloff(int falloff)
 {
-    if (falloff >= 0 && falloff <= 1 && m_softSelectionFalloff != falloff) {
+    if (falloff >= 0 && falloff <= 1) {
+        const bool changed = m_softSelectionFalloff != falloff;
         m_softSelectionFalloff = falloff;
-        emit softSelectionChanged();
-        updateSelectionOverlay();
+        if (changed) { emit softSelectionChanged(); updateSelectionOverlay(); }
+        // always re-sync: the proportional falloff may have been set to something else ("sharp") meanwhile
         setProportionalFalloff(falloff == 0 ? QStringLiteral("linear") : QStringLiteral("smooth"));
     }
 }
@@ -4701,19 +4706,33 @@ bool EditModeController::beginInset(bool individual)
     s.individual = individual;
     s.originalSubMeshes = m_editableMesh->subMeshes();
     s.origSelectedFaces = m_selectedFaces;
+    s.undoIndex = UndoManager::getSingleton()->stack()->index();
     const Ogre::AxisAlignedBox box = m_editableMesh->calculateBounds();
     const float diag = box.isNull() ? 1.0f : std::max(box.getSize().length(), 1e-3f);
     s.perPixel = diag / 600.0f;
     s.thickness = std::max(0.0f, float(m_insetThickness));
     m_insetSession = std::move(s);
     SentryReporter::addBreadcrumb("edit_mode", "Inset: begin");
-    applyInsetPreview();
+    if (applyInsetPreview() == 0) {   // e.g. the whole closed mesh is selected: there is no boundary to inset
+        cancelInset();
+        return false;
+    }
     return true;
 }
 
-void EditModeController::applyInsetPreview()
+bool EditModeController::insetSessionStale()
 {
-    if (!m_insetSession.active || !m_editableMesh || !m_editEntity) return;
+    if (!m_insetSession.active) return false;
+    if (UndoManager::getSingleton()->stack()->index() == m_insetSession.undoIndex) return false;
+    m_insetSession = {};   // history moved (undo/redo): the snapshot no longer describes the mesh, do not overwrite it
+    return true;
+}
+
+int EditModeController::applyInsetPreview()
+{
+    if (!m_insetSession.active || !m_editableMesh || !m_editEntity) return 0;
+    if (insetSessionStale()) return 0;
+    int insetCount = 0;
     m_editableMesh->subMeshes() = m_insetSession.originalSubMeshes;
     int base = 0;
     for (EditableSubMesh& sm : m_editableMesh->subMeshes()) {
@@ -4721,8 +4740,8 @@ void EditModeController::applyInsetPreview()
         for (int g : m_insetSession.origSelectedFaces)
             if (g >= base && g < base + int(sm.triangles.size())) local.push_back(uint32_t(g - base));
         base += int(sm.triangles.size());
-        if (!local.empty())
-            ModelingOps::insetFaces(sm, local, m_insetSession.thickness, m_insetSession.depth, m_insetSession.individual);
+        if (!local.empty() && ModelingOps::insetFaces(sm, local, m_insetSession.thickness, m_insetSession.depth, m_insetSession.individual).ok)
+            ++insetCount;
     }
     if (m_normalsMode == 0) m_editableMesh->recalculateNormals();
     else                    m_editableMesh->recalculateNormalsFlat();
@@ -4734,11 +4753,12 @@ void EditModeController::applyInsetPreview()
     updateSelectionOverlay();
     emit meshDataChanged();
     emit editSelectionChanged();
+    return insetCount;
 }
 
 void EditModeController::updateInset(double thickness, double depth)
 {
-    if (!m_insetSession.active) return;
+    if (!m_insetSession.active || insetSessionStale()) return;
     m_insetSession.thickness = std::max(0.0f, float(thickness));
     m_insetSession.depth = float(depth);
     applyInsetPreview();
@@ -4760,7 +4780,7 @@ void EditModeController::updateInsetFromMouse(int x, int y)
 
 void EditModeController::commitInset()
 {
-    if (!m_insetSession.active) return;
+    if (!m_insetSession.active || insetSessionStale()) return;
     InsetSession s = std::move(m_insetSession);
     m_insetSession = {};
     SentryReporter::addBreadcrumb("edit_mode", QString("Inset: commit (thickness=%1, depth=%2)").arg(s.thickness).arg(s.depth));
@@ -4782,7 +4802,8 @@ void EditModeController::cancelInset()
     m_editableMesh->subMeshes() = std::move(s.originalSubMeshes);
     m_selectedVertices.clear();
     m_selectedEdges.clear();
-    m_selectedFaces = std::move(s.origSelectedFaces);
+    m_selectedFaces.clear();
+    for (int f : s.origSelectedFaces) selectFace(f, true, false);   // rebuilds the vertex + edge selection too
     m_editableMesh->resizeEntityBuffers(m_editEntity);
     rewriteEntityAfterTopologyChange(m_editEntity);
     refreshNormalVisualizer();
@@ -4825,7 +4846,11 @@ int EditModeController::symmetrizeMesh(int axis, bool keepPositive)
 {
     return runModelingEdit(QStringLiteral("Symmetrize"), [&](std::vector<EditableSubMesh>& subs) {
         int total = 0;
-        for (EditableSubMesh& sm : subs) { const auto r = ModelingOps::symmetrize(sm, axis, keepPositive); if (r.ok) total += r.created; }
+        for (EditableSubMesh& sm : subs) {
+            const auto r = ModelingOps::symmetrize(sm, axis, keepPositive);
+            if (!r.ok) return 0;   // a submesh entirely on the discarded side would leave stale geometry beside the mirror: refuse the whole edit
+            total += r.created;
+        }
         return total;
     });
 }

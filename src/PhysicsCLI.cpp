@@ -90,7 +90,7 @@ int run(int argc, char* argv[])
         if (a == "--shape" && val(&v)) { spec["shape"] = v; continue; }
         if (a == "--entity" && val(&v)) { spec["entity"] = v; continue; }
         if (a == "--ground") { // optional numeric height
-            if (i + 1 < argc && QString(argv[i + 1]).toDouble() != 0.0 + 0 && !QString(argv[i + 1]).startsWith('-')) {
+            if (i + 1 < argc && !QString(argv[i + 1]).startsWith(QLatin1String("--"))) {   // "0" and "-1.5" are valid heights
                 bool ok = false; const double h = QString(argv[i + 1]).toDouble(&ok);
                 if (ok) { spec["ground"] = h; ++i; continue; }
             }

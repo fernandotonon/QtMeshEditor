@@ -322,6 +322,7 @@ void updateDrag(OgreWidget* widget, const QPoint& pos)
     Ogre::Vector3 hitP;
     if (!cameraRay(widget, pos, &ray, nullptr) || !hitPlane(ray, g.planePoint, g.planeNormal, &hitP)) return;
     Curve c = g.before;
+    if (size_t(g.index) >= c.points.size()) { g = DragState(); return; }
     c.points[size_t(g.index)] = node->_getFullTransform().inverse() * (hitP + g.grabOffset);
     QString e;
     set(node, c, &e);
@@ -334,6 +335,7 @@ void endDrag()
     if (m && m->hasSceneNode(g.name)) {
         Curve after;
         if (get(m->getSceneMgr()->getSceneNode(g.name.toStdString()), &after)
+            && size_t(g.index) < after.points.size() && size_t(g.index) < g.before.points.size()   // another edit may have shortened the curve
             && (after.points[size_t(g.index)] - g.before.points[size_t(g.index)]).squaredLength() > 1e-12f) {
             SentryReporter::addBreadcrumb(QStringLiteral("scene.curve.drag"), QStringLiteral("point %1").arg(g.index));
             UndoManager::getSingleton()->push(new EditCommand(g.name, g.before, after, /*alreadyApplied=*/true));

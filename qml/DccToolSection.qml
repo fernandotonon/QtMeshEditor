@@ -145,6 +145,7 @@ Column {
         Repeater {
             model: DccToolsController.progress < 0 ? DccToolsController.bakedFiles : []
             Column {
+                required property var modelData   // ComponentBehavior: Bound => no implicit modelData
                 width: parent.width; spacing: 2
                 Lbl { text: modelData.split("/").pop() }
                 Image { width: Math.min(parent.width, 160); height: width; fillMode: Image.PreserveAspectFit; cache: false; source: "file://" + modelData }

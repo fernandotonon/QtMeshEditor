@@ -753,7 +753,10 @@ static void GenerateSharedVerticesIndexListSlow(int piTriList_in_and_out[], cons
 					const SVec3 vT2 = GetTexCoord(pContext, index2);
 					
 					if (veq(vP,vP2) && veq(vN,vN2) && veq(vT,vT2))
+					{
 						bFound = TTRUE;
+						index2rec = index2;	/* QtMeshEditor patch: record the match (the slow-welding path does the same) */
+					}
 					else
 						++j;
 				}
@@ -761,7 +764,7 @@ static void GenerateSharedVerticesIndexListSlow(int piTriList_in_and_out[], cons
 			}
 
 			assert(bFound);
-			piTriList_in_and_out[offs] = index2rec;
+			piTriList_in_and_out[offs] = bFound ? index2rec : index;
 		}
 	}
 }

@@ -441,6 +441,8 @@ bool renderSequence(const QList<Ogre::Entity*>& entities, const std::function<bo
     if (end < o.start) return fail(QStringLiteral("end time must not be before the start time"));
     const std::vector<float> times = frameTimes(o.start, end, o.fps);
 
+    if (!o.nodeClip.isEmpty())   // only the requested clip may move the scene: switch the other node clips off (restore() puts them back)
+        for (const StateSnap& s : nodeStates) s.st->setEnabled(false);
     for (const StateSnap& s : driven) { s.st->setEnabled(true); s.st->setLoop(false); }
     for (EntState& es : skel) {
         for (StateSnap& s : es.all) s.st->setEnabled(false);

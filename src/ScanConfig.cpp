@@ -52,6 +52,7 @@ static QStringList parseInlineList(const QString& value)
 {
     QStringList items;
     QString inner = value.mid(1, value.size() - 2);
+    if (inner.trimmed().isEmpty()) return items;   // "[]" is an empty list, not a list with one empty entry
     for (const auto& item : inner.split(','))
         items.append(stripQuotes(item.trimmed()));
     return items;

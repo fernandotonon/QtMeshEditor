@@ -19,6 +19,11 @@ Rectangle {
         property string kind
         popupType: Popup.Window
         parent: anchorItem
+        // A tool can hide while the rail stays visible: do not leave the settings floating without their anchor.
+        Connections {
+            target: portalPopup.anchorItem
+            function onVisibleChanged() { if (portalPopup.anchorItem && !portalPopup.anchorItem.visible) portalPopup.close() }
+        }
         x: anchorItem ? anchorItem.width + 6 : 0
         y: 0
         width: kind === "paint" ? 346 : 330

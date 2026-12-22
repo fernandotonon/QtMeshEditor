@@ -129,6 +129,9 @@ QJsonObject MCPServer::toolBakeMaps(const QJsonObject& args)
             if (o && o->getMovableType() == "Entity") ents.push_back(static_cast<Ogre::Entity*>(o));
         const MapBakerCLI::GroupBakeResult gr = MapBakerCLI::bakeGroups(ents, maps, opt, dir, format);
         if (!gr.error.isEmpty()) return makeErrorResult("Error: " + gr.error);
+        QStringList failed;
+        for (const MapBakerCLI::GroupBake& g : gr.groups) if (!g.error.isEmpty()) failed << g.base + ": " + g.error;
+        if (!gr.groups.empty() && failed.size() == int(gr.groups.size())) return makeErrorResult("Error: every group failed - " + failed.join("; "));
         QJsonArray arr;
         for (const MapBakerCLI::GroupBake& g : gr.groups)
             arr.append(QJsonObject{{"base", g.base}, {"written", QJsonArray::fromStringList(g.written)},
@@ -146,6 +149,7 @@ QJsonObject MCPServer::toolBakeMaps(const QJsonObject& args)
     if (!MapBakerCLI::meshFromEntity(high, &hm, &err)) return makeErrorResult("Error: high: " + err);
     const MapBaker::Result r = MapBaker::bake(lm, hm, maps, opt);
     if (!r.ok()) return makeErrorResult("Error: " + r.error);
+    if (r.texelsHit == 0) return makeErrorResult("Error: no ray reached the high mesh (check the meshes overlap and the cage distance); nothing was written");
     QStringList written;
     if (!MapBakerCLI::writeMaps(r, dir, QString::fromStdString(low->getName()), format, &written, &err))
         return makeErrorResult("Error: " + err);

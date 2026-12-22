@@ -38,6 +38,11 @@ SculptController* SculptController::qmlInstance(QQmlEngine*, QJSEngine*)
 {
     auto* inst = instance();
     QQmlEngine::setObjectOwnership(inst, QQmlEngine::CppOwnership);
+    // canSculpt depends on the selection and on Edit mode: let the bindings that read it refresh.
+    if (auto* sel = SelectionSet::getSingleton())
+        QObject::connect(sel, &SelectionSet::selectionChanged, inst, &SculptController::changed, Qt::UniqueConnection);
+    if (auto* edit = EditModeController::instance())
+        QObject::connect(edit, &EditModeController::editModeChanged, inst, &SculptController::changed, Qt::UniqueConnection);
     return inst;
 }
 
@@ -186,6 +191,7 @@ bool SculptController::beginStroke(OgreWidget* widget, const QPoint& pos)
     }
     m_radiusLocal = std::max(1e-5f, float(m_radius) * (mx - mn).length());
     Ogre::Vector3 h, dir;
+    m_dabs = 0;   // a stroke that misses the mesh must not report the previous stroke's count
     if (!hit(widget, pos, m_mesh.get(), &h, &dir)) { m_mesh.reset(); return true; } // armed: swallow a click that misses the mesh
     m_strokeActive = true;
     m_dabs = 0;

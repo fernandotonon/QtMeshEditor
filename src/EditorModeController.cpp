@@ -75,7 +75,10 @@ void EditorModeController::requestMode(int mode)
 
 void EditorModeController::toggleObjectEditMode()
 {
-    setModeInternal(editController()->isEditModeActive() ? ObjectMode : EditMode, true);
+    // With the sculpt brush armed the UI shows Edit mode although vertex editing is off: Tab leaves for Object mode.
+    const bool inEdit = editController()->isEditModeActive() || (m_currentMode == EditMode && SculptController::instance()->enabled());
+    if (inEdit && !editController()->isEditModeActive()) SculptController::instance()->setEnabled(false);
+    setModeInternal(inEdit ? ObjectMode : EditMode, true);
 }
 
 QString EditorModeController::modeName() const
@@ -193,6 +196,9 @@ void EditorModeController::refreshEditAvailability()
 void EditorModeController::setModeInternal(Mode mode, bool driveEditController)
 {
     auto* edit = editController();
+
+    // The sculpt brush belongs to the Edit workflow: leaving it for another mode disarms it (its panel is hidden there).
+    if (mode != EditMode && SculptController::instance()->enabled()) SculptController::instance()->setEnabled(false);
 
     if (driveEditController) {
         if (mode == EditMode) {

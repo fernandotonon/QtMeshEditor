@@ -180,7 +180,10 @@ Item {
                     Seg {
                         options: [qsTr("Round"), qsTr("Square")]
                         current: panel.edit.vertexPaintShape
-                        onPicked: i => panel.edit.vertexPaintShape = i
+                        onPicked: i => {
+                            panel.edit.vertexPaintShape = i
+                            if (panel.texture) panel.paint.footprintType = i   // keep the texture dab shape in step (0 round, 1 square)
+                        }
                     }
                 }
                 Rule {}

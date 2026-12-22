@@ -1178,9 +1178,11 @@ private:
         float thickness = 0.0f, depth = 0.0f;
         std::vector<EditableSubMesh> originalSubMeshes;
         std::set<int> origSelectedFaces;
+        int undoIndex = 0;                       ///< undo-stack index at begin: a different one means history moved under the session
     };
     InsetSession m_insetSession;
-    void applyInsetPreview();
+    int applyInsetPreview();        ///< returns how many submeshes were inset
+    bool insetSessionStale();       ///< true (and the session dropped) when undo/redo changed the history under it
     std::unique_ptr<class BevelGizmo> m_bevelGizmo;
 
     // Knife session state — populated on beginKnife, mutated by each
