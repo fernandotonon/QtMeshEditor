@@ -4,6 +4,11 @@
 #include <gtest/gtest.h>
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QTemporaryDir>
+#ifdef QTMESH_UNIT_TESTS
+#include "../MCPServer.h"
+#endif
 #include <QHash>
 #include <QHostAddress>
 #include <QJsonDocument>
@@ -32,6 +37,7 @@ struct Request {
 struct Reply {
     int status;
     QByteArray body;
+    QByteArray headers = {};
 };
 
 class MeshyPredictorTest : public testing::Test {
@@ -68,7 +74,7 @@ protected:
                 const auto reply = replies.isEmpty() ? Reply{500, {}} : replies.takeFirst();
                 socket->write("HTTP/1.1 " + QByteArray::number(reply.status) + " Response\r\n"
                     "Content-Length: " + QByteArray::number(reply.body.size()) +
-                    "\r\nConnection: close\r\n\r\n" + reply.body);
+                    "\r\n" + reply.headers + "Connection: close\r\n\r\n" + reply.body);
                 socket->disconnectFromHost();
             });
         });
@@ -197,7 +203,11 @@ TEST_F(MeshyPredictorTest, MeshOnlyUsesEnvUrlAndKeyBeforeSettings)
     EXPECT_TRUE(result.error.contains("HTTP 401"));
     ASSERT_EQ(requests.size(), 1);
     EXPECT_EQ(requests.first().headers.value("authorization"), "Bearer env-test-only-key");
-    EXPECT_EQ(requests.first().headers.value("user-agent"), "QtMeshEditor/4.0.0");
+#ifdef QTMESHEDITOR_VERSION
+    EXPECT_EQ(requests.first().headers.value("user-agent"), "QtMeshEditor/" QTMESHEDITOR_VERSION);
+#else
+    EXPECT_EQ(requests.first().headers.value("user-agent"), "QtMeshEditor");
+#endif
     const auto body = QJsonDocument::fromJson(requests.first().body).object();
     EXPECT_TRUE(body.value("should_texture").isBool());
     EXPECT_FALSE(body.value("should_texture").toBool());
@@ -236,6 +246,100 @@ TEST_F(MeshyPredictorTest, CanCancelFromProgressBeforeAnyFurtherPollOrDownload)
     EXPECT_EQ(result.error, QStringLiteral("cancelled"));
     EXPECT_EQ(requests.size(), 2);
 }
+
+TEST_F(MeshyPredictorTest, RateLimitedPollWaitsAndRetriesOnlyTheGet)
+{
+    opts.meshyTimeoutMs = 5000;
+    QStringList submitted;
+    opts.meshyTaskCreated = [&](const QString& id) {
+        EXPECT_EQ(requests.size(), 1);
+        submitted.append(id);
+    };
+    replies = {
+        {202, R"({"id":"task-123","status":"PENDING"})"},
+        {429, "slow down", "Retry-After: 1\r\n"},
+    };
+    queueSuccess();
+    QElapsedTimer elapsed;
+    elapsed.start();
+    const auto result = MeshyPredictor::predict(image, opts);
+    ASSERT_TRUE(result.ok) << result.error.toStdString();
+    EXPECT_EQ(submitted, QStringList{QStringLiteral("task-123")});
+    EXPECT_GE(elapsed.elapsed(), 1000);
+    ASSERT_EQ(requests.size(), 4);
+    EXPECT_EQ(requests[0].method, "POST");
+    for (int i : {1, 2}) {
+        EXPECT_EQ(requests[i].method, "GET");
+        EXPECT_EQ(requests[i].path, "/openapi/v2/tasks/task-123");
+    }
+    EXPECT_EQ(result.glbData, kGlb);
+}
+
+TEST_F(MeshyPredictorTest, RetryDelayCannotExtendTheOriginalDeadline)
+{
+    opts.meshyTimeoutMs = 500;
+    replies = {
+        {202, R"({"id":"task-123","status":"PENDING"})"},
+        {429, {}, "Retry-After: 60\r\n"},
+    };
+    const auto result = MeshyPredictor::predict(image, opts);
+    EXPECT_FALSE(result.ok);
+    EXPECT_TRUE(result.error.contains("timed out"));
+    EXPECT_EQ(result.meshyTaskId, QStringLiteral("task-123"));
+    EXPECT_EQ(requests.size(), 2);
+}
+
+TEST_F(MeshyPredictorTest, NeverReplayRateLimitedCreation)
+{
+    replies = {{429, {}, "Retry-After: 0\r\n"}};
+    const auto result = MeshyPredictor::predict(image, opts);
+    EXPECT_FALSE(result.ok);
+    EXPECT_TRUE(result.error.contains("429"));
+    EXPECT_TRUE(result.meshyTaskId.isEmpty());
+    EXPECT_EQ(requests.size(), 1);
+}
+
+TEST_F(MeshyPredictorTest, CancelDuringRateLimitWaitKeepsTheTask)
+{
+    replies = {
+        {202, R"({"id":"task-123","status":"PENDING"})"},
+        {429, {}, "Retry-After: 60\r\n"},
+    };
+    const auto result = MeshyPredictor::predict(image, opts,
+        [this](Stage, int, int) { return requests.size() < 2; });
+    EXPECT_FALSE(result.ok);
+    EXPECT_EQ(result.error, QStringLiteral("cancelled"));
+    EXPECT_EQ(result.meshyTaskId, QStringLiteral("task-123"));
+    EXPECT_EQ(requests.size(), 2);
+}
+
+// Keep the predictor tests buildable with Qt and GoogleTest alone.
+#ifdef QTMESH_UNIT_TESTS
+TEST_F(MeshyPredictorTest, McpReportsTaskIdOnRemoteAndLocalFailure)
+{
+    QTemporaryDir temp;
+    ASSERT_TRUE(temp.isValid());
+    const auto input = temp.filePath("input.png");
+    ASSERT_TRUE(image.save(input));
+    qputenv("MESHY_API_KEY", "test-only-key");
+    qputenv("QTMESH_MESHY_API_BASE_URL", opts.meshyBaseUrl.toUtf8());
+    MCPServer mcp;
+    const QJsonObject args{{"backend", "meshy"}, {"image_path", input},
+                           {"output", temp.filePath("missing/out.glb")}};
+    for (bool successfulDownload : {false, true}) {
+        replies = {{202, R"({"id":"task-123","status":"PENDING"})", "Retry-After: 0\r\n"}};
+        if (successfulDownload) queueSuccess();
+        else replies.append(Reply{500, {}});
+        const auto error = mcp.callTool("generate_mesh_from_image", args);
+        EXPECT_TRUE(error["isError"].toBool());
+        EXPECT_EQ(error["meshyTaskId"].toString(), QStringLiteral("task-123"));
+        const auto text = error["content"].toArray().first().toObject().value("text").toString();
+        EXPECT_TRUE(text.contains("task-123"));
+        EXPECT_TRUE(text.contains(successfulDownload ? "write Meshy GLB" : "HTTP 500"));
+    }
+}
+
+#endif
 
 TEST_F(MeshyPredictorTest, DefaultBackendRemainsLocal)
 {

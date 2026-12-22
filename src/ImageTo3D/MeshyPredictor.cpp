@@ -102,7 +102,11 @@ MeshGenPredictor::Result MeshyPredictor::predict(const QImage& image,
     }
 
     const QString version = QCoreApplication::applicationVersion();
-    const QByteArray userAgent = "QtMeshEditor/" + (version.isEmpty() ? QByteArray("4.0.0") : version.toUtf8());
+    QByteArray userAgent = "QtMeshEditor";
+    if (!version.isEmpty()) userAgent += "/" + version.toUtf8();
+#ifdef QTMESHEDITOR_VERSION
+    else userAgent += "/" QTMESHEDITOR_VERSION;
+#endif
     QNetworkAccessManager network;
     QElapsedTimer clock;
     clock.start();
@@ -110,7 +114,7 @@ MeshGenPredictor::Result MeshyPredictor::predict(const QImage& image,
     QTimer cancelCheck;
     cancelCheck.setInterval(100);
     const auto request = [&](const QUrl& url, bool authenticated, const QByteArray& payload,
-                             const QString& operation, QByteArray& response, int& retryMs) -> QString {
+                             const QString& operation, QByteArray& response, int& retryMs, bool* rateLimited = nullptr) -> QString {
         if (!checkProgress(0, 0)) return cancelError;
         if (!remaining()) return timeoutError;
         QNetworkRequest req(url);
@@ -148,6 +152,12 @@ MeshGenPredictor::Result MeshyPredictor::predict(const QImage& image,
         reply->deleteLater();
         if (cancelled) return cancelError;
         if (!remaining() || !deadline.isActive()) return timeoutError;
+        // Only an idempotent status GET may retry. Never replay a paid POST.
+        if (status == 429 && rateLimited) {
+            *rateLimited = true;
+            if (retryMs <= 0) retryMs = 1000;
+            return {};
+        }
         if (status && (status < 200 || status >= 300))
             return QStringLiteral("Meshy: %1 returned HTTP %2.").arg(operation).arg(status);
         if (networkError != QNetworkReply::NoError || !status)
@@ -172,6 +182,7 @@ MeshGenPredictor::Result MeshyPredictor::predict(const QImage& image,
         || id.contains(QLatin1Char('/')) || id.contains(QLatin1Char('\\')))
         return fail(QStringLiteral("Meshy: create response did not contain a valid task ID."));
     result.meshyTaskId = id;
+    if (opts.meshyTaskCreated) opts.meshyTaskCreated(id);
     const QUrl taskUrl = endpoint(QStringLiteral("/openapi/v2/tasks/") + id);
     for (;;) {
         const QString status = task.value("status").toString();
@@ -185,20 +196,24 @@ MeshGenPredictor::Result MeshyPredictor::predict(const QImage& image,
             return fail(QStringLiteral("Meshy: task response did not contain a recognized status."));
         if (!checkProgress(std::clamp(task.value("progress").toInt(), 0, 100), 100))
             return fail(cancelError);
-        if (!remaining()) return fail(timeoutError);
-        if (retryMs > 0) {
-            QEventLoop loop;
-            QTimer::singleShot(int(std::min<qint64>(retryMs, remaining())), &loop, &QEventLoop::quit);
-            const auto connection = QObject::connect(&cancelCheck, &QTimer::timeout, &loop, [&] {
-                if (!checkProgress(0, 0)) loop.quit();
-            });
-            if (progress) cancelCheck.start();
-            loop.exec();
-            cancelCheck.stop();
-            QObject::disconnect(connection);
-        }
-        error = request(taskUrl, true, {}, QStringLiteral("polling the task"), response, retryMs);
-        if (!error.isEmpty()) return fail(error);
+        bool rateLimited;
+        do {
+            if (!remaining()) return fail(timeoutError);
+            if (retryMs > 0) {
+                QEventLoop loop;
+                QTimer::singleShot(int(std::min<qint64>(retryMs, remaining())), Qt::PreciseTimer, &loop, &QEventLoop::quit);
+                const auto connection = QObject::connect(&cancelCheck, &QTimer::timeout, &loop, [&] {
+                    if (!checkProgress(0, 0)) loop.quit();
+                });
+                if (progress) cancelCheck.start();
+                loop.exec();
+                cancelCheck.stop();
+                QObject::disconnect(connection);
+            }
+            rateLimited = false;
+            error = request(taskUrl, true, {}, QStringLiteral("polling the task"), response, retryMs, &rateLimited);
+            if (!error.isEmpty()) return fail(error);
+        } while (rateLimited);
         task = QJsonDocument::fromJson(response).object();
     }
 

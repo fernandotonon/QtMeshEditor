@@ -14619,27 +14619,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         return 2;
     }
 
-#ifndef ENABLE_ONNX
-    // The TRELLIS.2 sidecar backend has no ONNX dependency; only the local
-    // TripoSR/TripoSG paths need the ONNX build.
-    if (!useTrellis2 && !useMeshy) {
-        Q_UNUSED(resolution); Q_UNUSED(vertexColor); Q_UNUSED(noModel);
-        err() << "Error: this build was compiled without AI image-to-3D generation "
-                 "(rebuild with -DENABLE_ONNX=ON, or install the TRELLIS.2 runtime "
-                 "and use --backend trellis2)." << Qt::endl;
-        return 1;
-    }
-#endif
-    if (noModel) {
-        err() << "Error: --no-model given but TripoSR has no non-model fallback "
-                 "(unlike segmentation/in-betweening). Remove --no-model." << Qt::endl;
-        return 2;
-    }
-    QImage image(fi.absoluteFilePath());
-    if (image.isNull()) {
-        err() << "Error: failed to read image: " << inputPath << Qt::endl; return 1;
-    }
-
+    // Report invalid options before probing local runtime availability.
     const bool useSG = (backend == MeshGenPredictor::Backend::TripoSG);
     const bool useSplat = (backend == MeshGenPredictor::Backend::TripoSplat);
     if (!useSplat && splatOptionGiven) {
@@ -14664,6 +14644,27 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
             return 2;
         }
     }
+
+#ifndef ENABLE_ONNX
+    // Meshy and the TRELLIS.2 sidecar run independently of ONNX.
+    if (!useTrellis2 && !useMeshy) {
+        Q_UNUSED(resolution); Q_UNUSED(vertexColor); Q_UNUSED(noModel);
+        err() << "Error: this build was compiled without AI image-to-3D generation "
+                 "(rebuild with -DENABLE_ONNX=ON, or install the TRELLIS.2 runtime "
+                 "and use --backend trellis2)." << Qt::endl;
+        return 1;
+    }
+#endif
+    if (noModel) {
+        err() << "Error: --no-model given but TripoSR has no non-model fallback "
+                 "(unlike segmentation/in-betweening). Remove --no-model." << Qt::endl;
+        return 2;
+    }
+    QImage image(fi.absoluteFilePath());
+    if (image.isNull()) {
+        err() << "Error: failed to read image: " << inputPath << Qt::endl; return 1;
+    }
+
     const QString backendName =
         useMeshy ? QStringLiteral("meshy")
         : useSplat ? QStringLiteral("triposplat")
@@ -14746,6 +14747,11 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     opts.removeDegenerates = removeDegenerates;
     opts.textureSize     = textureSize;
     opts.backend         = backend;
+    if (useMeshy) {
+        opts.meshyTaskCreated = [](const QString& id) {
+            cliWrite(QStringLiteral("Meshy task: %1\n").arg(id));
+        };
+    }
     opts.flowSteps       = flowSteps;
     opts.guidanceScale   = guidance;
     opts.seed            = seed;
@@ -14893,7 +14899,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                 return 1;
             }
         }
-        cliWrite(QStringLiteral("Meshy task: %1\nWrote: %2\n").arg(res.meshyTaskId, outputPath));
+        cliWrite(QStringLiteral("Wrote: %1\n").arg(outputPath));
         return 0;
     }
     if (!res.warning.isEmpty())

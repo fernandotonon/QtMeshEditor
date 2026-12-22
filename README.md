@@ -40,7 +40,7 @@ Available on the [GitHub Actions Marketplace](https://github.com/marketplace/act
 **Versioning**
 
 - **Always follow the latest GitHub release** — use the Marketplace floating tag `fernandotonon/QtMeshEditor@v1` (same pattern as the [Marketplace example](https://github.com/marketplace/actions/qtmesheditor)). The composite action defaults to `image-tag: latest`, so the Docker CLI tracks the newest published `ghcr.io/fernandotonon/qtmesh` image.
-- **Reproducible builds** — pin the action and the container to the same semver as this repository’s `project(QtMeshEditor VERSION …)` in `CMakeLists.txt` (currently **4.0.0**). After bumping the version in CMake, run `./scripts/sync-doc-versions-from-cmake.sh` to refresh the pinned refs in `README.md` and the docs site fallback; CI enforces the match with `./scripts/sync-doc-versions-from-cmake.sh --check`.
+- **Reproducible builds** — pin the action and the container to the same semver as this repository’s `project(QtMeshEditor VERSION …)` in `CMakeLists.txt` (currently **4.1.0**). After bumping the version in CMake, run `./scripts/sync-doc-versions-from-cmake.sh` to refresh the pinned refs in `README.md` and the docs site fallback; CI enforces the match with `./scripts/sync-doc-versions-from-cmake.sh --check`.
 
 Pinned workflow template (action + `ghcr.io` image aligned):
 
@@ -58,10 +58,10 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run QtMesh scan
-        uses: fernandotonon/QtMeshEditor@4.0.0
+        uses: fernandotonon/QtMeshEditor@4.1.0
         with:
           command: scan
-          image-tag: "4.0.0"
+          image-tag: "4.1.0"
         env:
           QTMESH_CLOUD_TOKEN: ${{ secrets.QTMESH_CLOUD_TOKEN }}
 ```
@@ -86,37 +86,37 @@ Release tags are listed on the [releases page](https://github.com/fernandotonon/
 
 ```yaml
 # Validate a specific mesh
-- uses: fernandotonon/QtMeshEditor@4.0.0
+- uses: fernandotonon/QtMeshEditor@4.1.0
   with:
     command: validate
     input-file: ./models/character.fbx
-    image-tag: "4.0.0"
+    image-tag: "4.1.0"
 
 # Convert FBX → glTF
-- uses: fernandotonon/QtMeshEditor@4.0.0
+- uses: fernandotonon/QtMeshEditor@4.1.0
   with:
     command: convert
     input-file: ./models/character.fbx
     output-file: ./output/character.gltf2
-    image-tag: "4.0.0"
+    image-tag: "4.1.0"
 
 # Resample Mixamo animations (200+ keyframes → 30)
-- uses: fernandotonon/QtMeshEditor@4.0.0
+- uses: fernandotonon/QtMeshEditor@4.1.0
   with:
     command: anim
     input-file: ./animations/dance.fbx
     output-file: ./output/dance_optimized.fbx
     options: --resample 30
-    image-tag: "4.0.0"
+    image-tag: "4.1.0"
 
 # Get mesh info as JSON
-- uses: fernandotonon/QtMeshEditor@4.0.0
+- uses: fernandotonon/QtMeshEditor@4.1.0
   id: info
   with:
     command: info
     input-file: ./models/character.fbx
     options: --json
-    image-tag: "4.0.0"
+    image-tag: "4.1.0"
 
 # Docker (alternative — :latest tracks newest image; pin :3.4.0 to match semver action ref)
 # The image is multi-arch (linux/amd64 + linux/arm64), so it runs natively on
@@ -274,6 +274,12 @@ and uses credits from your Meshy account. It requests the `latest` geometry
 model and returns a textured GLB by default. To request Meshy remeshing, set
 `--target-tris` (MCP: `target_tris`) to 100–300,000; local game presets do not
 apply. The default backend remains local and does not upload your image.
+
+QtMesh retries rate-limited task polls within the original timeout. It never
+automatically resubmits a paid creation request. After submission, the CLI
+prints the Meshy task ID and MCP returns `meshyTaskId`, including on errors.
+Stopping the local wait does not cancel the remote task. Check its status
+before resubmitting to avoid paying twice.
 
 ---
 
