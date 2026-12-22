@@ -948,6 +948,26 @@ TEST_F(MainWindowTest, ModelPickerKeepsSelectionWhileNavigating)
     QMetaObject::invokeMethod(window->rootObject()->findChild<QObject*>("aiModelSettings"), "close");
 }
 
+TEST_F(MainWindowTest, MeshyKeyFieldIsMaskedAndClearsOnClose)
+{
+    if (!qEnvironmentVariable("MESHY_API_KEY").trimmed().isEmpty())
+        GTEST_SKIP() << "Environment key overrides manual entry";
+    window->show();
+    window->showAIModelSettings();
+    auto* dialog = window->rootObject()->findChild<QObject*>("aiModelSettings");
+    ASSERT_NE(dialog, nullptr);
+    auto* tabs = dialog->findChild<QObject*>("modelSettingsTabs");
+    auto* field = dialog->findChild<QObject*>("meshyKeyInput");
+    ASSERT_NE(tabs, nullptr);
+    ASSERT_NE(field, nullptr);
+    ASSERT_TRUE(tabs->setProperty("currentIndex", 3));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return field->property("visible").toBool(); }));
+    field->setProperty("text", "unsaved-secret");
+    EXPECT_NE(field->property("displayText").toString(), "unsaved-secret");
+    QMetaObject::invokeMethod(dialog, "close");
+    EXPECT_TRUE(QTest::qWaitFor([&] { return field->property("text").toString().isEmpty(); }));
+}
+
 TEST_F(MainWindowTest, ModelSettingsTextContrastInBothThemes)
 {
     window->show();

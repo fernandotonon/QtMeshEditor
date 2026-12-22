@@ -259,13 +259,34 @@ qtmesh vat face.glb --mode morph --encoding exr -o out/                # keyed m
 
 #### Optional Meshy image-to-3D
 
+Open **AI Model Settings → Settings → Meshy** and save your own API key.
+QtMesh uses macOS Keychain, Windows Credential Manager or Linux Secret
+Service (requires `/usr/bin/secret-tool` and an unlocked keyring).
+Choose **Move to OS storage** for an older plaintext key or **Remove saved
+key** to delete it. If the credential store is unavailable, launch
+QtMesh with `MESHY_API_KEY` set. The environment takes precedence.
+
+- **Editor** — In Object mode, open **AI: Image → 3D**, select an image,
+  choose **Meshy (cloud)** and click **Upload to Meshy and generate**.
+  QtMesh saves the textured GLB under `generated_meshes` in app storage
+  and imports it into the scene.
+- **Canvas** — Connect **Import image** to **Generate mesh**, select
+  `meshy` and run. Confirm each new upload. Cached output can be reused
+  without another request. Saved graphs contain the backend name only.
+
+Meshy is a paid external service. Only upload images you may share.
+Stopping locally may leave a billable task running. Check your Meshy
+account before retrying. A configured key enables the menu option.
+Meshy verifies the key when a request is submitted. **Auto** stays local.
+
 ```bash
 qtmesh generate3d photo.png --backend meshy -o model.glb
 qtmesh generate3d photo.png --backend meshy --no-color -o mesh-only.glb
 ```
 
-Set `MESHY_API_KEY` in the environment (or `ai/meshyApiKey` in Qt settings).
-In MCP, use `generate_mesh_from_image` with `backend: "meshy"` and an
+Set `MESHY_API_KEY` in the environment (or save your key in AI Model Settings).
+For MCP, explicitly set `MESHY_API_KEY` in the server environment. Desktop keys
+do not authorize paid MCP requests. Use `generate_mesh_from_image` with `backend: "meshy"` and an
 `image_path`; set `bake_texture: false` for mesh only. An omitted MCP
 `output` loads the result into the current scene.
 

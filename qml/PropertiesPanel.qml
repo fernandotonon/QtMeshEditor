@@ -2133,7 +2133,7 @@ Rectangle {
             // resolution comes from the Quality preset).
             Row {
                 spacing: 6
-                visible: !mgBackendCombo.t2Selected
+                visible: !mgBackendCombo.t2Selected && !mgBackendCombo.remote
                 Text {
                     text: "Resolution"
                     color: PropertiesPanelController.textColor
@@ -2185,8 +2185,11 @@ Rectangle {
                     // these rather than a positional currentIndex — the list
                     // previously hardcoded `currentIndex === 0/2` in 14 places,
                     // so inserting an entry silently rewired all of them.
-                    readonly property var backendIds: ["trellis2", "pixal3d", "triposr", "triposg", "triposplat"]
-                    readonly property string backendId: backendIds[currentIndex]
+                    readonly property var backendIds: (MeshGenController.localAvailable
+                        ? ["trellis2", "pixal3d", "triposr", "triposg", "triposplat"] : [])
+                        .concat(MeshGenController.meshyConfigured ? ["meshy"] : [])
+                    readonly property string backendId: backendIds[currentIndex] || ""
+                    readonly property bool remote: backendId === "meshy"
                     // Pixal3D rides the SAME trellis-cli runtime as TRELLIS.2,
                     // so every trellis-only control applies to both.
                     readonly property bool t2Selected: backendId === "trellis2"
@@ -2194,12 +2197,13 @@ Rectangle {
                     readonly property bool pxSelected: backendId === "pixal3d"
                     readonly property bool sgSelected: backendId === "triposg"
                     readonly property bool splatSelected: backendId === "triposplat"
-                    model: ["TRELLIS.2 (high quality" + (t2Ready ? ")" : ", needs runtime)"),
+                    model: (MeshGenController.localAvailable ? ["TRELLIS.2 (high quality" + (t2Ready ? ")" : ", needs runtime)"),
                             "Pixal3D" + (t2Ready ? "" : " (needs runtime)"),
                             "TripoSR (fast, textured)",
                             "TripoSG (best geometry)",
-                            "TripoSplat (Gaussians, detailed)"]
-                    currentIndex: t2Ready ? 0 : 2
+                            "TripoSplat (Gaussians, detailed)"] : [])
+                        .concat(MeshGenController.meshyConfigured ? ["Meshy (cloud)"] : [])
+                    currentIndex: !MeshGenController.localAvailable || t2Ready ? 0 : 2
                     // Switching to TripoSG snaps the tier picker to fp32 (its
                     // only geometry tier); the int8 option is meaningless there.
                     // TripoSplat's splat→mesh grid wants 1024 by default
@@ -2219,6 +2223,17 @@ Rectangle {
                     }
                 }
             }
+            Text {
+                visible: mgBackendCombo.remote
+                width: parent.width - 16
+                wrapMode: Text.Wrap
+                color: PropertiesPanelController.textColor
+                text: qsTr("Uploads the selected image to Meshy and spends account credits. Stopping locally may still incur charges.")
+            }
+            Column {
+                visible: !mgBackendCombo.remote
+                width: parent.width
+                spacing: 6
             // TripoSplat: what to expect (it is a long CPU run) and where the
             // raw Gaussians go.
             Text {
@@ -2751,15 +2766,27 @@ Rectangle {
                 enabled: !MeshGenController.busy
             }
 
+            }
+
             // Step 2: generate from the selected image. Disabled until one is
             // picked (or while busy). Builds the per-step progress list from
             // the enabled stages before kicking off.
             InspectorButton {
-                text: "Generate 3D"
-                clickEnabled: !MeshGenController.busy
+                text: mgBackendCombo.remote ? qsTr("Upload to Meshy and generate") : "Generate 3D"
+                clickEnabled: !MeshGenController.busy && mgBackendCombo.backendId !== ""
                     && MeshGenController.selectedImagePath.length > 0
                     && (!mgBackendCombo.t2Selected || mgBackendCombo.t2Ready)
                 onClicked: {
+                    if (mgBackendCombo.remote) {
+                        mgRoot.mgAiPending = false
+                        mgRoot.mgActiveIdx = 0
+                        mgRoot.mgActiveProgress = -1
+                        mgRoot.mgSteps = [{ key: "remote", label: "Meshy" }]
+                        mgWarning.text = ""
+                        mgStatus.text = qsTr("Submitting image…")
+                        MeshGenController.generateSelected(0, false, 0, {backend: "meshy"})
+                        return
+                    }
                     // Value-based, not positional: t2 covers BOTH trellis-cli
                     // families (TRELLIS.2 and Pixal3D), which share the sidecar
                     // path and so emit the same progress stages.
@@ -3026,6 +3053,10 @@ Rectangle {
                 function onStatusMessage(msg) { mgStatus.text = msg }
                 function onCompleted(result) {
                     mgRoot.mgActiveIdx = mgRoot.mgSteps.length   // all ✓
+                    if (result.meshyTaskId) {
+                        mgStatus.text = qsTr("Imported Meshy task %1 · %2").arg(result.meshyTaskId).arg(result.path)
+                        return
+                    }
                     mgStatus.text = "Done: " + result.vertexCount + " verts, "
                         + result.triangleCount + " tris"
                         + (result.guideNote ? " — shape guide: " + result.guideNote : "")

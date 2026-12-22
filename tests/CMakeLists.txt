@@ -358,6 +358,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/PartUnwrap.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/PillowResample.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshGenPredictor.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshySettings.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshyPredictor.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/GameReadyPresets.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/TripoSGPredictor.cpp
@@ -879,6 +880,8 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
 
     if(WIN32)
         target_link_libraries(qtmesh_test_common PUBLIC advapi32)
+    elseif(APPLE)
+        target_link_libraries(qtmesh_test_common PUBLIC "-framework Security" "-framework CoreFoundation")
     endif()
 
     # Performance capture (#869): the Mocap frame sources include Qt

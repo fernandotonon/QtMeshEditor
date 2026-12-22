@@ -2,6 +2,7 @@
 #include "AnimationControlController.h"
 #include "CanvasPlanner.h"
 #include "CanvasWorkflow.h"
+#include "ImageTo3D/MeshGenController.h"
 #include "EditorActions.h"
 #include "ImageTo3D/MeshGenPredictor.h"
 #include "ImageTo3D/Trellis2Predictor.h"
@@ -54,6 +55,13 @@ CanvasWorkspace *MainWindow::createCanvasWorkspace() {
     auto *canvas = new CanvasWorkspace(this);
     auto *workflow = new CanvasWorkflow(
         canvas, {}, MeshGenPredictor::isAvailable() || Trellis2Predictor::runtimeAvailable());
+    connect(MeshGenController::instance(), &MeshGenController::meshyConfigChanged,
+            workflow, &CanvasWorkflow::providersChanged);
+    workflow->confirmMeshyUpload = [this](const QString& path) {
+        return EditorDialogs::choose(this, tr("Generate with Meshy"),
+            tr("Upload %1 to Meshy and spend account credits? Stopping locally may still incur charges.").arg(path),
+            {tr("Cancel"), tr("Upload and generate")}) == 1;
+    };
     rootContext()->setContextProperty("workflow", workflow);
     connect(workflow, &CanvasWorkflow::changed, m_studio, &Studio::Session::assetsChanged);
     for (const auto &operation : workflow->operations()) {

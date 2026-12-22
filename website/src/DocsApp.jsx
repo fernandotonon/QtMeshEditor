@@ -18,6 +18,7 @@ const NAV = [
   { section: 'CLI Commands', items: [
     { id: 'cmd-info', label: 'info' },
     { id: 'cmd-fix', label: 'fix' },
+    { id: 'cmd-generate3d', label: 'generate3d' },
     { id: 'cmd-convert', label: 'convert' },
     { id: 'cmd-anim', label: 'anim' },
     { id: 'cmd-validate', label: 'validate' },
@@ -378,6 +379,16 @@ qtmesh turntable character.fbx -o preview.png --frames 12 --size 512`}</CodeBloc
               'qtmesh fix character.fbx --all',
               'qtmesh fix character.fbx --remove-degenerates --merge-materials',
             ]}
+          />
+
+          <CmdSection id="cmd-generate3d" name="generate3d" description="Turn an image into a mesh. Meshy uploads the image and spends account credits. Set MESHY_API_KEY or save a key in AI Model Settings → Settings → Meshy (OS credential store). Then choose Meshy in Object mode → AI: Image → 3D or in Canvas → Generate mesh. Stopping locally may still incur charges."
+            synopsis="qtmesh generate3d <image> --backend meshy -o <output.glb>"
+            options={[
+              ['--backend meshy', 'Use your Meshy account. Local backends remain available separately.'],
+              ['--no-color', 'Request geometry without textures.'],
+              ['-o <output.glb>', 'Save the original GLB.'],
+            ]}
+            examples={['qtmesh generate3d photo.png --backend meshy -o model.glb']}
           />
 
           <CmdSection id="cmd-convert" name="convert" description="Convert a 3D model between formats. Output format is determined by the file extension."

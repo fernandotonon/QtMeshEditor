@@ -3425,6 +3425,26 @@ namespace {
 constexpr int kFragmentedAtlasCharts = 1500;
 }  // namespace
 
+static QString importMeshyGlb(Manager* mgr, const QString& path, const QString& outputPath)
+{
+    if (outputPath.isEmpty()) {
+        const auto before = mgr->getEntities().size();
+        MeshImporterExporter::importer({path});
+        if (mgr->getEntities().size() <= before)
+            return QStringLiteral("could not load the Meshy GLB into the scene");
+    } else {
+        TransientImportSession session(mgr);
+        const QString importError = session.runImporter(path);
+        if (!importError.isEmpty()) return importError;
+        const auto& entities = session.importedEntities();
+        if (entities.size() != 1
+            || MeshImporterExporter::exporter(entities.first()->getParentSceneNode(),
+                   outputPath, CLIPipeline::formatForExtension(outputPath)) != 0)
+            return QStringLiteral("could not convert Meshy GLB; try a .glb output");
+    }
+    return {};
+}
+
 QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
 {
     // NOT blanket-gated on ENABLE_ONNX: the TRELLIS.2 backend runs through an
@@ -3603,6 +3623,11 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
     const bool useMeshy = opts.backend == MeshGenPredictor::Backend::Meshy;
     if (useMeshy && gamePreset)
         return makeErrorResult("'game_preset' applies only to local backends; use 'target_tris' with meshy.");
+    if (useMeshy) {
+        opts.meshyApiKey = qEnvironmentVariable("MESHY_API_KEY").trimmed();
+        if (opts.meshyApiKey.isEmpty())
+            return makeErrorResult("Set MESHY_API_KEY for paid Meshy requests over MCP.");
+    }
     if (args.contains("pixal_fov")) {
         const double f = args["pixal_fov"].toDouble(0.0);
         if (f <= 0.0 || f >= 180.0)
@@ -3751,13 +3776,7 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
             opts.splatGuidance = opts.guidanceScale;
     }
 
-    const QString backendName =
-        useMeshy ? QStringLiteral("meshy")
-        : useSplat ? QStringLiteral("triposplat")
-        : opts.backend == MeshGenPredictor::Backend::Trellis2 ? QStringLiteral("trellis2")
-        : opts.backend == MeshGenPredictor::Backend::Pixal3D ? QStringLiteral("pixal3d")
-        : opts.backend == MeshGenPredictor::Backend::TripoSG ? QStringLiteral("triposg")
-                                                             : QStringLiteral("triposr");
+    const QString backendName = MeshGenPredictor::backendName(opts.backend);
     SentryReporter::addBreadcrumb(QStringLiteral("ai.tool_call"),
         QStringLiteral("generate_mesh_from_image %1 res=%2 backend=%3")
             .arg(QFileInfo(imagePath).fileName()).arg(opts.sdfResolution)
@@ -3950,21 +3969,8 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
             const QString path = temp.filePath(QStringLiteral("meshy.glb"));
             const QString error = saveGlb(path);
             if (!error.isEmpty()) return generationError(error);
-            if (outputPath.isEmpty()) {
-                const auto before = mgr->getEntities().size();
-                MeshImporterExporter::importer({path});
-                if (mgr->getEntities().size() <= before)
-                    return generationError("could not load the Meshy GLB into the scene");
-            } else {
-                TransientImportSession session(mgr);
-                const QString importError = session.runImporter(path);
-                if (!importError.isEmpty()) return generationError(importError);
-                const auto& entities = session.importedEntities();
-                if (entities.size() != 1
-                    || MeshImporterExporter::exporter(entities.first()->getParentSceneNode(),
-                           outputPath, CLIPipeline::formatForExtension(outputPath)) != 0)
-                    return generationError("could not convert Meshy GLB; try a .glb output");
-            }
+            const auto importError = importMeshyGlb(mgr, path, outputPath);
+            if (!importError.isEmpty()) return generationError(importError);
         }
         QJsonObject result = makeSuccessResult(outputPath.isEmpty()
             ? QStringLiteral("Generated a Meshy mesh and loaded it into the scene.")
@@ -14387,7 +14393,7 @@ QJsonArray MCPServer::buildToolsList()
         props["remove_degenerates"] = QJsonObject{{"type", "boolean"}, {"description", "Drop zero-area, repeated-index and duplicate triangles from the result. Default true."}};
         props["inpaint_seams"] = QJsonObject{{"type", "boolean"}, {"description", "#1017: after baking, AI-fill the atlas gutter (texels no UV chart covered) with LaMa so filtering and MIPs pull continued texture across seams instead of the dilation pass's smeared border colour. Default FALSE — the model is a ~200 MB first-use download and several CPU-seconds. Requires bake_texture; falls back silently to the dilated bake when the model is unavailable."}};
         props["generate_pbr"] = QJsonObject{{"type", "boolean"}, {"description", "Synthesize normal + roughness maps from the baked diffuse (#404 PBRify) and bind them into the material — the polished-surface look (default true; requires bake_texture; fails soft to diffuse-only if the models are unavailable)."}};
-        props["backend"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"trellis2", "pixal3d", "triposr", "triposg", "triposplat", "meshy"}}, {"description", "Generation backend. DEFAULT: trellis2 when its runtime is installed on this machine, else triposr. meshy = opt-in Meshy v2; uploads the image and uses credits from MESHY_API_KEY (or ai/meshyApiKey), returns GLB. triposplat = VAST-AI TripoSplat (MIT): generates up to 262,144 3D Gaussians natively (no Python, CPU; ~13 min at flow_steps 10, ~25 min at the default 20), meshes them on a 1024^3 grid, simplifies to target_tris (default 150000) with a detail normal map and bakes the splat colours; also writes the raw splats as a 3DGS .ply (splat_output, default <output>_splats.ply) — the representation its demos render. Guidance must stay > 1 for it. Includes Meta's DINOv3 image encoder (DINOv3 License). trellis2 = Microsoft TRELLIS.2-4B (MIT) via the same trellis-cli runtime — highest quality, real PBR (base color/metallic/roughness) baked natively by QtMeshEditor WITHOUT NVIDIA nvdiffrast/nvdiffrec; pixal3d = TencentARC Pixal3D (MIT), a TRELLIS.2 fork that swaps the global DINOv3 cross-attention for view-aligned projection conditioning — an alternative to trellis2, same runtime, but needs its own pixal3d_* flow weights and has no res-512 texture flow (use resolution 1024 for textures); triposr = fast local single-pass LRM with color; triposg = 1.5B rectified-flow model — higher-fidelity GEOMETRY, slower, geometry-only."}};
+        props["backend"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"trellis2", "pixal3d", "triposr", "triposg", "triposplat", "meshy"}}, {"description", "Generation backend. DEFAULT: trellis2 when its runtime is installed on this machine, else triposr. meshy = opt-in Meshy v2; uploads the image and uses credits from MESHY_API_KEY (required for MCP), returns GLB. triposplat = VAST-AI TripoSplat (MIT): generates up to 262,144 3D Gaussians natively (no Python, CPU; ~13 min at flow_steps 10, ~25 min at the default 20), meshes them on a 1024^3 grid, simplifies to target_tris (default 150000) with a detail normal map and bakes the splat colours; also writes the raw splats as a 3DGS .ply (splat_output, default <output>_splats.ply) — the representation its demos render. Guidance must stay > 1 for it. Includes Meta's DINOv3 image encoder (DINOv3 License). trellis2 = Microsoft TRELLIS.2-4B (MIT) via the same trellis-cli runtime — highest quality, real PBR (base color/metallic/roughness) baked natively by QtMeshEditor WITHOUT NVIDIA nvdiffrast/nvdiffrec; pixal3d = TencentARC Pixal3D (MIT), a TRELLIS.2 fork that swaps the global DINOv3 cross-attention for view-aligned projection conditioning — an alternative to trellis2, same runtime, but needs its own pixal3d_* flow weights and has no res-512 texture flow (use resolution 1024 for textures); triposr = fast local single-pass LRM with color; triposg = 1.5B rectified-flow model — higher-fidelity GEOMETRY, slower, geometry-only."}};
         props["pixal_fov"] = QJsonObject{{"type", "number"}, {"description", "pixal3d only: horizontal field of view of the input image in DEGREES, which fixes the projection camera. Omit to use Pixal3D's own training value (49.13) — guessing mis-places the camera the whole backend depends on."}};
         props["no_naf"] = QJsonObject{{"type", "boolean"}, {"description", "pixal3d only: skip the NAF guided upsampler (removes the pixal3d_naf.gguf dependency, but the shape and texture stages lose their high-frequency projection branch). Default false."}};
         props["flow_steps"] = QJsonObject{{"type", "integer"}, {"description", "Flow-matching Euler steps. TripoSG: 1..200 (default 25; 50 = reference quality, 10 = fast preview). triposplat: 1..100 (default 20 = reference; 10 measured as reliable at half the time). Ignored by the other backends."}};

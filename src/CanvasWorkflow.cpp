@@ -1,4 +1,5 @@
 #include "CanvasWorkflow.h"
+#include "ImageTo3D/MeshySettings.h"
 #include "AIMotion/QtMeshT2M.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -224,7 +225,7 @@ bool available(const Operation &op, bool generatorAvailable) {
     if (op.name == "QtMesh text-to-motion")
         return AIMotion::QtMeshT2M::buildSupported();
     if (op.command == "generate3d")
-        return generatorAvailable;
+        return generatorAvailable || MeshySettings::configured();
 #ifndef ENABLE_ONNX
     if (op.command == "canvas-pbr" || op.command == "body" || op.name == "Upscale texture")
         return false;
@@ -298,6 +299,7 @@ void invalidate(QJsonArray &nodes, QString id) {
                 }
                 n.remove("artifact");
                 n.remove("thumbnail");
+                n.remove("meshyTaskId");
                 n.remove("stage");
                 n.remove("progress");
                 n.remove("status");
@@ -344,14 +346,21 @@ void CanvasWorkflow::commit(QJsonArray next) {
 }
 QVariantList CanvasWorkflow::operations() const {
     QVariantList result;
-    for (const auto &op : registry)
+    for (const auto &op : registry) {
+        auto parameters = op.parameters;
+        if (op.command == "generate3d" && MeshySettings::configured()) {
+            auto param = parameters.value("value").toMap();
+            param["choices"] = generators + QStringList{"meshy"};
+            parameters["value"] = param;
+        }
         result.append(QVariantMap{{"name", op.name},
                                   {"available", available(op, generatorAvailable)},
                                   {"input", op.input ? typeName(*op.input) : QString()},
                                   {"output", typeName(op.output)},
                                   {"secondary", op.secondary ? typeName(*op.secondary) : QString()},
                                   {"category", op.category},
-                                  {"parameters", op.parameters}});
+                                  {"parameters", parameters}});
+    }
     return result;
 }
 QVariantList CanvasWorkflow::cards() const {
@@ -413,7 +422,10 @@ QVariantList CanvasWorkflow::validate() const {
                  !QFileInfo(node.value("value").toString()).isFile() &&
                  !QFileInfo(node.value("artifact").toString()).isFile())
             reason = tr("Choose an existing source file.");
-        else if (!available(op, generatorAvailable))
+        else if (op.command == "generate3d" && node.value("value").toString() == "meshy") {
+            if (!MeshySettings::configured())
+                reason = tr("Configure Meshy in AI Model Settings.");
+        } else if ((op.command == "generate3d" && !generatorAvailable) || !available(op, generatorAvailable))
             reason = tr("Backend unavailable in this build.");
         else if (op.command == "generate3d" && !node.value("value").toString().isEmpty() &&
                  !generators.contains(node.value("value").toString()))
@@ -751,7 +763,7 @@ bool CanvasWorkflow::batch(const QString &sourceId, const QStringList &files) {
             const auto id = n.value("id").toString();
             if (!branch.contains(id))
                 continue;
-            for (auto key : {"artifact", "status", "stage", "thumbnail", "progress"})
+            for (auto key : {"artifact", "status", "stage", "thumbnail", "progress", "meshyTaskId"})
                 n.remove(key);
             n.remove("revisions");
             n["id"] = ids.value(id);
@@ -840,6 +852,7 @@ bool CanvasWorkflow::load(QString path) {
         n.remove("parent");
         n.remove("second");
         n.remove("status");
+        n.remove("meshyTaskId");
         n.remove("artifact");
         test.graph.append(n);
     }
@@ -1112,6 +1125,16 @@ void CanvasWorkflow::advance() {
         args << "--backend" << value;
     if (op.command == "optimize")
         args << "--reduction" << value;
+    if (op.command == "generate3d" && value == "meshy") {
+        if (!confirmMeshyUpload || !confirmMeshyUpload(input) || cancelled) {
+            finish(tr("Meshy upload cancelled"));
+            return;
+        }
+        if (!MeshySettings::configured()) {
+            finish(tr("Configure Meshy in AI Model Settings."));
+            return;
+        }
+    }
     process = new QProcess(this);
     auto *job = process;
 #ifdef Q_OS_UNIX
@@ -1125,6 +1148,13 @@ void CanvasWorkflow::advance() {
         connect(job, &QProcess::readyReadStandardOutput, this, [this, job, i] {
             while (job->canReadLine()) {
                 const auto line = job->readLine().trimmed();
+                if (line.startsWith("Meshy task: ")) {
+                    auto node = graph[i].toObject();
+                    node["meshyTaskId"] = QString::fromUtf8(line.mid(sizeof("Meshy task: ") - 1));
+                    graph[i] = node;
+                    emit changed();
+                    continue;
+                }
                 if (!line.startsWith("canvas-progress "))
                     continue;
                 const auto fields = line.split(' ');
