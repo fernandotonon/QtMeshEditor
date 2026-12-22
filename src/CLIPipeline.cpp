@@ -139,6 +139,8 @@
 #include <QImage>
 #include <QRegularExpression>
 #include <QImageReader>
+#include <QSaveFile>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QUuid>
 #ifdef ENABLE_ONNX
@@ -14214,7 +14216,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         }
         if (arg == "--backend") {
             if (i + 1 >= argc) {
-                err() << "Error: --backend requires trellis2, pixal3d, triposr, triposg or triposplat." << Qt::endl;
+                err() << "Error: --backend requires trellis2, pixal3d, triposr, triposg, triposplat or meshy." << Qt::endl;
                 return 2;
             }
             const QString b = QString::fromLocal8Bit(argv[++i]).toLower();
@@ -14226,7 +14228,9 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                 backend = MeshGenPredictor::Backend::Pixal3D;
             else if (b == "triposplat" || b == "splat")
                 backend = MeshGenPredictor::Backend::TripoSplat;
-            else { err() << "Error: --backend must be trellis2, pixal3d, triposr, triposg or triposplat." << Qt::endl; return 2; }
+            else if (b == "meshy")
+                backend = MeshGenPredictor::Backend::Meshy;
+            else { err() << "Error: --backend must be trellis2, pixal3d, triposr, triposg, triposplat or meshy." << Qt::endl; return 2; }
             backendSet = true;
             continue;
         }
@@ -14579,7 +14583,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                  "[--no-color] [--remove-bg] [--matting best|fast] [--quality fp32|int8] "
                  "[--no-smooth] [--no-refine] [--no-bake-texture] [--texture-size 1024] [--uv-layout parts|xatlas] "
                  "[--upscale-texture] [--no-pbr] [--keep-degenerates] "
-                 "[--backend trellis2|pixal3d|triposr|triposg|triposplat] [--flow-steps 25] [--guidance 7.0] "
+                 "[--backend trellis2|pixal3d|triposr|triposg|triposplat|meshy] [--flow-steps 25] [--guidance 7.0] "
                  "[--gaussians 262144] [--splat-out file.ply] [--no-splats] "
                  "[--seed 42] [--preset fast|balanced|high] [--game-preset ID] [--target-tris 0|1..10000000]"
                  " [--texture-supersample 1|2] [--tex-res 512|1024] [--no-source]"
@@ -14593,7 +14597,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         err() << "  Default backend: trellis2 when its runtime is installed "
                  "(ai/trellis2/install.py), else triposr. --seed/--preset "
                  "apply to trellis2; --target-tris (game-ready simplify + "
-                 "detail-normal bake) applies to every backend, as does "
+                 "detail-normal bake) applies to the local backends, as does "
                  "--game-preset (" << GameReady::ids().join("|") << "; the "
                  "roblox-* presets enforce Roblox's 4k / 20k triangle and "
                  "1024 px texture upload limits). Custom values: --target-tris "
@@ -14603,6 +14607,9 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                  "generates the source image first (FLUX.2-klein-4B via "
                  "stable-diffusion.cpp — download it in AI Model Settings, or "
                  "any SD checkpoint via --image-model)." << Qt::endl;
+        err() << "  --backend meshy uses MESHY_API_KEY (or ai/meshyApiKey), uploads the image, "
+                 "and uses Meshy credits. --no-color or --no-bake-texture requests mesh only; "
+                 "--target-tris 100..300000 opts into Meshy remeshing." << Qt::endl;
         return 2;
     }
     // Prompt mode: generate the source image first, then run the normal
@@ -14662,28 +14669,13 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     // Everything gated on this flag applies to both.
     const bool useTrellis2 =
         MeshGenPredictor::isTrellisRuntime(backend);
-
-#ifndef ENABLE_ONNX
-    // The TRELLIS.2 sidecar backend has no ONNX dependency; only the local
-    // TripoSR/TripoSG paths need the ONNX build.
-    if (!useTrellis2) {
-        Q_UNUSED(resolution); Q_UNUSED(vertexColor); Q_UNUSED(noModel);
-        err() << "Error: this build was compiled without AI image-to-3D generation "
-                 "(rebuild with -DENABLE_ONNX=ON, or install the TRELLIS.2 runtime "
-                 "and use --backend trellis2)." << Qt::endl;
-        return 1;
-    }
-#endif
-    if (noModel) {
-        err() << "Error: --no-model given but TripoSR has no non-model fallback "
-                 "(unlike segmentation/in-betweening). Remove --no-model." << Qt::endl;
+    const bool useMeshy = backend == MeshGenPredictor::Backend::Meshy;
+    if (useMeshy && !gamePreset.isEmpty()) {
+        err() << "Error: --game-preset applies only to local backends; use --target-tris with meshy." << Qt::endl;
         return 2;
     }
-    QImage image(fi.absoluteFilePath());
-    if (image.isNull()) {
-        err() << "Error: failed to read image: " << inputPath << Qt::endl; return 1;
-    }
 
+    // Report invalid options before probing local runtime availability.
     const bool useSG = (backend == MeshGenPredictor::Backend::TripoSG);
     const bool useSplat = (backend == MeshGenPredictor::Backend::TripoSplat);
     if (!useSplat && splatOptionGiven) {
@@ -14708,8 +14700,30 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
             return 2;
         }
     }
+
+#ifndef ENABLE_ONNX
+    // Meshy and the TRELLIS.2 sidecar run independently of ONNX.
+    if (!useTrellis2 && !useMeshy) {
+        Q_UNUSED(resolution); Q_UNUSED(vertexColor); Q_UNUSED(noModel);
+        err() << "Error: this build was compiled without AI image-to-3D generation "
+                 "(rebuild with -DENABLE_ONNX=ON, or install the TRELLIS.2 runtime "
+                 "and use --backend trellis2)." << Qt::endl;
+        return 1;
+    }
+#endif
+    if (noModel) {
+        err() << "Error: --no-model given but TripoSR has no non-model fallback "
+                 "(unlike segmentation/in-betweening). Remove --no-model." << Qt::endl;
+        return 2;
+    }
+    QImage image(fi.absoluteFilePath());
+    if (image.isNull()) {
+        err() << "Error: failed to read image: " << inputPath << Qt::endl; return 1;
+    }
+
     const QString backendName =
-        useSplat ? QStringLiteral("triposplat")
+        useMeshy ? QStringLiteral("meshy")
+        : useSplat ? QStringLiteral("triposplat")
         : backend == MeshGenPredictor::Backend::Pixal3D ? QStringLiteral("pixal3d")
         : useTrellis2 ? QStringLiteral("trellis2")
         : (useSG ? QStringLiteral("triposg") : QStringLiteral("triposr"));
@@ -14756,7 +14770,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         // back to the untextured clay result with a warning).
         if (bake)
             MeshGenPredictor::ensureModelBlocking(quality);
-    } else {
+    } else if (!useMeshy) {
         const QString enc = MeshGenPredictor::ensureModelBlocking(quality);
         if (enc.isEmpty() || !MeshGenPredictor::modelsPresent(quality)) {
             err() << "  (looked for models in: "
@@ -14771,7 +14785,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         }
     }
 
-    if (!initOgreHeadless()) return 1;
+    if (!useMeshy && !initOgreHeadless()) return 1;
 
     MeshGenPredictor::Options opts;
     opts.sdfResolution   = resolution;
@@ -14789,6 +14803,11 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     opts.removeDegenerates = removeDegenerates;
     opts.textureSize     = textureSize;
     opts.backend         = backend;
+    if (useMeshy) {
+        opts.meshyTaskCreated = [](const QString& id) {
+            cliWrite(QStringLiteral("Meshy task: %1\n").arg(id));
+        };
+    }
     opts.flowSteps       = flowSteps;
     opts.guidanceScale   = guidance;
     opts.seed            = seed;
@@ -14890,6 +14909,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                 case MeshGenPredictor::Stage::Refine: label = "Refine"; break;
                 case MeshGenPredictor::Stage::Bake: label = "Bake"; break;
                 case MeshGenPredictor::Stage::Color: label = "Color"; break;
+                case MeshGenPredictor::Stage::Remote: label = "Meshy"; break;
                 }
                 cliWrite(QStringLiteral("canvas-progress %1 %2 %3\n").arg(QString::fromLatin1(label)).arg(done).arg(total));
             }
@@ -14902,6 +14922,41 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     if (!res.ok) {
         err() << "Error: image-to-3D failed: " << res.error << Qt::endl;
         return 1;
+    }
+    if (useMeshy) {
+        const QFileInfo output(outputPath);
+        if (output.suffix().compare(QStringLiteral("glb"), Qt::CaseInsensitive) == 0) {
+            QSaveFile file(output.absoluteFilePath());
+            if (!file.open(QIODevice::WriteOnly) || file.write(res.glbData) != res.glbData.size()
+                || !file.commit()) {
+                err() << "Error: could not write Meshy GLB: " << file.errorString() << Qt::endl;
+                return 1;
+            }
+        } else {
+            QTemporaryDir temp;
+            if (!temp.isValid()) {
+                err() << "Error: could not create a temporary directory for the Meshy GLB." << Qt::endl;
+                return 1;
+            }
+            QFile file(temp.filePath(QStringLiteral("meshy.glb")));
+            if (!file.open(QIODevice::WriteOnly) || file.write(res.glbData) != res.glbData.size()
+                || !file.flush()) {
+                err() << "Error: could not stage Meshy GLB: " << file.errorString() << Qt::endl;
+                return 1;
+            }
+            file.close();
+            if (!initOgreHeadless()) return 1;
+            MeshImporterExporter::importer({file.fileName()});
+            const auto& entities = Manager::getSingleton()->getEntities();
+            if (entities.size() != 1
+                || MeshImporterExporter::exporter(entities.first()->getParentSceneNode(),
+                       output.absoluteFilePath(), formatForExtension(outputPath)) != 0) {
+                err() << "Error: could not convert Meshy GLB; try a .glb output." << Qt::endl;
+                return 1;
+            }
+        }
+        cliWrite(QStringLiteral("Wrote: %1\n").arg(outputPath));
+        return 0;
     }
     if (!res.warning.isEmpty())
         err() << "Warning: " << res.warning << Qt::endl;

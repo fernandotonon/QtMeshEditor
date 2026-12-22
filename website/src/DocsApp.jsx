@@ -3,6 +3,12 @@ import s from './DocsApp.module.css';
 import useQtmeshActionRef from './hooks/useQtmeshActionRef';
 
 const NAV = [
+  { section: 'QtMesh Platform', items: [
+    { id: 'workspaces', label: 'Getting around' },
+    { id: 'workspace-editor', label: 'Editor' },
+    { id: 'workspace-canvas', label: 'Canvas' },
+    { id: 'workspace-studio', label: 'Studio' },
+  ]},
   { section: 'Getting Started', items: [
     { id: 'installation', label: 'Installation' },
     { id: 'file-associations', label: 'Open 3D Files' },
@@ -114,11 +120,12 @@ function CmdSection({ id, name, synopsis, description, examples, options, childr
 }
 
 export default function DocsApp() {
-  const [active, setActive] = useState('installation');
+  const [active, setActive] = useState('workspaces');
   const [menuOpen, setMenuOpen] = useState(false);
   const { actionRef: qtmeshActionRef, imageTag: qtmeshImageTag } = useQtmeshActionRef();
 
   useEffect(() => {
+    document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -169,7 +176,7 @@ export default function DocsApp() {
         <div className={s.topBar}>
           <div className={s.topBarBrand}>
             <p className={s.topBarKicker}>Documentation</p>
-            <h1 className={s.topBarTitle}>qtmesh CLI Reference</h1>
+            <h1 className={s.topBarTitle}>QtMesh Platform guides & CLI reference</h1>
           </div>
           <nav className={s.topBarActions} aria-label="Documentation links">
             <a href="./index.html" className={s.topBarLinkSecondary}>
@@ -183,11 +190,36 @@ export default function DocsApp() {
 
         <div className={s.mainInner}>
 
+          <section className={s.section} id="workspaces">
+            <h2 className={s.sectionTitle}>Getting around QtMesh Platform 4</h2>
+            <p className={s.para}>Use the workspace switcher in the top toolbar to move between Editor, Canvas, and Studio. You can start in any workspace. The installer and desktop executable still use the QtMeshEditor name.</p>
+            <p className={s.para}><a href="#installation">Install the platform</a> or <a href="./index.html#editor">watch the 34-second tour</a>. You can edit a mesh or plan a storyboard without installing AI models.</p>
+          </section>
+
+          <section className={s.section} id="workspace-editor">
+            <h2 className={s.sectionTitle}>Editor · Inspect a model</h2>
+            <p className={s.para}>Select Editor and drop a GLB or FBX into the viewport. Select an object in the Scene tab at the bottom. In Object mode, use the tools on the right to inspect its properties. Switch to Animation to preview clips and check how the mesh bends.</p>
+            <p className={s.para}>Use History at the bottom to review changes. Drag the panel edges to give the viewport more room. See <a href="#file-associations">opening 3D files</a> for supported desktop file associations.</p>
+          </section>
+
+          <section className={s.section} id="workspace-canvas">
+            <h2 className={s.sectionTitle}>Canvas · Build an animated character</h2>
+            <p className={s.para}>Choose <strong>Templates → Animated character - TRELLIS</strong>. Edit the full-body prompt. On the final <strong>Export model</strong> card, keep <strong>GLB</strong> selected and run the workflow. The graph generates an image, reconstructs a mesh with TRELLIS.2, and rigs it. Kimodo creates walk, run, idle, and jump clips on the same skeleton.</p>
+            <p className={s.para}>Install the image, reconstruction, rigging, and motion models separately before running the template. Open the exported GLB in Editor to check the skin weights and motion. See the <a href="https://github.com/fernandotonon/QtMeshEditor/blob/master/docs/agentic-canvas.md">Canvas guide</a> for individual steps and reusable workflows.</p>
+          </section>
+
+          <section className={s.section} id="workspace-studio">
+            <h2 className={s.sectionTitle}>Studio · Make a first cut</h2>
+            <p className={s.para}>Choose <strong>Studio → New</strong> and save a <Code>.qtstudio</Code> project in a writable folder. For a first shot, install FFmpeg, select a local image, set the duration, and choose <strong>Generate take</strong>. Press Play, select the take you want, and choose <strong>Approve take</strong>.</p>
+            <p className={s.para}>Choose a language and voice, enter narration and subtitles, then select <strong>Export MP4</strong>. For another language, edit the localized text and reuse the approved visuals. Speech requires a local voice provider.</p>
+            <p className={s.para}>Read the <a href="https://github.com/fernandotonon/QtMeshEditor/blob/master/docs/studio/README.md">Studio guide</a> or set up <a href="https://github.com/fernandotonon/QtMeshEditor/blob/master/docs/studio/video.md">local Wan generation, Ogre renders, or Blender Cycles</a>.</p>
+          </section>
+
           {/* ─── Getting Started ─── */}
 
           <section className={s.section} id="installation">
             <h2 className={s.sectionTitle}>Installation</h2>
-            <p className={s.para}>qtmesh is the command-line interface bundled with QtMesh Editor. It supports 40+ 3D formats and runs on Windows, macOS, and Linux.</p>
+            <p className={s.para}>qtmesh is the command-line interface bundled with QtMesh Platform. It supports 40+ 3D formats and runs on Windows, macOS, and Linux.</p>
 
             <h3 className={s.subsection}>Package Managers</h3>
             <CodeBlock>{`# Windows (WinGet)
@@ -2026,7 +2058,7 @@ fi`}</CodeBlock>
           </section>
 
           <footer style={{ borderTop: '1px solid var(--stroke)', padding: '2rem 0', marginTop: '3rem', color: 'var(--text-muted)', fontSize: '0.85rem', textAlign: 'center' }}>
-            <a href="./index.html" style={{ color: 'var(--accent-1)', textDecoration: 'none' }}>QtMesh Editor</a>
+            <a href="./index.html" style={{ color: 'var(--accent-1)', textDecoration: 'none' }}>QtMesh Platform</a>
             {' '}&middot;{' '}
             <a href="https://github.com/fernandotonon/QtMeshEditor" target="_blank" rel="noopener" style={{ color: 'var(--accent-1)', textDecoration: 'none' }}>GitHub</a>
             {' '}&middot;{' '}

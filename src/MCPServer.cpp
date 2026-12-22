@@ -149,6 +149,8 @@
 #include <QFile>
 #include <QDir>
 #include <QScopeGuard>
+#include <QSaveFile>
+#include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QImage>
 #include <QBuffer>
@@ -3615,10 +3617,15 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
             opts.backend = MeshGenPredictor::Backend::Pixal3D;
         else if (b == "triposplat" || b == "splat")
             opts.backend = MeshGenPredictor::Backend::TripoSplat;
+        else if (b == "meshy")
+            opts.backend = MeshGenPredictor::Backend::Meshy;
         else if (!b.isEmpty())
             return makeErrorResult(
-                "'backend' must be 'trellis2', 'pixal3d', 'triposr', 'triposg' or 'triposplat'.");
+                "'backend' must be 'trellis2', 'pixal3d', 'triposr', 'triposg', 'triposplat' or 'meshy'.");
     }
+    const bool useMeshy = opts.backend == MeshGenPredictor::Backend::Meshy;
+    if (useMeshy && gamePreset)
+        return makeErrorResult("'game_preset' applies only to local backends; use 'target_tris' with meshy.");
     if (args.contains("pixal_fov")) {
         const double f = args["pixal_fov"].toDouble(0.0);
         if (f <= 0.0 || f >= 180.0)
@@ -3768,7 +3775,8 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
     }
 
     const QString backendName =
-        useSplat ? QStringLiteral("triposplat")
+        useMeshy ? QStringLiteral("meshy")
+        : useSplat ? QStringLiteral("triposplat")
         : opts.backend == MeshGenPredictor::Backend::Trellis2 ? QStringLiteral("trellis2")
         : opts.backend == MeshGenPredictor::Backend::Pixal3D ? QStringLiteral("pixal3d")
         : opts.backend == MeshGenPredictor::Backend::TripoSG ? QStringLiteral("triposg")
@@ -3780,7 +3788,7 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
 
 #ifndef ENABLE_ONNX
     // Both trellis-cli families run out of process, so neither needs ONNX.
-    if (!MeshGenPredictor::isTrellisRuntime(opts.backend))
+    if (!MeshGenPredictor::isTrellisRuntime(opts.backend) && !useMeshy)
         return makeErrorResult(
             "This build was compiled without local AI image-to-3D generation "
             "(rebuild with -DENABLE_ONNX=ON, or install the TRELLIS.2 runtime "
@@ -3880,7 +3888,7 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
         // ensure (absent models fall back to clay with a warning).
         if (opts.bakeTexture)
             MeshGenPredictor::ensureModelBlocking(opts.quality);
-    } else {
+    } else if (!useMeshy) {
         const QString enc = MeshGenPredictor::ensureModelBlocking(opts.quality);
         if (enc.isEmpty() || !MeshGenPredictor::modelsPresent(opts.quality))
             return makeErrorResult(
@@ -3911,6 +3919,7 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
                 {MeshGenPredictor::Stage::Refine,  QStringLiteral("refining the surface")},
                 {MeshGenPredictor::Stage::Bake,    QStringLiteral("baking the texture")},
                 {MeshGenPredictor::Stage::Color,   QStringLiteral("colouring")},
+                {MeshGenPredictor::Stage::Remote,  QStringLiteral("generating with Meshy")},
             };
             emit toolProgress(QStringLiteral("generate_mesh_from_image"),
                               names.value(stage, QStringLiteral("working")), done, total);
@@ -3930,11 +3939,64 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
     MeshGenPredictor::Result res = MeshGenPredictor::predict(
         image, MeshGenPredictor::encoderModelPath(opts.quality),
         MeshGenPredictor::decoderModelPath(), opts, reportProgress);
+    const auto generationError = [&res](const QString& message) {
+        if (res.meshyTaskId.isEmpty()) return makeErrorResult(message);
+        auto result = makeErrorResult(message + QStringLiteral("\nMeshy task: ") + res.meshyTaskId);
+        result["meshyTaskId"] = res.meshyTaskId;
+        return result;
+    };
     if (!res.ok)
-        return makeErrorResult(res.error.isEmpty()
+        return generationError(res.error.isEmpty()
             ? (m_toolCancelRequested ? QStringLiteral("cancelled")
                                      : QStringLiteral("image-to-3D failed"))
             : res.error);
+
+    if (useMeshy) {
+        const QString output = args.value("output").toString().trimmed();
+        const QString outputPath = output.isEmpty() ? QString() : QFileInfo(output).absoluteFilePath();
+        const auto saveGlb = [&res](const QString& path) -> QString {
+            QSaveFile file(path);
+            if (!file.open(QIODevice::WriteOnly) || file.write(res.glbData) != res.glbData.size()
+                || !file.commit())
+                return QStringLiteral("could not write Meshy GLB: %1").arg(file.errorString());
+            return {};
+        };
+        if (QFileInfo(outputPath).suffix().compare(QStringLiteral("glb"), Qt::CaseInsensitive) == 0) {
+            const QString error = saveGlb(outputPath);
+            if (!error.isEmpty()) return generationError(error);
+        } else {
+            Manager* mgr = Manager::getSingletonPtr();
+            if (!mgr) return generationError("scene unavailable for Meshy GLB import");
+            QTemporaryDir temp;
+            if (!temp.isValid())
+                return generationError("could not create a temporary directory for the Meshy GLB");
+            const QString path = temp.filePath(QStringLiteral("meshy.glb"));
+            const QString error = saveGlb(path);
+            if (!error.isEmpty()) return generationError(error);
+            if (outputPath.isEmpty()) {
+                const auto before = mgr->getEntities().size();
+                MeshImporterExporter::importer({path});
+                if (mgr->getEntities().size() <= before)
+                    return generationError("could not load the Meshy GLB into the scene");
+            } else {
+                TransientImportSession session(mgr);
+                const QString importError = session.runImporter(path);
+                if (!importError.isEmpty()) return generationError(importError);
+                const auto& entities = session.importedEntities();
+                if (entities.size() != 1
+                    || MeshImporterExporter::exporter(entities.first()->getParentSceneNode(),
+                           outputPath, CLIPipeline::formatForExtension(outputPath)) != 0)
+                    return generationError("could not convert Meshy GLB; try a .glb output");
+            }
+        }
+        QJsonObject result = makeSuccessResult(outputPath.isEmpty()
+            ? QStringLiteral("Generated a Meshy mesh and loaded it into the scene.")
+            : QStringLiteral("Generated a Meshy mesh and saved it."));
+        if (!outputPath.isEmpty()) result["meshPath"] = outputPath;
+        result["backend"] = backendName;
+        result["meshyTaskId"] = res.meshyTaskId;
+        return result;
+    }
 
     // Optional Real-ESRGAN 2x on the baked diffuse (best-effort; keeps the
     // un-upscaled texture on any failure — same policy as the CLI).
@@ -14325,13 +14387,13 @@ QJsonArray MCPServer::buildToolsList()
         props["image_model"] = QJsonObject{{"type", "string"}, {"description", "With 'prompt': override the image-generation model (an SD checkpoint name from the sd_models directory; default: FLUX.2-klein-4B when downloaded, else the last-used SD model)."}};
         props["output"] = QJsonObject{{"type", "string"}, {"description", "Optional path to save the generated mesh (e.g. /tmp/out.glb). If omitted, the mesh is loaded into the current scene instead."}};
         props["resolution"] = QJsonObject{{"type", "integer"}, {"description", "Marching-cubes grid resolution 16..1024 (default 256; 128 is a fast/preview tier). Higher = more detail + slower. Cost is res^3 floats in RAM: 512~=0.5 GB, 768~=1.7 GB, 1024~=4.3 GB. (TripoSR's encoder input is fixed at 512^2, so its detail gains taper off above 512; TripoSG uses a 224^2 DINOv2 encoder and this is purely the extraction grid.)"}};
-        props["vertex_color"] = QJsonObject{{"type", "boolean"}, {"description", "TripoSR only: bake its predicted per-vertex color (default true). Ignored by triposg (geometry-only — colour comes from the AI texture pass)."}};
+        props["vertex_color"] = QJsonObject{{"type", "boolean"}, {"description", "TripoSR: bake its predicted per-vertex color (default true). Meshy: false requests mesh only. Ignored by triposg (geometry-only — colour comes from the AI texture pass)."}};
         props["remove_bg"] = QJsonObject{{"type", "boolean"}, {"description", "Run background removal on the image first. Default false for TripoSR/TripoSG; default true for triposplat/trellis2/pixal3d (those backends always need a subject matte — omit the field to get the backend default). Recommended for photos with a background. Falls back to the raw image if the model is unavailable."}};
         props["matting"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"best", "fast"}}, {"description", "Matting tier for remove_bg (#1016): 'best' = BiRefNet 1024px (default; MIT, ~930 MB, measured ~3x crisper edges on hair/fur), 'fast' = U2Net 320px (opt-out). 'best' degrades to 'fast' when its model is unavailable."}};
         props["quality"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"fp32", "int8"}}, {"description", "Precision/size tier, downloaded on demand. TripoSR: fp32 = best (~1.7GB), int8 = smallest with slight quality loss (~430MB). TripoSG: fp32 only (int8 degrades geometry) — int8 is silently upgraded to fp32."}};
         props["smooth"] = QJsonObject{{"type", "boolean"}, {"description", "Taubin-smooth the extracted mesh to remove marching-cubes stair-stepping (default true; volume-preserving)."}};
         props["refine"] = QJsonObject{{"type", "boolean"}, {"description", "After smoothing, Newton-project each vertex back onto the network's true iso-surface via extra decoder queries (default true; recovers grid-quantized detail)."}};
-        props["bake_texture"] = QJsonObject{{"type", "boolean"}, {"description", "TripoSR only: bake a real diffuse texture (xatlas unwrap + per-texel decoder color) instead of per-vertex colors (default true; falls back to vertex colors if the bake fails). Ignored by triposg (its colour comes from the GUI AI-texture pass; the CLI/MCP triposg mesh is geometry-only)."}};
+        props["bake_texture"] = QJsonObject{{"type", "boolean"}, {"description", "TripoSR: bake a real diffuse texture (xatlas unwrap + per-texel decoder color) instead of per-vertex colors (default true; falls back to vertex colors if the bake fails). Meshy: false requests mesh only. Ignored by triposg (its colour comes from the GUI AI-texture pass; the CLI/MCP triposg mesh is geometry-only)."}};
         props["texture_size"] = QJsonObject{{"type", "integer"}, {"description", "Baked-texture resolution, any value 64..8192 (default 1024; GUI default for TRELLIS.2 is 2048). xatlas treats it as a hint, so the atlas can land slightly larger. Overrides game_preset's texture cap when both are given (past a Roblox limit it is honoured and flagged). TRELLIS.2's texture VOLUME is a separate knob: tex_res 512|1024."}};
         {
             QStringList guideIds;
@@ -14361,7 +14423,7 @@ QJsonArray MCPServer::buildToolsList()
         props["remove_degenerates"] = QJsonObject{{"type", "boolean"}, {"description", "Drop zero-area, repeated-index and duplicate triangles from the result. Default true."}};
         props["inpaint_seams"] = QJsonObject{{"type", "boolean"}, {"description", "#1017: after baking, AI-fill the atlas gutter (texels no UV chart covered) with LaMa so filtering and MIPs pull continued texture across seams instead of the dilation pass's smeared border colour. Default FALSE — the model is a ~200 MB first-use download and several CPU-seconds. Requires bake_texture; falls back silently to the dilated bake when the model is unavailable."}};
         props["generate_pbr"] = QJsonObject{{"type", "boolean"}, {"description", "Synthesize normal + roughness maps from the baked diffuse (#404 PBRify) and bind them into the material — the polished-surface look (default true; requires bake_texture; fails soft to diffuse-only if the models are unavailable)."}};
-        props["backend"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"trellis2", "pixal3d", "triposr", "triposg", "triposplat"}}, {"description", "Generation backend. DEFAULT: trellis2 when its runtime is installed on this machine, else triposr. triposplat = VAST-AI TripoSplat (MIT): generates up to 262,144 3D Gaussians natively (no Python, CPU; ~13 min at flow_steps 10, ~25 min at the default 20), meshes them on a 1024^3 grid, simplifies to target_tris (default 150000) with a detail normal map and bakes the splat colours; also writes the raw splats as a 3DGS .ply (splat_output, default <output>_splats.ply) — the representation its demos render. Guidance must stay > 1 for it. Includes Meta's DINOv3 image encoder (DINOv3 License). trellis2 = Microsoft TRELLIS.2-4B (MIT) via the same trellis-cli runtime — highest quality, real PBR (base color/metallic/roughness) baked natively by QtMeshEditor WITHOUT NVIDIA nvdiffrast/nvdiffrec; pixal3d = TencentARC Pixal3D (MIT), a TRELLIS.2 fork that swaps the global DINOv3 cross-attention for view-aligned projection conditioning — an alternative to trellis2, same runtime, but needs its own pixal3d_* flow weights and has no res-512 texture flow (use resolution 1024 for textures); triposr = fast local single-pass LRM with color; triposg = 1.5B rectified-flow model — higher-fidelity GEOMETRY, slower, geometry-only."}};
+        props["backend"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"trellis2", "pixal3d", "triposr", "triposg", "triposplat", "meshy"}}, {"description", "Generation backend. DEFAULT: trellis2 when its runtime is installed on this machine, else triposr. meshy = opt-in Meshy v2; uploads the image and uses credits from MESHY_API_KEY (or ai/meshyApiKey), returns GLB. triposplat = VAST-AI TripoSplat (MIT): generates up to 262,144 3D Gaussians natively (no Python, CPU; ~13 min at flow_steps 10, ~25 min at the default 20), meshes them on a 1024^3 grid, simplifies to target_tris (default 150000) with a detail normal map and bakes the splat colours; also writes the raw splats as a 3DGS .ply (splat_output, default <output>_splats.ply) — the representation its demos render. Guidance must stay > 1 for it. Includes Meta's DINOv3 image encoder (DINOv3 License). trellis2 = Microsoft TRELLIS.2-4B (MIT) via the same trellis-cli runtime — highest quality, real PBR (base color/metallic/roughness) baked natively by QtMeshEditor WITHOUT NVIDIA nvdiffrast/nvdiffrec; pixal3d = TencentARC Pixal3D (MIT), a TRELLIS.2 fork that swaps the global DINOv3 cross-attention for view-aligned projection conditioning — an alternative to trellis2, same runtime, but needs its own pixal3d_* flow weights and has no res-512 texture flow (use resolution 1024 for textures); triposr = fast local single-pass LRM with color; triposg = 1.5B rectified-flow model — higher-fidelity GEOMETRY, slower, geometry-only."}};
         props["pixal_fov"] = QJsonObject{{"type", "number"}, {"description", "pixal3d only: horizontal field of view of the input image in DEGREES, which fixes the projection camera. Omit to use Pixal3D's own training value (49.13) — guessing mis-places the camera the whole backend depends on."}};
         props["no_naf"] = QJsonObject{{"type", "boolean"}, {"description", "pixal3d only: skip the NAF guided upsampler (removes the pixal3d_naf.gguf dependency, but the shape and texture stages lose their high-frequency projection branch). Default false."}};
         props["flow_steps"] = QJsonObject{{"type", "integer"}, {"description", "Flow-matching Euler steps. TripoSG: 1..200 (default 25; 50 = reference quality, 10 = fast preview). triposplat: 1..100 (default 20 = reference; 10 measured as reliable at half the time). Ignored by the other backends."}};
@@ -14375,7 +14437,7 @@ QJsonArray MCPServer::buildToolsList()
             for (const QString& id : GameReady::ids()) presetEnum.append(id);
             props["game_preset"] = QJsonObject{{"type", "string"}, {"enum", presetEnum}, {"description", "ALL backends: a NAMED game-ready budget. Optional: pass target_tris / texture_size alone for any custom value in range, or together with a preset to override that preset's number (a value past a Roblox limit is honoured and flagged in the result). max = keep density; prop-minimal ~500 / prop-tiny ~1k / prop-low ~5k; low ~10k / medium ~25k (the GUI default) / high ~50k; roblox-accessory = Roblox accessory/layered-clothing upload limit (HARD ceiling of 4,000 triangles + textures clamped to 1024 px); roblox-meshpart = Roblox MeshPart upload limit (HARD ceiling of 20,000 triangles + textures clamped to 1024 px). The Roblox presets guarantee the count (a sloppy simplify finishes the job when QEM stalls) because the platform rejects an upload over the limit."}};
         }
-        props["target_tris"] = QJsonObject{{"type", "integer"}, {"description", "ALL backends: game-ready target triangle count, any value 1..10000000 (0 = keep the original density; below ~500 the simplifier's border locking sets the floor; TRELLIS.2 raw decodes are ~150k at res 512 / ~300k cascade / up to several million uncapped). Overrides game_preset's count when both are given. Runs weld + debris-cull + simplify, re-baking lost detail as diffuse + tangent-space normal maps (0 = keep the original density; suggested presets: 10000 low / 25000 medium / 50000 high). STRONGLY recommended whenever a texture is baked: at native density xatlas fragments the atlas into thousands of charts and the bake shows black seam lines (a 300k-tri mesh gave 16,043 UV islands vs 1,195 at 25000). The GUI defaults to 25000. For trellis2 the full-res source is preserved as a .qtm3d sidecar when 'output' is given."}};
+        props["target_tris"] = QJsonObject{{"type", "integer"}, {"description", "Meshy: 100..300000 requests server-side remeshing (0 = keep the original density). Local backends: game-ready target triangle count, any value 1..10000000 (0 = keep the original density; below ~500 the simplifier's border locking sets the floor; TRELLIS.2 raw decodes are ~150k at res 512 / ~300k cascade / up to several million uncapped). Overrides game_preset's count when both are given. Runs weld + debris-cull + simplify, re-baking lost detail as diffuse + tangent-space normal maps (0 = keep the original density; suggested presets: 10000 low / 25000 medium / 50000 high). STRONGLY recommended whenever a texture is baked: at native density xatlas fragments the atlas into thousands of charts and the bake shows black seam lines (a 300k-tri mesh gave 16,043 UV islands vs 1,195 at 25000). The GUI defaults to 25000. For trellis2 the full-res source is preserved as a .qtm3d sidecar when 'output' is given."}};
         appendTool(
             "generate_mesh_from_image",
             "AI image-to-3D mesh generation (epic #764 + TRELLIS.2): reconstruct a "

@@ -371,6 +371,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/PartUnwrap.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/PillowResample.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshGenPredictor.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshyPredictor.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/GameReadyPresets.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/TripoSGPredictor.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/TripoSplatPredictor.cpp
@@ -803,6 +804,11 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
         SET(OGRE_Codec_Assimp_LIBRARY_REL ${OGRE_PLUGIN_DIR}/Codec_Assimp.so)
     elseif(WIN32)
         SET(OGRE_Codec_Assimp_LIBRARY_REL ${OGRE_PLUGIN_DIR}/libCodec_Assimp.dll.a)
+    endif()
+
+    # Match src/CMakeLists.txt on SDKs that omit the optional Ogre codec.
+    if(NOT EXISTS "${OGRE_Codec_Assimp_LIBRARY_REL}")
+        set(OGRE_Codec_Assimp_LIBRARY_REL "")
     endif()
 
     # Shared static lib: compile MaterialEditor test support sources once instead

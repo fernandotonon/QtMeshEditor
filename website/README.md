@@ -1,4 +1,4 @@
-# QtMesh Editor Website (React + Vite)
+# QtMesh Platform Website (React + Vite)
 
 This folder contains the new landing page app.
 
