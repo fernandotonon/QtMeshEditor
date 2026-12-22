@@ -14665,12 +14665,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         err() << "Error: failed to read image: " << inputPath << Qt::endl; return 1;
     }
 
-    const QString backendName =
-        useMeshy ? QStringLiteral("meshy")
-        : useSplat ? QStringLiteral("triposplat")
-        : backend == MeshGenPredictor::Backend::Pixal3D ? QStringLiteral("pixal3d")
-        : useTrellis2 ? QStringLiteral("trellis2")
-        : (useSG ? QStringLiteral("triposg") : QStringLiteral("triposr"));
+    const QString backendName = MeshGenPredictor::backendName(backend);
     SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.image_to_3d"),
         QString("generate3d .%1 res=%2 color=%3 backend=%4")
             .arg(fi.suffix()).arg(resolution).arg(vertexColor)

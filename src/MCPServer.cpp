@@ -3425,6 +3425,26 @@ namespace {
 constexpr int kFragmentedAtlasCharts = 1500;
 }  // namespace
 
+static QString importMeshyGlb(Manager* mgr, const QString& path, const QString& outputPath)
+{
+    if (outputPath.isEmpty()) {
+        const auto before = mgr->getEntities().size();
+        MeshImporterExporter::importer({path});
+        if (mgr->getEntities().size() <= before)
+            return QStringLiteral("could not load the Meshy GLB into the scene");
+    } else {
+        TransientImportSession session(mgr);
+        const QString importError = session.runImporter(path);
+        if (!importError.isEmpty()) return importError;
+        const auto& entities = session.importedEntities();
+        if (entities.size() != 1
+            || MeshImporterExporter::exporter(entities.first()->getParentSceneNode(),
+                   outputPath, CLIPipeline::formatForExtension(outputPath)) != 0)
+            return QStringLiteral("could not convert Meshy GLB; try a .glb output");
+    }
+    return {};
+}
+
 QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
 {
     // NOT blanket-gated on ENABLE_ONNX: the TRELLIS.2 backend runs through an
@@ -3751,13 +3771,7 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
             opts.splatGuidance = opts.guidanceScale;
     }
 
-    const QString backendName =
-        useMeshy ? QStringLiteral("meshy")
-        : useSplat ? QStringLiteral("triposplat")
-        : opts.backend == MeshGenPredictor::Backend::Trellis2 ? QStringLiteral("trellis2")
-        : opts.backend == MeshGenPredictor::Backend::Pixal3D ? QStringLiteral("pixal3d")
-        : opts.backend == MeshGenPredictor::Backend::TripoSG ? QStringLiteral("triposg")
-                                                             : QStringLiteral("triposr");
+    const QString backendName = MeshGenPredictor::backendName(opts.backend);
     SentryReporter::addBreadcrumb(QStringLiteral("ai.tool_call"),
         QStringLiteral("generate_mesh_from_image %1 res=%2 backend=%3")
             .arg(QFileInfo(imagePath).fileName()).arg(opts.sdfResolution)
@@ -3950,21 +3964,8 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
             const QString path = temp.filePath(QStringLiteral("meshy.glb"));
             const QString error = saveGlb(path);
             if (!error.isEmpty()) return generationError(error);
-            if (outputPath.isEmpty()) {
-                const auto before = mgr->getEntities().size();
-                MeshImporterExporter::importer({path});
-                if (mgr->getEntities().size() <= before)
-                    return generationError("could not load the Meshy GLB into the scene");
-            } else {
-                TransientImportSession session(mgr);
-                const QString importError = session.runImporter(path);
-                if (!importError.isEmpty()) return generationError(importError);
-                const auto& entities = session.importedEntities();
-                if (entities.size() != 1
-                    || MeshImporterExporter::exporter(entities.first()->getParentSceneNode(),
-                           outputPath, CLIPipeline::formatForExtension(outputPath)) != 0)
-                    return generationError("could not convert Meshy GLB; try a .glb output");
-            }
+            const auto importError = importMeshyGlb(mgr, path, outputPath);
+            if (!importError.isEmpty()) return generationError(importError);
         }
         QJsonObject result = makeSuccessResult(outputPath.isEmpty()
             ? QStringLiteral("Generated a Meshy mesh and loaded it into the scene.")
