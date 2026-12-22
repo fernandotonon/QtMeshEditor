@@ -129,7 +129,7 @@ Result simulate(const Cloth& cloth, const std::vector<Collider>& colliders, cons
         if (selfD <= 0.0f) return;
         std::unordered_map<uint64_t, std::vector<int>> grid;
         grid.reserve(n * 2);
-        auto cell = [&](const Vector3& p, int ax) { return int(std::floor((&p.x)[ax] / selfD)); };
+        auto cell = [&](const Vector3& p, int ax) { return int(std::floor(p[unsigned(ax)] / selfD)); };
         auto hash = [](int x, int y, int z) {
             return (uint64_t(uint32_t(x)) * 73856093ull) ^ (uint64_t(uint32_t(y)) * 19349663ull) ^ (uint64_t(uint32_t(z)) * 83492791ull);
         };

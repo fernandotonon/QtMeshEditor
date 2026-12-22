@@ -170,7 +170,7 @@ std::vector<Placement> scatter(const EditableSubMesh& sm, const ScatterOptions& 
         cum.push_back(total);
     }
     if (total <= 0) return out;
-    std::mt19937 rng(opt.seed);
+    std::mt19937 rng(opt.seed);   // NOSONAR(cpp:S2245): deterministic, seeded scatter placement - not a security context
     std::uniform_real_distribution<float> uni(0.0f, 1.0f);
     const float d2 = opt.minDistance * opt.minDistance;
     const int maxTries = opt.count * 30;
