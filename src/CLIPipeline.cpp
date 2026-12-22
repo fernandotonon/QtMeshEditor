@@ -14551,7 +14551,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                  "generates the source image first (FLUX.2-klein-4B via "
                  "stable-diffusion.cpp — download it in AI Model Settings, or "
                  "any SD checkpoint via --image-model)." << Qt::endl;
-        err() << "  --backend meshy uses MESHY_API_KEY (or ai/meshyApiKey), uploads the image, "
+        err() << "  --backend meshy uses MESHY_API_KEY (or a key in AI Model Settings), uploads the image, "
                  "and uses Meshy credits. --no-color or --no-bake-texture requests mesh only; "
                  "--target-tris 100..300000 opts into Meshy remeshing." << Qt::endl;
         return 2;

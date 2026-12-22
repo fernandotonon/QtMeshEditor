@@ -655,7 +655,9 @@ Dialog {
                                     color: aiSettingsDialog.textColor
                                     text: MeshGenController.meshyEnvironment
                                         ? qsTr("Using MESHY_API_KEY. It takes precedence over a saved key.")
-                                        : qsTr("Meshy uploads images and spends account credits. Saving stores the API key unencrypted in application settings. You can also set MESHY_API_KEY instead.")
+                                        : MeshGenController.meshyLegacy
+                                            ? qsTr("Your old key is stored unencrypted. Move it to the OS credential store or remove it.")
+                                            : qsTr("Meshy uploads images and spends account credits. Save your API key in the OS credential store or set MESHY_API_KEY.")
                                 }
                                 RowLayout {
                                     Layout.fillWidth: true
@@ -685,6 +687,11 @@ Dialog {
                                         }
                                     }
                                     SettingsButton {
+                                        visible: MeshGenController.meshyLegacy && !MeshGenController.meshyEnvironment
+                                        text: qsTr("Move to OS storage")
+                                        onClicked: meshyError.visible = !MeshGenController.migrateMeshyKey()
+                                    }
+                                    SettingsButton {
                                         visible: MeshGenController.meshySaved
                                         text: qsTr("Remove saved key")
                                         onClicked: {
@@ -697,7 +704,9 @@ Dialog {
                                     id: meshyError
                                     visible: false
                                     color: aiSettingsDialog.errorText
-                                    text: qsTr("Could not update the saved key.")
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("Could not update the credential store. Unlock it or use MESHY_API_KEY. Linux requires secret-tool.")
                                 }
                             }
                         }

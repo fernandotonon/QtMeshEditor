@@ -33,6 +33,7 @@ class MeshGenController : public QObject
     Q_PROPERTY(bool localAvailable READ localAvailable CONSTANT)
     Q_PROPERTY(bool meshyConfigured READ meshyConfigured NOTIFY meshyConfigChanged)
     Q_PROPERTY(bool meshyEnvironment READ meshyEnvironment CONSTANT)
+    Q_PROPERTY(bool meshyLegacy READ meshyLegacy NOTIFY meshyConfigChanged)
     Q_PROPERTY(bool meshySaved READ meshySaved NOTIFY meshyConfigChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     // Strength from which baking onto the shape guide is offered
@@ -66,6 +67,8 @@ public:
     bool meshyConfigured() const;
     bool meshyEnvironment() const;
     bool meshySaved() const;
+    bool meshyLegacy() const;
+    Q_INVOKABLE bool migrateMeshyKey();
     Q_INVOKABLE bool saveMeshyKey(const QString& key);
     bool busy() const { return m_busy; }
     double bakeOnGuideMinStrength() const;

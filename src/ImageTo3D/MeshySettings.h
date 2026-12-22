@@ -1,18 +1,14 @@
 #pragma once
 
-#include <QSettings>
+#include <QString>
 
 namespace MeshySettings {
-inline const QString setting = QStringLiteral("ai/meshyApiKey");
-
-inline QString environmentKey()
-{
-    return qEnvironmentVariable("MESHY_API_KEY").trimmed();
-}
-
-inline QString key()
-{
-    const QString env = environmentKey();
-    return env.isEmpty() ? QSettings().value(setting).toString().trimmed() : env;
-}
+QString environmentKey();
+bool saved();
+bool legacy();
+bool configured();
+bool save(const QString& key);
+bool migrate();
+// Only read the OS secret when a request needs it. Keychain can prompt.
+QString key();
 }

@@ -48,7 +48,7 @@ MeshGenPredictor::Result MeshyPredictor::predict(const QImage& image,
     if (key.isEmpty()) key = MeshySettings::key();
     const QByteArray auth = key.toUtf8();
     if (auth.isEmpty())
-        return fail(QStringLiteral("Meshy: set MESHY_API_KEY or ai/meshyApiKey to use this backend."));
+        return fail(QStringLiteral("Meshy: set MESHY_API_KEY or a key in AI Model Settings to use this backend."));
     if (auth.contains('\r') || auth.contains('\n'))
         return fail(QStringLiteral("Meshy: invalid API key."));
 

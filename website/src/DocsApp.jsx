@@ -381,7 +381,7 @@ qtmesh turntable character.fbx -o preview.png --frames 12 --size 512`}</CodeBloc
             ]}
           />
 
-          <CmdSection id="cmd-generate3d" name="generate3d" description="Turn an image into a mesh. Meshy uploads the image and spends account credits. Set MESHY_API_KEY or save a key in AI Model Settings → Settings → Meshy (unencrypted). Then choose Meshy in Object mode → AI: Image → 3D or in Canvas → Generate mesh. Stopping locally may still incur charges."
+          <CmdSection id="cmd-generate3d" name="generate3d" description="Turn an image into a mesh. Meshy uploads the image and spends account credits. Set MESHY_API_KEY or save a key in AI Model Settings → Settings → Meshy (OS credential store). Then choose Meshy in Object mode → AI: Image → 3D or in Canvas → Generate mesh. Stopping locally may still incur charges."
             synopsis="qtmesh generate3d <image> --backend meshy -o <output.glb>"
             options={[
               ['--backend meshy', 'Use your Meshy account. Local backends remain available separately.'],

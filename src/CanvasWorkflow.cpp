@@ -225,7 +225,7 @@ bool available(const Operation &op, bool generatorAvailable) {
     if (op.name == "QtMesh text-to-motion")
         return AIMotion::QtMeshT2M::buildSupported();
     if (op.command == "generate3d")
-        return generatorAvailable || !MeshySettings::key().isEmpty();
+        return generatorAvailable || MeshySettings::configured();
 #ifndef ENABLE_ONNX
     if (op.command == "canvas-pbr" || op.command == "body" || op.name == "Upscale texture")
         return false;
@@ -348,7 +348,7 @@ QVariantList CanvasWorkflow::operations() const {
     QVariantList result;
     for (const auto &op : registry) {
         auto parameters = op.parameters;
-        if (op.command == "generate3d" && !MeshySettings::key().isEmpty()) {
+        if (op.command == "generate3d" && MeshySettings::configured()) {
             auto param = parameters.value("value").toMap();
             param["choices"] = generators + QStringList{"meshy"};
             parameters["value"] = param;
@@ -423,7 +423,7 @@ QVariantList CanvasWorkflow::validate() const {
                  !QFileInfo(node.value("artifact").toString()).isFile())
             reason = tr("Choose an existing source file.");
         else if (op.command == "generate3d" && node.value("value").toString() == "meshy") {
-            if (MeshySettings::key().isEmpty())
+            if (!MeshySettings::configured())
                 reason = tr("Configure Meshy in AI Model Settings.");
         } else if ((op.command == "generate3d" && !generatorAvailable) || !available(op, generatorAvailable))
             reason = tr("Backend unavailable in this build.");
@@ -1124,14 +1124,12 @@ void CanvasWorkflow::advance() {
         args << "--backend" << value;
     if (op.command == "optimize")
         args << "--reduction" << value;
-    QString meshyKey;
     if (op.command == "generate3d" && value == "meshy") {
         if (!confirmMeshyUpload || !confirmMeshyUpload(input) || cancelled) {
             finish(tr("Meshy upload cancelled"));
             return;
         }
-        meshyKey = MeshySettings::key();
-        if (meshyKey.isEmpty()) {
+        if (!MeshySettings::configured()) {
             finish(tr("Configure Meshy in AI Model Settings."));
             return;
         }
@@ -1143,8 +1141,6 @@ void CanvasWorkflow::advance() {
 #endif
     if (op.command == "generate3d") {
         auto environment = QProcessEnvironment::systemEnvironment();
-        if (!meshyKey.isEmpty())
-            environment.insert("MESHY_API_KEY", meshyKey);
         environment.insert("QTMESH_CANVAS_PROGRESS", "1");
         environment.insert("QTMESH_CANVAS_CANCEL_FILE", QDir(dir).filePath("cancel"));
         job->setProcessEnvironment(environment);

@@ -125,23 +125,24 @@ bool MeshGenController::available() const
     return localAvailable() || meshyConfigured();
 }
 
-bool MeshGenController::meshyConfigured() const { return !MeshySettings::key().isEmpty(); }
+bool MeshGenController::meshyConfigured() const { return MeshySettings::configured(); }
 bool MeshGenController::meshyEnvironment() const { return !MeshySettings::environmentKey().isEmpty(); }
-bool MeshGenController::meshySaved() const { return QSettings().contains(MeshySettings::setting); }
+bool MeshGenController::meshySaved() const { return MeshySettings::saved(); }
 
 bool MeshGenController::saveMeshyKey(const QString& key)
 {
-    QSettings settings;
-    if (key.isEmpty())
-        settings.remove(MeshySettings::setting);
-    else {
-        if (meshyEnvironment() || key.trimmed().isEmpty() || key.contains('\r') || key.contains('\n'))
-            return false;
-        settings.setValue(MeshySettings::setting, key.trimmed());
-    }
-    settings.sync();
+    const bool ok = MeshySettings::save(key);
     emit meshyConfigChanged();
-    return settings.status() == QSettings::NoError;
+    return ok;
+}
+
+bool MeshGenController::meshyLegacy() const { return MeshySettings::legacy(); }
+
+bool MeshGenController::migrateMeshyKey()
+{
+    const bool ok = MeshySettings::migrate();
+    emit meshyConfigChanged();
+    return ok;
 }
 
 bool MeshGenController::localAvailable() const
@@ -664,8 +665,7 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
 
     if (options.value("backend").toString() == "meshy") {
         MeshGenPredictor::Options opts;
-        opts.meshyApiKey = MeshySettings::key();
-        if (opts.meshyApiKey.isEmpty()) {
+        if (!meshyConfigured()) {
             emit error(tr("Configure Meshy in AI Model Settings."));
             return;
         }

@@ -10,6 +10,7 @@
 #include "../MCPServer.h"
 #include "../CanvasWorkflow.h"
 #include "MeshGenController.h"
+#include "MeshySettings.h"
 #include <QSignalSpy>
 #include <QTest>
 #endif
@@ -319,6 +320,24 @@ TEST_F(MeshyPredictorTest, CancelDuringRateLimitWaitKeepsTheTask)
 
 // Keep the predictor tests buildable with Qt and GoogleTest alone.
 #ifdef QTMESH_UNIT_TESTS
+TEST_F(MeshyPredictorTest, MigrateLegacyKeyThenReplaceAndRemove)
+{
+    QSettings().setValue("ai/meshyApiKey", "legacy-test-key");
+    ASSERT_TRUE(MeshySettings::legacy());
+    ASSERT_TRUE(MeshySettings::migrate());
+    EXPECT_FALSE(MeshySettings::legacy());
+    EXPECT_EQ(MeshySettings::key(), "legacy-test-key");
+    ASSERT_TRUE(MeshySettings::save("replacement-test-key"));
+    EXPECT_EQ(MeshySettings::key(), "replacement-test-key");
+    EXPECT_FALSE(QSettings().contains("ai/meshyApiKey"));
+    qputenv("MESHY_API_KEY", "env-test-key");
+    EXPECT_EQ(MeshySettings::key(), "env-test-key");
+    ASSERT_TRUE(MeshySettings::save(""));
+    qunsetenv("MESHY_API_KEY");
+    EXPECT_FALSE(MeshySettings::configured());
+    EXPECT_TRUE(MeshySettings::key().isEmpty());
+}
+
 TEST_F(MeshyPredictorTest, EditorSettingsGateCanvasAndDeclinedUploadNeverStarts)
 {
     auto* controller = MeshGenController::instance();
