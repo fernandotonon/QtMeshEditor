@@ -23,7 +23,7 @@ Rectangle {
     property string selected: ""
     property string sourcePort: ""
     property string feedback: ""
-    property var registry: workflow.operations()
+    property var registry: workflow.operationList
     readonly property var cards: workflow.cards()
     readonly property var pendingSource: sourcePort ? workflow.nodes.find(n => n.id === sourcePort) : null
     onPendingSourceChanged: if (!pendingSource && sourcePort) sourcePort = ""
@@ -768,7 +768,9 @@ Rectangle {
                                     enabled: !workflow.busy
                                     Accessible.name: "Generation backend"
                                     model: visible ? card.parameter.choices : []
-                                    currentIndex: Math.max(0, model.indexOf(card.modelData.value))
+                                    currentIndex: model.indexOf(card.modelData.value || "auto")
+                                    displayText: currentIndex < 0 && card.modelData.value === "meshy"
+                                                 ? "Meshy (key required)" : currentText
                                     onActivated: workflow.edit(card.modelData.id, currentText)
                                 }
                                 Item { Layout.fillWidth: true; visible: !card.parameter }
@@ -791,8 +793,9 @@ Rectangle {
                                 font.pixelSize: 11
                                 elide: Text.ElideRight
                                 HoverHandler { id: statusHover }
-                                ToolTip.visible: statusHover.hovered && truncated
-                                ToolTip.text: text
+                                ToolTip.visible: statusHover.hovered && (truncated || !!card.modelData.meshyTaskId)
+                                ToolTip.text: card.modelData.meshyTaskId
+                                    ? text + "\nMeshy task: " + card.modelData.meshyTaskId : text
                             }
                             ActionButton {
                                 visible: !!card.modelData.artifact && (card.operation.output === "Mesh" || card.modelData.artifact.endsWith(".glb"))

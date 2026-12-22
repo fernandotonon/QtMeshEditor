@@ -75,6 +75,19 @@ public:
     // diffuse texture. Can also write the raw splats as a 3DGS .ply.
     enum class Backend { TripoSR, TripoSG, Trellis2, Pixal3D, TripoSplat, Meshy };
 
+    static QString backendName(Backend backend)
+    {
+        switch (backend) {
+        case Backend::Meshy: return QStringLiteral("meshy");
+        case Backend::TripoSplat: return QStringLiteral("triposplat");
+        case Backend::Pixal3D: return QStringLiteral("pixal3d");
+        case Backend::Trellis2: return QStringLiteral("trellis2");
+        case Backend::TripoSG: return QStringLiteral("triposg");
+        case Backend::TripoSR: return QStringLiteral("triposr");
+        }
+        return {};
+    }
+
     // True for the backends served by the trellis-cli runtime. Both share the
     // Trellis2Predictor path, the game-ready pass and the native PBR bake —
     // they differ only in which flow weights are loaded.

@@ -333,6 +333,7 @@ ImageTo3D/MeshGenBaker.cpp
 ImageTo3D/PartUnwrap.cpp
 ImageTo3D/PillowResample.cpp
 ImageTo3D/MeshGenPredictor.cpp
+ImageTo3D/MeshySettings.cpp
 ImageTo3D/MeshyPredictor.cpp
 ImageTo3D/GameReadyPresets.cpp
 ImageTo3D/TripoSGPredictor.cpp
@@ -1004,6 +1005,8 @@ endif()
 # Windows registry reads (updater/InstallFlavor).
 if(WIN32)
     target_link_libraries(${CMAKE_PROJECT_NAME} advapi32)
+elseif(APPLE)
+    target_link_libraries(${CMAKE_PROJECT_NAME} "-framework Security" "-framework CoreFoundation")
 endif()
 
 # Debug macro, scoped to OUR target only (never the FetchContent deps — see
@@ -1348,6 +1351,8 @@ if(BUILD_TESTS)
     # Windows registry reads (updater/InstallFlavor), same as the app.
     if(WIN32)
         target_link_libraries(UnitTests advapi32)
+    elseif(APPLE)
+        target_link_libraries(UnitTests "-framework Security" "-framework CoreFoundation")
     endif()
 
     # Link llama.cpp for tests if enabled (mtmd for the captioner where present)

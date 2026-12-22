@@ -8,6 +8,11 @@
 #include <QTemporaryDir>
 #ifdef QTMESH_UNIT_TESTS
 #include "../MCPServer.h"
+#include "../CanvasWorkflow.h"
+#include "MeshGenController.h"
+#include "MeshySettings.h"
+#include <QSignalSpy>
+#include <QTest>
 #endif
 #include <QHash>
 #include <QHostAddress>
@@ -315,6 +320,112 @@ TEST_F(MeshyPredictorTest, CancelDuringRateLimitWaitKeepsTheTask)
 
 // Keep the predictor tests buildable with Qt and GoogleTest alone.
 #ifdef QTMESH_UNIT_TESTS
+TEST_F(MeshyPredictorTest, MigrateLegacyKeyThenReplaceAndRemove)
+{
+    QSettings().setValue("ai/meshyApiKey", "legacy-test-key");
+    ASSERT_TRUE(MeshySettings::legacy());
+    ASSERT_TRUE(MeshySettings::migrate());
+    EXPECT_FALSE(MeshySettings::legacy());
+    EXPECT_EQ(MeshySettings::key(), "legacy-test-key");
+    ASSERT_TRUE(MeshySettings::save("replacement-test-key"));
+    EXPECT_EQ(MeshySettings::key(), "replacement-test-key");
+    EXPECT_FALSE(QSettings().contains("ai/meshyApiKey"));
+    qputenv("MESHY_API_KEY", "env-test-key");
+    EXPECT_EQ(MeshySettings::key(), "env-test-key");
+    ASSERT_TRUE(MeshySettings::save(""));
+    qunsetenv("MESHY_API_KEY");
+    EXPECT_FALSE(MeshySettings::configured());
+    EXPECT_TRUE(MeshySettings::key().isEmpty());
+}
+
+TEST_F(MeshyPredictorTest, EditorSettingsGateCanvasAndDeclinedUploadNeverStarts)
+{
+    auto* controller = MeshGenController::instance();
+    QTemporaryDir tmp;
+    CanvasWorkflow graph(nullptr, {}, false, tmp.path());
+    auto choices = [&] {
+        for (const auto& item : graph.operations()) {
+            const auto op = item.toMap();
+            if (op["name"] == "Generate mesh")
+                return op["parameters"].toMap()["value"].toMap()["choices"].toStringList();
+        }
+        return QStringList{};
+    };
+    EXPECT_FALSE(choices().contains("meshy"));
+    EXPECT_FALSE(controller->saveMeshyKey("bad\nkey"));
+    ASSERT_TRUE(controller->saveMeshyKey("private-test-key"));
+    EXPECT_TRUE(controller->meshyConfigured());
+    EXPECT_TRUE(controller->available());
+    EXPECT_TRUE(choices().contains("meshy"));
+    const QString path = tmp.filePath("source.png");
+    ASSERT_TRUE(image.save(path));
+    const auto source = graph.add("Import image", 0, 0);
+    graph.edit(source, path);
+    const auto mesh = graph.add("Generate mesh", 200, 0, source);
+    graph.edit(mesh, "meshy");
+    int confirmations = 0;
+    graph.confirmMeshyUpload = [&](const QString&) { ++confirmations; return false; };
+    graph.run(mesh, false);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !graph.busy(); }, 5000));
+    EXPECT_EQ(confirmations, 1);
+    EXPECT_TRUE(graph.artifact(mesh).isEmpty());
+    EXPECT_FALSE(QJsonDocument::fromVariant(graph.nodes()).toJson().contains("private-test-key"));
+    ASSERT_TRUE(controller->saveMeshyKey(""));
+    EXPECT_FALSE(choices().contains("meshy"));
+    EXPECT_FALSE(graph.validate().isEmpty());
+    EXPECT_EQ(graph.nodes().last().toMap()["value"].toString(), "meshy");
+}
+
+TEST_F(MeshyPredictorTest, ShutdownDuringSubmissionJoinsWorker)
+{
+    QTemporaryDir tmp;
+    const auto path = tmp.filePath("image.png");
+    ASSERT_TRUE(image.save(path));
+    qputenv("MESHY_API_KEY", "test-only-key");
+    qputenv("QTMESH_MESHY_API_BASE_URL", opts.meshyBaseUrl.toUtf8());
+    auto* controller = MeshGenController::instance();
+    controller->generate(path, 0, false, 0, {{"backend", "meshy"}});
+    ASSERT_TRUE(controller->busy());
+    MeshGenController::kill();
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(MeshGenController::instance()->busy());
+}
+
+TEST_F(MeshyPredictorTest, EditorWorkerUsesSavedKeyAndReportsRejectedUpload)
+{
+    QTemporaryDir tmp;
+    const auto path = tmp.filePath("image.png");
+    ASSERT_TRUE(image.save(path));
+    auto* controller = MeshGenController::instance();
+    ASSERT_TRUE(controller->saveMeshyKey("test-only-key"));
+    qputenv("QTMESH_MESHY_API_BASE_URL", opts.meshyBaseUrl.toUtf8());
+    replies.append({401, "{}"});
+    QSignalSpy progress(controller, &MeshGenController::progress);
+    QSignalSpy errors(controller, &MeshGenController::error);
+    controller->generate(path, 0, false, 0, {{"backend", "meshy"}});
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !controller->busy(); }, 5000));
+    ASSERT_EQ(requests.size(), 1);
+    EXPECT_EQ(requests.first().headers.value("authorization"), "Bearer test-only-key");
+    ASSERT_EQ(errors.size(), 1);
+    for (const auto& update : progress)
+        EXPECT_GT(update.at(2).toInt(), 0);
+    EXPECT_FALSE(errors.first().first().toString().contains("test-only-key"));
+}
+
+TEST_F(MeshyPredictorTest, McpDoesNotSpendTheDesktopKey)
+{
+    QTemporaryDir temp;
+    const auto path = temp.filePath("image.png");
+    ASSERT_TRUE(image.save(path));
+    ASSERT_TRUE(MeshySettings::save("desktop-only"));
+    qputenv("QTMESH_MESHY_API_BASE_URL", opts.meshyBaseUrl.toUtf8());
+    MCPServer mcp;
+    const auto result = mcp.callTool("generate_mesh_from_image", {{"backend", "meshy"}, {"image_path", path}});
+    EXPECT_TRUE(result["isError"].toBool());
+    EXPECT_TRUE(QJsonDocument(result).toJson().contains("MESHY_API_KEY"));
+    EXPECT_TRUE(requests.isEmpty());
+}
+
 TEST_F(MeshyPredictorTest, McpReportsTaskIdOnRemoteAndLocalFailure)
 {
     QTemporaryDir temp;

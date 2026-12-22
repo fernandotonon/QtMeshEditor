@@ -1,5 +1,11 @@
 #include "EditorDialogs.h"
 #include "MeshGenController.h"
+#include "MeshyPredictor.h"
+#include "MeshySettings.h"
+#include "AppStorage.h"
+#include "Manager.h"
+#include <QSaveFile>
+#include <QUuid>
 
 #include "GamificationManager.h"
 
@@ -96,6 +102,16 @@ MeshGenController* MeshGenController::create(QQmlEngine* engine, QJSEngine*)
     return instance();
 }
 
+MeshGenController::~MeshGenController()
+{
+    m_cancel = true;
+    // Both backends post to this QObject and write into Pending. Finish those
+    // writes before either the result or the controller's members go away.
+    if (m_pending && m_pending->worker.joinable())
+        m_pending->worker.join();
+    delete m_pending;
+}
+
 void MeshGenController::kill()
 {
     delete s_instance;
@@ -116,6 +132,31 @@ bool MeshGenController::available() const
     // sets this org name) skips the surface. Pure-data pieces are covered directly.
     if (QCoreApplication::organizationName() == QLatin1String("QtMeshEditorTests"))
         return false;
+    return localAvailable() || meshyConfigured();
+}
+
+bool MeshGenController::meshyConfigured() const { return MeshySettings::configured(); }
+bool MeshGenController::meshyEnvironment() const { return !MeshySettings::environmentKey().isEmpty(); }
+bool MeshGenController::meshySaved() const { return MeshySettings::saved(); }
+
+bool MeshGenController::saveMeshyKey(const QString& key)
+{
+    const bool ok = MeshySettings::save(key);
+    emit meshyConfigChanged();
+    return ok;
+}
+
+bool MeshGenController::meshyLegacy() const { return MeshySettings::legacy(); }
+
+bool MeshGenController::migrateMeshyKey()
+{
+    const bool ok = MeshySettings::migrate();
+    emit meshyConfigChanged();
+    return ok;
+}
+
+bool MeshGenController::localAvailable() const
+{
     // The TRELLIS.2 sidecar backend needs no ONNX build — a machine with its
     // runtime installed gets the section even on a non-ONNX build.
     return MeshGenPredictor::isAvailable() || Trellis2Predictor::runtimeAvailable();
@@ -632,6 +673,38 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
     QImage image(fi.absoluteFilePath());
     if (image.isNull()) { emit error(tr("Could not load image: %1").arg(imagePath)); return; }
 
+    if (options.value("backend").toString() == "meshy") {
+        MeshGenPredictor::Options opts;
+        if (!meshyConfigured()) {
+            emit error(tr("Configure Meshy in AI Model Settings."));
+            return;
+        }
+        setBusy(true);
+        m_cancel = false;
+        delete m_pending;
+        m_pending = new Pending();
+        opts.meshyTaskCreated = [this](const QString& id) {
+            QMetaObject::invokeMethod(this, [this, id] {
+                emit statusMessage(tr("Meshy task %1 — stopping locally may still incur charges.").arg(id));
+            }, Qt::QueuedConnection);
+        };
+        m_pending->worker = std::thread([this, image, opts] {
+            m_pending->result = MeshyPredictor::predict(image, opts,
+                [this](MeshGenPredictor::Stage, int done, int total) {
+                    if (total <= 0) return !m_cancel.load();
+                    QMetaObject::invokeMethod(this, [this, done, total] {
+                        emit progress(QStringLiteral("remote"), done, total);
+                    }, Qt::QueuedConnection);
+                    return !m_cancel.load();
+                });
+            QMetaObject::invokeMethod(this, "buildOnMainThread", Qt::QueuedConnection);
+        });
+        return;
+    }
+    if (!localAvailable()) {
+        emit error(tr("No local generation backend available."));
+        return;
+    }
     m_quality = qualityFromInt(quality);
 
     // Parse the user-selectable pipeline stages (defaults match the predictor's
@@ -1107,6 +1180,32 @@ void MeshGenController::buildOnMainThread()
     if (!m_pending) { finish(); return; }
     const MeshGenPredictor::Result& r = m_pending->result;
 
+    if (!r.meshyTaskId.isEmpty()) {
+        const auto fail = [&](const QString& reason) {
+            const QString message = tr("Meshy task %1 — %2").arg(r.meshyTaskId, reason);
+            finish();
+            emit error(message);
+        };
+        if (!r.ok) return fail(r.error);
+        QDir dir(QDir(AppStorage::persistentRoot()).filePath("generated_meshes"));
+        const QString path = dir.filePath(QUuid::createUuid().toString(QUuid::WithoutBraces) + ".glb");
+        QSaveFile file(path);
+        if (!dir.mkpath(".") || !file.open(QIODevice::WriteOnly)
+            || file.write(r.glbData) != r.glbData.size() || !file.commit())
+            return fail(tr("Could not save GLB to %1").arg(path));
+        if (m_cancel.load()) return fail(tr("Cancelled before import. Saved %1").arg(path));
+        auto* manager = Manager::getSingletonPtr();
+        if (!manager) return fail(tr("Scene unavailable. Saved %1").arg(path));
+        const auto before = manager->getEntities().size();
+        MeshImporterExporter::importer({path});
+        if (manager->getEntities().size() <= before)
+            return fail(tr("Import failed. Saved %1").arg(path));
+        QVariantMap result{{"ok", true}, {"path", path}, {"meshyTaskId", r.meshyTaskId}};
+        m_pending->result.glbData.clear();
+        finish();
+        emit completed(result);
+        return;
+    }
     if (!r.ok) {
         finish();
         emit error(r.error.isEmpty() ? tr("Image-to-3D failed.") : r.error);

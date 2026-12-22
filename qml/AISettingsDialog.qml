@@ -7,6 +7,7 @@ Dialog {
     id: aiSettingsDialog
     objectName: "aiModelSettings"
     title: "AI Model Settings"
+    onClosed: { meshyKey.clear(); meshyError.visible = false }
     modal: true
     width: 680
     height: 620
@@ -641,6 +642,74 @@ Dialog {
                         spacing: 15
 
                         Item { Layout.preferredHeight: 8 }
+
+                        GroupBox {
+                            Layout.fillWidth: true
+                            title: qsTr("Meshy · Image to 3D")
+
+                            ColumnLayout {
+                                width: parent.width
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    color: aiSettingsDialog.textColor
+                                    text: MeshGenController.meshyEnvironment
+                                        ? qsTr("Using MESHY_API_KEY. It takes precedence over a saved key.")
+                                        : MeshGenController.meshyLegacy
+                                            ? qsTr("Your old key is stored unencrypted. Move it to the OS credential store or remove it.")
+                                            : qsTr("Meshy uploads images and spends account credits. Save your API key in the OS credential store or set MESHY_API_KEY.")
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    TextField {
+                                        id: meshyKey
+                                        objectName: "meshyKeyInput"
+                                        Layout.fillWidth: true
+                                        visible: !MeshGenController.meshyEnvironment
+                                        echoMode: TextInput.Password
+                                        placeholderText: MeshGenController.meshySaved
+                                            ? qsTr("Key saved · enter a replacement") : qsTr("Meshy API key")
+                                        color: aiSettingsDialog.textColor
+                                        placeholderTextColor: secondaryText
+                                        background: Rectangle {
+                                            radius: 5
+                                            color: panelColor
+                                            border.color: meshyKey.activeFocus ? accentColor : borderColor
+                                        }
+                                    }
+                                    SettingsButton {
+                                        visible: meshyKey.visible
+                                        text: qsTr("Save key")
+                                        enabled: meshyKey.text.trim().length > 0
+                                        onClicked: {
+                                            meshyError.visible = !MeshGenController.saveMeshyKey(meshyKey.text)
+                                            meshyKey.clear()
+                                        }
+                                    }
+                                    SettingsButton {
+                                        visible: MeshGenController.meshyLegacy && !MeshGenController.meshyEnvironment
+                                        text: qsTr("Move to OS storage")
+                                        onClicked: meshyError.visible = !MeshGenController.migrateMeshyKey()
+                                    }
+                                    SettingsButton {
+                                        visible: MeshGenController.meshySaved
+                                        text: qsTr("Remove saved key")
+                                        onClicked: {
+                                            meshyError.visible = !MeshGenController.saveMeshyKey("")
+                                            meshyKey.clear()
+                                        }
+                                    }
+                                }
+                                Text {
+                                    id: meshyError
+                                    visible: false
+                                    color: aiSettingsDialog.errorText
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("Could not update the credential store. Unlock it or use MESHY_API_KEY. Linux requires secret-tool.")
+                                }
+                            }
+                        }
 
                         GroupBox {
                             Layout.fillWidth: true

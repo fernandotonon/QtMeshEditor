@@ -29,7 +29,12 @@ class MeshGenController : public QObject
     QML_ELEMENT
     QML_SINGLETON
 
-    Q_PROPERTY(bool available READ available CONSTANT)
+    Q_PROPERTY(bool available READ available NOTIFY meshyConfigChanged)
+    Q_PROPERTY(bool localAvailable READ localAvailable CONSTANT)
+    Q_PROPERTY(bool meshyConfigured READ meshyConfigured NOTIFY meshyConfigChanged)
+    Q_PROPERTY(bool meshyEnvironment READ meshyEnvironment CONSTANT)
+    Q_PROPERTY(bool meshyLegacy READ meshyLegacy NOTIFY meshyConfigChanged)
+    Q_PROPERTY(bool meshySaved READ meshySaved NOTIFY meshyConfigChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     // Strength from which baking onto the shape guide is offered
     // (ShapeGuide::kBakeOnGuideMinStrength; the slider marks it).
@@ -53,11 +58,19 @@ class MeshGenController : public QObject
     Q_PROPERTY(bool captioning READ captioning NOTIFY captionChanged)
 
 public:
+    ~MeshGenController() override;
     static MeshGenController* instance();
     static MeshGenController* create(QQmlEngine*, QJSEngine*);
     static void kill();
 
-    bool available() const;         // ENABLE_ONNX build
+    bool available() const;
+    bool localAvailable() const;
+    bool meshyConfigured() const;
+    bool meshyEnvironment() const;
+    bool meshySaved() const;
+    bool meshyLegacy() const;
+    Q_INVOKABLE bool migrateMeshyKey();
+    Q_INVOKABLE bool saveMeshyKey(const QString& key);
     bool busy() const { return m_busy; }
     double bakeOnGuideMinStrength() const;
     QString selectedImagePath() const { return m_selectedImage; }
@@ -183,6 +196,7 @@ public:
     Q_INVOKABLE void downloadModels(int quality = 0);
 
 signals:
+    void meshyConfigChanged();
     void busyChanged();
     void selectedImageChanged();
     // stage: "prep" | "background" | "encode" | "decode" | "surface" | "build"

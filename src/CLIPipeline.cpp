@@ -14611,7 +14611,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                  "generates the source image first (FLUX.2-klein-4B via "
                  "stable-diffusion.cpp — download it in AI Model Settings, or "
                  "any SD checkpoint via --image-model)." << Qt::endl;
-        err() << "  --backend meshy uses MESHY_API_KEY (or ai/meshyApiKey), uploads the image, "
+        err() << "  --backend meshy uses MESHY_API_KEY (or a key in AI Model Settings), uploads the image, "
                  "and uses Meshy credits. --no-color or --no-bake-texture requests mesh only; "
                  "--target-tris 100..300000 opts into Meshy remeshing." << Qt::endl;
         return 2;
@@ -14725,12 +14725,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         err() << "Error: failed to read image: " << inputPath << Qt::endl; return 1;
     }
 
-    const QString backendName =
-        useMeshy ? QStringLiteral("meshy")
-        : useSplat ? QStringLiteral("triposplat")
-        : backend == MeshGenPredictor::Backend::Pixal3D ? QStringLiteral("pixal3d")
-        : useTrellis2 ? QStringLiteral("trellis2")
-        : (useSG ? QStringLiteral("triposg") : QStringLiteral("triposr"));
+    const QString backendName = MeshGenPredictor::backendName(backend);
     SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.image_to_3d"),
         QString("generate3d .%1 res=%2 color=%3 backend=%4")
             .arg(fi.suffix()).arg(resolution).arg(vertexColor)
