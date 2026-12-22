@@ -58,6 +58,7 @@ class MeshGenController : public QObject
     Q_PROPERTY(bool captioning READ captioning NOTIFY captionChanged)
 
 public:
+    ~MeshGenController() override;
     static MeshGenController* instance();
     static MeshGenController* create(QQmlEngine*, QJSEngine*);
     static void kill();

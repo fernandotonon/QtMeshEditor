@@ -15,6 +15,7 @@
 
 namespace {
 const QString marker = QStringLiteral("ai/meshyKeyStored");
+const QString pending = QStringLiteral("ai/meshyKeyPending");
 const QString legacyKey = QStringLiteral("ai/meshyApiKey");
 enum class Action { Save, Read, Remove };
 
@@ -89,8 +90,18 @@ bool credential(Action action, QByteArray& bytes)
     if (!tool.waitForStarted()) return false;
     if (action == Action::Save) tool.write(bytes);
     tool.closeWriteChannel();
-    if (!tool.waitForFinished() || tool.exitStatus() != QProcess::NormalExit || tool.exitCode() != 0)
-        return false;
+    if (!tool.waitForFinished() || tool.exitStatus() != QProcess::NormalExit) return false;
+    if (action == Action::Remove && tool.exitCode() == 1 && tool.readAllStandardError().isEmpty()) {
+        // secret-tool also exits 1 for an already deleted item. Require a
+        // clean lookup miss before dropping our saved-key marker.
+        args[0] = "lookup";
+        tool.start("/usr/bin/secret-tool", args);
+        tool.closeWriteChannel();
+        return tool.waitForFinished() && tool.exitStatus() == QProcess::NormalExit
+            && tool.exitCode() == 1 && tool.readAllStandardError().isEmpty()
+            && tool.readAllStandardOutput().isEmpty();
+    }
+    if (tool.exitCode() != 0) return false;
     if (action == Action::Read) bytes = tool.readAllStandardOutput().trimmed();
     return true;
 #else
@@ -102,22 +113,31 @@ bool credential(Action action, QByteArray& bytes)
 namespace MeshySettings {
 QString environmentKey() { return qEnvironmentVariable("MESHY_API_KEY").trimmed(); }
 bool legacy() { return QSettings().contains(legacyKey); }
-bool saved() { return QSettings().value(marker).toBool() || legacy(); }
-bool configured() { return !environmentKey().isEmpty() || saved(); }
+bool saved() { return QSettings().value(marker).toBool() || legacy() || QSettings().contains(pending); }
+bool configured() { return !environmentKey().isEmpty() || QSettings().value(marker).toBool() || legacy(); }
 
 bool save(const QString& key)
 {
     QSettings settings;
     QByteArray bytes = key.trimmed().toUtf8();
     if (key.isEmpty()) {
-        if (settings.value(marker).toBool() && !credential(Action::Remove, bytes)) return false;
+        if ((settings.value(marker).toBool() || settings.contains(pending))
+            && !credential(Action::Remove, bytes)) return false;
         settings.remove(marker);
     } else {
         if (!environmentKey().isEmpty() || bytes.isEmpty() || key.contains('\r') || key.contains('\n'))
             return false;
-        if (!credential(Action::Save, bytes)) return false;
+        // Keep removal available even after a crash between the vault and settings writes.
+        settings.setValue(pending, true);
+        settings.sync();
+        if (settings.status() != QSettings::NoError) return false;
+        if (!credential(Action::Save, bytes)) {
+            settings.remove(pending);
+            return false;
+        }
         settings.setValue(marker, true);
     }
+    settings.remove(pending);
     settings.remove(legacyKey);
     settings.sync();
     return settings.status() == QSettings::NoError;

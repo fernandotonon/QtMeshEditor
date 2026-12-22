@@ -102,6 +102,16 @@ MeshGenController* MeshGenController::create(QQmlEngine* engine, QJSEngine*)
     return instance();
 }
 
+MeshGenController::~MeshGenController()
+{
+    m_cancel = true;
+    // Both backends post to this QObject and write into Pending. Finish those
+    // writes before either the result or the controller's members go away.
+    if (m_pending && m_pending->worker.joinable())
+        m_pending->worker.join();
+    delete m_pending;
+}
+
 void MeshGenController::kill()
 {
     delete s_instance;
@@ -681,6 +691,7 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
         m_pending->worker = std::thread([this, image, opts] {
             m_pending->result = MeshyPredictor::predict(image, opts,
                 [this](MeshGenPredictor::Stage, int done, int total) {
+                    if (total <= 0) return !m_cancel.load();
                     QMetaObject::invokeMethod(this, [this, done, total] {
                         emit progress(QStringLiteral("remote"), done, total);
                     }, Qt::QueuedConnection);
@@ -1182,6 +1193,7 @@ void MeshGenController::buildOnMainThread()
         if (!dir.mkpath(".") || !file.open(QIODevice::WriteOnly)
             || file.write(r.glbData) != r.glbData.size() || !file.commit())
             return fail(tr("Could not save GLB to %1").arg(path));
+        if (m_cancel.load()) return fail(tr("Cancelled before import. Saved %1").arg(path));
         auto* manager = Manager::getSingletonPtr();
         if (!manager) return fail(tr("Scene unavailable. Saved %1").arg(path));
         const auto before = manager->getEntities().size();

@@ -376,6 +376,21 @@ TEST_F(MeshyPredictorTest, EditorSettingsGateCanvasAndDeclinedUploadNeverStarts)
     EXPECT_EQ(graph.nodes().last().toMap()["value"].toString(), "meshy");
 }
 
+TEST_F(MeshyPredictorTest, ShutdownDuringSubmissionJoinsWorker)
+{
+    QTemporaryDir tmp;
+    const auto path = tmp.filePath("image.png");
+    ASSERT_TRUE(image.save(path));
+    qputenv("MESHY_API_KEY", "test-only-key");
+    qputenv("QTMESH_MESHY_API_BASE_URL", opts.meshyBaseUrl.toUtf8());
+    auto* controller = MeshGenController::instance();
+    controller->generate(path, 0, false, 0, {{"backend", "meshy"}});
+    ASSERT_TRUE(controller->busy());
+    MeshGenController::kill();
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(MeshGenController::instance()->busy());
+}
+
 TEST_F(MeshyPredictorTest, EditorWorkerUsesSavedKeyAndReportsRejectedUpload)
 {
     QTemporaryDir tmp;
@@ -385,13 +400,30 @@ TEST_F(MeshyPredictorTest, EditorWorkerUsesSavedKeyAndReportsRejectedUpload)
     ASSERT_TRUE(controller->saveMeshyKey("test-only-key"));
     qputenv("QTMESH_MESHY_API_BASE_URL", opts.meshyBaseUrl.toUtf8());
     replies.append({401, "{}"});
+    QSignalSpy progress(controller, &MeshGenController::progress);
     QSignalSpy errors(controller, &MeshGenController::error);
     controller->generate(path, 0, false, 0, {{"backend", "meshy"}});
     ASSERT_TRUE(QTest::qWaitFor([&] { return !controller->busy(); }, 5000));
     ASSERT_EQ(requests.size(), 1);
     EXPECT_EQ(requests.first().headers.value("authorization"), "Bearer test-only-key");
     ASSERT_EQ(errors.size(), 1);
+    for (const auto& update : progress)
+        EXPECT_GT(update.at(2).toInt(), 0);
     EXPECT_FALSE(errors.first().first().toString().contains("test-only-key"));
+}
+
+TEST_F(MeshyPredictorTest, McpDoesNotSpendTheDesktopKey)
+{
+    QTemporaryDir temp;
+    const auto path = temp.filePath("image.png");
+    ASSERT_TRUE(image.save(path));
+    ASSERT_TRUE(MeshySettings::save("desktop-only"));
+    qputenv("QTMESH_MESHY_API_BASE_URL", opts.meshyBaseUrl.toUtf8());
+    MCPServer mcp;
+    const auto result = mcp.callTool("generate_mesh_from_image", {{"backend", "meshy"}, {"image_path", path}});
+    EXPECT_TRUE(result["isError"].toBool());
+    EXPECT_TRUE(QJsonDocument(result).toJson().contains("MESHY_API_KEY"));
+    EXPECT_TRUE(requests.isEmpty());
 }
 
 TEST_F(MeshyPredictorTest, McpReportsTaskIdOnRemoteAndLocalFailure)

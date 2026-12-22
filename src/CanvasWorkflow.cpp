@@ -763,7 +763,7 @@ bool CanvasWorkflow::batch(const QString &sourceId, const QStringList &files) {
             const auto id = n.value("id").toString();
             if (!branch.contains(id))
                 continue;
-            for (auto key : {"artifact", "status", "stage", "thumbnail", "progress"})
+            for (auto key : {"artifact", "status", "stage", "thumbnail", "progress", "meshyTaskId"})
                 n.remove(key);
             n.remove("revisions");
             n["id"] = ids.value(id);
@@ -852,6 +852,7 @@ bool CanvasWorkflow::load(QString path) {
         n.remove("parent");
         n.remove("second");
         n.remove("status");
+        n.remove("meshyTaskId");
         n.remove("artifact");
         test.graph.append(n);
     }

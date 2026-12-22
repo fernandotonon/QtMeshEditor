@@ -285,7 +285,8 @@ qtmesh generate3d photo.png --backend meshy --no-color -o mesh-only.glb
 ```
 
 Set `MESHY_API_KEY` in the environment (or save your key in AI Model Settings).
-In MCP, use `generate_mesh_from_image` with `backend: "meshy"` and an
+For MCP, explicitly set `MESHY_API_KEY` in the server environment. Desktop keys
+do not authorize paid MCP requests. Use `generate_mesh_from_image` with `backend: "meshy"` and an
 `image_path`; set `bake_texture: false` for mesh only. An omitted MCP
 `output` loads the result into the current scene.
 
