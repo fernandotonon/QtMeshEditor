@@ -22,6 +22,20 @@ GGUF), **stable-diffusion.cpp** (`ENABLE_STABLE_DIFFUSION`), **trellis.cpp**
 
 ---
 
+## Rodin image-to-3D (optional online service)
+
+[Rodin setup and examples](../TECHNICAL_REFERENCE.md#optional-rodin-image-to-3d)
+cover Gen-2.5-Low image-to-GLB generation in Editor, Canvas, CLI and MCP.
+Auto stays local. Choose **Rodin (cloud)** in the Editor or `rodin` in
+Canvas and confirm each new upload to Hyper3D.
+
+Without a configured key, Rodin uses a public trial with usage and rate
+limits. Availability is not guaranteed. For personal credits, save a key
+in **AI Model Settings → Settings → Rodin** or set `RODIN_API_KEY`.
+The environment takes precedence. MCP only uses its server environment
+or the public trial. A personal key requires explicit charge approval.
+Failed requests never switch credentials.
+
 ## Meshy image-to-3D (optional online service)
 
 Open **AI Model Settings → Settings → Meshy** and save your own API key.

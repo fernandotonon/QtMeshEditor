@@ -85,15 +85,15 @@ AI workflows may require separate model downloads and compatible hardware. Check
 
 | Task | Supported options |
 | --- | --- |
-| Image-to-3D | TRELLIS.2, Pixal3D, TripoSR, TripoSG, TripoSplat; optional Meshy cloud |
+| Image-to-3D | TRELLIS.2, Pixal3D, TripoSR, TripoSG, TripoSplat; optional Meshy and Rodin cloud services |
 | Motion generation | NVIDIA Kimodo |
 | Facial rigging and lip sync | ARKit-compatible blendshapes, NVIDIA Audio2Face-3D |
 | Workflow planning | Local language models; optional OpenAI-compatible endpoint |
 | Video | FFmpeg, local Wan models, Ogre turntables and optional Blender Cycles |
 
-Model availability depends on the platform, build, hardware and installed files. Local generation remains the default; Meshy requires a separate account, API key and credits and uploads the selected image for processing.
+Model availability depends on the platform, build, hardware and installed files. Local generation remains the default. Meshy uploads the selected image and requires an account, API key and credits. Rodin uploads one image after confirmation and offers a limited public trial or a personal API key with separate credit approval.
 
-[Model reference](docs/AI_MODELS.md) · [Meshy setup](TECHNICAL_REFERENCE.md#optional-meshy-image-to-3d) · [Studio video backends](docs/studio/video.md)
+[Model reference](docs/AI_MODELS.md) · [Meshy setup](TECHNICAL_REFERENCE.md#optional-meshy-image-to-3d) · [Rodin setup](TECHNICAL_REFERENCE.md#optional-rodin-image-to-3d) · [Studio video backends](docs/studio/video.md)
 
 ## Built for asset pipelines
 

@@ -88,6 +88,8 @@
 #include "FaceRig/FaceRigLandmarks.h"
 #include "ImageTo3D/GameReadyPresets.h"
 #include "ImageTo3D/MeshGenPredictor.h"
+#include "ImageTo3D/RodinPredictor.h"
+#include "ImageTo3D/RodinSettings.h"
 #include "ImageTo3D/ShapeGuide.h"
 #include "ImageTo3D/ShapeGuideScene.h"
 #include "ImageTo3D/TripoSGPredictor.h"
@@ -14088,6 +14090,8 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     bool  pixalNoNaf  = false;
     MeshGenPredictor::Quality quality = MeshGenPredictor::Quality::Fp32;
     MeshGenPredictor::Backend backend = MeshGenPredictor::Backend::TripoSR;
+    bool confirmRodinUpload = false;
+    bool allowRodinCharges = false;
     bool backendSet = false;    // explicit --backend beats the auto default
     QString genPrompt;          // --prompt: generate the source image from text
     QString imageModel;         // --image-model: SD model override for --prompt
@@ -14158,9 +14162,17 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
             }
             continue;
         }
+        if (arg == "--allow-rodin-charges") {
+            allowRodinCharges = true;
+            continue;
+        }
+        if (arg == "--confirm-rodin-upload") {
+            confirmRodinUpload = true;
+            continue;
+        }
         if (arg == "--backend") {
             if (i + 1 >= argc) {
-                err() << "Error: --backend requires trellis2, pixal3d, triposr, triposg, triposplat or meshy." << Qt::endl;
+                err() << "Error: --backend requires trellis2, pixal3d, triposr, triposg, triposplat, meshy or rodin." << Qt::endl;
                 return 2;
             }
             const QString b = QString::fromLocal8Bit(argv[++i]).toLower();
@@ -14172,9 +14184,11 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                 backend = MeshGenPredictor::Backend::Pixal3D;
             else if (b == "triposplat" || b == "splat")
                 backend = MeshGenPredictor::Backend::TripoSplat;
+            else if (b == "rodin")
+                backend = MeshGenPredictor::Backend::Rodin;
             else if (b == "meshy")
                 backend = MeshGenPredictor::Backend::Meshy;
-            else { err() << "Error: --backend must be trellis2, pixal3d, triposr, triposg, triposplat or meshy." << Qt::endl; return 2; }
+            else { err() << "Error: --backend must be trellis2, pixal3d, triposr, triposg, triposplat, meshy or rodin." << Qt::endl; return 2; }
             backendSet = true;
             continue;
         }
@@ -14527,7 +14541,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                  "[--no-color] [--remove-bg] [--matting best|fast] [--quality fp32|int8] "
                  "[--no-smooth] [--no-refine] [--no-bake-texture] [--texture-size 1024] [--uv-layout parts|xatlas] "
                  "[--upscale-texture] [--no-pbr] [--keep-degenerates] "
-                 "[--backend trellis2|pixal3d|triposr|triposg|triposplat|meshy] [--flow-steps 25] [--guidance 7.0] "
+                 "[--backend trellis2|pixal3d|triposr|triposg|triposplat|meshy|rodin] [--flow-steps 25] [--guidance 7.0] "
                  "[--gaussians 262144] [--splat-out file.ply] [--no-splats] "
                  "[--seed 42] [--preset fast|balanced|high] [--game-preset ID] [--target-tris 0|1..10000000]"
                  " [--texture-supersample 1|2] [--tex-res 512|1024] [--no-source]"
@@ -14551,10 +14565,33 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                  "generates the source image first (FLUX.2-klein-4B via "
                  "stable-diffusion.cpp — download it in AI Model Settings, or "
                  "any SD checkpoint via --image-model)." << Qt::endl;
+        err() << "  --backend rodin --confirm-rodin-upload uploads one image to Hyper3D for a limited "
+                 "public trial without a key. RODIN_API_KEY or a saved key takes priority and "
+                 "requires --allow-rodin-charges (may spend credits). GLB only, --target-tris 500..1000000." << Qt::endl;
         err() << "  --backend meshy uses MESHY_API_KEY (or a key in AI Model Settings), uploads the image, "
                  "and uses Meshy credits. --no-color or --no-bake-texture requests mesh only; "
                  "--target-tris 100..300000 opts into Meshy remeshing." << Qt::endl;
         return 2;
+    }
+    const bool useRodin = backendSet && backend == MeshGenPredictor::Backend::Rodin;
+    if (useRodin) {
+        const bool personalKey = RodinSettings::personal();
+        err() << RodinPredictor::modeNotice(personalKey) << Qt::endl;
+        if (!confirmRodinUpload) {
+            err() << "Error: --confirm-rodin-upload is required to upload this image to Hyper3D." << Qt::endl;
+            return 2;
+        }
+        if (allowRodinCharges != personalKey) {
+            err() << (allowRodinCharges
+                ? "Error: no personal key. Omit --allow-rodin-charges to confirm the public trial."
+                : "Error: add --allow-rodin-charges only if you approve using personal credits for this image.")
+                  << Qt::endl;
+            return 2;
+        }
+        if (!genPrompt.trimmed().isEmpty() || !gamePreset.isEmpty()) {
+            err() << "Error: rodin requires an input image and GLB output, without --prompt or --game-preset." << Qt::endl;
+            return 2;
+        }
     }
     // Prompt mode: generate the source image first, then run the normal
     // pipeline on it. With BOTH an input image and --prompt, the image is
@@ -14600,6 +14637,14 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     if (outputPath.isEmpty())
         outputPath = fi.absolutePath() + "/" + fi.completeBaseName() + ".glb";
 
+    if (useRodin) {
+        const QString error = RodinPredictor::validateOutput(outputPath);
+        if (!error.isEmpty()) {
+            err() << "Error: " << error << Qt::endl;
+            return 2;
+        }
+    }
+
     // Resolve the default backend when none was requested: TRELLIS.2 when its
     // sidecar runtime is installed on this machine, else TripoSR.
     if (!backendSet) {
@@ -14614,6 +14659,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     const bool useTrellis2 =
         MeshGenPredictor::isTrellisRuntime(backend);
     const bool useMeshy = backend == MeshGenPredictor::Backend::Meshy;
+    const bool remote = useMeshy || useRodin;
     if (useMeshy && !gamePreset.isEmpty()) {
         err() << "Error: --game-preset applies only to local backends; use --target-tris with meshy." << Qt::endl;
         return 2;
@@ -14646,8 +14692,8 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     }
 
 #ifndef ENABLE_ONNX
-    // Meshy and the TRELLIS.2 sidecar run independently of ONNX.
-    if (!useTrellis2 && !useMeshy) {
+    // Cloud backends and the TRELLIS.2 sidecar run independently of ONNX.
+    if (!useTrellis2 && !remote) {
         Q_UNUSED(resolution); Q_UNUSED(vertexColor); Q_UNUSED(noModel);
         err() << "Error: this build was compiled without AI image-to-3D generation "
                  "(rebuild with -DENABLE_ONNX=ON, or install the TRELLIS.2 runtime "
@@ -14709,7 +14755,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         // back to the untextured clay result with a warning).
         if (bake)
             MeshGenPredictor::ensureModelBlocking(quality);
-    } else if (!useMeshy) {
+    } else if (!remote) {
         const QString enc = MeshGenPredictor::ensureModelBlocking(quality);
         if (enc.isEmpty() || !MeshGenPredictor::modelsPresent(quality)) {
             err() << "  (looked for models in: "
@@ -14724,7 +14770,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         }
     }
 
-    if (!useMeshy && !initOgreHeadless()) return 1;
+    if (!remote && !initOgreHeadless()) return 1;
 
     MeshGenPredictor::Options opts;
     opts.sdfResolution   = resolution;
@@ -14742,6 +14788,17 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     opts.removeDegenerates = removeDegenerates;
     opts.textureSize     = textureSize;
     opts.backend         = backend;
+    if (useRodin) {
+        const auto rodinKey = RodinSettings::desktopKey();
+        if (rodinKey.isEmpty() || RodinPredictor::isTrial(rodinKey) == allowRodinCharges) {
+            err() << "Error: Rodin credentials unavailable or changed. Check AI Model Settings and confirm again." << Qt::endl;
+            return 1;
+        }
+        opts.rodinApiKey = rodinKey;
+        opts.rodinTaskCreated = [](const QString& id) {
+            cliWrite(QStringLiteral("Rodin task: %1\n").arg(id));
+        };
+    }
     if (useMeshy) {
         opts.meshyTaskCreated = [](const QString& id) {
             cliWrite(QStringLiteral("Meshy task: %1\n").arg(id));
@@ -14832,7 +14889,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     MeshGenPredictor::ProgressFn progress;
     if (qEnvironmentVariableIsSet("QTMESH_CANVAS_PROGRESS")) {
         const QString cancelFile = qEnvironmentVariable("QTMESH_CANVAS_CANCEL_FILE");
-        progress = [cancelFile](MeshGenPredictor::Stage stage, int done, int total) {
+        progress = [cancelFile, useRodin](MeshGenPredictor::Stage stage, int done, int total) {
             // Some samplers poll this callback per texel. Limit filesystem probes per worker.
             thread_local QElapsedTimer poll;
             if (!cancelFile.isEmpty() && (!poll.isValid() || poll.elapsed() >= 100)) {
@@ -14848,7 +14905,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                 case MeshGenPredictor::Stage::Refine: label = "Refine"; break;
                 case MeshGenPredictor::Stage::Bake: label = "Bake"; break;
                 case MeshGenPredictor::Stage::Color: label = "Color"; break;
-                case MeshGenPredictor::Stage::Remote: label = "Meshy"; break;
+                case MeshGenPredictor::Stage::Remote: label = useRodin ? "Rodin" : "Meshy"; break;
                 }
                 cliWrite(QStringLiteral("canvas-progress %1 %2 %3\n").arg(QString::fromLatin1(label)).arg(done).arg(total));
             }
@@ -14862,13 +14919,13 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         err() << "Error: image-to-3D failed: " << res.error << Qt::endl;
         return 1;
     }
-    if (useMeshy) {
+    if (remote) {
         const QFileInfo output(outputPath);
         if (output.suffix().compare(QStringLiteral("glb"), Qt::CaseInsensitive) == 0) {
             QSaveFile file(output.absoluteFilePath());
             if (!file.open(QIODevice::WriteOnly) || file.write(res.glbData) != res.glbData.size()
                 || !file.commit()) {
-                err() << "Error: could not write Meshy GLB: " << file.errorString() << Qt::endl;
+                err() << "Error: could not write " << (useRodin ? "Rodin" : "Meshy") << " GLB: " << file.errorString() << Qt::endl;
                 return 1;
             }
         } else {

@@ -562,6 +562,7 @@ Rectangle {
 
             // ---- AI: Image → 3D (epic #764, Object mode) ----
             CollapsibleSection {
+                objectName: "meshGenSection"
                 title: "AI: Image → 3D"
                 sectionVisible: MeshGenController.available
                     && root.modeToolMatches(EditorModeController.ObjectMode)
@@ -1807,8 +1808,7 @@ Rectangle {
                 opacity: 0.8
                 color: PropertiesPanelController.textColor
                 font.pixelSize: 10
-                text: "Reconstruct a 3D mesh from a single image (TripoSR). "
-                    + "Select an image, then Generate. Background removal (U²-Net) runs first."
+                text: qsTr("Select an image and a generation backend. Cloud backends upload the image.")
             }
 
             // Step 1: select the source image (no generation yet).
@@ -2133,7 +2133,7 @@ Rectangle {
             // resolution comes from the Quality preset).
             Row {
                 spacing: 6
-                visible: !mgBackendCombo.t2Selected && !mgBackendCombo.remote
+                visible: !mgBackendCombo.t2Selected && !mgBackendCombo.remote && mgBackendCombo.backendId !== ""
                 Text {
                     text: "Resolution"
                     color: PropertiesPanelController.textColor
@@ -2175,6 +2175,7 @@ Rectangle {
                 }
                 InspectorComboBox {
                     id: mgBackendCombo
+                    objectName: "imageTo3DBackend"
                     width: 190
                     enabled: !MeshGenController.busy
                     // Runtime state read once at instantiation (an install
@@ -2187,9 +2188,11 @@ Rectangle {
                     // so inserting an entry silently rewired all of them.
                     readonly property var backendIds: (MeshGenController.localAvailable
                         ? ["trellis2", "pixal3d", "triposr", "triposg", "triposplat"] : [])
-                        .concat(MeshGenController.meshyConfigured ? ["meshy"] : [])
+                        .concat(MeshGenController.meshyConfigured ? ["meshy"] : (MeshGenController.localAvailable ? [] : [""]))
+                        .concat(["rodin"])
                     readonly property string backendId: backendIds[currentIndex] || ""
-                    readonly property bool remote: backendId === "meshy"
+                    readonly property bool rodin: backendId === "rodin"
+                    readonly property bool remote: backendId === "meshy" || rodin
                     // Pixal3D rides the SAME trellis-cli runtime as TRELLIS.2,
                     // so every trellis-only control applies to both.
                     readonly property bool t2Selected: backendId === "trellis2"
@@ -2202,7 +2205,9 @@ Rectangle {
                             "TripoSR (fast, textured)",
                             "TripoSG (best geometry)",
                             "TripoSplat (Gaussians, detailed)"] : [])
-                        .concat(MeshGenController.meshyConfigured ? ["Meshy (cloud)"] : [])
+                        .concat(MeshGenController.meshyConfigured ? ["Meshy (cloud)"]
+                            : (MeshGenController.localAvailable ? [] : [qsTr("Choose a backend…")]))
+                        .concat([qsTr("Rodin (cloud)")])
                     currentIndex: !MeshGenController.localAvailable || t2Ready ? 0 : 2
                     // Switching to TripoSG snaps the tier picker to fp32 (its
                     // only geometry tier); the int8 option is meaningless there.
@@ -2228,10 +2233,15 @@ Rectangle {
                 width: parent.width - 16
                 wrapMode: Text.Wrap
                 color: PropertiesPanelController.textColor
-                text: qsTr("Uploads the selected image to Meshy and spends account credits. Stopping locally may still incur charges.")
+                objectName: "imageTo3DCloudNotice"
+                text: mgBackendCombo.rodin
+                    ? (MeshGenController.rodinPersonal
+                        ? qsTr("Rodin · Personal key. Uploading to Hyper3D may spend credits, even if you stop locally.")
+                        : qsTr("Rodin · Public trial. Hyper3D applies usage and rate limits. Availability is not guaranteed."))
+                    : qsTr("Uploads the selected image to Meshy and spends account credits. Stopping locally may still incur charges.")
             }
             Column {
-                visible: !mgBackendCombo.remote
+                visible: !mgBackendCombo.remote && mgBackendCombo.backendId !== ""
                 width: parent.width
                 spacing: 6
             // TripoSplat: what to expect (it is a long CPU run) and where the
@@ -2772,7 +2782,9 @@ Rectangle {
             // picked (or while busy). Builds the per-step progress list from
             // the enabled stages before kicking off.
             InspectorButton {
-                text: mgBackendCombo.remote ? qsTr("Upload to Meshy and generate") : "Generate 3D"
+                objectName: "imageTo3DGenerate"
+                text: mgBackendCombo.rodin ? qsTr("Generate with Rodin…")
+                    : mgBackendCombo.remote ? qsTr("Upload to Meshy and generate") : "Generate 3D"
                 clickEnabled: !MeshGenController.busy && mgBackendCombo.backendId !== ""
                     && MeshGenController.selectedImagePath.length > 0
                     && (!mgBackendCombo.t2Selected || mgBackendCombo.t2Ready)
@@ -2781,10 +2793,10 @@ Rectangle {
                         mgRoot.mgAiPending = false
                         mgRoot.mgActiveIdx = 0
                         mgRoot.mgActiveProgress = -1
-                        mgRoot.mgSteps = [{ key: "remote", label: "Meshy" }]
+                        mgRoot.mgSteps = [{ key: "remote", label: mgBackendCombo.rodin ? "Rodin" : "Meshy" }]
                         mgWarning.text = ""
                         mgStatus.text = qsTr("Submitting image…")
-                        MeshGenController.generateSelected(0, false, 0, {backend: "meshy"})
+                        MeshGenController.generateSelected(0, false, 0, {backend: mgBackendCombo.backendId})
                         return
                     }
                     // Value-based, not positional: t2 covers BOTH trellis-cli
@@ -3053,6 +3065,10 @@ Rectangle {
                 function onStatusMessage(msg) { mgStatus.text = msg }
                 function onCompleted(result) {
                     mgRoot.mgActiveIdx = mgRoot.mgSteps.length   // all ✓
+                    if (result.rodinTaskId) {
+                        mgStatus.text = qsTr("Imported Rodin task %1 · %2").arg(result.rodinTaskId).arg(result.path)
+                        return
+                    }
                     if (result.meshyTaskId) {
                         mgStatus.text = qsTr("Imported Meshy task %1 · %2").arg(result.meshyTaskId).arg(result.path)
                         return

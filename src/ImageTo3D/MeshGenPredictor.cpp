@@ -1,6 +1,7 @@
 #include "MeshGenPredictor.h"
 #include "MeshGenCleanup.h"
 #include "MeshyPredictor.h"
+#include "RodinPredictor.h"
 
 #include "MarchingCubes.h"
 #include "MeshRefine.h"       // Taubin smoothing + iso-surface reprojection
@@ -947,6 +948,8 @@ MeshGenPredictor::Result MeshGenPredictor::predict(const QImage& image,
                                                    const Options& opts,
                                                    const ProgressFn& progress)
 {
+    if (opts.backend == Backend::Rodin)
+        return RodinPredictor::predict(image, opts, progress);
     if (opts.backend == Backend::Meshy)
         return MeshyPredictor::predict(image, opts, progress);
     Result r = predictImpl(image, encoderModelPath, decoderModelPath, opts, progress);

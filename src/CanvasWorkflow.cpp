@@ -1,5 +1,6 @@
 #include "CanvasWorkflow.h"
 #include "ImageTo3D/MeshySettings.h"
+#include "ImageTo3D/RodinSettings.h"
 #include "AIMotion/QtMeshT2M.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -49,7 +50,7 @@ struct Operation {
     QString suffix = "glb";
     std::optional<Type> secondary{};
 };
-const QStringList generators{"auto", "trellis2", "triposr", "triposg", "pixal3d", "triposplat"};
+const QStringList generators{"auto", "trellis2", "triposr", "triposg", "pixal3d", "triposplat", "rodin"};
 const QVariantMap fileParameter{{"value", QVariantMap{{"type", "file"}, {"required", true}}}};
 const QList<Operation> registry = {
     {"Import image", "Source", {}, Type::Image, {}, fileParameter},
@@ -221,11 +222,9 @@ const Card *cardFor(const QString &name) {
                 return &card;
     return nullptr;
 }
-bool available(const Operation &op, bool generatorAvailable) {
+bool available(const Operation &op) {
     if (op.name == "QtMesh text-to-motion")
         return AIMotion::QtMeshT2M::buildSupported();
-    if (op.command == "generate3d")
-        return generatorAvailable || MeshySettings::configured();
 #ifndef ENABLE_ONNX
     if (op.command == "canvas-pbr" || op.command == "body" || op.name == "Upscale texture")
         return false;
@@ -300,6 +299,7 @@ void invalidate(QJsonArray &nodes, QString id) {
                 n.remove("artifact");
                 n.remove("thumbnail");
                 n.remove("meshyTaskId");
+                n.remove("rodinTaskId");
                 n.remove("stage");
                 n.remove("progress");
                 n.remove("status");
@@ -354,7 +354,7 @@ QVariantList CanvasWorkflow::operations() const {
             parameters["value"] = param;
         }
         result.append(QVariantMap{{"name", op.name},
-                                  {"available", available(op, generatorAvailable)},
+                                  {"available", available(op)},
                                   {"input", op.input ? typeName(*op.input) : QString()},
                                   {"output", typeName(op.output)},
                                   {"secondary", op.secondary ? typeName(*op.secondary) : QString()},
@@ -425,7 +425,8 @@ QVariantList CanvasWorkflow::validate() const {
         else if (op.command == "generate3d" && node.value("value").toString() == "meshy") {
             if (!MeshySettings::configured())
                 reason = tr("Configure Meshy in AI Model Settings.");
-        } else if ((op.command == "generate3d" && !generatorAvailable) || !available(op, generatorAvailable))
+        } else if ((op.command == "generate3d" && !generatorAvailable && node.value("value") != "rodin")
+                   || !available(op))
             reason = tr("Backend unavailable in this build.");
         else if (op.command == "generate3d" && !node.value("value").toString().isEmpty() &&
                  !generators.contains(node.value("value").toString()))
@@ -489,7 +490,7 @@ bool CanvasWorkflow::changeMode(QString id, QString op) {
     const auto &after = registry[key];
     const auto *card = cardFor(op);
     if (!card || card != cardFor(before.name) || before.output != after.output ||
-        before.secondary != after.secondary || !available(after, generatorAvailable))
+        before.secondary != after.secondary || !available(after))
         return false;
     if (before.name == op)
         return true;
@@ -763,7 +764,7 @@ bool CanvasWorkflow::batch(const QString &sourceId, const QStringList &files) {
             const auto id = n.value("id").toString();
             if (!branch.contains(id))
                 continue;
-            for (auto key : {"artifact", "status", "stage", "thumbnail", "progress", "meshyTaskId"})
+            for (auto key : {"artifact", "status", "stage", "thumbnail", "progress", "meshyTaskId", "rodinTaskId"})
                 n.remove(key);
             n.remove("revisions");
             n["id"] = ids.value(id);
@@ -880,6 +881,7 @@ bool CanvasWorkflow::load(QString path) {
     const QString cache = QFileInfo(artifactDirectory).canonicalFilePath();
     for (int i = 0; i < nodes.size(); ++i) {
         auto n = nodes[i].toObject();
+        n.remove("rodinTaskId");
         QJsonArray revisions;
         for (auto ref : n.value("revisions").toArray()) {
             const QFileInfo previous(ref.toString());
@@ -1125,6 +1127,20 @@ void CanvasWorkflow::advance() {
         args << "--backend" << value;
     if (op.command == "optimize")
         args << "--reduction" << value;
+    // Cache hits returned above. Never persist consent or pass a key on the command line.
+    if (op.command == "generate3d" && value == "rodin") {
+        const bool personal = RodinSettings::personal();
+        QString description = input;
+        const auto source = graph.at(parent).toObject();
+        if (source.value("op") == "Import image" && !source.value("value").toString().isEmpty())
+            description = tr("Source: %1\nUpload: %2").arg(source.value("value").toString(), input);
+        if (!confirmRodinUpload || !confirmRodinUpload(description, personal) || cancelled) {
+            finish(tr("Rodin upload cancelled"));
+            return;
+        }
+        args << "--confirm-rodin-upload";
+        if (personal) args << "--allow-rodin-charges";
+    }
     if (op.command == "generate3d" && value == "meshy") {
         if (!confirmMeshyUpload || !confirmMeshyUpload(input) || cancelled) {
             finish(tr("Meshy upload cancelled"));
@@ -1140,14 +1156,22 @@ void CanvasWorkflow::advance() {
 #ifdef Q_OS_UNIX
     job->setChildProcessModifier([] { setpgid(0, 0); });
 #endif
+    auto environment = QProcessEnvironment::systemEnvironment();
+    if (op.command != "generate3d" || value != "rodin")
+        environment.remove("RODIN_API_KEY");
     if (op.command == "generate3d") {
-        auto environment = QProcessEnvironment::systemEnvironment();
         environment.insert("QTMESH_CANVAS_PROGRESS", "1");
         environment.insert("QTMESH_CANVAS_CANCEL_FILE", QDir(dir).filePath("cancel"));
-        job->setProcessEnvironment(environment);
         connect(job, &QProcess::readyReadStandardOutput, this, [this, job, i] {
             while (job->canReadLine()) {
                 const auto line = job->readLine().trimmed();
+                if (line.startsWith("Rodin task: ")) {
+                    auto node = graph[i].toObject();
+                    node["rodinTaskId"] = QString::fromUtf8(line.mid(sizeof("Rodin task: ") - 1));
+                    graph[i] = node;
+                    emit changed();
+                    continue;
+                }
                 if (line.startsWith("Meshy task: ")) {
                     auto node = graph[i].toObject();
                     node["meshyTaskId"] = QString::fromUtf8(line.mid(sizeof("Meshy task: ") - 1));
@@ -1173,6 +1197,7 @@ void CanvasWorkflow::advance() {
         });
     } else
         job->setStandardOutputFile((report || bundle) ? output : QProcess::nullDevice());
+    job->setProcessEnvironment(environment);
     auto complete = [this, job, finish, output, op](bool ok) {
         if (process != job)
             return;
@@ -1199,6 +1224,9 @@ void CanvasWorkflow::advance() {
                 if (e == QProcess::FailedToStart)
                     done();
             });
+            auto previewEnvironment = QProcessEnvironment::systemEnvironment();
+            previewEnvironment.remove("RODIN_API_KEY");
+            preview->setProcessEnvironment(previewEnvironment);
             preview->start(executable,
                            {"turntable", output, "-o", QFileInfo(output).absolutePath() + "/preview.png",
                             "--frames", "1", "--size", "512x512"});

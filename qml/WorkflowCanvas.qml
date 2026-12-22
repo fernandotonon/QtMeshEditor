@@ -769,7 +769,8 @@ Rectangle {
                                     Accessible.name: "Generation backend"
                                     model: visible ? card.parameter.choices : []
                                     currentIndex: model.indexOf(card.modelData.value || "auto")
-                                    displayText: currentIndex < 0 && card.modelData.value === "meshy"
+                                    displayText: currentText === "rodin" ? qsTr("Rodin (cloud)")
+                                                 : currentIndex < 0 && card.modelData.value === "meshy"
                                                  ? "Meshy (key required)" : currentText
                                     onActivated: workflow.edit(card.modelData.id, currentText)
                                 }
@@ -793,8 +794,10 @@ Rectangle {
                                 font.pixelSize: 11
                                 elide: Text.ElideRight
                                 HoverHandler { id: statusHover }
-                                ToolTip.visible: statusHover.hovered && (truncated || !!card.modelData.meshyTaskId)
-                                ToolTip.text: card.modelData.meshyTaskId
+                                ToolTip.visible: statusHover.hovered && (truncated || !!card.modelData.meshyTaskId || !!card.modelData.rodinTaskId)
+                                ToolTip.text: card.modelData.rodinTaskId
+                                    ? text + "\nRodin task: " + card.modelData.rodinTaskId
+                                    : card.modelData.meshyTaskId
                                     ? text + "\nMeshy task: " + card.modelData.meshyTaskId : text
                             }
                             ActionButton {

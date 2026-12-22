@@ -302,6 +302,97 @@ prints the Meshy task ID and MCP returns `meshyTaskId`, including on errors.
 Stopping the local wait does not cancel the remote task. Check its status
 before resubmitting to avoid paying twice.
 
+#### Optional Rodin image-to-3D
+
+QtMesh can send one image to [Hyper3D Rodin](https://docs.hyper3d.ai/en/get-started/quick-start)
+and save a GLB without local model weights or ONNX. Automatic selection
+stays local. Each Rodin submission sends a PNG to Hyper3D. Only upload
+images you have permission to share. Confirm each image separately.
+
+**Editor.** In Object mode, open **AI: Image → 3D**, select an image,
+choose **Rodin (cloud)** and click **Generate with Rodin…**. Review the
+image path and mode before confirming. QtMesh saves the GLB under
+`generated_meshes` in app storage and imports it into the scene.
+
+**Canvas.** Connect **Import image** to **Generate mesh**, choose `rodin`
+and run. Each new upload asks for confirmation, including a forced rerun
+or another image in a batch. A cache hit reuses the output without uploading.
+Use **Edit** to open the mesh in Editor. Workflows store the backend name
+without credentials or consent.
+
+**Keys and billing.** The Editor, Canvas and CLI use `RODIN_API_KEY`
+when nonblank, then the personal key saved under **AI Model Settings →
+Settings → Rodin**. Use **Save key** to add or replace a personal key and
+**Remove saved key** to delete it. Storage uses macOS Keychain, Windows
+Credential Manager or Linux Secret Service (requires `/usr/bin/secret-tool`
+and an unlocked keyring). If a saved key cannot be read, unlock the store
+or update the key before trying again. MCP ignores saved desktop keys.
+
+**Public trial.** Leave the environment variable unset or blank and remove
+any saved Rodin key for desktop or CLI use. QtMesh uses the
+[public evaluation key](https://github.com/DeemosTech/rodin3d-skills/blob/main/skills/rodin3d-skill/SKILL.md#free-test-key)
+at request time without saving it. Usage and rate limits apply. Availability
+is not guaranteed. In the confirmation dialog, choose **Upload for trial**.
+With a personal key, **Upload and use credits** may spend account credits.
+
+**CLI and MCP.** To check the mode without sending an image, omit
+`--confirm-rodin-upload` or `confirm_rodin_upload`. The consent error names
+the current mode. These examples authorize one trial upload through
+`qtmesh generate3d` or the MCP tool `generate_mesh_from_image`.
+
+```sh
+qtmesh generate3d photo.png --backend rodin --confirm-rodin-upload -o model.glb
+```
+
+```json
+{
+  "image_path": "photo.png",
+  "backend": "rodin",
+  "confirm_rodin_upload": true,
+  "output": "model.glb"
+}
+```
+
+**Personal key (BYOK).** For MCP, set `RODIN_API_KEY` in the trusted
+server environment and restart the server if needed. Keep personal keys out of
+command arguments, tool calls, chat and project files. A personal key takes
+priority and may spend account credits. Only after the user approves this
+charge, add `--allow-rodin-charges` or set `allow_rodin_charges` to true
+alongside the upload confirmation.
+
+```sh
+qtmesh generate3d photo.png --backend rodin --confirm-rodin-upload --allow-rodin-charges -o model.glb
+```
+
+```json
+{
+  "image_path": "photo.png",
+  "backend": "rodin",
+  "confirm_rodin_upload": true,
+  "allow_rodin_charges": true,
+  "output": "model.glb"
+}
+```
+
+A mismatch between the mode and the charge approval stops the upload.
+Each job keeps the same key. If the trial is limited or fails, you can
+configure a personal key and explicitly authorize a new attempt. A failed
+personal request never switches to the trial. MCP returns `rodinMode`
+(`trial` or `personal`) on success.
+
+This requests [Gen-2.5-Low](https://docs.hyper3d.ai/en/api-specification/rodin-gen2-5)
+with triangle geometry and PBR materials. In CLI and MCP, use `--no-color` or
+`--no-bake-texture` (MCP `vertex_color: false` or `bake_texture: false`)
+for geometry only. Set `--target-tris` (MCP `target_tris`) to 500–1,000,000
+for a face count target. Zero or omitted uses the service default.
+The Rodin CLI and MCP paths take one image and save a GLB. They do not
+support prompt input, game presets, scene import or other export formats.
+
+The Editor reports the task UUID and Canvas shows it in the status tooltip.
+The CLI prints it and MCP returns `rodinTaskId` once available.
+A local stop or timeout can leave a billable job running. Check the task
+before submitting again. QtMesh never retries creation or switches providers.
+
 ---
 
 ### 🎨 Paint Tools
