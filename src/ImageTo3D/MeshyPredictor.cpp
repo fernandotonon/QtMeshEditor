@@ -11,7 +11,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QSettings>
+#include "MeshySettings.h"
 #include <QTimer>
 #include <QUrl>
 #include <QtEndian>
@@ -45,8 +45,7 @@ MeshGenPredictor::Result MeshyPredictor::predict(const QImage& image,
         return fail(QStringLiteral("Meshy: input image is empty."));
 
     QString key = opts.meshyApiKey.trimmed();
-    if (key.isEmpty()) key = qEnvironmentVariable("MESHY_API_KEY").trimmed();
-    if (key.isEmpty()) key = QSettings().value(QStringLiteral("ai/meshyApiKey")).toString().trimmed();
+    if (key.isEmpty()) key = MeshySettings::key();
     const QByteArray auth = key.toUtf8();
     if (auth.isEmpty())
         return fail(QStringLiteral("Meshy: set MESHY_API_KEY or ai/meshyApiKey to use this backend."));

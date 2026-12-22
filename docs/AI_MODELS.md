@@ -22,6 +22,30 @@ GGUF), **stable-diffusion.cpp** (`ENABLE_STABLE_DIFFUSION`), **trellis.cpp**
 
 ---
 
+## Meshy image-to-3D (optional online service)
+
+Open **AI Model Settings → Settings → Meshy** and save your own API key.
+The masked field writes to **unencrypted application settings** shared with
+the CLI. Choose **Remove saved key** to delete it. Alternatively, launch
+QtMesh with `MESHY_API_KEY` set. The environment takes precedence.
+
+- **Editor** — In Object mode, open **AI: Image → 3D**, select an image,
+  choose **Meshy (cloud)** and click **Upload to Meshy and generate**.
+  QtMesh saves the textured GLB under `generated_meshes` in app storage
+  and imports it into the scene.
+- **Canvas** — Connect **Import image** to **Generate mesh**, select
+  `meshy` and run. Confirm each new upload. Cached output can be reused
+  without another request. Saved graphs contain the backend name only.
+
+Meshy is a paid external service. Only upload images you may share.
+Stopping locally may leave a billable task running. Check your Meshy
+account before retrying. A configured key enables the menu option.
+Meshy verifies the key when a request is submitted. **Auto** stays local.
+
+For scripts use `qtmesh generate3d input.png --backend meshy -o model.glb`.
+No weights are installed. Meshy’s service terms apply.
+
+
 ## 1. Image / text → 3D mesh
 
 | Model | What it is | Used in QtMesh Editor for | Licence |
