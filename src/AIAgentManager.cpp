@@ -1,6 +1,7 @@
 #include "AIAgentManager.h"
 
 #include "AIAgentWorkflows.h"
+#include "ImageTo3D/RodinPredictor.h"
 #include "AIVisualInspection.h"
 #include "LLMManager.h"
 #include "MCPServer.h"
@@ -381,7 +382,8 @@ QString AIAgentManager::subjectFromGoal(const QString& goal)
 QString AIAgentManager::repairMissingImageInput(AIAgent::Step& step, const QString& goal,
                                                 const std::function<bool(const QString&)>& fileExists)
 {
-    if (step.tool != QLatin1String("generate_mesh_from_image")) return {};
+    if (step.tool != QLatin1String("generate_mesh_from_image")
+        || RodinPredictor::isSubmission(step.tool, step.arguments)) return {};
     const QString image = step.arguments.value(QStringLiteral("image_path")).toString().trimmed();
     if (image.isEmpty()) return {};
     const bool exists = fileExists ? fileExists(image) : QFileInfo::exists(image);
@@ -565,7 +567,7 @@ void AIAgentManager::confirmPendingStep(bool approve, bool alwaysAllow)
     const QString reason = m_pendingReason;
     m_pendingReason.clear();
     emit confirmationChanged();
-    if (alwaysAllow) setTrustedMode(true);
+    if (alwaysAllow && !m_pendingRodin) setTrustedMode(true);
     if (approve) {
         SentryReporter::addBreadcrumb("ai.agent.confirm", QStringLiteral("approved: %1").arg(reason));
         runStep(idx);
@@ -612,7 +614,8 @@ QString AIAgentManager::systemPrompt(const QStringList& capabilityIds, bool with
         "5. Never repeat a step.\n"
         "6. Tools described as acting on 'the selected mesh' (auto_rig, compute_skin_weights, validate_mesh, generate_lods, auto_uv_unwrap, retopologize, remove_skeleton, ...) use the CURRENT SELECTION: call select_entity {\"name\": ...} first unless the scene state already shows it selected.\n"
         "7. Colours are [R,G,B] arrays in 0..1 (red = [1,0,0]). To recolour an object: create_material with a diffuse colour, then apply_material to the object.\n"
-        "8. Never invent file paths. generate_mesh_from_image takes EITHER the user's real image in image_path OR, when the user gave no image, a description of the object in prompt (text → image → 3D). To create something that does not exist yet, use prompt.\n")
+        "8. Never invent file paths. generate_mesh_from_image takes EITHER the user's real image in image_path OR, when the user gave no image, a description of the object in prompt (text → image → 3D). To create something that does not exist yet, use prompt.\n"
+        "9. Only use Rodin when requested, with image_path and .glb output. The app collects approval. Never supply consent flags or repeat a submission.\n")
         .arg(m_registry.promptIndex(), capabilityIds.join(", "), m_registry.promptToolsFor(capabilityIds, m_route))
         .arg(m_limits.maxSteps);
     const QString workflow = AIAgentWorkflows::hintFor(m_plan.goal, m_visualAvailable);
@@ -1068,6 +1071,9 @@ void AIAgentManager::executeNext()
 
     // ---- constrained protocol: validate before the call ever reaches the server ----
     QJsonObject coerced; QString err; QStringList warnings;
+    // Authorization belongs to the operator, never to a generated plan.
+    s.arguments.remove("confirm_rodin_upload");
+    s.arguments.remove("allow_rodin_charges");
     if (!m_registry.validateArguments(s.tool, s.arguments, &coerced, &err, &warnings)) {
         Observation ob; ob.stepIndex = idx; ob.tool = s.tool;
         ob.status = QStringLiteral("invalid_arguments"); ob.error = err;
@@ -1089,8 +1095,24 @@ void AIAgentManager::executeNext()
     }
 
     // ---- safety rail: destructive steps need a confirmation unless trusted ----
-    const QString reason = AICapabilityRegistry::destructiveReason(s.tool, s.arguments);
-    if (!reason.isEmpty() && !m_trustedMode) {
+    QString reason = AICapabilityRegistry::destructiveReason(s.tool, s.arguments);
+    m_pendingRodin = RodinPredictor::isSubmission(s.tool, s.arguments);
+    if (m_pendingRodin) {
+        m_pendingPersonal = !RodinPredictor::isTrial(RodinPredictor::resolveKey());
+        const auto image = s.arguments.value("image_path").toString();
+        const auto output = s.arguments.value("output").toString().trimmed();
+        if (!QFileInfo(image).isFile() || !RodinPredictor::validateOutput(output).isEmpty()) {
+            s.status = Step::Failed;
+            s.error = m_lastError = QStringLiteral("Rodin requires an existing image and writable .glb output.");
+            emit planChanged();
+            finish(State::Failed);
+            return;
+        }
+        reason = QStringLiteral("uploads this image to Hyper3D once.\n%1\nImage: %2\nOutput: %3")
+            .arg(RodinPredictor::modeNotice(m_pendingPersonal), QFileInfo(image).absoluteFilePath(),
+                 QFileInfo(output).absoluteFilePath()) + (reason.isEmpty() ? QString() : "\n" + reason);
+    }
+    if (m_pendingRodin || (!reason.isEmpty() && !m_trustedMode)) {
         m_pendingIndex = idx;
         m_pendingReason = QStringLiteral("Step %1 (%2) %3").arg(idx + 1).arg(s.tool, reason);
         ++m_stats.confirmations;
@@ -1144,7 +1166,14 @@ void AIAgentManager::runStep(int idx)
     }
     const qint64 releaseMs = swapNote.isEmpty() ? 0 : swapTimer.elapsed();
     m_stats.attemptedTools << s.tool;   // before the call: cancel / a failed restore must still count it
-    const QJsonObject result = m_executor->callTool(s.tool, s.arguments);
+    const bool rodin = RodinPredictor::isSubmission(s.tool, s.arguments);
+    auto args = s.arguments;
+    if (rodin) {
+        // MCP checks that this approved mode still matches the current key.
+        args["confirm_rodin_upload"] = true;
+        args["allow_rodin_charges"] = m_pendingPersonal;
+    }
+    const QJsonObject result = m_executor->callTool(s.tool, args);
     setStepProgress(QString(), -1.0);   // the tool returned — no bar between steps
     if (m_lifecycle.released()) {
         swapTimer.restart();
@@ -1168,6 +1197,20 @@ void AIAgentManager::runStep(int idx)
     if (m_cancelRequested || AIAgent::isTerminal(m_state)) return;
     setState(State::Observing);
     Observation ob = observationFromToolResult(idx, s.tool, result);
+    if (rodin && ob.status == "success") {
+        // This backend writes a file only. Never verify the current scene entity.
+        QFile file(result.value("meshPath").toString());
+        const QFileInfo expected(args.value("output").toString().trimmed());
+        if (QFileInfo(file) != expected || !file.open(QIODevice::ReadOnly)
+            || !RodinPredictor::validGlb(file.readAll())) {
+            ob.status = "error";
+            ob.error = QStringLiteral("Cannot verify the saved Rodin GLB.");
+        } else {
+            ob.artifacts = QStringList{expected.absoluteFilePath()};
+        }
+    }
+    if (rodin && ob.status != "success" && !result.value("rodinTaskId").toString().isEmpty())
+        ob.error += QStringLiteral(" Rodin task: ") + result.value("rodinTaskId").toString();
     m_observations << ob;
     trace(QStringLiteral("tool %1 %2").arg(s.tool, ob.status), s.signature() + QStringLiteral("\n--- result ---\n") + ob.raw);
     noteTouchedObjects(s, ob);
@@ -1179,7 +1222,7 @@ void AIAgentManager::runStep(int idx)
         QString line = ob.raw.section('\n', 0, 0).trimmed();
         if (line.size() > 160) line = line.left(157) + QLatin1String("...");
         sayTool(QStringLiteral("[%1] %2").arg(s.tool, line.isEmpty() ? QStringLiteral("ok") : line));
-        if (!verifyStep(idx)) return;   // the result failed its postconditions → replan path
+        if (!rodin && !verifyStep(idx)) return;   // the result failed its postconditions → replan path
         emit planChanged();
         emit stepFinished(idx, true);
         QTimer::singleShot(0, this, &AIAgentManager::executeNext);
@@ -1190,6 +1233,16 @@ void AIAgentManager::runStep(int idx)
     sayTool(QStringLiteral("[%1] failed: %2").arg(s.tool, ob.error.left(200)));
     SentryReporter::addBreadcrumb("ai.agent.step", QStringLiteral("%1 failed: %2").arg(s.tool, ob.error.left(120)), "error");
 
+    if (rodin) {
+        // Even an ambiguous transport failure may follow a billable submission.
+        // End this plan, including its retry and automatic replan paths.
+        s.status = Step::Failed;
+        m_lastError = ob.error;
+        emit planChanged();
+        emit stepFinished(idx, false);
+        finish(State::Failed);
+        return;
+    }
     const bool fatal = ob.error.contains(QLatin1String("Unknown tool"), Qt::CaseInsensitive)
                     || ob.error.contains(QLatin1String("could not be initialized"), Qt::CaseInsensitive);
     if (!fatal && s.attempts < m_limits.maxAttemptsPerStep) {

@@ -1,6 +1,7 @@
 #include "EditorDialogs.h"
 #include "MeshGenController.h"
-#include "MeshyPredictor.h"
+#include "RodinPredictor.h"
+#include "RodinSettings.h"
 #include "MeshySettings.h"
 #include "AppStorage.h"
 #include "Manager.h"
@@ -132,7 +133,8 @@ bool MeshGenController::available() const
     // sets this org name) skips the surface. Pure-data pieces are covered directly.
     if (QCoreApplication::organizationName() == QLatin1String("QtMeshEditorTests"))
         return false;
-    return localAvailable() || meshyConfigured();
+    // Rodin can be selected explicitly even without a local runtime or a key.
+    return true;
 }
 
 bool MeshGenController::meshyConfigured() const { return MeshySettings::configured(); }
@@ -153,6 +155,33 @@ bool MeshGenController::migrateMeshyKey()
     const bool ok = MeshySettings::migrate();
     emit meshyConfigChanged();
     return ok;
+}
+
+bool MeshGenController::rodinEnvironment() const { return RodinSettings::environment(); }
+bool MeshGenController::rodinSaved() const { return RodinSettings::saved(); }
+bool MeshGenController::rodinPersonal() const { return RodinSettings::personal(); }
+
+bool MeshGenController::saveRodinKey(const QString& key)
+{
+    const bool ok = RodinSettings::save(key);
+    emit rodinConfigChanged();
+    return ok;
+}
+
+bool MeshGenController::confirmRodinUpload(const QString& path, bool personal, const QString& source)
+{
+    const QString message = personal
+        ? tr("Upload this image to Hyper3D Rodin using your personal key? This may spend account credits. "
+             "Stopping locally may still incur charges.")
+        : tr("Upload this image to Hyper3D Rodin for a public trial? Usage and rate limits apply. "
+             "Availability is not guaranteed. No personal credits will be used.");
+    const auto image = QUrl::fromLocalFile(path);
+    const auto description = source.isEmpty() ? path : tr("Source: %1\nUpload: %2").arg(source, path);
+    const QStringList buttons{tr("Cancel"), personal ? tr("Upload and use credits") : tr("Upload for trial")};
+    std::unique_ptr<QQuickWindow> dialog(EditorDialogs::window(nullptr, "EditorPrompt",
+        {{"title", tr("Generate with Rodin")}, {"message", message + "\n\n" + description},
+         {"previewImage", image}, {"buttons", buttons}}));
+    return EditorDialogs::exec(dialog.get()) && dialog->property("choice").toInt() == 1;
 }
 
 bool MeshGenController::localAvailable() const
@@ -197,7 +226,7 @@ bool MeshGenController::modelsPresent(int quality) const
 void MeshGenController::downloadModels(int quality)
 {
     if (m_busy) return;
-    if (!available()) {
+    if (!MeshGenPredictor::isAvailable()) {
         emit modelDownloadFinished(false);
         emit error(tr("Image-to-3D needs an ONNX build (rebuild with -DENABLE_ONNX)."));
         return;
@@ -673,23 +702,49 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
     QImage image(fi.absoluteFilePath());
     if (image.isNull()) { emit error(tr("Could not load image: %1").arg(imagePath)); return; }
 
-    if (options.value("backend").toString() == "meshy") {
-        MeshGenPredictor::Options opts;
-        if (!meshyConfigured()) {
+    const auto provider = options.value("backend").toString();
+    if (provider == "meshy" || provider == "rodin") {
+        const bool rodin = provider == "rodin";
+        if (!rodin && !meshyConfigured()) {
             emit error(tr("Configure Meshy in AI Model Settings."));
             return;
         }
-        setBusy(true);
+        MeshGenPredictor::Options opts;
         m_cancel = false;
+        setBusy(true);
+        if (rodin) {
+            const bool personal = rodinPersonal();
+            if (!confirmRodinUpload(fi.absoluteFilePath(), personal) || m_cancel.load()) {
+                setBusy(false);
+                emit statusMessage(tr("Rodin upload cancelled."));
+                return;
+            }
+            opts.backend = MeshGenPredictor::Backend::Rodin;
+            opts.rodinApiKey = RodinSettings::desktopKey();
+            if (opts.rodinApiKey.isEmpty() || RodinPredictor::isTrial(opts.rodinApiKey) == personal) {
+                setBusy(false);
+                emit error(tr("Rodin credentials unavailable or changed. Check AI Model Settings and confirm again."));
+                return;
+            }
+            opts.rodinTaskCreated = [this, personal](const QString& id) {
+                QMetaObject::invokeMethod(this, [this, id, personal] {
+                    emit statusMessage(personal
+                        ? tr("Rodin task %1 — stopping locally may still incur charges.").arg(id)
+                        : tr("Rodin trial task %1").arg(id));
+                }, Qt::QueuedConnection);
+            };
+        } else {
+            opts.backend = MeshGenPredictor::Backend::Meshy;
+            opts.meshyTaskCreated = [this](const QString& id) {
+                QMetaObject::invokeMethod(this, [this, id] {
+                    emit statusMessage(tr("Meshy task %1 — stopping locally may still incur charges.").arg(id));
+                }, Qt::QueuedConnection);
+            };
+        }
         delete m_pending;
         m_pending = new Pending();
-        opts.meshyTaskCreated = [this](const QString& id) {
-            QMetaObject::invokeMethod(this, [this, id] {
-                emit statusMessage(tr("Meshy task %1 — stopping locally may still incur charges.").arg(id));
-            }, Qt::QueuedConnection);
-        };
         m_pending->worker = std::thread([this, image, opts] {
-            m_pending->result = MeshyPredictor::predict(image, opts,
+            m_pending->result = MeshGenPredictor::predict(image, {}, {}, opts,
                 [this](MeshGenPredictor::Stage, int done, int total) {
                     if (total <= 0) return !m_cancel.load();
                     QMetaObject::invokeMethod(this, [this, done, total] {
@@ -1180,9 +1235,11 @@ void MeshGenController::buildOnMainThread()
     if (!m_pending) { finish(); return; }
     const MeshGenPredictor::Result& r = m_pending->result;
 
-    if (!r.meshyTaskId.isEmpty()) {
+    const bool rodin = !r.rodinTaskId.isEmpty();
+    if (rodin || !r.meshyTaskId.isEmpty()) {
         const auto fail = [&](const QString& reason) {
-            const QString message = tr("Meshy task %1 — %2").arg(r.meshyTaskId, reason);
+            const QString message = rodin ? tr("Rodin task %1 — %2").arg(r.rodinTaskId, reason)
+                                          : tr("Meshy task %1 — %2").arg(r.meshyTaskId, reason);
             finish();
             emit error(message);
         };
@@ -1200,7 +1257,9 @@ void MeshGenController::buildOnMainThread()
         MeshImporterExporter::importer({path});
         if (manager->getEntities().size() <= before)
             return fail(tr("Import failed. Saved %1").arg(path));
-        QVariantMap result{{"ok", true}, {"path", path}, {"meshyTaskId", r.meshyTaskId}};
+        QVariantMap result{{"ok", true}, {"path", path}};
+        if (rodin) result["rodinTaskId"] = r.rodinTaskId;
+        else result["meshyTaskId"] = r.meshyTaskId;
         m_pending->result.glbData.clear();
         finish();
         emit completed(result);

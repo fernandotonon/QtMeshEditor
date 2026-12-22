@@ -333,8 +333,9 @@ ImageTo3D/MeshGenBaker.cpp
 ImageTo3D/PartUnwrap.cpp
 ImageTo3D/PillowResample.cpp
 ImageTo3D/MeshGenPredictor.cpp
-ImageTo3D/MeshySettings.cpp
+ImageTo3D/CloudSettings.cpp
 ImageTo3D/MeshyPredictor.cpp
+ImageTo3D/RodinPredictor.cpp
 ImageTo3D/GameReadyPresets.cpp
 ImageTo3D/TripoSGPredictor.cpp
 ImageTo3D/TripoSplatPredictor.cpp

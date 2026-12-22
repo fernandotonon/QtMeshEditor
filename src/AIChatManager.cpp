@@ -1,5 +1,6 @@
 #include "AIChatManager.h"
 #include "AIAgentManager.h"
+#include "ImageTo3D/RodinPredictor.h"
 #include "LLMManager.h"
 #include "MCPServer.h"
 #include "SentryReporter.h"
@@ -478,6 +479,15 @@ void AIChatManager::executeToolCallsAndContinue(const QString& assistantText)
     QJsonObject resp    = responseDoc.object();
     QString command     = resp["command"].toString();          // empty string if null/absent
     QJsonObject toolArgs = resp["arguments"].toObject();
+    if (RodinPredictor::isSubmission(command, toolArgs)) {
+        // The simple chat loop has no per-step approval UI.
+        appendMessage("assistant", "Use Agent mode or the Editor to approve this Rodin upload.");
+        m_isGenerating = false;
+        m_toolLoopDepth = m_jsonRetryCount = 0;
+        m_lastToolSignatures.clear();
+        emit isGeneratingChanged();
+        return;
+    }
     QString userResponse = resp["response"].toString();
     bool hasCommand = !resp["command"].isNull() && !command.isEmpty();
 

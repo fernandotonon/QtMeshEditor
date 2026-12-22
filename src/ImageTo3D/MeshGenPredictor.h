@@ -73,11 +73,12 @@ public:
     // Gaussians natively over ONNX; TripoSplatPredictor + SplatToMesh turn
     // them into a closed mesh, and the splat colours are baked into the
     // diffuse texture. Can also write the raw splats as a 3DGS .ply.
-    enum class Backend { TripoSR, TripoSG, Trellis2, Pixal3D, TripoSplat, Meshy };
+    enum class Backend { TripoSR, TripoSG, Trellis2, Pixal3D, TripoSplat, Meshy, Rodin };
 
     static QString backendName(Backend backend)
     {
         switch (backend) {
+        case Backend::Rodin: return QStringLiteral("rodin");
         case Backend::Meshy: return QStringLiteral("meshy");
         case Backend::TripoSplat: return QStringLiteral("triposplat");
         case Backend::Pixal3D: return QStringLiteral("pixal3d");
@@ -252,6 +253,8 @@ public:
         // ShapeGuide::kTripoSGGuideDefaultTriangles when that is 0).
         bool    guideFromTripoSG = false;
         int     guideTripoSGResolution = 384;
+        std::function<void(const QString&)> rodinTaskCreated;
+        QByteArray rodinApiKey;
         std::function<void(const QString&)> meshyTaskCreated;
         QString meshyApiKey;
         QString meshyBaseUrl;
@@ -327,6 +330,7 @@ public:
         QString splatPlyPath;
         QByteArray glbData;
         QString meshyTaskId;
+        QString rodinTaskId;
     };
 
     // True only when built with ENABLE_ONNX. (Model presence is checked per call.)
@@ -360,7 +364,7 @@ public:
         Refine,   // iso-surface reprojection probes (per-chunk)
         Bake,     // texture bake colour queries (per-chunk, baker-reported)
         Color,    // per-vertex colour fallback pass (per-chunk)
-        Remote,   // Meshy task progress (0–100)
+        Remote,   // Cloud task progress (0–100)
     };
 
     // Progress/cancel callback. Invoked per unit of work with

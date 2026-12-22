@@ -7,7 +7,12 @@ Dialog {
     id: aiSettingsDialog
     objectName: "aiModelSettings"
     title: "AI Model Settings"
-    onClosed: { meshyKey.clear(); meshyError.visible = false }
+    onClosed: {
+        meshyKey.clear()
+        meshyError.visible = false
+        rodinKey.clear()
+        rodinError.visible = false
+    }
     modal: true
     width: 680
     height: 620
@@ -707,6 +712,74 @@ Dialog {
                                     Layout.fillWidth: true
                                     wrapMode: Text.Wrap
                                     text: qsTr("Could not update the credential store. Unlock it or use MESHY_API_KEY. Linux requires secret-tool.")
+                                }
+                            }
+                        }
+
+                        GroupBox {
+                            Layout.fillWidth: true
+                            title: qsTr("Rodin · Image to 3D")
+
+                            ColumnLayout {
+                                width: parent.width
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    color: aiSettingsDialog.textColor
+                                    text: MeshGenController.rodinEnvironment
+                                        ? (MeshGenController.rodinPersonal
+                                            ? qsTr("RODIN_API_KEY overrides the saved key. Each upload may spend personal credits.")
+                                            : qsTr("RODIN_API_KEY selects the public trial. Usage and rate limits apply."))
+                                        : MeshGenController.rodinSaved
+                                            ? qsTr("Personal key saved in the OS credential store. Each upload may spend credits. Remove the key to return to the public trial.")
+                                            : qsTr("Public trial · No key needed. Usage and rate limits apply. Availability is not guaranteed. Save a personal key to use your own credits.")
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    TextField {
+                                        id: rodinKey
+                                        objectName: "rodinKeyInput"
+                                        Layout.fillWidth: true
+                                        visible: !MeshGenController.rodinEnvironment
+                                        echoMode: TextInput.Password
+                                        inputMethodHints: Qt.ImhHiddenText | Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
+                                        placeholderText: MeshGenController.rodinSaved
+                                            ? qsTr("Key saved · enter a replacement") : qsTr("Rodin API key")
+                                        color: aiSettingsDialog.textColor
+                                        placeholderTextColor: secondaryText
+                                        background: Rectangle {
+                                            radius: 5
+                                            color: panelColor
+                                            border.color: rodinKey.activeFocus ? accentColor : borderColor
+                                        }
+                                    }
+                                    SettingsButton {
+                                        objectName: "rodinSaveKey"
+                                        visible: rodinKey.visible
+                                        text: qsTr("Save key")
+                                        enabled: rodinKey.text.trim().length > 0
+                                        onClicked: {
+                                            rodinError.visible = !MeshGenController.saveRodinKey(rodinKey.text)
+                                            rodinKey.clear()
+                                        }
+                                    }
+                                    SettingsButton {
+                                        objectName: "rodinRemoveKey"
+                                        visible: MeshGenController.rodinSaved
+                                        text: qsTr("Remove saved key")
+                                        onClicked: {
+                                            rodinError.visible = !MeshGenController.saveRodinKey("")
+                                            rodinKey.clear()
+                                        }
+                                    }
+                                }
+                                Text {
+                                    id: rodinError
+                                    visible: false
+                                    color: aiSettingsDialog.errorText
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("Could not update the personal key. Check the key and unlock the OS credential store, or use RODIN_API_KEY. Linux requires secret-tool.")
                                 }
                             }
                         }

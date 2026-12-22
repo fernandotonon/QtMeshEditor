@@ -1,4 +1,6 @@
 #include "MeshySettings.h"
+#include "RodinSettings.h"
+#include "RodinPredictor.h"
 
 #include <QSettings>
 
@@ -14,15 +16,32 @@
 #endif
 
 namespace {
-const QString marker = QStringLiteral("ai/meshyKeyStored");
-const QString pending = QStringLiteral("ai/meshyKeyPending");
+enum class Provider { Meshy, Rodin };
+struct Store {
+    Provider provider;
+    QString marker;
+    QString pending;
+
+    bool saved() const
+    {
+        QSettings settings;
+        return settings.value(marker).toBool() || settings.contains(pending);
+    }
+    bool save(const QString& key) const;
+    QByteArray read() const;
+};
+const Store meshy{Provider::Meshy, QStringLiteral("ai/meshyKeyStored"), QStringLiteral("ai/meshyKeyPending")};
+const Store rodin{Provider::Rodin, QStringLiteral("ai/rodinKeyStored"), QStringLiteral("ai/rodinKeyPending")};
 const QString legacyKey = QStringLiteral("ai/meshyApiKey");
 enum class Action { Save, Read, Remove };
 
-bool credential(Action action, QByteArray& bytes)
+bool credential(Provider provider, Action action, QByteArray& bytes)
 {
+    const bool isRodin = provider == Provider::Rodin;
 #if defined(QTMESH_UNIT_TESTS)
-    static QByteArray secret;
+    static QByteArray meshySecret, rodinSecret;
+    auto& secret = isRodin ? rodinSecret : meshySecret;
+    if (action == Action::Save && QSettings().value("test/failVaultSave").toBool()) return false;
     if (action == Action::Read) bytes = secret;
     else secret = action == Action::Remove ? QByteArray{} : bytes;
     return true;
@@ -31,7 +50,7 @@ bool credential(Action action, QByteArray& bytes)
                                             &kCFTypeDictionaryValueCallBacks);
     CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword);
     CFDictionarySetValue(query, kSecAttrService, CFSTR("QtMeshEditor"));
-    CFDictionarySetValue(query, kSecAttrAccount, CFSTR("Meshy"));
+    CFDictionarySetValue(query, kSecAttrAccount, isRodin ? CFSTR("Rodin") : CFSTR("Meshy"));
     OSStatus status;
     if (action == Action::Read) {
         CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue);
@@ -62,7 +81,9 @@ bool credential(Action action, QByteArray& bytes)
     CFRelease(query);
     return status == errSecSuccess;
 #elif defined(Q_OS_WIN)
-    wchar_t target[] = L"QtMeshEditor/Meshy";
+    wchar_t meshyTarget[] = L"QtMeshEditor/Meshy";
+    wchar_t rodinTarget[] = L"QtMeshEditor/Rodin";
+    auto* target = isRodin ? rodinTarget : meshyTarget;
     if (action == Action::Remove)
         return CredDeleteW(target, CRED_TYPE_GENERIC, 0) || GetLastError() == ERROR_NOT_FOUND;
     if (action == Action::Read) {
@@ -82,9 +103,10 @@ bool credential(Action action, QByteArray& bytes)
 #elif defined(Q_OS_LINUX)
     // Use a fixed system path and stdin so secrets never appear in arguments.
     QStringList args;
-    if (action == Action::Save) args << "store" << "--label=QtMesh Editor Meshy";
+    const QString name = isRodin ? QStringLiteral("Rodin") : QStringLiteral("Meshy");
+    if (action == Action::Save) args << "store" << ("--label=QtMesh Editor " + name);
     else args << (action == Action::Read ? "lookup" : "clear");
-    args << "application" << "QtMeshEditor" << "provider" << "Meshy";
+    args << "application" << "QtMeshEditor" << "provider" << name;
     QProcess tool;
     tool.start("/usr/bin/secret-tool", args);
     if (!tool.waitForStarted()) return false;
@@ -108,39 +130,52 @@ bool credential(Action action, QByteArray& bytes)
     return false;
 #endif
 }
+
+QByteArray Store::read() const
+{
+    QByteArray bytes;
+    return credential(provider, Action::Read, bytes) ? bytes : QByteArray();
 }
 
-namespace MeshySettings {
-QString environmentKey() { return qEnvironmentVariable("MESHY_API_KEY").trimmed(); }
-bool legacy() { return QSettings().contains(legacyKey); }
-bool saved() { return QSettings().value(marker).toBool() || legacy() || QSettings().contains(pending); }
-bool configured() { return !environmentKey().isEmpty() || QSettings().value(marker).toBool() || legacy(); }
-
-bool save(const QString& key)
+bool Store::save(const QString& key) const
 {
     QSettings settings;
     QByteArray bytes = key.trimmed().toUtf8();
     if (key.isEmpty()) {
         if ((settings.value(marker).toBool() || settings.contains(pending))
-            && !credential(Action::Remove, bytes)) return false;
+            && !credential(provider, Action::Remove, bytes)) return false;
         settings.remove(marker);
     } else {
-        if (!environmentKey().isEmpty() || bytes.isEmpty() || key.contains('\r') || key.contains('\n'))
+        if (bytes.isEmpty() || key.contains('\r') || key.contains('\n'))
             return false;
         // Keep removal available even after a crash between the vault and settings writes.
+        const bool alreadyPending = settings.contains(pending);
         settings.setValue(pending, true);
         settings.sync();
         if (settings.status() != QSettings::NoError) return false;
-        if (!credential(Action::Save, bytes)) {
-            settings.remove(pending);
+        if (!credential(provider, Action::Save, bytes)) {
+            if (!alreadyPending) settings.remove(pending);
             return false;
         }
         settings.setValue(marker, true);
     }
     settings.remove(pending);
-    settings.remove(legacyKey);
+    if (provider == Provider::Meshy) settings.remove(legacyKey);
     settings.sync();
     return settings.status() == QSettings::NoError;
+}
+
+}
+
+namespace MeshySettings {
+QString environmentKey() { return qEnvironmentVariable("MESHY_API_KEY").trimmed(); }
+bool legacy() { return QSettings().contains(legacyKey); }
+bool saved() { return meshy.saved() || legacy(); }
+bool configured() { return !environmentKey().isEmpty() || QSettings().value(meshy.marker).toBool() || legacy(); }
+
+bool save(const QString& key)
+{
+    return (key.isEmpty() || environmentKey().isEmpty()) && meshy.save(key);
 }
 
 bool migrate()
@@ -153,9 +188,32 @@ QString key()
 {
     const auto env = environmentKey();
     if (!env.isEmpty()) return env;
-    if (!QSettings().value(marker).toBool())
+    if (!QSettings().value(meshy.marker).toBool())
         return QSettings().value(legacyKey).toString().trimmed();
-    QByteArray bytes;
-    return credential(Action::Read, bytes) ? QString::fromUtf8(bytes) : QString{};
+    return QString::fromUtf8(meshy.read());
+}
+}
+
+namespace RodinSettings {
+bool environment() { return !qgetenv("RODIN_API_KEY").trimmed().isEmpty(); }
+bool saved() { return rodin.saved(); }
+
+bool personal()
+{
+    return environment() ? !RodinPredictor::isTrial(RodinPredictor::resolveKey()) : saved();
+}
+
+bool save(const QString& key)
+{
+    if (!key.isEmpty() && (environment() || RodinPredictor::isTrial(key.trimmed().toUtf8())))
+        return false;
+    return rodin.save(key);
+}
+
+QByteArray desktopKey()
+{
+    if (environment() || !saved()) return RodinPredictor::resolveKey();
+    // A locked, missing or unreadable saved key must not silently become a trial.
+    return rodin.read().trimmed();
 }
 }

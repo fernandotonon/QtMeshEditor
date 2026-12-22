@@ -57,6 +57,7 @@ CanvasWorkspace *MainWindow::createCanvasWorkspace() {
         canvas, {}, MeshGenPredictor::isAvailable() || Trellis2Predictor::runtimeAvailable());
     connect(MeshGenController::instance(), &MeshGenController::meshyConfigChanged,
             workflow, &CanvasWorkflow::providersChanged);
+    workflow->confirmRodinUpload = &MeshGenController::confirmRodinUpload;
     workflow->confirmMeshyUpload = [this](const QString& path) {
         return EditorDialogs::choose(this, tr("Generate with Meshy"),
             tr("Upload %1 to Meshy and spend account credits? Stopping locally may still incur charges.").arg(path),

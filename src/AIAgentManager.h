@@ -99,6 +99,7 @@ class AIAgentManager : public QObject
     Q_PROPERTY(QString planTitle READ planTitle NOTIFY planChanged)
     Q_PROPERTY(QVariantList plan READ planModel NOTIFY planChanged)
     Q_PROPERTY(int currentStep READ currentStep NOTIFY planChanged)
+    Q_PROPERTY(bool pendingRodin READ pendingRodin NOTIFY confirmationChanged)
     Q_PROPERTY(QString pendingConfirmation READ pendingConfirmation NOTIFY confirmationChanged)
     Q_PROPERTY(bool trustedMode READ trustedMode WRITE setTrustedMode NOTIFY trustedModeChanged)
     Q_PROPERTY(QString lastSummary READ lastSummary NOTIFY stateChanged)
@@ -161,6 +162,7 @@ public:
     QString planTitle() const { return m_plan.title; }
     QVariantList planModel() const;
     int currentStep() const { return m_currentStep; }
+    bool pendingRodin() const { return m_pendingIndex >= 0 && m_pendingRodin; }
     QString pendingConfirmation() const { return m_pendingReason; }
     QString lastSummary() const { return m_lastSummary; }
     int replanCount() const { return m_replans; }
@@ -313,6 +315,8 @@ private:
     int   m_currentStep = -1;
     int   m_pendingIndex = -1;
     QString m_pendingReason;
+    bool m_pendingRodin = false;
+    bool m_pendingPersonal = false;
     int   m_replans = 0;
     int   m_plannerRetries = 0;
     int   m_replanFailedIndex = -1;

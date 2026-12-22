@@ -8,6 +8,7 @@ Window {
     required property string message
     required property var buttons
     property int choice: -1
+    property url previewImage
     property bool consent: false
     onClosing: {
         if (consent) {
@@ -28,6 +29,16 @@ Window {
         anchors.fill: parent
         anchors.margins: 20
         spacing: 18
+        Image {
+            visible: source.toString() !== "" && status === Image.Ready
+            source: prompt.previewImage
+            cache: false
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredHeight: 128
+            Layout.preferredWidth: 210
+            sourceSize: Qt.size(420, 256)
+            fillMode: Image.PreserveAspectFit
+        }
         ScrollView {
             Layout.fillWidth: true
             Layout.fillHeight: true

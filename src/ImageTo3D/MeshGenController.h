@@ -35,6 +35,9 @@ class MeshGenController : public QObject
     Q_PROPERTY(bool meshyEnvironment READ meshyEnvironment CONSTANT)
     Q_PROPERTY(bool meshyLegacy READ meshyLegacy NOTIFY meshyConfigChanged)
     Q_PROPERTY(bool meshySaved READ meshySaved NOTIFY meshyConfigChanged)
+    Q_PROPERTY(bool rodinEnvironment READ rodinEnvironment CONSTANT)
+    Q_PROPERTY(bool rodinSaved READ rodinSaved NOTIFY rodinConfigChanged)
+    Q_PROPERTY(bool rodinPersonal READ rodinPersonal NOTIFY rodinConfigChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     // Strength from which baking onto the shape guide is offered
     // (ShapeGuide::kBakeOnGuideMinStrength; the slider marks it).
@@ -71,6 +74,11 @@ public:
     bool meshyLegacy() const;
     Q_INVOKABLE bool migrateMeshyKey();
     Q_INVOKABLE bool saveMeshyKey(const QString& key);
+    bool rodinEnvironment() const;
+    bool rodinSaved() const;
+    bool rodinPersonal() const;
+    Q_INVOKABLE bool saveRodinKey(const QString& key);
+    static bool confirmRodinUpload(const QString& path, bool personal, const QString& source = {});
     bool busy() const { return m_busy; }
     double bakeOnGuideMinStrength() const;
     QString selectedImagePath() const { return m_selectedImage; }
@@ -197,6 +205,7 @@ public:
 
 signals:
     void meshyConfigChanged();
+    void rodinConfigChanged();
     void busyChanged();
     void selectedImageChanged();
     // stage: "prep" | "background" | "encode" | "decode" | "surface" | "build"

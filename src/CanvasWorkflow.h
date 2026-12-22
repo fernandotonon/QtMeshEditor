@@ -22,6 +22,7 @@ class CanvasWorkflow : public QObject {
     bool busy() const { return running; }
     bool cancelling() const { return running && cancelled; }
     std::function<bool(const QString&)> confirmMeshyUpload;
+    std::function<bool(const QString& upload, bool personal, const QString& source)> confirmRodinUpload;
     Q_PROPERTY(QVariantList operationList READ operations NOTIFY providersChanged)
     Q_INVOKABLE QVariantList operations() const;
     Q_INVOKABLE QVariantList cards() const;

@@ -53,6 +53,7 @@
 #include "UndoManager.h"
 #include "PrimitiveObject.h"
 #include "PropertiesPanelController.h"
+#include "ImageTo3D/MeshGenController.h"
 #include "ThemeManager.h"
 #include <QUndoStack>
 #include <QPalette>
@@ -967,6 +968,78 @@ TEST_F(MainWindowTest, MeshyKeyFieldIsMaskedAndClearsOnClose)
     EXPECT_NE(field->property("displayText").toString(), "unsaved-secret");
     QMetaObject::invokeMethod(dialog, "close");
     EXPECT_TRUE(QTest::qWaitFor([&] { return field->property("text").toString().isEmpty(); }));
+}
+
+TEST_F(MainWindowTest, RodinSettingsMaskClearAndRemoveThePersonalKey)
+{
+    if (MeshGenController::instance()->rodinEnvironment())
+        GTEST_SKIP() << "Environment key overrides manual entry";
+    window->show();
+    window->showAIModelSettings();
+    auto* dialog = window->rootObject()->findChild<QObject*>("aiModelSettings");
+    ASSERT_NE(dialog, nullptr);
+    auto* tabs = dialog->findChild<QObject*>("modelSettingsTabs");
+    auto* field = dialog->findChild<QObject*>("rodinKeyInput");
+    auto* save = dialog->findChild<QObject*>("rodinSaveKey");
+    auto* remove = dialog->findChild<QObject*>("rodinRemoveKey");
+    ASSERT_TRUE(tabs && field && save && remove);
+    ASSERT_TRUE(tabs->setProperty("currentIndex", 3));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return field->property("visible").toBool(); }));
+    field->setProperty("text", "desktop-test");
+    EXPECT_NE(field->property("displayText").toString(), "desktop-test");
+    ASSERT_TRUE(QMetaObject::invokeMethod(save, "clicked"));
+    EXPECT_TRUE(field->property("text").toString().isEmpty());
+    EXPECT_TRUE(MeshGenController::instance()->rodinPersonal());
+    ASSERT_TRUE(QMetaObject::invokeMethod(remove, "clicked"));
+    EXPECT_FALSE(MeshGenController::instance()->rodinPersonal());
+    field->setProperty("text", "unsaved-secret");
+    QMetaObject::invokeMethod(dialog, "close");
+    EXPECT_TRUE(QTest::qWaitFor([&] { return field->property("text").toString().isEmpty(); }));
+}
+
+TEST_F(MainWindowTest, RodinIsAnExplicitEditorChoice)
+{
+    window->show();
+    auto* root = window->rootObject();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return editorItem(root, "meshGenSection") != nullptr; }));
+    auto* section = editorItem(root, "meshGenSection");
+    // The test harness normally hides this heavy section. Load it for this test only.
+    section->setProperty("sectionVisible", true);
+    section->setProperty("expanded", true);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return editorItem(section, "imageTo3DBackend") != nullptr; }));
+    auto* selector = editorItem(section, "imageTo3DBackend");
+    EXPECT_NE(selector->property("backendId").toString(), "rodin");
+    for (int i = 0; i < selector->property("count").toInt(); ++i) {
+        selector->setProperty("currentIndex", i);
+        if (selector->property("backendId").toString() == "rodin") break;
+    }
+    ASSERT_EQ(selector->property("backendId").toString(), "rodin");
+    auto* notice = editorItem(section, "imageTo3DCloudNotice");
+    auto* generate = editorItem(section, "imageTo3DGenerate");
+    ASSERT_TRUE(notice && generate);
+    EXPECT_TRUE(notice->property("text").toString().contains("Rodin"));
+    EXPECT_TRUE(generate->property("text").toString().contains("Rodin"));
+    EXPECT_FALSE(generate->property("clickEnabled").toBool());
+}
+
+TEST_F(MainWindowTest, RodinUploadPromptDistinguishesTrialAndPersonalCredits)
+{
+    window->show();
+    for (bool personal : {false, true}) {
+        QString message;
+        QObject lifetime;
+        QTimer::singleShot(0, &lifetime, [&message] {
+            for (auto* prompt : QGuiApplication::topLevelWindows()) {
+                if (prompt->objectName() != "editorPrompt") continue;
+                message = prompt->property("message").toString();
+                prompt->setProperty("choice", 0);
+                prompt->close();
+            }
+        });
+        EXPECT_FALSE(MeshGenController::confirmRodinUpload("subject.png", personal));
+        EXPECT_TRUE(message.contains("subject.png"));
+        EXPECT_TRUE(message.contains(personal ? "personal key" : "public trial"));
+    }
 }
 
 TEST_F(MainWindowTest, ModelSettingsTextContrastInBothThemes)
