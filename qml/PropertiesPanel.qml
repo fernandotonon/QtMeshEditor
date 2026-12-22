@@ -913,6 +913,73 @@ Rectangle {
                 Component.onCompleted: content = partOpsSplitComponent
             }
 
+            // ---- DCC-parity tools (epic #821), each in the mode where it belongs ----
+            // Every section is one DccToolSection instance showing a single tool; the
+            // buttons are one MCP tool call each through DccToolsController.
+            CollapsibleSection {
+                title: "Boolean"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, DccToolsController.selectedEntities.length >= 2)
+                expanded: false
+
+                Component.onCompleted: content = dccBooleanComponent
+            }
+
+            CollapsibleSection {
+                title: "Remesh"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, DccToolsController.selectedEntities.length >= 1)
+                expanded: false
+
+                Component.onCompleted: content = dccRemeshComponent
+            }
+
+            CollapsibleSection {
+                title: "Sculpt Brush"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.EditMode, DccToolsController.selectedEntities.length >= 1)
+                expanded: false
+
+                Component.onCompleted: content = dccSculptComponent
+            }
+
+            CollapsibleSection {
+                title: "Curves & Sweep"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, true)
+                expanded: false
+
+                Component.onCompleted: content = dccCurveComponent
+            }
+
+            CollapsibleSection {
+                title: "Modeling"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.EditMode, EditModeController.editModeActive)
+                expanded: true
+
+                Component.onCompleted: content = dccModelingComponent
+            }
+
+            CollapsibleSection {
+                title: "Physics Bake"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.AnimationMode, true)
+                expanded: false
+
+                Component.onCompleted: content = dccPhysicsComponent
+            }
+
+            CollapsibleSection {
+                title: "Camera & Sequence Render"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.AnimationMode, true)
+                expanded: false
+
+                Component.onCompleted: content = dccCameraComponent
+            }
+
+            CollapsibleSection {
+                title: "Bake Maps (high to low)"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.MaterialMode, true)
+                expanded: false
+
+                Component.onCompleted: content = dccBakeComponent
+            }
+
             // ---- Lattice Deform (free-form deformation, Object mode) ----
             // Stays visible while a session is open even if the selection
             // changes, so Apply/Cancel are always reachable.
@@ -6408,7 +6475,7 @@ Rectangle {
                         onClicked: { editToolsCol.softSelOn = !editToolsCol.softSelOn; EditModeController.softSelectionEnabled = editToolsCol.softSelOn }
                     }
                 }
-                Text { text: "Soft Selection"; font.pixelSize: 11; color: PropertiesPanelController.textColor; anchors.verticalCenter: parent.verticalCenter }
+                Text { text: "Soft Selection (proportional editing)"; font.pixelSize: 11; color: PropertiesPanelController.textColor; anchors.verticalCenter: parent.verticalCenter }
             }
 
             // Soft selection radius slider
@@ -13286,6 +13353,87 @@ Rectangle {
         id: nodeAnimComponent
 
         PaddedToolPanel { source: "qrc:/AnimationControl/NodeAnimationPanel.qml" }
+    }
+
+    // ---- DCC-parity tool sections (epic #821): one reusable file, one tool per instance ----
+    Component {
+        id: dccBooleanComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "boolean"
+        }
+    }
+
+    Component {
+        id: dccRemeshComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "remesh"
+        }
+    }
+
+    Component {
+        id: dccSculptComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "sculpt"
+        }
+    }
+
+    Component {
+        id: dccCurveComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "curve"
+        }
+    }
+
+    Component {
+        id: dccModelingComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "modeling"
+        }
+    }
+
+    Component {
+        id: dccPhysicsComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "physics"
+        }
+    }
+
+    Component {
+        id: dccCameraComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "camera"
+        }
+    }
+
+    Component {
+        id: dccBakeComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "bake"
+        }
     }
 
     // ---- Procedural generators content (#524) ----

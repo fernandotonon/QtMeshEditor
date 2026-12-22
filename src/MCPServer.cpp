@@ -828,6 +828,24 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("set_submesh_visible"), &MCPServer::toolSetSubmeshVisible},
         {QStringLiteral("move_submesh"), &MCPServer::toolMoveSubmesh},
         {QStringLiteral("join_submeshes"), &MCPServer::toolJoinSubmeshes},
+        {QStringLiteral("boolean_meshes"), &MCPServer::toolBooleanMeshes},
+        {QStringLiteral("bake_maps"), &MCPServer::toolBakeMaps},
+        {QStringLiteral("edit_mesh_op"), &MCPServer::toolEditMeshOp},
+        {QStringLiteral("simulate_physics"), &MCPServer::toolSimulatePhysics},
+        {QStringLiteral("create_lathe"), &MCPServer::toolCreateLathe},
+        {QStringLiteral("create_sweep"), &MCPServer::toolCreateSweep},
+        {QStringLiteral("scatter_instances"), &MCPServer::toolScatterInstances},
+        {QStringLiteral("create_camera"), &MCPServer::toolCreateCamera},
+        {QStringLiteral("create_text"), &MCPServer::toolCreateText},
+        {QStringLiteral("create_curve"), &MCPServer::toolCreateCurve},
+        {QStringLiteral("set_curve_points"), &MCPServer::toolSetCurvePoints},
+        {QStringLiteral("list_curves"), &MCPServer::toolListCurves},
+        {QStringLiteral("edit_mode_set"), &MCPServer::toolEditModeSet},
+        {QStringLiteral("sculpt_set_brush"), &MCPServer::toolSculptSetBrush},
+        {QStringLiteral("sculpt_stroke"), &MCPServer::toolSculptStroke},
+        {QStringLiteral("look_through_camera"), &MCPServer::toolLookThroughCamera},
+        {QStringLiteral("list_cameras"), &MCPServer::toolListCameras},
+        {QStringLiteral("render_camera_sequence"), &MCPServer::toolRenderCameraSequence},
         {QStringLiteral("split_submesh"), &MCPServer::toolSplitSubmesh},
         {QStringLiteral("remove_submesh"), &MCPServer::toolRemoveSubmesh},
         {QStringLiteral("move_entity"), &MCPServer::toolMoveEntity},
@@ -840,6 +858,7 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("paint_set_enabled"), &MCPServer::toolPaintSetEnabled},
         {QStringLiteral("paint_list_layers"), &MCPServer::toolPaintListLayers},
         {QStringLiteral("paint_add_layer"), &MCPServer::toolPaintAddLayer},
+        {QStringLiteral("paint_import_layer"), &MCPServer::toolPaintImportLayer},
         {QStringLiteral("paint_delete_layer"), &MCPServer::toolPaintDeleteLayer},
         {QStringLiteral("paint_reorder_layer"), &MCPServer::toolPaintReorderLayer},
         {QStringLiteral("paint_merge_down"), &MCPServer::toolPaintMergeDown},
@@ -958,6 +977,9 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
 bool MCPServer::isHeavyTool(const QString &name)
 {
     static const QSet<QString> heavyTools = {
+        QStringLiteral("bake_maps"),
+        QStringLiteral("render_camera_sequence"),
+        QStringLiteral("simulate_physics"),
         QStringLiteral("load_mesh"),
         QStringLiteral("export_mesh"),
         QStringLiteral("export_pose"),
@@ -1123,7 +1145,8 @@ QJsonObject MCPServer::callTool(const QString &name, const QJsonObject &args)
         QStringLiteral("delete_entity"), QStringLiteral("create_light"), QStringLiteral("delete_light"),
         QStringLiteral("set_light_property"), QStringLiteral("apply_light_rig"), QStringLiteral("duplicate_entity"),
         QStringLiteral("group_nodes"), QStringLiteral("ungroup_node"), QStringLiteral("reparent_node"),
-        QStringLiteral("set_submesh_visible"), QStringLiteral("move_submesh"), QStringLiteral("join_submeshes"),
+        QStringLiteral("set_submesh_visible"), QStringLiteral("move_submesh"), QStringLiteral("join_submeshes"), QStringLiteral("boolean_meshes"), QStringLiteral("edit_mesh_op"), QStringLiteral("simulate_physics"), QStringLiteral("create_lathe"), QStringLiteral("create_sweep"), QStringLiteral("scatter_instances"), QStringLiteral("create_camera"),
+        QStringLiteral("create_text"), QStringLiteral("create_curve"), QStringLiteral("set_curve_points"), QStringLiteral("sculpt_stroke"),
         QStringLiteral("split_submesh"), QStringLiteral("remove_submesh"), QStringLiteral("move_entity"),
         QStringLiteral("set_face_shading_mode"), QStringLiteral("fill_vertex_color"), QStringLiteral("quantize_to_palette"),
         QStringLiteral("bake_ao_to_vertex"), QStringLiteral("bake_dirt_to_vertex"), QStringLiteral("reset_vertex_alpha"),
@@ -9226,6 +9249,19 @@ QJsonObject MCPServer::toolPaintAddLayer(const QJsonObject &args)
     return paintOkResult(ctrl, QString("Added layer at index %1").arg(idx));
 }
 
+QJsonObject MCPServer::toolPaintImportLayer(const QJsonObject &args)
+{
+    SentryReporter::addBreadcrumb("ai.tool_call", "paint_import_layer");
+    QString err;
+    auto* ctrl = paintCtrlWithSession(err);
+    if (!ctrl) return makeErrorResult(QString("Error: %1").arg(err));
+    const QString path = args.value("path").toString();
+    if (path.isEmpty()) return makeErrorResult("Error: 'path' is required");
+    const int idx = ctrl->importImageAsLayer(path, args.value("name").toString(), &err);
+    if (idx < 0) return makeErrorResult(QString("Error: %1").arg(err));
+    return paintOkResult(ctrl, QString("Imported %1 as layer %2").arg(path).arg(idx));
+}
+
 QJsonObject MCPServer::toolPaintDeleteLayer(const QJsonObject &args)
 {
     SentryReporter::addBreadcrumb("ai.tool_call", "paint_delete_layer");
@@ -15535,6 +15571,16 @@ QJsonArray MCPServer::buildToolsList()
         }
         {
             QJsonObject props;
+            props["path"] = QJsonObject{{"type", "string"},
+                {"description", "Image file to import (e.g. a map written by bake_maps); scaled to the session's texture size."}};
+            props["name"] = QJsonObject{{"type", "string"}, {"description", "Optional layer name (default: the file name)."}};
+            QJsonArray req; req.append("path");
+            appendTool("paint_import_layer",
+                       "Import an image (a baked AO / curvature / normal map ...) as a NEW paint layer above the active one; one undo step." + liveNote,
+                       props, req);
+        }
+        {
+            QJsonObject props;
             props["index"] = QJsonObject{{"type", "integer"},
                 {"description", "Layer index to delete (0 = bottom)."}};
             QJsonArray req; req.append("index");
@@ -16671,6 +16717,7 @@ QJsonArray MCPServer::buildToolsList()
 
     appendRigToolDefs(tools);
     appendSceneOpsToolDefs(tools);
+    appendDccToolDefs(tools);
     appendAgentToolDefs(tools);
     appendVertexPaintToolDefs(tools);
 

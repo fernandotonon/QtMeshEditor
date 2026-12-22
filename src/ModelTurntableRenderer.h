@@ -6,6 +6,7 @@
 #include <QList>
 
 #include <Ogre.h>
+#include <functional>
 
 /**
  * Headless Ogre render-to-texture turntable for mesh previews (#294).
@@ -47,6 +48,21 @@ public:
   /// Render `frameCount` views around the chosen axis. Returns false on failure.
   static bool renderToImages(const QList<Ogre::Entity *> &entities, const TurntableOptions &options,
                              QList<QImage> *outFrames, QString *errorOut = nullptr);
+
+  /// A free camera for `renderShots` (world space; the camera looks down its own -Z).
+  struct CameraShot {
+    Ogre::Vector3 position = Ogre::Vector3::ZERO;
+    Ogre::Quaternion orientation = Ogre::Quaternion::IDENTITY;
+    float fovYDegrees = 45.0f;
+    float nearClip = 0.05f;
+    float farClip = 10000.0f;
+  };
+  /// Render `frameCount` frames through arbitrary cameras (epic #821 T6d). `setup(i, &shot)` poses the scene
+  /// for frame i and fills the camera; returning false aborts. Same RTT, studio/default lighting and RTSS
+  /// material preparation as `renderToImages`, but nothing is re-centred or re-framed.
+  static bool renderShots(const QList<Ogre::Entity *> &entities, int width, int height, bool studio, int frameCount,
+                          const std::function<bool(int, CameraShot *)> &setup, QList<QImage> *outFrames,
+                          QString *errorOut = nullptr);
 
   /// Destroy turntable camera / RTT resources (safe to call repeatedly).
   static void shutdown();

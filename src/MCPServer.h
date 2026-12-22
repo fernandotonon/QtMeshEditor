@@ -347,6 +347,7 @@ private:
     // These drive TexturePaintController in the RUNNING editor (main thread,
     // no BlockingQueuedConnection), unlike paint_bake which is file-in/file-out.
     QJsonObject toolPaintAddLayer(const QJsonObject &args);
+    QJsonObject toolPaintImportLayer(const QJsonObject &args);
     QJsonObject toolPaintDeleteLayer(const QJsonObject &args);
     QJsonObject toolPaintReorderLayer(const QJsonObject &args);
     QJsonObject toolPaintMergeDown(const QJsonObject &args);
@@ -557,6 +558,26 @@ private:
     QJsonObject toolSetSubmeshVisible(const QJsonObject &args);
     QJsonObject toolMoveSubmesh(const QJsonObject &args);
     QJsonObject toolJoinSubmeshes(const QJsonObject &args);
+    // DCC parity (#821): MCPServerDcc.cpp
+    QJsonObject toolBooleanMeshes(const QJsonObject &args);
+    QJsonObject toolBakeMaps(const QJsonObject &args);
+    QJsonObject toolEditMeshOp(const QJsonObject &args);
+    QJsonObject toolSimulatePhysics(const QJsonObject &args);
+    QJsonObject toolCreateLathe(const QJsonObject &args);
+    QJsonObject toolCreateSweep(const QJsonObject &args);
+    QJsonObject toolScatterInstances(const QJsonObject &args);
+    QJsonObject toolCreateCamera(const QJsonObject &args);
+    QJsonObject toolCreateText(const QJsonObject &args);
+    QJsonObject toolCreateCurve(const QJsonObject &args);
+    QJsonObject toolSetCurvePoints(const QJsonObject &args);
+    QJsonObject toolListCurves(const QJsonObject &args);
+    QJsonObject toolEditModeSet(const QJsonObject &args);
+    QJsonObject toolSculptSetBrush(const QJsonObject &args);
+    QJsonObject toolSculptStroke(const QJsonObject &args);
+    QJsonObject toolLookThroughCamera(const QJsonObject &args);
+    QJsonObject toolListCameras(const QJsonObject &args);
+    QJsonObject toolRenderCameraSequence(const QJsonObject &args);
+    void appendDccToolDefs(QJsonArray &tools);
     QJsonObject toolSplitSubmesh(const QJsonObject &args);
     QJsonObject toolRemoveSubmesh(const QJsonObject &args);
     QJsonObject toolMoveEntity(const QJsonObject &args);

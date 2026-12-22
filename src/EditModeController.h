@@ -543,6 +543,71 @@ public:
      */
     Q_INVOKABLE int subdivideSelection();
 
+    /// @name Modeling ergonomics (epic #821 T3) — pure ops in ModelingOps, one undo step each
+    /// All return the number of triangles/vertices they affected (0 = nothing done).
+    /// @{
+    /// Inset the selected faces (Face mode). `individual` insets each face on its own.
+    Q_INVOKABLE int insetSelection(double thickness, double depth = 0.0, bool individual = false);
+
+    /// @name Interactive inset (epic #821 T3): move the mouse in the viewport to size the inset, click/Enter to commit, Esc to cancel
+    /// Horizontal motion sets the thickness, vertical motion the depth (up = outward). The live preview re-runs the
+    /// SAME ModelingOps::insetFaces from the session's snapshot; commit pushes ONE undo step.
+    /// @{
+    Q_INVOKABLE bool beginInset(bool individual = false);
+    /// Mouse position in viewport pixels (the first call after begin records the origin).
+    void updateInsetFromMouse(int x, int y);
+    Q_INVOKABLE void updateInset(double thickness, double depth);
+    Q_INVOKABLE void commitInset();
+    Q_INVOKABLE void cancelInset();
+    bool insetSessionActive() const { return m_insetSession.active; }
+    /// @}
+    /// Bridge two selected edge loops (Edge mode) with `segments` rows.
+    Q_INVOKABLE int bridgeSelectedLoops(int segments = 1);
+    /// Give every submesh wall thickness (0 = auto).
+    Q_INVOKABLE int solidifyMesh(double thickness = 0.0);
+    /// Cut at the plane (axis 0/1/2 = X/Y/Z, through the origin) and mirror the kept half.
+    Q_INVOKABLE int symmetrizeMesh(int axis, bool keepPositive = true);
+    /// Edit-mode mirror axis for numeric moves (-1 = off, 0/1/2 = X/Y/Z).
+    Q_PROPERTY(int symmetryAxis READ symmetryAxis WRITE setSymmetryAxis NOTIFY modelingSettingsChanged)
+    /// Soft selection ("proportional editing") settings used by moveSelectedProportional.
+    Q_PROPERTY(bool proportionalEnabled READ proportionalEnabled WRITE setProportionalEnabled NOTIFY modelingSettingsChanged)
+    Q_PROPERTY(double proportionalRadius READ proportionalRadius WRITE setProportionalRadius NOTIFY modelingSettingsChanged)
+    Q_PROPERTY(QString proportionalFalloff READ proportionalFalloff WRITE setProportionalFalloff NOTIFY modelingSettingsChanged)
+    Q_PROPERTY(bool proportionalConnectedOnly READ proportionalConnectedOnly WRITE setProportionalConnectedOnly NOTIFY modelingSettingsChanged)
+    int symmetryAxis() const { return m_symmetryAxis; }
+    void setSymmetryAxis(int a);
+    bool proportionalEnabled() const { return m_propEnabled; }
+    void setProportionalEnabled(bool on);
+    double proportionalRadius() const { return m_propRadius; }
+    void setProportionalRadius(double r);
+    QString proportionalFalloff() const { return m_propFalloff; }
+    void setProportionalFalloff(const QString& f);
+    bool proportionalConnectedOnly() const { return m_propConnected; }
+    /// Thickness the Inset rail button / panel uses, and the wall thickness of Solidify (0 = automatic).
+    Q_PROPERTY(double insetThickness READ insetThickness WRITE setInsetThickness NOTIFY modelingSettingsChanged)
+    Q_PROPERTY(double solidifyThickness READ solidifyThickness WRITE setSolidifyThickness NOTIFY modelingSettingsChanged)
+    double insetThickness() const { return m_insetThickness; }
+    double solidifyThickness() const { return m_solidifyThickness; }
+    void setInsetThickness(double t) { t = std::max(1e-6, t); if (t != m_insetThickness) { m_insetThickness = t; emit modelingSettingsChanged(); } }
+    void setSolidifyThickness(double t) { t = std::max(0.0, t); if (t != m_solidifyThickness) { m_solidifyThickness = t; emit modelingSettingsChanged(); } }
+    void setProportionalConnectedOnly(bool on);
+    /// Translate the selected vertices by (dx,dy,dz) in mesh-local space, honouring the
+    /// proportional-editing and symmetry settings. One undo step. Returns vertices moved.
+    Q_INVOKABLE int moveSelectedProportional(double dx, double dy, double dz);
+    /// Apply `delta` to the selected vertices with the proportional / symmetry settings (shared by the numeric
+    /// move and the live gizmo drag). Returns vertices moved.
+    int applyProportionalDelta(std::vector<EditableSubMesh>& subs, const Ogre::Vector3& delta) const;
+    /// The viewport sets this while a gizmo translate drag is running: the mouse wheel then resizes the
+    /// proportional / soft-selection radius (the radius sphere follows) instead of zooming the camera.
+    void setLiveDragActive(bool on);
+    bool liveDragActive() const { return m_liveDrag; }
+    /// Edit-mesh position (mesh-local) of a global vertex index; false when out of range / not editing.
+    bool vertexPositionAt(int globalIndex, Ogre::Vector3* out) const;
+    int totalVertexCountForEdit() const;
+    /// Scale the active falloff radius by `factor` during a live drag; false when nothing falls off.
+    bool adjustFalloffRadius(double factor);
+    /// @}
+
     /**
      * @brief Insert a loop cut starting from the first selected edge.
      *
@@ -930,6 +995,7 @@ public:
     /// @}
 
 signals:
+    void modelingSettingsChanged();
     /// "Select by Part" worker progress (segmentBusy/Downloading/Progress/Total).
     void segmentProgressChanged();
     /// Final result of an async selectByPart() (status string; isError flag).
@@ -1102,6 +1168,21 @@ private:
         std::vector<float> profilePoints;
     };
     BevelSession m_bevelSession;
+
+    struct InsetSession {
+        bool active = false;
+        bool individual = false;
+        bool haveOrigin = false;
+        int originX = 0, originY = 0;
+        float perPixel = 0.001f;                 ///< world units per mouse pixel (bounding-box diagonal / 600)
+        float thickness = 0.0f, depth = 0.0f;
+        std::vector<EditableSubMesh> originalSubMeshes;
+        std::set<int> origSelectedFaces;
+        int undoIndex = 0;                       ///< undo-stack index at begin: a different one means history moved under the session
+    };
+    InsetSession m_insetSession;
+    int applyInsetPreview();        ///< returns how many submeshes were inset
+    bool insetSessionStale();       ///< true (and the session dropped) when undo/redo changed the history under it
     std::unique_ptr<class BevelGizmo> m_bevelGizmo;
 
     // Knife session state — populated on beginKnife, mutated by each
@@ -1262,6 +1343,16 @@ public:
     /// preserves bump map / per-pixel lighting state. Static so
     /// command code can invoke it without a controller instance.
     static void rewriteEntityAfterTopologyChange(Ogre::Entity* ent);
+
+    int runModelingEdit(const QString& label,
+                        const std::function<int(std::vector<EditableSubMesh>&)>& fn);
+    int m_symmetryAxis = -1;
+    bool m_propEnabled = false;
+    double m_propRadius = 1.0;
+    bool m_liveDrag = false;
+    QString m_propFalloff = QStringLiteral("smooth");
+    bool m_propConnected = false;
+    double m_insetThickness = 0.1, m_solidifyThickness = 0.0;
 
 private:
 

@@ -115,6 +115,8 @@
 #include "PartOpsController.h"
 #include "VertexPaintController.h"
 #include "LatticeController.h"
+#include "SculptController.h"
+#include "DccToolsController.h"
 #include "MeshValidator.h"
 #include "AssetScanController.h"
 #include "UvUnwrapController.h"
@@ -280,6 +282,16 @@ void registerEditorQmlTypes()
         "PropertiesPanel", 1, 0, "VertexPaintController",
         [](QQmlEngine* engine, QJSEngine*) -> QObject* {
             return VertexPaintController::qmlInstance(engine, nullptr);
+        });
+    qmlRegisterSingletonType<DccToolsController>(
+        "PropertiesPanel", 1, 0, "DccToolsController",
+        [](QQmlEngine* engine, QJSEngine*) -> QObject* {
+            return DccToolsController::qmlInstance(engine, nullptr);
+        });
+    qmlRegisterSingletonType<SculptController>(
+        "PropertiesPanel", 1, 0, "SculptController",
+        [](QQmlEngine* engine, QJSEngine*) -> QObject* {
+            return SculptController::qmlInstance(engine, nullptr);
         });
     qmlRegisterSingletonType<LatticeController>(
         "PropertiesPanel", 1, 0, "LatticeController",
@@ -696,6 +708,9 @@ MainWindow::MainWindow(QWindow* parent) :
         m_mcpServer = new MCPServer(this);
         m_mcpServer->setMainWindow(this);
         AIChatManager::instance()->setMcpServer(m_mcpServer);
+        DccToolsController::instance()->setServer(m_mcpServer);
+        connect(SelectionSet::getSingleton(), &SelectionSet::selectionChanged,
+                DccToolsController::instance(), &DccToolsController::notifySelectionChanged);
     }
     // Auto-start MCP HTTP server if enabled in settings
     QSettings mcpSettings;
@@ -1169,6 +1184,24 @@ void MainWindow::initToolBar()
     addPrimitiveMenu->addAction(pAddRoundedBox);
     addPrimitiveMenu->addAction(pAddSpring);
 
+    // Scene objects of the DCC-parity epic (#821): created here, edited in their own mode sections.
+    addPrimitiveMenu->addSeparator();
+    auto pAddText = addPrimitiveMenu->addAction(tr("3D Text…"));
+    auto pAddCurve = addPrimitiveMenu->addAction(tr("Curve"));
+    auto pAddCamera = addPrimitiveMenu->addAction(tr("Camera (frames selection)"));
+    connect(pAddText, &QAction::triggered, this, [this]() {
+        SentryReporter::addBreadcrumb("ui.action", "Add: 3D Text");
+        EditorDialogs::open(this, "EditorText");
+    });
+    connect(pAddCurve, &QAction::triggered, this, []() {
+        SentryReporter::addBreadcrumb("ui.action", "Add: Curve");
+        DccToolsController::instance()->createDefaultCurve();
+    });
+    connect(pAddCamera, &QAction::triggered, this, []() {
+        SentryReporter::addBreadcrumb("ui.action", "Add: Camera");
+        DccToolsController::instance()->createCameraFramingSelection();
+    });
+
     // Blockouts: rough shapes built from boxes (houses, vehicles, props, a
     // humanoid). Plain editable meshes; select one and use it as the shape
     // guide of an image-to-3D generation (AI: Image -> 3D, TRELLIS.2).
@@ -1457,6 +1490,41 @@ void MainWindow::initToolBar()
     m_railActions.append(subdivideAction);
     subdivideAction->setObjectName("modeEditSubdivideAction");
 
+    // Modeling shortcuts (#821 T3). Thickness / mirror settings live in the Edit Mode "Modeling" section.
+    auto insetAction = new QAction(this);
+    insetAction->setText(QStringLiteral("\u25A3"));  // white square containing black small square
+    insetAction->setToolTip(tr("Inset selected faces: move the mouse to size it (right = thickness, up = depth), click or Enter to commit, Esc to cancel"));
+    connect(insetAction, &QAction::triggered, this, []() {
+        SentryReporter::addBreadcrumb("ui.action", "Toolbar: Inset");
+        auto* c = EditModeController::instance();
+        // Interactive: move the mouse in the viewport to size it (click/Enter commit, Esc cancel).
+        // A second press, or no usable face selection, falls back to the one-shot numeric inset.
+        if (c->insetSessionActive()) c->commitInset();
+        else if (!c->beginInset(false)) c->insetSelection(c->insetThickness(), 0.0, false);
+    });
+    m_railActions.append(insetAction);
+    insetAction->setObjectName("modeEditInsetAction");
+
+    auto bridgeAction = new QAction(this);
+    bridgeAction->setText(QStringLiteral("\u2550"));  // double horizontal line
+    bridgeAction->setToolTip(tr("Bridge two selected edge loops"));
+    connect(bridgeAction, &QAction::triggered, this, []() {
+        SentryReporter::addBreadcrumb("ui.action", "Toolbar: Bridge");
+        EditModeController::instance()->bridgeSelectedLoops(1);
+    });
+    m_railActions.append(bridgeAction);
+    bridgeAction->setObjectName("modeEditBridgeAction");
+
+    auto solidifyAction = new QAction(this);
+    solidifyAction->setText(QStringLiteral("\u25A4"));  // square with horizontal fill
+    solidifyAction->setToolTip(tr("Solidify: give the mesh wall thickness (Modeling section; 0 = automatic)"));
+    connect(solidifyAction, &QAction::triggered, this, []() {
+        SentryReporter::addBreadcrumb("ui.action", "Toolbar: Solidify");
+        EditModeController::instance()->solidifyMesh(EditModeController::instance()->solidifyThickness());
+    });
+    m_railActions.append(solidifyAction);
+    solidifyAction->setObjectName("modeEditSolidifyAction");
+
     // Fill: vertex mode (3-4+ verts → triangle / fan) or edge mode (closed
     // boundary loop → fan-triangulated cap, useful for capping holes).
     auto fillAction = new QAction(this);
@@ -1472,7 +1540,7 @@ void MainWindow::initToolBar()
     // Loop cut: edge mode only — pick one edge, the op walks the
     // perpendicular ring of quads and bisects each one.
     auto loopCutAction = new QAction(this);
-    loopCutAction->setText(QStringLiteral("\u2551"));  // ‖ double vertical line — "loop"
+    loopCutAction->setText(QStringLiteral("\u25EB"));  // ◫ square with a vertical cut — "loop cut"
     loopCutAction->setToolTip(tr("Loop Cut (Ctrl+R) — bisect quads perpendicular to the selected edge"));
     connect(loopCutAction, &QAction::triggered, this, []() {
         SentryReporter::addBreadcrumb("ui.action", "Toolbar: Loop Cut");
@@ -1483,7 +1551,7 @@ void MainWindow::initToolBar()
 
     // UV seam mark/clear (edge mode — issue #462).
     auto markSeamAction = new QAction(this);
-    markSeamAction->setText(QStringLiteral("\u2502"));  // │ seam line
+    markSeamAction->setText(QStringLiteral("\u2691"));  // ⚑ flag: mark
     markSeamAction->setToolTip(tr("Mark UV Seam on selected edges"));
     connect(markSeamAction, &QAction::triggered, this, []() {
         SentryReporter::addBreadcrumb("ui.action", "Toolbar: Mark UV Seam");
@@ -1493,7 +1561,7 @@ void MainWindow::initToolBar()
     markSeamAction->setObjectName("modeEditMarkSeamAction");
 
     auto clearSeamAction = new QAction(this);
-    clearSeamAction->setText(QStringLiteral("\u2500"));  // ─ clear seam
+    clearSeamAction->setText(QStringLiteral("\u2690"));  // ⚐ empty flag: clear
     clearSeamAction->setToolTip(tr("Clear UV Seam on selected edges"));
     connect(clearSeamAction, &QAction::triggered, this, []() {
         SentryReporter::addBreadcrumb("ui.action", "Toolbar: Clear UV Seam");
@@ -1585,6 +1653,28 @@ void MainWindow::initToolBar()
 
     m_railActions.append(vertexPaintAction);
     vertexPaintAction->setObjectName("modeMaterialPaintBrushAction");
+
+    // Sculpt brush (#821 T6a): a viewport tool, so it lives on the rail; brush settings are in
+    // the Object-mode "Sculpt Brush" section.
+    auto sculptAction = new QAction(this);
+    sculptAction->setText(QStringLiteral("\u270E"));  // lower right pencil
+    sculptAction->setToolTip(tr("Sculpt brush: drag over the selected static mesh (settings in the Sculpt Brush section)"));
+    sculptAction->setCheckable(true);
+    connect(sculptAction, &QAction::triggered, this, [this, sculptAction]() {
+        SentryReporter::addBreadcrumb("ui.action", "Toolbar: Sculpt");
+        // The brush only takes presses in the Select tool: leave Translate/Rotate/Scale when arming it.
+        if (sculptAction->isChecked()) setTransformState(TransformOperator::TS_SELECT);
+        SculptController::instance()->setEnabled(sculptAction->isChecked());
+    });
+    connect(SculptController::instance(), &SculptController::changed, this, [sculptAction]() {
+        sculptAction->setChecked(SculptController::instance()->enabled());
+    });
+    m_railActions.append(sculptAction);
+    sculptAction->setObjectName("modeEditSculptAction");
+    // Entering vertex editing owns the vertex buffers: the brush disarms.
+    connect(EditModeController::instance(), &EditModeController::editModeChanged, this, []() {
+        if (EditModeController::instance()->isEditModeActive()) SculptController::instance()->setEnabled(false);
+    });
 
     // Wand (smart-select) toolbar button. Lives directly under the
     // paint brush so the user can swap between "paint" and "magic-
@@ -1952,9 +2042,11 @@ void MainWindow::initToolBar()
     //    non-empty selection.
     auto refreshTopoButtons = [extrudeAction, bevelAction, knifeAction, mergeAction, deleteAction,
                                subdivideAction, fillAction, loopCutAction, markSeamAction, clearSeamAction,
-                               convertToQuadsAction]() {
+                               convertToQuadsAction, insetAction]() {
         auto* c = EditModeController::instance();
         const bool active = c->isEditModeActive();
+        // Inset only makes sense on faces; a live session keeps it enabled so the button can still commit.
+        insetAction->setEnabled(active && ((c->selectionMode() == 2 && c->selectedFaceCount() > 0) || c->insetSessionActive()));
         extrudeAction->setVisible(active);
         bevelAction->setVisible(active);
         knifeAction->setVisible(active);
@@ -2919,12 +3011,16 @@ void MainWindow::updateToolRailForMode()
         const QString name = action->objectName();
         if (name.startsWith(QStringLiteral("modeObject"))) {
             action->setVisible(objectMode);
+        } else if (name == QStringLiteral("modeEditSculptAction")) {
+            action->setVisible(editMode); // sculpting works on the selected mesh, with or without vertex editing
         } else if (name.startsWith(QStringLiteral("modeEdit"))) {
             action->setVisible(editMode && EditModeController::instance()->isEditModeActive());
         } else if (name.startsWith(QStringLiteral("modeAnimation"))) {
             action->setVisible(animationMode);
         } else if (name.startsWith(QStringLiteral("modeValidation"))) {
             action->setVisible(validationMode);
+        } else if (name == QStringLiteral("modeAnyAiChatAction")) {
+            action->setVisible(!editMode); // Edit mode has many tools of its own; the chat stays one click away elsewhere
         } else if (name.startsWith(QStringLiteral("modeAny"))) {
             action->setVisible(true);
         }
@@ -3182,6 +3278,14 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
 
     // Edit mode shortcuts take priority when edit mode is active
     auto* editCtrl = EditModeController::instance();
+
+    // Interactive inset: Esc cancels, Enter commits, other keys are swallowed.
+    if (editCtrl->insetSessionActive()) {
+        if (event->key() == Qt::Key_Escape) editCtrl->cancelInset();
+        else if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) editCtrl->commitInset();
+        event->accept();
+        return;
+    }
 
     // Esc cancels an active bevel session regardless of current tool.
     if (editCtrl->bevelSessionActive() && event->key() == Qt::Key_Escape) {
@@ -4359,7 +4463,7 @@ void MainWindow::createPrimitive(const QString& type, const QString& name)
         {tr("Tube"), &PrimitiveObject::createTube},
         {tr("Capsule"), &PrimitiveObject::createCapsule},
         {tr("IcoSphere"), &PrimitiveObject::createIcoSphere},
-        {tr("RoundedBox"), &PrimitiveObject::createRoundedBox},
+        {tr("Rounded Box"), &PrimitiveObject::createRoundedBox}, // the menu action text
         {tr("Spring"), &PrimitiveObject::createSpring},
     };
     if (auto create = creators.value(type)) {
@@ -4374,6 +4478,8 @@ void MainWindow::setTransformState(TransformOperator::TransformState newState)
     // choice — fires whether triggered by keyboard, menu, or toolbar).
     if (EditModeController::instance()->bevelSessionActive())
         EditModeController::instance()->commitBevel();
+    if (EditModeController::instance()->insetSessionActive())
+        EditModeController::instance()->commitInset();
 
     ui->actionSelect_Object->setChecked(newState == TransformOperator::TS_SELECT);
     ui->actionTranslate_Object->setChecked(newState == TransformOperator::TS_TRANSLATE);
@@ -4712,6 +4818,7 @@ bool MainWindow::startMCPServer(int port)
         m_mcpServer = new MCPServer(this);
         m_mcpServer->setMainWindow(this);
         AIChatManager::instance()->setMcpServer(m_mcpServer);
+        DccToolsController::instance()->setServer(m_mcpServer);
     }
 
     bool ok = m_mcpServer->startHttp(port);
@@ -4741,6 +4848,7 @@ void MainWindow::setMCPServer(MCPServer* server)
     }
     m_mcpServer = server;
     AIChatManager::instance()->setMcpServer(m_mcpServer);
+        DccToolsController::instance()->setServer(m_mcpServer);
 }
 
 void MainWindow::addToRecentFiles(const QString& filePath)

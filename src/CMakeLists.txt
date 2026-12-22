@@ -377,6 +377,8 @@ QtMeshEcosystem.cpp
 QtMeshId.cpp
 ScanConfig.cpp
 ScanEngine.cpp
+ScanBake.cpp
+SculptController.cpp
 PlatformProfile.cpp
 QtMeshCloudClient.cpp
 CloudCredentialStore.cpp
@@ -413,6 +415,27 @@ VertexShading.cpp
 VertexPaintOps.cpp
 VertexPalette.cpp
 VertexBake.cpp
+MapBaker.cpp
+ModelingOps.cpp
+ProceduralTools.cpp
+PhysicsSim.cpp
+ClothSim.cpp
+Ragdoll.cpp
+PhysicsScene.cpp
+PhysicsCLI.cpp
+ModelingScene.cpp
+ModelingCLI.cpp
+CameraObjects.cpp
+DccToolsController.cpp
+CurveObjects.cpp
+TextMesh.cpp
+TextCLI.cpp
+SequenceCLI.cpp
+MeshBoolean.cpp
+MeshBooleanOps.cpp
+MeshBooleanCLI.cpp
+MCPServerDcc.cpp
+MapBakerCLI.cpp
 VertexPaintController.cpp
 commands/VertexPaintCommands.cpp
 VertexPaintCLI.cpp
@@ -602,6 +625,26 @@ VertexShading.h
 VertexPaintOps.h
 VertexPalette.h
 VertexBake.h
+MapBaker.h
+ModelingOps.h
+ProceduralTools.h
+PhysicsSim.h
+ClothSim.h
+Ragdoll.h
+PhysicsScene.h
+PhysicsCLI.h
+ModelingScene.h
+ModelingCLI.h
+CameraObjects.h
+DccToolsController.h
+CurveObjects.h
+TextMesh.h
+TextCLI.h
+SequenceCLI.h
+MeshBoolean.h
+MeshBooleanOps.h
+MeshBooleanCLI.h
+MapBakerCLI.h
 VertexPaintController.h
 commands/VertexPaintCommands.h
 VertexPaintCLI.h
@@ -627,6 +670,8 @@ QtMeshId.h
 AppBranding.h
 ScanConfig.h
 ScanEngine.h
+ScanBake.h
+SculptController.h
 PlatformProfile.h
 QtMeshCloudClient.h
 CloudCredentialStore.h
@@ -932,6 +977,7 @@ Qt::Quick
 Qt::QuickControls2
 meshoptimizer
 xatlas
+qtmesh_mikktspace
 qtmesh_webp
 qtmesh_sodium
 )
@@ -996,6 +1042,12 @@ endif()
 # won't be found at runtime.
 if(ENABLE_ALEMBIC)
     target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_alembic)
+endif()
+if(ENABLE_MANIFOLD)
+    target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_manifold)
+endif()
+if(ENABLE_BULLET)
+    target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_bullet)
 endif()
 if(ENABLE_USD)
     target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_usd)
@@ -1278,7 +1330,7 @@ if(BUILD_TESTS)
     ${OGRE_LIBRARIES}
     ${ASSIMP_LIBRARIES}
     Qt::Widgets Qt::Core Qt::Gui Qt::Test Qt::Network Qt::Qml Qt::Quick Qt::QuickWidgets Qt::QuickControls2
-    meshoptimizer xatlas qtmesh_webp qtmesh_sodium qtmesh_updater)
+    meshoptimizer xatlas qtmesh_mikktspace qtmesh_webp qtmesh_sodium qtmesh_updater)
 
     if(stb_SOURCE_DIR)
         target_include_directories(UnitTests PRIVATE ${stb_SOURCE_DIR})
@@ -1321,6 +1373,12 @@ if(BUILD_TESTS)
         target_link_libraries(UnitTests qtmesh_alembic)
     endif()
 
+    if(ENABLE_MANIFOLD)
+        target_link_libraries(UnitTests qtmesh_manifold)
+    endif()
+    if(ENABLE_BULLET)
+        target_link_libraries(UnitTests qtmesh_bullet)
+    endif()
     if(ENABLE_USD)
         target_link_libraries(UnitTests qtmesh_usd)
     endif()

@@ -72,6 +72,7 @@
     <file alias="EditorFile.qml">../qml/EditorFile.qml</file>
     <file alias="EditorFolder.qml">../qml/EditorFolder.qml</file>
     <file alias="EditorPrompt.qml">../qml/EditorPrompt.qml</file>
+    <file alias="EditorText.qml">../qml/EditorText.qml</file>
     <file alias="EditorMcp.qml">../qml/EditorMcp.qml</file>
     <file alias="EditorAbout.qml">../qml/EditorAbout.qml</file>
     <file alias="EditorUpload.qml">../qml/EditorUpload.qml</file>
@@ -102,6 +103,7 @@
     <file alias="NodeAnimationPanel.qml">../qml/NodeAnimationPanel.qml</file>
     <file alias="PoseLibraryPanel.qml">../qml/PoseLibraryPanel.qml</file>
     <file alias="GeneratorsPanel.qml">../qml/GeneratorsPanel.qml</file>
+    <file alias="DccToolSection.qml">../qml/DccToolSection.qml</file>
     <file alias="ConstraintsPanel.qml">../qml/ConstraintsPanel.qml</file>
     <file alias="DnaCorrectivesPanel.qml">../qml/DnaCorrectivesPanel.qml</file>
     <file alias="CharacterGeneratorPanel.qml">../qml/CharacterGeneratorPanel.qml</file>

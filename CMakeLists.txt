@@ -388,6 +388,22 @@ endif()
 # adds ~40 MB of static code and a ~1 minute cold build. The C++ is
 # #ifdef ENABLE_USD-guarded (src/UsdBridge.*) so a build without it compiles,
 # links, and answers every USD request with "rebuild with -DENABLE_USD=ON".
+option(ENABLE_MANIFOLD "Enable Manifold mesh booleans (#821 T2)" ON)
+if(ENABLE_MANIFOLD)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Manifold.cmake)
+    add_definitions(-DENABLE_MANIFOLD)
+else()
+    message(STATUS "Manifold booleans disabled (-DENABLE_MANIFOLD=ON to enable)")
+endif()
+
+option(ENABLE_BULLET "Enable Bullet rigid-body / ragdoll simulation (#821 T4)" ON)
+if(ENABLE_BULLET)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Bullet.cmake)
+    add_definitions(-DENABLE_BULLET)
+else()
+    message(STATUS "Bullet physics disabled (-DENABLE_BULLET=ON to enable)")
+endif()
+
 option(ENABLE_USD "Enable USD (.usd/.usda/.usdc/.usdz) import + export" OFF)
 
 if(ENABLE_USD)
@@ -538,6 +554,18 @@ if(NOT TARGET xatlas)
     target_compile_definitions(xatlas PRIVATE XA_MULTITHREADED=0)
 endif()
 message(STATUS "xatlas enabled (auto UV unwrap)")
+
+##############################################################
+#  MikkTSpace (zlib) — the reference tangent-space generator Blender,
+#  Substance, Unity and glTF viewers share, so a baked tangent-space normal
+#  map decodes correctly there (#821 follow-up). Two stand-alone C files,
+#  vendored UNMODIFIED in src/dependencies/mikktspace/.
+##############################################################
+if(NOT TARGET qtmesh_mikktspace)
+    add_library(qtmesh_mikktspace STATIC ${CMAKE_CURRENT_SOURCE_DIR}/src/dependencies/mikktspace/mikktspace.c)
+    target_include_directories(qtmesh_mikktspace PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/dependencies/mikktspace)
+    set_target_properties(qtmesh_mikktspace PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
 
 ##############################################################
 #  QuadriFlow — field-aligned quad remeshing (BSD-3). Built as

@@ -23,6 +23,12 @@
 #include "SceneLightsCLI.h"
 #include "AIAgentCLI.h"
 #include "VertexPaintCLI.h"
+#include "MapBakerCLI.h"
+#include "MeshBooleanCLI.h"
+#include "ModelingCLI.h"
+#include "SequenceCLI.h"
+#include "TextCLI.h"
+#include "PhysicsCLI.h"
 #include "Mocap/MocapCLI.h"
 #include "AudioToFace/LipsyncCLI.h"
 #include "DNA/DnaCLI.h"
@@ -49,6 +55,7 @@
 #include "SentryReporter.h"
 #include "ScanConfig.h"
 #include "ScanEngine.h"
+#include "ScanBake.h"
 #include "PlatformProfile.h"
 #include "FBX/FBXExporter.h"
 #include "MaterialPresetLibrary.h"
@@ -777,6 +784,10 @@ void CLIPipeline::printUsage()
         "  --sarif <file>            Write SARIF report to file\n"
         "  --fix                     Enable auto-fixes\n"
         "  --dry-run                 Show what fixes would be applied\n"
+        "  --bake <maps|all>         Bake maps (normal,ao,...) for every <name>_low / <name>_high FILE pair whose\n"
+        "                            maps are missing or older than the sources; without it such pairs are only\n"
+        "                            reported. [--bake-dir D] [--bake-resolution N] [--bake-format png|exr]\n"
+        "                            [--bake-tangents mikk|uv]; qtmesh.yml: bake: { maps: [normal], run: true }\n"
         "  --fix-mesh <list|all>     Also rewrite glTF/GLB mesh buffers (implies --fix): degenerates,\n"
         "                            weld, vertex-cache, overdraw, vertex-fetch (all = these five,\n"
         "                            lossless) and simplify (destructive, to max_triangles_per_submesh)\n"
@@ -943,6 +954,12 @@ void CLIPipeline::printUsage()
         "  hdri [--list]                     List bundled HDRI catalog + on-disk status.\n"
         "  hdri --download <name>            Download one CC0 HDRI from Poly Haven into AppData/hdri/.\n"
         "  hdri --download-all               Download every downloadable catalog entry.\n"
+        "  sim <file> --mode rigid|ragdoll|cloth [--frames N] [--fps F] ... -o <out>   (physics -> baked animation)\n"
+        "  text \"<text>\" [--font F] [--size S] [--depth D] -o <out>   3D text from a system font\n"
+        "  sequence <file> --camera \"t:px,py,pz>tx,ty,tz;...\" -o <dir>   render a camera path over time\n"
+        "  modeling <file> --op inset|bridge|solidify|symmetrize|proportional_move|voxel_remesh|... -o <out>\n"
+        "  boolean --op union|difference|intersect <a> <b> -o <out>\n"
+        "  bake --low <low> --high <high> | --scene <file> (_low/_high pairs) --maps normal,ao,... -o <dir> [--format png|exr] [--resolution N] [--json]\n"
         "  vertex-paint <file> --list-shading [--json]\n"
         "  vertex-paint <file> --set-shading <faces> --mode flat|smooth|textured|textured-smooth -o <out>\n"
         "  vertex-paint <file> --fill <faces> --colour \"#rrggbb\" | --quantize-palette <name> | --quantize-ps1 ... -o <out>\n"
@@ -1779,6 +1796,12 @@ int CLIPipeline::run(int argc, char* argv[])
     else if (cmd == "agent-bench") rc = AIAgentCLI::runBench(argc, argv);
     else if (cmd == "batch-assets") rc = AIAgentCLI::runBatch(argc, argv);
     else if (cmd == "light") rc = SceneLightsCLI::run(argc, argv);
+    else if (cmd == "bake") rc = MapBakerCLI::run(argc, argv);
+    else if (cmd == "boolean") rc = MeshBooleanCLI::run(argc, argv);
+    else if (cmd == "modeling") rc = ModelingCLI::run(argc, argv);
+    else if (cmd == "sequence") rc = SequenceCLI::run(argc, argv);
+    else if (cmd == "text") rc = TextCLI::run(argc, argv);
+    else if (cmd == "sim") rc = PhysicsCLI::run(argc, argv);
     else if (cmd == "vertex-paint") rc = VertexPaintCLI::runPaint(argc, argv);
     else if (cmd == "vertex-bake") rc = VertexPaintCLI::runBake(argc, argv);
     else if (cmd == "mocap") rc = MocapCLI::run(argc, argv);
@@ -8429,6 +8452,9 @@ int CLIPipeline::cmdScan(int argc, char* argv[])
     int maxDrawCallsOverride = -1;
     double maxAcmrOverride = -1.0;
     QString fixMeshArg;
+    QString bakeArg, bakeDirArg, bakeFormatArg, bakeTangentsArg;
+    int bakeResolutionArg = 0;
+    bool bakeResolutionSupplied = false;
     int maxMeshesOverride = -1;
     int minMeshesOverride = -1;
     int maxMaterialsOverride = -1;
@@ -8524,6 +8550,21 @@ int CLIPipeline::cmdScan(int argc, char* argv[])
         parseResult = parseValueArg(arg, "--fix-mesh", i, value);
         if (parseResult == ParseValueResult::Error) return 2;
         if (parseResult == ParseValueResult::Matched) { fixMeshArg = value; fix = true; continue; }
+        parseResult = parseValueArg(arg, "--bake", i, value);
+        if (parseResult == ParseValueResult::Error) return 2;
+        if (parseResult == ParseValueResult::Matched) { bakeArg = value; continue; }
+        parseResult = parseValueArg(arg, "--bake-dir", i, value);
+        if (parseResult == ParseValueResult::Error) return 2;
+        if (parseResult == ParseValueResult::Matched) { bakeDirArg = value; continue; }
+        parseResult = parseValueArg(arg, "--bake-resolution", i, value);
+        if (parseResult == ParseValueResult::Error) return 2;
+        if (parseResult == ParseValueResult::Matched) { bool okRes = false; bakeResolutionArg = value.toInt(&okRes); if (!okRes) bakeResolutionArg = -1; bakeResolutionSupplied = true; continue; }
+        parseResult = parseValueArg(arg, "--bake-format", i, value);
+        if (parseResult == ParseValueResult::Error) return 2;
+        if (parseResult == ParseValueResult::Matched) { bakeFormatArg = value; continue; }
+        parseResult = parseValueArg(arg, "--bake-tangents", i, value);
+        if (parseResult == ParseValueResult::Error) return 2;
+        if (parseResult == ParseValueResult::Matched) { bakeTangentsArg = value; continue; }
         parseResult = parseValueArg(arg, "--include", i, value);
         if (parseResult == ParseValueResult::Error) return 2;
         if (parseResult == ParseValueResult::Matched) { includeArg = value; continue; }
@@ -8810,6 +8851,25 @@ int CLIPipeline::cmdScan(int argc, char* argv[])
     // CLI overrides
     if (fix)     config.fixEnabled = true;
     if (dryRun)  config.dryRun = true;
+    if (!bakeArg.isEmpty()) {
+        config.bakeMaps = bakeArg.split(QLatin1Char(','), Qt::SkipEmptyParts);
+        config.bakeRun = true;
+    }
+    if (!bakeDirArg.isEmpty()) config.bakeDir = bakeDirArg;
+    if (bakeResolutionSupplied) {
+        if (bakeResolutionArg < 16 || bakeResolutionArg > 8192) { err() << "Error: --bake-resolution must be an integer 16..8192" << Qt::endl; return 2; }
+        config.bakeResolution = bakeResolutionArg;
+    }
+    if (!bakeFormatArg.isEmpty()) config.bakeFormat = bakeFormatArg;
+    if (!bakeTangentsArg.isEmpty()) config.bakeTangents = bakeTangentsArg;
+    if (!config.bakeMaps.isEmpty()) {
+        ScanBake::Settings bs;
+        bs.maps = config.bakeMaps; bs.resolution = config.bakeResolution;
+        bs.format = config.bakeFormat; bs.tangents = config.bakeTangents;
+        const QString bad = ScanBake::validate(bs);
+        if (!bad.isEmpty()) { err() << "Error: " << bad << Qt::endl; return 2; }
+        SentryReporter::addBreadcrumb(QStringLiteral("cli.scan"), QStringLiteral("bake=%1").arg(config.bakeMaps.join(QLatin1Char(','))));
+    }
     if (!fixMeshArg.isEmpty()) {
         QStringList unknown;
         config.meshFixes = ScanConfig::normalizeMeshFixes({fixMeshArg}, &unknown);

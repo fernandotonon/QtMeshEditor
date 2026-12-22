@@ -39,6 +39,7 @@ THE SOFTWARE.
 #include "ViewportSettingsKeys.h"
 
 #include "OgreWidget.h"
+#include <cmath>
 #include "Manager.h"
 #include "OgrePrimarySurface.h"
 #include "SpaceCamera.h"
@@ -449,6 +450,11 @@ void OgreWidget::keyReleaseEvent(QKeyEvent *e)
 
 void OgreWidget::wheelEvent(QWheelEvent *e)
 {
+    // During an Edit Mode gizmo drag with proportional / soft selection on, the wheel resizes the falloff radius.
+    if (auto* edit = EditModeController::instance(); edit && edit->liveDragActive()) {
+        const double steps = e->angleDelta().y() / 120.0;
+        if (steps != 0.0 && edit->adjustFalloffRadius(std::pow(1.1, steps))) { e->accept(); return; }
+    }
     QtInputManager::getInstance().wheelEvent(e);
     mCamera->wheelEvent(e);
 }

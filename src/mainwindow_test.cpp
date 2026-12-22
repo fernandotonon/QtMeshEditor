@@ -614,14 +614,15 @@ TEST_F(MainWindowTest, QmlMenusAndBrushSettingsOpen)
     QMetaObject::invokeMethod(popup, "close");
     EditorModeController::instance()->requestMode(EditorModeController::MaterialMode);
     QTest::qWait(140);
-    auto* brush = editorItem(root, "brushSettings");
-    ASSERT_NE(brush, nullptr);
-    clickEditorItem(window, brush);
+    // The paint brush settings live in a portal popup opened from the paint tool's icon.
+    auto* paint = editorItem(root, "modeMaterialPaintBrushAction");
+    ASSERT_NE(paint, nullptr);
+    QMetaObject::invokeMethod(paint, "portalRequested");
     QTest::qWait(150);
-    bool visible = false;
-    for (auto* w : QGuiApplication::topLevelWindows())
-        if (w->objectName() == "brushSettingsWindow") visible = w->isVisible();
-    EXPECT_TRUE(visible);
+    auto* portal = root->findChild<QObject*>("brushPortalPopup");
+    ASSERT_NE(portal, nullptr);
+    EXPECT_TRUE(portal->property("visible").toBool());
+    QMetaObject::invokeMethod(portal, "close");
 }
 
 TEST_F(MainWindowTest, ModeBarLoadsAndModeChangeUpdatesStatusIndicator)

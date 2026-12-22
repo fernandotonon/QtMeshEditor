@@ -160,6 +160,9 @@ public:
     /// Open viewports (per-viewport material preview menu: inherit-from-N).
     QList<EditorViewport*> editorViewports() const { return m_viewports; }
     Q_INVOKABLE void revealBottomTool(const QString& toolId);
+    // Called from EditorWindow.qml: must be public, QML cannot see private invokables.
+    Q_INVOKABLE void acceptColor(const QString& target, const QColor& color);
+    Q_INVOKABLE void createPrimitive(const QString& type, const QString& name);
 
 private:
     void createWorkspaceSwitch();
@@ -170,8 +173,6 @@ private:
     Studio::Session *m_studio = nullptr;
     bool confirmCanvasChanges();
     CanvasWorkspace* m_canvas = nullptr;
-    Q_INVOKABLE void acceptColor(const QString& target, const QColor& color);
-    Q_INVOKABLE void createPrimitive(const QString& type, const QString& name);
     void loadEditor();
     void syncViewports();
     void setViewportLayout(int count, bool stacked = false);

@@ -9,12 +9,13 @@
 namespace EditorActions {
 // Keep a live QAction for enablement, check state, shortcuts and dispatch.
 // Only the icon is static. Some paint tools supply hand-drawn QIcons.
-inline QVariantList model(const QList<QAction *> &actions, bool rail = false)
+inline QVariantList model(const QList<QAction *> &actions, bool rail = false, bool images = true)
 {
     QVariantList result;
     for (auto *action : actions) {
-        const auto image = [action](QIcon::Mode mode) {
-            if (action->icon().isNull()) return QString();
+        const auto image = [action, images](QIcon::Mode mode) {
+            // Popup menus never show the icon; rendering + PNG-encoding it per entry on every open made them slow.
+            if (!images || action->icon().isNull()) return QString();
             QBuffer buffer;
             buffer.open(QIODevice::WriteOnly);
             action->icon().pixmap(48, 48, mode).save(&buffer, "PNG");
@@ -43,7 +44,7 @@ public:
     explicit EditorMenu(QObject* parent) : EditorMenu({}, parent) {}
     EditorMenu(const QString& title, QObject* parent) : QObject(parent), m_title(title) {}
     const QList<QAction*>& actions() const { return m_actions; }
-    QVariantList entries() const { return EditorActions::model(m_actions); }
+    QVariantList entries() const { return EditorActions::model(m_actions, false, false); }
     void clear() {
         const auto previous = m_actions;
         m_actions.clear();

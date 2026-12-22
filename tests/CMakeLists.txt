@@ -88,6 +88,19 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelFetch.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelFetch_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentHarnessV3_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MapBaker_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ScanBake_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/SculptController_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingOps_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CameraObjects_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/DccToolsController_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/TextMesh_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CurveObjects_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ProceduralTools_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/PhysicsSim_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ClothSim_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/Ragdoll_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBoolean_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SDManager.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SDWorker.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SentryReporter.cpp
@@ -388,6 +401,27 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPaintOps.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPalette.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexBake.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MapBaker.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingOps.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ProceduralTools.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/PhysicsSim.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ClothSim.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/Ragdoll.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/PhysicsScene.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/PhysicsCLI.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingScene.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingCLI.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CameraObjects.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/DccToolsController.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CurveObjects.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/TextMesh.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/TextCLI.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/SequenceCLI.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBoolean.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBooleanOps.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBooleanCLI.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPServerDcc.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MapBakerCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPaintController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands/VertexPaintCommands.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPaintCLI.cpp
@@ -477,6 +511,8 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SubEntityHighlight.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ScanConfig.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ScanEngine.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ScanBake.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/SculptController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PlatformProfile.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AssetBrowserController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AssetScanController.cpp
@@ -803,6 +839,7 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
         Qt::QuickControls2
         meshoptimizer
         xatlas
+        qtmesh_mikktspace
         qtmesh_webp
         qtmesh_sodium
         qtmesh_updater
@@ -830,6 +867,12 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
     endif()
     if(ENABLE_ALEMBIC)
         list(APPEND TEST_SUPPORT_LIBRARIES qtmesh_alembic)
+    endif()
+    if(ENABLE_MANIFOLD)
+        list(APPEND TEST_SUPPORT_LIBRARIES qtmesh_manifold)
+    endif()
+    if(ENABLE_BULLET)
+        list(APPEND TEST_SUPPORT_LIBRARIES qtmesh_bullet)
     endif()
     if(ENABLE_USD)
         list(APPEND TEST_SUPPORT_LIBRARIES qtmesh_usd)
