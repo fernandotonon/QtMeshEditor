@@ -10,6 +10,7 @@
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QSet>
 #include <QTimer>
 #include <QUuid>
 #include <QtEndian>
@@ -27,6 +28,8 @@ public:
         : network(manager), opts(options), progress(callback), deadline(timeoutMs, Qt::PreciseTimer) {}
 
     Predictor::Result run(const QImage& image, int pollMs);
+    Predictor::Result download(const QString& id);
+    bool suggestPersonalKey() const { return trialHint; }
 
 private:
     QNetworkAccessManager& network;
@@ -34,11 +37,13 @@ private:
     const Predictor::ProgressFn& progress;
     QDeadlineTimer deadline;
     Predictor::Result result;
-    int retryMs = 0;
+    int backoffMs = 1000;
+    bool trialHint = false;
 
     bool check(int done = 0, int total = 0);
     bool wait(int delayMs, QNetworkReply* reply = nullptr);
-    QByteArray receive(QNetworkReply* reply, bool polling);
+    QByteArray request(const QNetworkRequest& req, const QByteArray& body,
+                       QHttpMultiPart* form, bool download = false);
     QJsonObject post(const QString& endpoint, const QJsonObject& body, QHttpMultiPart* form = nullptr);
     Predictor::Result fail(const QString& message)
     {
@@ -80,45 +85,75 @@ bool Job::wait(int delayMs, QNetworkReply* reply)
     return check();
 }
 
-QByteArray Job::receive(QNetworkReply* reply, bool polling)
+// The multipart POST creates a new task even for the same image. Only retry
+// reads, including the two JSON POSTs, under the original deadline.
+QByteArray Job::request(const QNetworkRequest& req, const QByteArray& body,
+                        QHttpMultiPart* form, bool download)
 {
-    retryMs = 0;
-    const bool finished = wait(int(deadline.remainingTime()), reply);
-    reply->deleteLater();
-    if (!finished) return {};
-    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    // Only repeat a read-only status query. Never replay a billable submission.
-    if (polling && status == 429) {
-        const int seconds = reply->rawHeader("Retry-After").toInt();
-        retryMs = int(std::min<qint64>(1000LL * std::max(1, seconds), deadline.remainingTime()));
-        return {};
+    for (int attempt = 0; check(); ++attempt) {
+        auto* reply = form ? network.post(req, form)
+                           : download ? network.get(req) : network.post(req, body);
+        const bool active = wait(int(deadline.remainingTime()), reply);
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const auto error = reply->error();
+        if (status >= 200 && status < 300 && error == QNetworkReply::NoError) {
+            // Cancellation can race an already delivered receipt. Parse it
+            // for the ID even though no further requests may be issued.
+            if (active || (form && reply->isFinished())) return reply->readAll();
+        }
+        if (!active) break;
+        const bool transient = status == 429 || (status >= 500 && status < 600)
+            || error == QNetworkReply::TimeoutError || error == QNetworkReply::RemoteHostClosedError
+            || error == QNetworkReply::TemporaryNetworkFailureError;
+        if (!form && transient && attempt < 2) {
+            const int seconds = reply->rawHeader("Retry-After").toInt();
+            const qint64 delay = std::max<qint64>(backoffMs << attempt, 1000LL * seconds);
+            if (!wait(int(std::min(delay, deadline.remainingTime())))) break;
+            continue;
+        }
+        trialHint = !download && (status == 401 || status == 403 || status == 429 || status >= 500);
+        result.error = status == 429 ? QStringLiteral("Rodin: rate limited (HTTP 429).")
+            : status && (status < 200 || status >= 300) ? QStringLiteral("Rodin: HTTP %1.").arg(status)
+            : QStringLiteral("Rodin: network request failed.");
+        if (form && (!status || status >= 500 || (status >= 200 && status < 300)))
+            result.error += QStringLiteral(" Submission status unknown. Check before submitting again.");
+        break;
     }
-    if (status && (status < 200 || status >= 300))
-        result.error = QStringLiteral("Rodin: HTTP %1.").arg(status);
-    else if (!status || reply->error() != QNetworkReply::NoError)
-        result.error = QStringLiteral("Rodin: network request failed.");
-    else
-        return reply->readAll();
     return {};
 }
 
 QJsonObject Job::post(const QString& endpoint, const QJsonObject& body, QHttpMultiPart* form)
 {
-    if (!check()) return {};
     QNetworkRequest req(QUrl(QStringLiteral("https://api.hyper3d.com/api/v2/") + endpoint));
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     req.setRawHeader("Authorization", "Bearer " + opts.rodinApiKey);
     if (!form) req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    auto* reply = form ? network.post(req, form)
-                       : network.post(req, QJsonDocument(body).toJson(QJsonDocument::Compact));
-    const auto data = receive(reply, endpoint == "status");
-    if (retryMs || !result.error.isEmpty()) return {};
+    const auto data = request(req, QJsonDocument(body).toJson(QJsonDocument::Compact), form);
+    if (data.isEmpty() && !result.error.isEmpty()) return {};
     const auto obj = QJsonDocument::fromJson(data).object();
-    // Even HTTP 201 can contain an API error. Never echo response bodies or signed URLs.
+    // Even HTTP 201 can carry a business error. Never echo the raw response.
     const auto error = obj.value("error");
-    if (obj.isEmpty() || !(error.isUndefined() || (error.isString() && error.toString().isEmpty())))
+    if (!obj.isEmpty() && (error.isUndefined() || (error.isString() && error.toString().isEmpty())))
+        return obj;
+    if (!result.error.isEmpty()) return {};
+    const auto code = error.toString();
+    if (code == "API_INSUFFICIENT_FUNDS" || code == "API_NO_ACTIVE_SUBSCRIPTION") {
+        trialHint = true;
+        result.error = code == "API_INSUFFICIENT_FUNDS" ? QStringLiteral("Rodin: insufficient credits.")
+                                                        : QStringLiteral("Rodin: no active API subscription.");
+    } else if (code == "IMAGE_CONTENT_VIOLATION")
+        result.error = QStringLiteral("Rodin: image rejected by content moderation. Choose another image.");
+    else if (code == "INVALID_REQUEST")
+        result.error = QStringLiteral("Rodin: invalid request. Check the input and options.");
+    else if (code == "NO_SUCH_TASK")
+        result.error = QStringLiteral("Rodin: task unavailable for this account.");
+    else {
+        trialHint = !code.isEmpty();
         result.error = QStringLiteral("Rodin: invalid or rejected %1 response.").arg(endpoint);
-    return obj;
+        if (form && code.isEmpty()) result.error += QStringLiteral(" Submission status unknown.");
+    }
+    return {};
 }
 
 Predictor::Result Job::run(const QImage& image, int pollMs)
@@ -151,35 +186,56 @@ Predictor::Result Job::run(const QImage& image, int pollMs)
     field("material", opts.vertexColor && opts.bakeTexture ? "PBR" : "None");
     if (opts.targetTriangles) field("quality_override", QByteArray::number(opts.targetTriangles));
 
+    backoffMs = std::clamp(pollMs, 1, 1000);
     const auto created = post("rodin", {}, &form);
     const QString id = created.value("uuid").toString();
-    if (!result.error.isEmpty()) return result;
-    if (QUuid(id).isNull() || id.size() != 36) return fail("missing or invalid task UUID.");
+    if (QUuid(id).isNull() || id.size() != 36)
+        return fail("missing or invalid task UUID. Submission status unknown.");
     result.rodinTaskId = id;
     if (opts.rodinTaskCreated) opts.rodinTaskCreated(id);
-    const QString key = created.value("jobs").toObject().value("subscription_key").toString();
+    if (!result.error.isEmpty()) return result;
+    const auto receipt = created.value("jobs").toObject();
+    QSet<QString> expected;
+    for (const auto& job : receipt.value("uuids").toArray()) {
+        if (job.toString().isEmpty()) return fail("invalid job ID.");
+        expected.insert(job.toString());
+    }
+    const QString key = receipt.value("subscription_key").toString();
     if (key.trimmed().isEmpty()) return fail("missing subscription key.");
 
     int delay = pollMs;
     for (;;) {
-        if (!wait(std::max(delay, retryMs))) return result;
+        if (!wait(delay)) return result;
         const auto status = post("status", {{"subscription_key", key}});
         delay = std::min(30000, delay + pollMs);
-        if (retryMs) continue;
         const auto jobs = status.value("jobs").toArray();
         if (!result.error.isEmpty() || jobs.isEmpty()) return fail("missing job status.");
+        auto missing = expected;
         int done = 0;
         for (const auto& job : jobs) {
             const QString state = job.toObject().value("status").toString();
-            if (state == "Failed") return fail("generation failed.");
+            if (state == "Failed") {
+                trialHint = true;
+                return fail("generation failed.");
+            }
+            missing.remove(job.toObject().value("uuid").toString());
             if (state == "Done") ++done;
             else if (state != "Waiting" && state != "Generating")
                 return fail("invalid job status.");
         }
         if (!check(done, int(jobs.size()))) return result;
-        if (done == jobs.size()) break;
+        if (done == jobs.size() && missing.isEmpty()) break;
     }
 
+    return download(id);
+}
+
+Predictor::Result Job::download(const QString& id)
+{
+    if (QUuid(id).isNull() || id.size() != 36) return fail("invalid task UUID.");
+    if (opts.rodinApiKey.trimmed().isEmpty() || opts.rodinApiKey.contains('\r') || opts.rodinApiKey.contains('\n'))
+        return fail("credentials unavailable.");
+    result.rodinTaskId = id;
     const auto files = post("download", {{"task_uuid", id}}).value("list").toArray();
     if (!check()) return result;
     for (const auto& item : files) {
@@ -190,10 +246,8 @@ Predictor::Result Job::run(const QImage& image, int pollMs)
             return fail("invalid GLB URL.");
         QNetworkRequest req(url); // Signed URL: no API authorization.
         req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-        const auto glb = receive(network.get(req), false);
-        if (glb.size() < 20 || !glb.startsWith("glTF")
-            || qFromLittleEndian<quint32>(glb.constData() + 4) != 2
-            || qFromLittleEndian<quint32>(glb.constData() + 8) != quint64(glb.size()))
+        const auto glb = request(req, {}, nullptr, true);
+        if (!RodinPredictor::validGlb(glb))
             return fail("invalid GLB download.");
         result.glbData = glb;
         result.ok = true;
@@ -202,6 +256,21 @@ Predictor::Result Job::run(const QImage& image, int pollMs)
     return fail("no GLB in download list.");
 }
 } // namespace
+
+MeshGenPredictor::Result RodinPredictor::download(const QString& taskId, const QByteArray& key,
+                                                   QNetworkAccessManager* transport)
+{
+    QNetworkAccessManager network;
+    Predictor::Options opts;
+    opts.rodinApiKey = key;
+    const Predictor::ProgressFn progress;
+    return Job(transport ? *transport : network, opts, progress, 120000).download(taskId);
+}
+
+bool RodinPredictor::isSubmission(const QString& tool, const QJsonObject& args)
+{
+    return tool == "generate_mesh_from_image" && args.value("backend").toString().toLower() == "rodin";
+}
 
 QByteArray RodinPredictor::resolveKey()
 {
@@ -221,6 +290,32 @@ QString RodinPredictor::modeNotice(bool personal)
         : QStringLiteral("Rodin personal key (may spend account credits).");
 }
 
+bool RodinPredictor::validGlb(const QByteArray& glb)
+{
+    // Rodin exports a self-contained GLB. Check chunk boundaries before
+    // reading JSON, then require a position accessor backed by a BIN chunk.
+    const auto word = [&](qsizetype offset) { return qFromLittleEndian<quint32>(glb.constData() + offset); };
+    if (glb.size() < 28 || !glb.startsWith("glTF") || word(4) != 2 || word(8) != quint64(glb.size()))
+        return false;
+    const qint64 jsonSize = word(12);
+    const qint64 bin = 20 + jsonSize;
+    if (jsonSize % 4 || bin + 8 > glb.size() || word(16) != 0x4e4f534a
+        || word(bin + 4) != 0x004e4942 || !word(bin) || word(bin) % 4 || bin + 8 + word(bin) != glb.size())
+        return false;
+    const auto root = QJsonDocument::fromJson(QByteArray::fromRawData(glb.constData() + 20, jsonSize)).object();
+    if (root.value("asset").toObject().value("version") != "2.0") return false;
+    const auto accessors = root.value("accessors").toArray();
+    for (const auto& mesh : root.value("meshes").toArray()) {
+        for (const auto& primitive : mesh.toObject().value("primitives").toArray()) {
+            const int pos = primitive.toObject().value("attributes").toObject().value("POSITION").toInt(-1);
+            if (pos < 0 || pos >= accessors.size()) continue;
+            const auto accessor = accessors.at(pos).toObject();
+            if (accessor.value("type") == "VEC3" && accessor.value("count").toInt() >= 3) return true;
+        }
+    }
+    return false;
+}
+
 QString RodinPredictor::validateOutput(const QString& path)
 {
     const QFileInfo file(path);
@@ -237,8 +332,11 @@ MeshGenPredictor::Result RodinPredictor::predict(const QImage& image, const Mesh
                                                  QNetworkAccessManager* transport, int pollMs, int timeoutMs)
 {
     QNetworkAccessManager network;
-    auto result = Job(transport ? *transport : network, opts, progress, timeoutMs).run(image, pollMs);
-    if (!result.ok && opts.backend == Predictor::Backend::Rodin
+    Job job(transport ? *transport : network, opts, progress, timeoutMs);
+    auto result = job.run(image, pollMs);
+    if (!result.ok && result.rodinTaskId.isEmpty() && result.error.contains("timed out"))
+        result.error += QStringLiteral(" Check for an existing task before submitting again.");
+    if (job.suggestPersonalKey() && !result.ok && opts.backend == Predictor::Backend::Rodin
         && isTrial(opts.rodinApiKey) && result.error != QStringLiteral("cancelled")) {
         result.error += QStringLiteral(" Public trial unavailable or failed. Check any existing task before "
                                        "retrying. You can set a personal RODIN_API_KEY and approve charges "

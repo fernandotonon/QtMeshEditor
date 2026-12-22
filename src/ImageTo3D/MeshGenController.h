@@ -78,7 +78,7 @@ public:
     bool rodinSaved() const;
     bool rodinPersonal() const;
     Q_INVOKABLE bool saveRodinKey(const QString& key);
-    static bool confirmRodinUpload(const QString& path, bool personal);
+    static bool confirmRodinUpload(const QString& path, bool personal, const QString& source = {});
     bool busy() const { return m_busy; }
     double bakeOnGuideMinStrength() const;
     QString selectedImagePath() const { return m_selectedImage; }

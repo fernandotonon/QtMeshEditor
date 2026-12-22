@@ -560,6 +560,7 @@ Rectangle {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
+                textFormat: Text.PlainText
                 text: "⚠ " + AIAgentManager.pendingConfirmation + ". Allow?"
                 color: PropertiesPanelController.textColor
                 font.pixelSize: 11
@@ -574,6 +575,7 @@ Rectangle {
                         { label: "Skip step",    approve: false, always: false }
                     ]
                     Rectangle {
+                        visible: !modelData.always || !AIAgentManager.pendingRodin
                         width: btnText.implicitWidth + 16; height: 22; radius: 3
                         color: btnArea.containsMouse ? chatColors.light : chatColors.button
                         border.color: PropertiesPanelController.borderColor

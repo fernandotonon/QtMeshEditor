@@ -41,6 +41,7 @@ bool credential(Provider provider, Action action, QByteArray& bytes)
 #if defined(QTMESH_UNIT_TESTS)
     static QByteArray meshySecret, rodinSecret;
     auto& secret = isRodin ? rodinSecret : meshySecret;
+    if (action == Action::Save && QSettings().value("test/failVaultSave").toBool()) return false;
     if (action == Action::Read) bytes = secret;
     else secret = action == Action::Remove ? QByteArray{} : bytes;
     return true;
@@ -148,11 +149,12 @@ bool Store::save(const QString& key) const
         if (bytes.isEmpty() || key.contains('\r') || key.contains('\n'))
             return false;
         // Keep removal available even after a crash between the vault and settings writes.
+        const bool alreadyPending = settings.contains(pending);
         settings.setValue(pending, true);
         settings.sync();
         if (settings.status() != QSettings::NoError) return false;
         if (!credential(provider, Action::Save, bytes)) {
-            settings.remove(pending);
+            if (!alreadyPending) settings.remove(pending);
             return false;
         }
         settings.setValue(marker, true);

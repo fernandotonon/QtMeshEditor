@@ -8,6 +8,7 @@
 #include <QNetworkReply>
 #include <QTimer>
 #include <QTemporaryDir>
+#include <QtEndian>
 
 #ifdef QTMESH_UNIT_TESTS
 #include "../MCPServer.h"
@@ -27,8 +28,26 @@ const QString taskId = QStringLiteral("123e4567-e89b-12d3-a456-426614174000");
 const QByteArray submitted = R"({"uuid":"123e4567-e89b-12d3-a456-426614174000","jobs":{"subscription_key":"private"}})";
 const QByteArray done = R"({"jobs":[{"status":"Done"},{"status":"Done"}]})";
 const QByteArray files = R"({"list":[{"name":"preview.png"},{"name":"model.glb","url":"https://files.invalid/asset?token=private"}]})";
-const QByteArray glb = QByteArray::fromHex(
-    "676c544602000000300000001c0000004a534f4e7b226173736574223a7b2276657273696f6e223a22322e30227d7d20");
+// One triangle with embedded positions. Asset-only JSON is not a generated mesh.
+const QByteArray glb = [] {
+    QByteArray json = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+                      R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"buffers":[{"byteLength":36}],)"
+                      R"("bufferViews":[{"buffer":0,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,)"
+                      R"("count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}]})";
+    while (json.size() % 4) json.append(' ');
+    QByteArray data("glTF");
+    auto word = [&](quint32 n) {
+        const auto le = qToLittleEndian(n);
+        data.append(reinterpret_cast<const char*>(&le), 4);
+    };
+    word(2); word(28 + json.size() + 36); word(json.size());
+    data += "JSON";
+    data += json;
+    word(36);
+    data.append("BIN\0", 4);
+    for (int i = 0; i < 9; ++i) word(i == 3 || i == 7 ? 0x3f800000 : 0);
+    return data;
+}();
 
 struct Response {
     int status;
@@ -302,6 +321,99 @@ TEST_F(RodinPredictorTest, BackoffCannotExtendDeadline)
     EXPECT_EQ(network.requests.size(), 2);
 }
 
+TEST_F(RodinPredictorTest, CancellationRacingReceiptPreservesOnlySuccessfulTask)
+{
+    for (const auto& body : {submitted, QByteArray(R"({"error":"INVALID_REQUEST","uuid":"123e4567-e89b-12d3-a456-426614174000"})")}) {
+        network.requests.clear();
+        network.responses = {{201, body}};
+        QString receipt;
+        opts.rodinTaskCreated = [&](const QString& id) { receipt = id; };
+        const auto result = runJob(2000, [&](Predictor::Stage, int, int) { return network.requests.isEmpty(); });
+        EXPECT_EQ(result.error, "cancelled");
+        EXPECT_EQ(result.rodinTaskId, body == submitted ? taskId : QString());
+        EXPECT_EQ(receipt, result.rodinTaskId);
+        EXPECT_EQ(network.requests.size(), 1);
+    }
+}
+
+TEST_F(RodinPredictorTest, TransientReadFailuresNeverRecreateOrForwardKey)
+{
+    network.responses = {{201, submitted}, {503, {}}, {201, done}, {429, {}},
+                         {201, files}, {502, {}}, {200, glb}};
+    ASSERT_TRUE(runJob().ok);
+    ASSERT_EQ(network.requests.size(), 7);
+    for (int i : {1, 3, 5}) {
+        EXPECT_EQ(network.requests[i].url(), network.requests[i+1].url());
+        EXPECT_EQ(network.bodies[i], network.bodies[i+1]);
+        EXPECT_EQ(network.requests[i].hasRawHeader("Authorization"), i != 5);
+    }
+}
+
+TEST_F(RodinPredictorTest, RecoveryOnlyDownloadsTheOriginalAsset)
+{
+    EXPECT_FALSE(RodinPredictor::download("bad", "test-only", &network).ok);
+    EXPECT_FALSE(RodinPredictor::download(taskId, {}, &network).ok);
+    ASSERT_TRUE(network.requests.isEmpty());
+    network.responses = {{201, files}, {200, glb}};
+    auto result = RodinPredictor::download(taskId, "test-only", &network);
+    ASSERT_TRUE(result.ok);
+    EXPECT_EQ(result.rodinTaskId, taskId);
+    EXPECT_EQ(result.glbData, glb);
+    ASSERT_EQ(network.requests.size(), 2);
+    EXPECT_EQ(network.requests[0].url().path(), "/api/v2/download");
+    EXPECT_FALSE(network.requests[1].hasRawHeader("Authorization"));
+}
+
+TEST_F(RodinPredictorTest, BoundedReadRetriesKeepTask)
+{
+    network.responses = {{201, submitted}, {503, {}}, {503, {}}, {503, {}}};
+    const auto result = runJob();
+    EXPECT_FALSE(result.ok);
+    EXPECT_EQ(result.rodinTaskId, taskId);
+    EXPECT_EQ(network.requests.size(), 4);
+}
+
+TEST_F(RodinPredictorTest, PartialDoneListCannotTriggerEarlyDownload)
+{
+    auto receipt = submitted;
+    receipt.replace("\"subscription_key\"", "\"uuids\":[\"a\",\"b\"],\"subscription_key\"");
+    network.responses = {{201, receipt}, {201, R"({"jobs":[{"uuid":"a","status":"Done"}]})"},
+        {201, R"({"jobs":[{"uuid":"b","status":"Done"},{"uuid":"a","status":"Done"}]})"},
+        {201, files}, {200, glb}};
+    ASSERT_TRUE(runJob().ok);
+    EXPECT_EQ(network.requests.at(2).url().path(), "/api/v2/status");
+}
+
+TEST_F(RodinPredictorTest, DistinguishesBusinessFailuresWithoutLeakingDetails)
+{
+    opts.rodinApiKey = "vibecoding";
+    const QMap<QString, QString> errors{{"INVALID_REQUEST", "invalid request"},
+        {"IMAGE_CONTENT_VIOLATION", "moderation"}, {"API_NO_ACTIVE_SUBSCRIPTION", "subscription"},
+        {"API_INSUFFICIENT_FUNDS", "insufficient credits"}};
+    for (auto it = errors.begin(); it != errors.end(); ++it) {
+        network.responses = {{201, QJsonDocument(QJsonObject{{"error", it.key()}, {"message", "private"}}).toJson()}};
+        const auto result = runJob();
+        EXPECT_TRUE(result.error.contains(it.value()));
+        EXPECT_FALSE(result.error.contains("private"));
+        EXPECT_EQ(result.error.contains("RODIN_API_KEY"), it.key().startsWith("API_"));
+    }
+    opts.targetTriangles = 12;
+    EXPECT_FALSE(runJob().error.contains("RODIN_API_KEY"));
+    EXPECT_EQ(network.requests.size(), 4);
+}
+
+TEST_F(RodinPredictorTest, RequiresRealMeshChunks)
+{
+    EXPECT_TRUE(RodinPredictor::validGlb(glb));
+    EXPECT_FALSE(RodinPredictor::validGlb(QByteArray::fromHex("676c544602000000140000000000000000000000")));
+    auto bad = glb;
+    bad.replace("POSITION", "TEXCOORD");
+    EXPECT_FALSE(RodinPredictor::validGlb(bad));
+    bad = glb;
+    bad[12] = char(0xff);
+    EXPECT_FALSE(RodinPredictor::validGlb(bad));
+}
+
 TEST_F(RodinPredictorTest, CancellationAfterCreationRetainsTask)
 {
     network.responses = {{201, submitted}};
@@ -353,6 +465,22 @@ protected:
         else qputenv("MESHY_API_KEY", meshyEnv);
     }
 };
+
+TEST_F(RodinDesktop, FailedReplacementKeepsPendingVaultEntryRemovable)
+{
+    ASSERT_TRUE(RodinSettings::save("original"));
+    QSettings settings;
+    settings.remove("ai/rodinKeyStored");
+    settings.setValue("ai/rodinKeyPending", true);
+    settings.setValue("test/failVaultSave", true);
+    EXPECT_FALSE(RodinSettings::save("replacement"));
+    EXPECT_TRUE(RodinSettings::saved());
+    EXPECT_EQ(RodinSettings::desktopKey(), "original");
+    EXPECT_TRUE(RodinSettings::save(""));
+    EXPECT_FALSE(RodinSettings::saved());
+    EXPECT_FALSE(RodinSettings::save("first"));
+    EXPECT_FALSE(RodinSettings::saved());
+}
 
 TEST_F(RodinDesktop, SeparateVaultEntriesAndNoDesktopKeyForMcp)
 {
@@ -412,9 +540,10 @@ TEST_F(RodinDesktop, CanvasNeedsConsentEvenWithoutLocalModels)
     EXPECT_TRUE(w.nodes().last().toMap()["status"].toString().contains("cancelled"));
     ASSERT_TRUE(RodinSettings::save("desktop-only"));
     int prompts = 0;
-    w.confirmRodinUpload = [&](const QString& input, bool personal) {
+    w.confirmRodinUpload = [&](const QString& input, bool personal, const QString& original) {
         EXPECT_TRUE(personal);
-        EXPECT_TRUE(input.contains(path));
+        EXPECT_EQ(original, path);
+        EXPECT_TRUE(QFileInfo(input).isFile());
         ++prompts;
         return false;
     };
@@ -426,6 +555,41 @@ TEST_F(RodinDesktop, CanvasNeedsConsentEvenWithoutLocalModels)
 }
 
 #ifdef Q_OS_UNIX
+TEST_F(RodinDesktop, CancellingOnlyThePreviewKeepsTheGeneratedAsset)
+{
+    QTemporaryDir dir;
+    QFile worker(dir.filePath("worker"));
+    ASSERT_TRUE(worker.open(QIODevice::WriteOnly));
+    worker.write(R"SH(#!/bin/sh
+if test "$1" = turntable; then
+    touch "$0.preview"
+    exec sleep 10
+fi
+printf mesh > "$4"
+)SH");
+    worker.close();
+    ASSERT_TRUE(worker.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    QImage image(32, 32, QImage::Format_RGB32);
+    image.fill(Qt::blue);
+    const auto path = dir.filePath("source.png");
+    ASSERT_TRUE(image.save(path));
+    CanvasWorkflow w(nullptr, worker.fileName(), false, dir.filePath("cache"));
+    auto source = w.add("Import image", 0, 0);
+    w.edit(source, path);
+    auto mesh = w.add("Generate mesh", 200, 0, source);
+    w.edit(mesh, "rodin");
+    int approvals = 0;
+    w.confirmRodinUpload = [&](const QString&, bool, const QString&) { ++approvals; return true; };
+    w.run(mesh, false);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return QFile::exists(worker.fileName() + ".preview"); }));
+    w.cancel();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }));
+    EXPECT_FALSE(w.artifact(mesh).isEmpty());
+    w.run(mesh, false);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }));
+    EXPECT_EQ(approvals, 1);
+}
+
 TEST_F(RodinDesktop, CanvasConfirmsEachNewUploadAndReusesCache)
 {
     QTemporaryDir dir;
@@ -456,7 +620,8 @@ printf mesh > "$4"
     const auto mesh = w.add("Generate mesh", 200, 0, source);
     w.edit(mesh, "rodin");
     QList<bool> modes;
-    w.confirmRodinUpload = [&](const QString&, bool personal) {
+    w.confirmRodinUpload = [&](const QString& upload, bool personal, const QString&) {
+        EXPECT_EQ(QImage(upload).pixelColor(0, 0), image.pixelColor(0, 0));
         modes.append(personal);
         return true;
     };
@@ -472,6 +637,11 @@ printf mesh > "$4"
     ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }));
     ASSERT_FALSE(w.artifact(mesh).isEmpty());
     EXPECT_EQ(modes, (QList<bool>{false, true}));
+    image.fill(Qt::blue);
+    ASSERT_TRUE(image.save(path)); // replace source in place, keep the same name
+    w.run(mesh, false);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }));
+    EXPECT_EQ(modes, (QList<bool>{false, true, true}));
     QFile graph(dir.filePath("rodin.qmcanvas"));
     ASSERT_TRUE(w.save(graph.fileName()));
     ASSERT_TRUE(graph.open(QIODevice::ReadOnly));
@@ -498,6 +668,22 @@ TEST(RodinConsent, CliRequiresExplicitApprovalAndGlbDestination)
     source.fill(Qt::green);
     ASSERT_TRUE(source.save(QString::fromLocal8Bit(input)));
     EXPECT_EQ(CLIPipeline::cmdGenerate3d(7, args), 2);
+}
+
+TEST(RodinConsent, McpRejectsIgnoredAndMistypedOptionsBeforeUpload)
+{
+    ScopedRodinKey scope;
+    MCPServer mcp;
+    QTemporaryDir dir;
+    const QJsonObject options{{"target_tris", "12000"}, {"vertex_color", "false"},
+                              {"bake_texture", 1}, {"seed", 42}, {"allow_rodin_charges", "false"}};
+    for (auto it = options.begin(); it != options.end(); ++it) {
+        QJsonObject args{{"backend", "rodin"}, {"confirm_rodin_upload", true}, {"image_path", "unused.png"},
+                         {"output", dir.filePath("out.glb")}, {it.key(), it.value()}};
+        const auto error = mcp.callTool("generate_mesh_from_image", args);
+        EXPECT_TRUE(error["isError"].toBool());
+        EXPECT_TRUE(QJsonDocument(error).toJson().contains(it.key().toUtf8()));
+    }
 }
 
 TEST(RodinConsent, McpRequiresExplicitApprovalAndGlbDestination)

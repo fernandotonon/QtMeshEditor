@@ -168,15 +168,20 @@ bool MeshGenController::saveRodinKey(const QString& key)
     return ok;
 }
 
-bool MeshGenController::confirmRodinUpload(const QString& path, bool personal)
+bool MeshGenController::confirmRodinUpload(const QString& path, bool personal, const QString& source)
 {
     const QString message = personal
         ? tr("Upload this image to Hyper3D Rodin using your personal key? This may spend account credits. "
              "Stopping locally may still incur charges.")
         : tr("Upload this image to Hyper3D Rodin for a public trial? Usage and rate limits apply. "
              "Availability is not guaranteed. No personal credits will be used.");
-    return EditorDialogs::choose(nullptr, tr("Generate with Rodin"), message + "\n\n" + path,
-        {tr("Cancel"), personal ? tr("Upload and use credits") : tr("Upload for trial")}) == 1;
+    const auto image = QUrl::fromLocalFile(path);
+    const auto description = source.isEmpty() ? path : tr("Source: %1\nUpload: %2").arg(source, path);
+    const QStringList buttons{tr("Cancel"), personal ? tr("Upload and use credits") : tr("Upload for trial")};
+    std::unique_ptr<QQuickWindow> dialog(EditorDialogs::window(nullptr, "EditorPrompt",
+        {{"title", tr("Generate with Rodin")}, {"message", message + "\n\n" + description},
+         {"previewImage", image}, {"buttons", buttons}}));
+    return EditorDialogs::exec(dialog.get()) && dialog->property("choice").toInt() == 1;
 }
 
 bool MeshGenController::localAvailable() const

@@ -754,6 +754,7 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
     // primary fix; this is defense in depth for every OS.
     {
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.remove("RODIN_API_KEY");
         const QString cliDir = QFileInfo(cli).absolutePath();
 #ifdef Q_OS_WIN
         const QLatin1String key("PATH");
@@ -894,6 +895,7 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
     // protocol only.
     proc.setProcessChannelMode(QProcess::ForwardedErrorChannel);
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.remove("RODIN_API_KEY");
     env.insert(QStringLiteral("PYTHONUNBUFFERED"), QStringLiteral("1"));
     env.insert(QStringLiteral("QTMESH_TRELLIS2_ENV"), runtimeDir());
     proc.setProcessEnvironment(env);

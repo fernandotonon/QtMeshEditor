@@ -1017,7 +1017,8 @@ QJsonObject MCPServer::callTool(const QString &name, const QJsonObject &args)
     }
 
     // Lazily initialize Ogre/Manager on first scene-dependent tool call
-    if (!name.startsWith(QStringLiteral("cloud_")) && !ensureOgreInitialized()) {
+    if (!name.startsWith(QStringLiteral("cloud_")) && !RodinPredictor::isSubmission(name, args)
+        && !ensureOgreInitialized()) {
         if (txn) SentryReporter::finishTransaction(txn);
         SentryReporter::captureInvocationEvent(QStringLiteral("mcp"), name, QStringLiteral("failed"),
             telemetryTimer.elapsed(), false, QStringLiteral("renderer"), invocationId);
@@ -3462,6 +3463,8 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
             return makeErrorResult(notice + QStringLiteral(" Set confirm_rodin_upload to true only after "
                                                          "the user approves uploading this image to Hyper3D."));
         const bool allowCharges = args.value("allow_rodin_charges").toBool();
+        if (args.contains("allow_rodin_charges") && !args.value("allow_rodin_charges").isBool())
+            return makeErrorResult(notice + QStringLiteral(" allow_rodin_charges must be boolean."));
         if (allowCharges != personalRodinKey)
             return makeErrorResult(notice + (allowCharges
                 ? QStringLiteral(" Omit allow_rodin_charges to confirm the public trial.")
@@ -3471,6 +3474,20 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
         if (!error.isEmpty()) return makeErrorResult(error);
         if (!genPrompt.isEmpty() || args.contains("game_preset"))
             return makeErrorResult("Rodin requires image_path and a .glb output, without prompt or game_preset.");
+        if (imagePath.isEmpty()) return makeErrorResult("Rodin requires image_path.");
+        static const QStringList supported{"backend", "image_path", "output", "confirm_rodin_upload",
+                                          "allow_rodin_charges", "target_tris", "vertex_color", "bake_texture"};
+        for (auto it = args.begin(); it != args.end(); ++it)
+            if (!supported.contains(it.key()))
+                return makeErrorResult("Unsupported Rodin option: " + it.key());
+        for (const auto* key : {"vertex_color", "bake_texture"})
+            if (args.contains(key) && !args.value(key).isBool())
+                return makeErrorResult(QStringLiteral("Rodin %1 must be boolean.").arg(key));
+        if (args.contains("target_tris")) {
+            const int target = args.value("target_tris").toInt(-1);
+            if (target != 0 && (target < 500 || target > 1000000))
+                return makeErrorResult("Rodin target_tris must be an integer, 0 or 500..1000000.");
+        }
     }
     // Validate the named game-ready preset FIRST (review finding): the
     // prompt-image phase below can take minutes, and an unknown preset must
@@ -4006,7 +4023,8 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
             if (!importError.isEmpty()) return generationError(importError);
         }
         if (useRodin) {
-            auto result = makeSuccessResult(QStringLiteral("Saved Rodin GLB. Task: ") + res.rodinTaskId);
+            auto result = makeSuccessResult(QStringLiteral("Saved Rodin GLB: ") + outputPath
+                                            + QStringLiteral("\nRodin task: ") + res.rodinTaskId);
             result["meshPath"] = outputPath;
             result["backend"] = backendName;
             result["rodinTaskId"] = res.rodinTaskId;
@@ -14460,7 +14478,9 @@ QJsonArray MCPServer::buildToolsList()
             "same runtime, view-aligned projection conditioning; needs its own "
             "pixal3d_* weights and has no res-512 texture flow), triposr (local "
             "ONNX, fast, color), triposg (local ONNX, best local geometry). Returns "
-            "rodinTaskId/rodinMode/backend/meshPath for Rodin uploads (explicit consent required). Local backends return "
+            "rodinTaskId/rodinMode/backend/meshPath for Rodin. Rodin requires image_path and .glb output, "
+            "per-image upload approval and separate approval for personal credits. Only target_tris, "
+            "vertex_color and bake_texture apply. No prompt, scene import or automatic resubmission. Local backends return "
             "vertexCount/triangleCount/backend and, when 'output' is given, the "
             "saved meshPath (+ sourcePath for the preserved trellis2 full-res "
             "generation); otherwise the mesh is loaded into the scene. Models "
@@ -17248,6 +17268,10 @@ void MCPServer::handleHttpRequest(QTcpSocket *socket)
 
     // If we need to call a tool, defer it so socket events are fully drained first
     if (!toolName.isEmpty() && httpStatus == 200) {
+        if (m_httpToken.isEmpty() && RodinPredictor::isSubmission(toolName, args)) {
+            writeHttpJson(socket, 403, "Forbidden", QJsonObject{{"error", "Rodin requires authenticated HTTP."}});
+            return;
+        }
         // Reject if another tool is already running (re-entrant call from Ogre event processing)
         if (m_httpBusy) {
             QByteArray errJson = R"({"error":"Server busy - another tool is executing"})";

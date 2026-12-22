@@ -14090,6 +14090,8 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     bool  pixalNoNaf  = false;
     MeshGenPredictor::Quality quality = MeshGenPredictor::Quality::Fp32;
     MeshGenPredictor::Backend backend = MeshGenPredictor::Backend::TripoSR;
+    QString rodinDownload;
+    QString unsupportedRodinFlag;
     bool confirmRodinUpload = false;
     bool allowRodinCharges = false;
     bool backendSet = false;    // explicit --backend beats the auto default
@@ -14107,6 +14109,22 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     for (int i = 1; i < argc; ++i) {
         const QString arg = QString::fromLocal8Bit(argv[i]);
         if (arg == "generate3d" || arg == "--cli") continue;
+        if (arg == "--rodin-download") {
+            if (i + 1 >= argc || !rodinDownload.isEmpty()) {
+                err() << "Error: --rodin-download requires one existing task UUID." << Qt::endl;
+                return 2;
+            }
+            rodinDownload = QString::fromLocal8Bit(argv[++i]);
+            if (rodinDownload.size() != 36 || QUuid(rodinDownload).isNull()) {
+                err() << "Error: invalid Rodin task UUID." << Qt::endl;
+                return 2;
+            }
+            continue;
+        }
+        if (arg.startsWith("--") && arg != "--backend" && arg != "--output" && arg != "--no-color"
+            && arg != "--no-bake-texture" && arg != "--target-tris" && arg != "--confirm-rodin-upload"
+            && arg != "--allow-rodin-charges" && arg != "--prompt" && arg != "--game-preset")
+            unsupportedRodinFlag = arg;
         if (arg == "--no-color") { vertexColor = false; continue; }
         if (arg == "--no-model") { noModel = true; continue; }
         if (arg == "--remove-bg" || arg == "--rembg") { removeBg = true; continue; }
@@ -14398,6 +14416,28 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         if (!arg.startsWith("-") && inputPath.isEmpty()) { inputPath = arg; continue; }
     }
 
+    if (!rodinDownload.isEmpty()) {
+        if (backend != MeshGenPredictor::Backend::Rodin || !inputPath.isEmpty() || !genPrompt.isEmpty()
+            || confirmRodinUpload || allowRodinCharges || !unsupportedRodinFlag.isEmpty() || !gamePreset.isEmpty()
+            || targetTrisSet || !vertexColor || !bake || !RodinPredictor::validateOutput(outputPath).isEmpty()) {
+            err() << "Usage: qtmesh generate3d --backend rodin --rodin-download <task-uuid> -o model.glb" << Qt::endl;
+            return 2;
+        }
+        const auto result = RodinPredictor::download(rodinDownload, RodinSettings::desktopKey());
+        if (!result.ok) {
+            err() << result.error << " Check the original task and credential. No new task was created." << Qt::endl;
+            return 1;
+        }
+        QSaveFile file(outputPath);
+        if (!file.open(QIODevice::WriteOnly) || file.write(result.glbData) != result.glbData.size()
+            || !file.commit()) {
+            err() << "Error: could not write recovered Rodin GLB: " << file.errorString() << Qt::endl;
+            return 1;
+        }
+        cliWrite(QStringLiteral("Wrote: %1\n").arg(outputPath));
+        return 0;
+    }
+
     // Shape-guide standalone ops: list the presets / write one as an OBJ the
     // user can edit (in QtMeshEditor or any DCC) and pass back via --guide.
     if (listGuides) {
@@ -14550,6 +14590,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
               << Qt::endl;
         err() << "       qtmesh generate3d --prompt \"a goblin warrior\" -o out.glb "
                  "[--image-model FLUX.2-klein-4B] [...same options]" << Qt::endl;
+        err() << "       qtmesh generate3d --backend rodin --rodin-download <task-uuid> -o model.glb" << Qt::endl;
         err() << "       qtmesh generate3d --list-game-presets" << Qt::endl;
         err() << "       qtmesh generate3d --list-guides | --export-guide house -o house.obj" << Qt::endl;
         err() << "  Default backend: trellis2 when its runtime is installed "
@@ -14586,6 +14627,10 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                 ? "Error: no personal key. Omit --allow-rodin-charges to confirm the public trial."
                 : "Error: add --allow-rodin-charges only if you approve using personal credits for this image.")
                   << Qt::endl;
+            return 2;
+        }
+        if (!unsupportedRodinFlag.isEmpty()) {
+            err() << "Error: unsupported Rodin option " << unsupportedRodinFlag << Qt::endl;
             return 2;
         }
         if (!genPrompt.trimmed().isEmpty() || !gamePreset.isEmpty()) {

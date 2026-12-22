@@ -23,6 +23,20 @@ Rectangle {
     property string selected: ""
     property string sourcePort: ""
     property string feedback: ""
+    Dialog {
+        id: taskDialog
+        title: "Rodin task ID"
+        anchors.centerIn: parent
+        modal: true
+        standardButtons: Dialog.Close
+        contentItem: TextField {
+            id: taskIdField
+            readOnly: true
+            selectByMouse: true
+            Accessible.name: "Rodin task ID"
+        }
+        onOpened: { taskIdField.forceActiveFocus(); taskIdField.selectAll() }
+    }
     property var registry: workflow.operationList
     readonly property var cards: workflow.cards()
     readonly property var pendingSource: sourcePort ? workflow.nodes.find(n => n.id === sourcePort) : null
@@ -799,6 +813,15 @@ Rectangle {
                                     ? text + "\nRodin task: " + card.modelData.rodinTaskId
                                     : card.modelData.meshyTaskId
                                     ? text + "\nMeshy task: " + card.modelData.meshyTaskId : text
+                            }
+                            Button {
+                                visible: !!card.modelData.rodinTaskId
+                                text: "ID"
+                                Accessible.name: "Show and copy Rodin task ID"
+                                onClicked: {
+                                    taskIdField.text = card.modelData.rodinTaskId
+                                    taskDialog.open()
+                                }
                             }
                             ActionButton {
                                 visible: !!card.modelData.artifact && (card.operation.output === "Mesh" || card.modelData.artifact.endsWith(".glb"))

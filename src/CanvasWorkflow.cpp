@@ -245,9 +245,17 @@ QString cacheKey(const Operation &op, const QJsonObject &n, const QString &first
                         QCoreApplication::applicationVersion(),
                         binary.lastModified().toMSecsSinceEpoch(),
                         binary.size()};
+    const bool rodin = op.command == "generate3d" && n.value("value") == "rodin";
+    if (op.name == "Import image" || rodin) {
+        // Editing the source in place must invalidate its cached copy.
+        QFile file(rodin ? first : n.value("value").toString());
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file)) return {};
+        identity.append(QString::fromLatin1(hash.result().toHex()));
+    }
     if (!n.value("clipName").toString().isEmpty())
         identity.append(n.value("clipName"));
-    if (op.command == "generate3d" || op.command == "generate-image" || op.command == "body" ||
+    if ((op.command == "generate3d" && !rodin) || op.command == "generate-image" || op.command == "body" ||
         op.command == "anim" || op.command == "material") {
         identity.append(qEnvironmentVariable("QTMESH_CANVAS_MODEL_VERSION"));
         identity.append(42); // CLI default generation seed
@@ -985,7 +993,7 @@ void CanvasWorkflow::advance() {
     const auto signature =
         cacheKey(op, n, artifact(n.value("parent").toString()).value("path").toString(),
                  artifact(n.value("second").toString()).value("path").toString(), executable);
-    if (n.value("cacheKey") == signature && QFileInfo(n.value("artifact").toString()).isFile()) {
+    if (!signature.isEmpty() && n.value("cacheKey") == signature && QFileInfo(n.value("artifact").toString()).isFile()) {
         QTimer::singleShot(0, this, &CanvasWorkflow::advance);
         return;
     }
@@ -1130,11 +1138,9 @@ void CanvasWorkflow::advance() {
     // Cache hits returned above. Never persist consent or pass a key on the command line.
     if (op.command == "generate3d" && value == "rodin") {
         const bool personal = RodinSettings::personal();
-        QString description = input;
         const auto source = graph.at(parent).toObject();
-        if (source.value("op") == "Import image" && !source.value("value").toString().isEmpty())
-            description = tr("Source: %1\nUpload: %2").arg(source.value("value").toString(), input);
-        if (!confirmRodinUpload || !confirmRodinUpload(description, personal) || cancelled) {
+        const QString original = source.value("op") == "Import image" ? source.value("value").toString() : QString();
+        if (!confirmRodinUpload || !confirmRodinUpload(input, personal, original) || cancelled) {
             finish(tr("Rodin upload cancelled"));
             return;
         }
@@ -1198,24 +1204,25 @@ void CanvasWorkflow::advance() {
     } else
         job->setStandardOutputFile((report || bundle) ? output : QProcess::nullDevice());
     job->setProcessEnvironment(environment);
-    auto complete = [this, job, finish, output, op](bool ok) {
+    auto complete = [this, job, finish, output, op, rodin = op.command == "generate3d" && value == "rodin"](bool ok) {
         if (process != job)
             return;
         process = nullptr;
         QString detail = QString::fromLocal8Bit(job->readAllStandardError()).trimmed().right(1200);
-        if (ok && !cancelled && QFileInfo(output).size() > 0) {
-            if (op.output != Type::Mesh) {
+        if (ok && (!cancelled || rodin) && QFileInfo(output).size() > 0) {
+            if (op.output != Type::Mesh || cancelled) {
                 finish({});
                 job->deleteLater();
                 return;
             }
             auto *preview = new QProcess(this);
             process = preview;
-            auto done = [this, preview, finish] {
+            auto done = [this, preview, finish, rodin] {
                 if (process != preview)
                     return;
                 process = nullptr;
-                finish(cancelled ? tr("Cancelled") : QString());
+                // The cloud asset was committed before this optional preview.
+                finish(cancelled && !rodin ? tr("Cancelled") : QString());
                 preview->deleteLater();
             };
             connect(preview, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,

@@ -317,8 +317,15 @@ image path and mode before confirming. QtMesh saves the GLB under
 **Canvas.** Connect **Import image** to **Generate mesh**, choose `rodin`
 and run. Each new upload asks for confirmation, including a forced rerun
 or another image in a batch. A cache hit reuses the output without uploading.
-Use **Edit** to open the mesh in Editor. Workflows store the backend name
-without credentials or consent.
+Use **Edit** to open the mesh in Editor. Replacing an imported image at the
+same path invalidates its cached copy. Stopping the preview preserves a
+completed GLB. Workflows store the backend name without credentials or consent.
+
+**Built-in Agent.** Approve each Rodin image and the displayed billing mode,
+even in trusted mode. The Agent verifies the written GLB and stops on failure.
+Simple chat directs you to the Agent or Editor for approval. HTTP clients
+must configure authentication. External MCP hosts must obtain user approval
+before supplying the consent flags.
 
 **Keys and billing.** The Editor, Canvas and CLI use `RODIN_API_KEY`
 when nonblank, then the personal key saved under **AI Model Settings →
@@ -385,13 +392,27 @@ with triangle geometry and PBR materials. In CLI and MCP, use `--no-color` or
 `--no-bake-texture` (MCP `vertex_color: false` or `bake_texture: false`)
 for geometry only. Set `--target-tris` (MCP `target_tris`) to 500–1,000,000
 for a face count target. Zero or omitted uses the service default.
+Low is a detail tier. For a smaller asset, specify a target face count.
+Local processing settings such as seed, texture size and preset do not apply.
 The Rodin CLI and MCP paths take one image and save a GLB. They do not
 support prompt input, game presets, scene import or other export formats.
 
-The Editor reports the task UUID and Canvas shows it in the status tooltip.
+The Editor reports the task UUID. Use **ID** on the Canvas node to copy it.
 The CLI prints it and MCP returns `rodinTaskId` once available.
 A local stop or timeout can leave a billable job running. Check the task
 before submitting again. QtMesh never retries creation or switches providers.
+Status and download requests can retry transient errors twice within the
+original deadline. An unanswered creation request can still have succeeded.
+
+To recover a completed GLB after a download or save failure, use the original
+account or trial mode and the task UUID. Keep that ID private. This command
+only requests the result and never creates a task or uploads an image.
+
+```sh
+qtmesh generate3d --backend rodin --rodin-download <task-uuid> -o recovered.glb
+```
+
+Replace `<task-uuid>` with the ID. A UUID alone cannot resume progress polling.
 
 ---
 
