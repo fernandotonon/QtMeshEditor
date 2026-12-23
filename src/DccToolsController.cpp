@@ -9,6 +9,18 @@ The MIT License
 */
 #include "DccToolsController.h"
 
+#include "Cinematic.h"
+#include "CameraObjects.h"
+#include <QTimer>
+#include <QProcessEnvironment>
+#include "SceneLightsIO.h"
+#include <QJsonDocument>
+#include "Studio/Blender.h"
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QCoreApplication>
+#include <QUuid>
+
 #include "CameraObjects.h"
 #include "EditorDialogs.h"
 #include "TexturePaintController.h"
@@ -280,4 +292,191 @@ QString DccToolsController::defaultOutputDir(const QString& leaf) const
 {
     const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
     return QDir(docs.isEmpty() ? QDir::homePath() : docs).filePath(leaf);
+}
+
+QVariantMap DccToolsController::cinematicLights() const
+{
+    const auto lights = SceneLightsIO::captureFromScene();
+    return QJsonDocument::fromJson(SceneLightsIO::documentToJson(lights)).object().toVariantMap();
+}
+
+QStringList DccToolsController::sceneClips(const QUrl& file, const QString& asset) const
+{
+    const auto url = QUrl(asset);
+    return Studio::gltfClips(url.isLocalFile() ? url.toLocalFile()
+        : QFileInfo(file.toLocalFile()).absoluteDir().absoluteFilePath(asset));
+}
+
+void DccToolsController::editScene(const QUrl& file)
+{
+    EditorDialogs::open(nullptr, "CinematicEditor", {{"initialFile", file}});
+}
+
+QVariantMap DccToolsController::loadScene(const QUrl& file)
+{
+    QJsonObject doc;
+    const QString error = Cinematic::read(file.toLocalFile(), doc);
+    return {{"document", doc}, {"error", error}};
+}
+
+namespace {
+QJsonObject resolveObjects(const QJsonObject& doc, const QDir& base, bool relative)
+{
+    auto result = doc;
+    QJsonArray objects;
+    for (auto entry : doc["objects"].toArray()) {
+        auto o = entry.toObject();
+        auto asset = o["asset"].toString();
+        if (QUrl(asset).isLocalFile()) asset = QUrl(asset).toLocalFile();
+        if (!asset.isEmpty())
+            o["asset"] = relative ? base.relativeFilePath(asset) : base.absoluteFilePath(asset);
+        objects.append(o);
+    }
+    result["objects"] = objects;
+    return result;
+}
+}
+
+QString DccToolsController::storeScene(const QUrl& file, const QJsonObject& doc)
+{
+    const auto path = file.toLocalFile();
+    return Cinematic::save(path, resolveObjects(doc, QFileInfo(path).absoluteDir(), true));
+}
+
+void DccToolsController::previewScene(const QUrl& file, const QJsonObject& doc, int frame, int fps, QJSValue callback)
+{
+    const auto done = [callback](const QUrl &image, const QString &error) {
+        if (callback.isCallable()) callback.call({image.toString(),error});
+    };
+    static QTemporaryDir previews;
+    if (!previews.isValid()) { done({}, previews.errorString()); return; }
+    // Keep a bounded playback cache. Never delete the current worker's directory.
+    const auto old=QDir(previews.path()).entryInfoList(QDir::Dirs|QDir::NoDotAndDotDot,QDir::Time);
+    for (int i=3;i<old.size();++i)
+        if (!QFileInfo::exists(old[i].absoluteFilePath()+".qmscene"))
+            QDir(old[i].absoluteFilePath()).removeRecursively();
+    const auto path = previews.filePath(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    const auto snapshot = path + ".qmscene";
+    auto draft=doc;
+    const int count=std::clamp(draft.take("_previewCount").toInt(1),1,240);
+    const auto error = Cinematic::save(snapshot, resolveObjects(draft, QFileInfo(file.toLocalFile()).absoluteDir(), false));
+    if (!error.isEmpty()) { done({}, error); return; }
+    auto *worker = new QProcess(this);
+    connect(worker, &QProcess::errorOccurred, this, [done, worker](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart) return;
+        done({}, worker->errorString());
+        worker->deleteLater();
+    });
+    if (count>1) {
+        worker->setReadChannel(QProcess::StandardError);
+        connect(worker,&QProcess::readyReadStandardError,worker,[worker,callback,frame,path] {
+            while (worker->canReadLine()) {
+                const auto line=worker->readLine().trimmed();
+                if (!line.startsWith("QTMESH_FRAME ")) {
+                    worker->setProperty("lastWarning",QString::fromUtf8(line.right(500)));
+                    continue;
+                }
+                const int current=frame+line.split(' ').value(1).toInt()-1;
+                const auto png=QDir(path).filePath(QString("frame_%1.png").arg(current,6,10,QChar('0')));
+                if (!callback.isCallable() || !callback.call({QUrl::fromLocalFile(png).toString(),"",current}).toBool()) {
+                    worker->kill();
+                    break;
+                }
+            }
+        });
+    }
+    connect(worker, &QProcess::finished, this, [done, worker, frame, path, snapshot,count](int code, QProcess::ExitStatus status) {
+        QFile::remove(snapshot);
+        const auto result = QDir(path).filePath(QString("frame_%1.png").arg(frame, 6, 10, QChar('0')));
+        if (count>1) {
+            done({},code || status!=QProcess::NormalExit ?
+                tr("Playback interrupted. ")+worker->property("lastWarning").toString() : QString());
+        } else if (code || status != QProcess::NormalExit || !QFileInfo::exists(result))
+            done({}, tr("Preview failed: ") + QString::fromUtf8(worker->readAllStandardError().right(500)));
+        else done(QUrl::fromLocalFile(result), {});
+        worker->deleteLater();
+    });
+    worker->setStandardOutputFile(QProcess::nullDevice());
+    auto renderer=QCoreApplication::applicationFilePath();
+#ifdef QTMESH_UNIT_TESTS
+    renderer=qEnvironmentVariable("QTMESH_CANVAS_TEST_EDITOR");
+    if (renderer.isEmpty()) { done({},tr("No test renderer selected")); worker->deleteLater(); return; }
+#endif
+    worker->start(renderer, {"render-scene", snapshot,
+        "--fps", QString::number(fps), "--start", QString::number(frame), "--end", QString::number(frame+count),
+        "--resolution", count>1 ? "640x360" : "800x450", "-o", path});
+}
+
+// Use the existing isolated GGUF worker. Only the relevant stage controls are
+// sent to the model. It never receives a file operation or render tool.
+void DccToolsController::proposeDirection(const QUrl& model, const QString& brief,
+                                          const QJsonObject& context, QJSValue callback)
+{
+    const auto done = [callback](const QString &json, const QString &error) {
+        if (callback.isCallable()) callback.call({json,error});
+    };
+    const QFileInfo file(model.toLocalFile());
+    if (!file.isFile() || file.suffix().toLower() != "gguf" || brief.trimmed().isEmpty()) {
+        done({},tr("Enter a brief and choose a local GGUF language model."));
+        return;
+    }
+    const auto message = QJsonDocument(QJsonObject{{"brief",brief},{"stage",context}}).toJson(QJsonDocument::Compact);
+    if (message.size() > 12000) { done({},tr("Shorten the brief or camera path.")); return; }
+    const QString system = QStringLiteral(
+        "Direct the selected actor and active camera. Return only a JSON object with these keys: "
+        "position (three numbers), clip (a name from clips, or empty if none), offset (seconds), "
+        "frames (integer duration), path (camera keys in seconds, e.g. 0:2,2,5>0,1,0;3:1,2,3>0,1,0). "
+        "Path timestamps MUST be seconds from 0 to durationSeconds, never frame numbers. "
+        "For a 120 frame shot at 24 fps the maximum path timestamp is 5. Keep the character in frame. "
+        "Optional actors array: {id,position,clip,offset} for OTHER supplied actors only, using their own clips. "
+        "Optional cuts array: {frame,camera} using existing camera IDs. Optional events array: "
+        "{frame,type,position,emitter} using impact,fire,smoke,sparks,dust or embers. Omit emitter for world space. "
+        "Frames are zero based integers within duration. Do not invent assets or IDs. /no_think");
+    const QJsonObject settings{{"contextSize",8192},{"maxTokens",1024},{"temperature",.35}};
+    const auto payload = QJsonDocument(QJsonObject{{"system",system},{"user",QString::fromUtf8(message)},
+                                                   {"settings",settings}}).toJson();
+    auto *worker = new QProcess(this);
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("QTMESH_NO_TELEMETRY","1");
+    worker->setProcessEnvironment(env);
+    connect(worker,&QProcess::errorOccurred,worker,[worker,done](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            done({},worker->errorString());
+            worker->deleteLater();
+        }
+    });
+    connect(worker,&QProcess::finished,worker,[worker,done](int code, QProcess::ExitStatus status) {
+        if (code || status != QProcess::NormalExit)
+            done({},tr("Local direction failed. ") + QString::fromUtf8(worker->readAllStandardError().right(480)));
+        else done(QString::fromUtf8(worker->readAllStandardOutput()).trimmed(),{});
+        worker->deleteLater();
+    });
+    QTimer::singleShot(600000,worker,[worker] { if (worker->state()!=QProcess::NotRunning) worker->kill(); });
+    // The optional inference executable is a host setting, never a project field.
+    const auto executable=qEnvironmentVariable("QTMESH_DIRECTOR_EXECUTABLE",QCoreApplication::applicationFilePath());
+    worker->start(executable,{"canvas-plan",file.absoluteFilePath()});
+    worker->write(payload);
+    worker->closeWriteChannel();
+}
+
+QString DccToolsController::checkDirection(const QJsonObject& scene) const
+{
+    const auto error=Cinematic::validate(scene,{},false);
+    if (!error.isEmpty()) return error;
+    const double seconds=scene["frames"].toInt(120)/double(scene["fps"].toInt(24));
+    for (auto entry : scene["cameras"].toArray()) {
+        auto camera=entry.toObject();
+        if (camera["id"]!=scene["camera"]) continue;
+        CameraObjects::Path path;
+        QString reason;
+        if (!CameraObjects::parsePath(camera["path"].toString(),&path,&reason)) return reason;
+        if (path.keys.front().time<0 || path.keys.back().time>seconds+.0001)
+            return tr("Camera times are seconds. Use a path between 0 and %1 seconds.").arg(seconds);
+    }
+    return {};
+}
+
+void DccToolsController::setServer(MCPServer* server)
+{
+    m_server = server;
 }

@@ -16,7 +16,7 @@ class CanvasWorkflow : public QObject {
     explicit CanvasWorkflow(QObject *parent = nullptr, QString executable = {},
                             bool generatorAvailable = true, QString artifactDirectory = {});
     ~CanvasWorkflow() override;
-    enum class ArtifactType { Image, Mesh, Material, Skeleton, Animation, File };
+    enum class ArtifactType { Image, Mesh, Material, Skeleton, Animation, File, Scene, Video };
     Q_ENUM(ArtifactType)
     QVariantList nodes() const { return graph.toVariantList(); }
     bool busy() const { return running; }

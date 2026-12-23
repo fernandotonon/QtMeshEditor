@@ -80,6 +80,22 @@ void evaluate(const Path& path, float t, Ogre::Vector3* position, Ogre::Vector3*
     size_t i = 0;
     while (i + 1 < k.size() && t > k[i + 1].time) ++i;
     float u = (t - k[i].time) / (k[i + 1].time - k[i].time);
+    if (path.interp == Interp::Spline) {
+        // Time-weighted cubic Hermite tangents keep velocity continuous across
+        // unequally spaced keys. Endpoints use the one-sided slope.
+        const auto& before = k[i ? i-1 : i];
+        const auto& after = k[i+2 < k.size() ? i+2 : i+1];
+        const float duration = k[i+1].time - k[i].time;
+        auto interpolate = [&](Ogre::Vector3 Key::*field) -> Ogre::Vector3 {
+            const auto a = k[i].*field, b = k[i+1].*field;
+            const auto m0 = (b-before.*field)*(duration/(k[i+1].time-before.time));
+            const auto m1 = (after.*field-a)*(duration/(after.time-k[i].time));
+            return a + (b-a)*(u*u*(3-2*u)) + m0*(u*(1-u)*(1-u)) - m1*(u*u*(1-u));
+        };
+        *position = interpolate(&Key::position);
+        *target = interpolate(&Key::target);
+        return;
+    }
     if (path.interp == Interp::Smooth) u = u * u * (3.0f - 2.0f * u);
     *position = k[i].position + (k[i + 1].position - k[i].position) * u;
     *target = k[i].target + (k[i + 1].target - k[i].target) * u;

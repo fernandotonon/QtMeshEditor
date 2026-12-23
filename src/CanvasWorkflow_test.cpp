@@ -474,3 +474,90 @@ TEST(CanvasWorkflow, ImageModesKeepOutputsAndDropOnlyIncompatibleInputs) {
     EXPECT_EQ(graph.nodes(), connected);
 }
 #endif
+
+TEST(CanvasWorkflow, CinematicClipAssignmentRebasesAssetsAndPreservesSource) {
+    QTemporaryDir dir;
+    QFile asset(dir.filePath("smith.gltf"));
+    ASSERT_TRUE(asset.open(QIODevice::WriteOnly));
+    asset.close();
+    QFile scene(dir.filePath("forge.qmscene"));
+    ASSERT_TRUE(scene.open(QIODevice::WriteOnly));
+    scene.write(R"({"version":1,"camera":"Wide","cameras":[{"id":"Wide","path":"0:1,1,2>0,0,0"}],
+                    "objects":[{"id":"smith","asset":"smith.gltf"}]})");
+    scene.close();
+    CanvasWorkflow workflow;
+    const auto load = workflow.add("Import scene", 0, 0);
+    const auto assign = workflow.add("Assign clip", 100, 0);
+    const auto render = workflow.add("Render shot", 200, 0);
+    ASSERT_TRUE(workflow.link(load, assign));
+    ASSERT_TRUE(workflow.link(assign, render));
+    workflow.edit(load, scene.fileName());
+    workflow.edit(assign, "smith:Strike");
+    workflow.run(assign, false);
+    ASSERT_TRUE(waitForWorkflow(workflow));
+    QFile result(artifact(workflow, 1));
+    ASSERT_TRUE(result.open(QIODevice::ReadOnly)) << workflow.nodes()[1].toMap()["status"].toString().toStdString();
+    const auto actor = QJsonDocument::fromJson(result.readAll()).object()["objects"].toArray().first().toObject();
+    EXPECT_EQ(actor["clip"].toString(), "Strike");
+    EXPECT_EQ(QFileInfo(QFileInfo(result).dir(),actor["asset"].toString()).canonicalFilePath(),
+              QFileInfo(asset).canonicalFilePath());
+    ASSERT_TRUE(scene.open(QIODevice::ReadOnly));
+    EXPECT_FALSE(scene.readAll().contains("Strike"));
+}
+
+TEST(CanvasWorkflow, CinematicPassInputsCheckRangeAndProvider) {
+    CanvasWorkflow w;
+    const auto raw=w.add("Render shot",0,0);
+    const auto full=w.add("Render conditioning",0,80);
+    const auto depth=w.add("Depth frame",100,0);
+    auto hasIssue=[&] {
+        for (auto issue:w.validate())
+            if (issue.toMap()["id"]==depth) return true;
+        return false;
+    };
+    ASSERT_TRUE(w.link(raw,depth));
+    EXPECT_TRUE(hasIssue());
+    ASSERT_TRUE(w.link(full,depth));
+    w.edit(depth,"72");
+    EXPECT_FALSE(hasIssue());
+    w.edit(depth,"../0");
+    EXPECT_TRUE(hasIssue());
+    w.edit(depth,"10000");
+    EXPECT_TRUE(hasIssue());
+}
+
+TEST(CanvasWorkflow, CinematicConditioningExtractsTypedArtifacts) {
+    if (!qEnvironmentVariableIsSet("QTMESH_CANVAS_TEST_EDITOR"))
+        GTEST_SKIP() << "Set QTMESH_CANVAS_TEST_EDITOR for real Ogre integration";
+    QTemporaryDir dir;
+    QFile asset(dir.filePath("test.obj"));
+    ASSERT_TRUE(asset.open(QIODevice::WriteOnly));
+    asset.write("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n");
+    asset.close();
+    QFile scene(dir.filePath("scene.qmscene"));
+    ASSERT_TRUE(scene.open(QIODevice::WriteOnly));
+    scene.write(R"({"version":1,"frames":2,"camera":"Wide","cameras":[{"id":"Wide","path":"0:1,2,3>0,0,0"}],
+                  "objects":[{"id":"test","asset":"test.obj"}]})");
+    scene.close();
+    CanvasWorkflow w(nullptr,editorExecutable(),true,dir.filePath("cache"));
+    auto source=w.add("Import scene",0,0);
+    w.edit(source,scene.fileName());
+    auto full=w.add("Render conditioning",100,0);
+    ASSERT_TRUE(w.link(source,full));
+    auto mask=w.add("Instance mask",200,0);
+    ASSERT_TRUE(w.link(full,mask));
+    w.edit(mask,"1");
+    w.run(mask,false);
+    ASSERT_TRUE(waitForWorkflow(w));
+    ASSERT_FALSE(QImage(artifact(w,2)).isNull()) << w.nodes()[1].toMap()["status"].toString().toStdString();
+    EXPECT_EQ(w.artifact(mask)["type"].toString(),"Image");
+    const auto original=artifact(w,1);
+    auto poses=w.add("Pose and camera",200,90);
+    ASSERT_TRUE(w.link(full,poses));
+    w.run(poses,false);
+    ASSERT_TRUE(waitForWorkflow(w));
+    EXPECT_EQ(artifact(w,1),original);
+    QFile data(artifact(w,3));
+    ASSERT_TRUE(data.open(QIODevice::ReadOnly));
+    EXPECT_EQ(QJsonDocument::fromJson(data.readAll()).object()["camera"].toString(),"Wide");
+}

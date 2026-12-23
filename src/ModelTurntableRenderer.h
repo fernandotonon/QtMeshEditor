@@ -62,7 +62,8 @@ public:
   /// material preparation as `renderToImages`, but nothing is re-centred or re-framed.
   static bool renderShots(const QList<Ogre::Entity *> &entities, int width, int height, bool studio, int frameCount,
                           const std::function<bool(int, CameraShot *)> &setup, QList<QImage> *outFrames,
-                          QString *errorOut = nullptr);
+                          QString *errorOut = nullptr,
+                          const std::function<bool(int, const QImage&)>& consume = {}, bool useSceneLights = false, bool floatingPoint = false);
 
   /// Destroy turntable camera / RTT resources (safe to call repeatedly).
   static void shutdown();

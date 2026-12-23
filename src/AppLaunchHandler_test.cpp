@@ -41,6 +41,17 @@ TEST(AppLaunchHandlerTest, CollectStudioDocumentWithoutTreatingItAsMesh)
     EXPECT_EQ(AppLaunchHandler::collectGuiLaunchPaths({"QtMeshEditor", path}), QStringList{path});
 }
 
+TEST(AppLaunchHandlerTest, CollectCinematicSceneWithoutTreatingItAsMesh)
+{
+    QTemporaryDir dir;
+    const auto path = dir.filePath("forge.qmscene");
+    QFile file(path);
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    file.close();
+    EXPECT_FALSE(AppLaunchHandler::isImportableMeshPath(path));
+    EXPECT_EQ(AppLaunchHandler::collectGuiLaunchPaths({"QtMeshEditor", path}), QStringList{path});
+}
+
 TEST(AppLaunchHandlerTest, IsImportableMeshPath_KnownExtensions)
 {
     EXPECT_TRUE(AppLaunchHandler::isImportableMeshPath(QStringLiteral("/tmp/hero.fbx")));

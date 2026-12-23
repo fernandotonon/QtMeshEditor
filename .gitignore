@@ -1,5 +1,6 @@
 *.dll
 *.obj
+!examples/cinematic/*.obj
 # Exempt 3D-mesh OBJs shipped with the engine-demo bake folders. The
 # *.obj above is for compiled C/C++ object files; the demo assets are
 # Wavefront .obj geometry that the bake tooling produces.

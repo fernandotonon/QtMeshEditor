@@ -1,0 +1,217 @@
+# QtMesh Cinematic (Ogre3D)
+
+## Try the forge shot
+
+Copy [the entire fixture folder](../../examples/cinematic/) to a writable directory. The geometry,
+clips, scene and Studio project are original MIT-licensed test assets. The checked-in models
+are ready to use. Only rebuilding the models with `fixture.mjs` needs Node.
+
+1. Open `forge.qtstudio` in Studio. The source is `forge.qmscene`. Choose **Edit scene**.
+   Alternatively open the scene directly or use **Cinematic scene** in Editor's Camera tools.
+2. Select the smith. Scrub to frame 59, then 72 and 85. Release the slider to preview.
+   The Strike animation moves the hammer on the Hand bone. At frame 72 (3 seconds)
+   an impact adds sparks, a light flash, camera shake and a synthesized metal strike.
+   Recover takes over during the next second. Use **Play** to review motion. Play the generated take for audio.
+3. Save the scene. In Studio choose **Generate take**, review the result, then approve it.
+   Change the camera ID from `CloseUp` to `Wide` and generate again. The previous selection
+   stays approved. Use the take list to switch back. An empty ID follows the scene's cuts.
+4. Export the approved shot. English and Brazilian Portuguese use the same five seconds of
+   picture with different subtitles. Speech is disabled in this fixture. Effects volume
+   controls the impact independently of narration. The visual master is silent.
+
+## Stage your own scene
+
+Add the actor before any props. Select the animation by name (glTF clip names are listed),
+choose a parent on the prop and type the bone name exactly. Transform values are local to
+the parent or bone. Add transform keys at different frames. Use Undo and Redo for edits.
+Use **Relink** when the file has moved. Saving checks references and writes atomically.
+Keep referenced assets with the project, including external texture and buffer files.
+
+Select a camera, edit its path and use **Cut here** at a frame. Set a cut at frame zero to
+keep the first camera independent of the default. **Thirds** shows guides only in preview.
+**Copy Editor lights** snapshots the current light rig. **Studio lights** restores the
+renderer preset. Preview uses a temporary scene and a separate QtMesh process.
+
+### Edit motion and light
+
+**Play** buffers up to 120 silent frames per worker invocation at standard sampling and
+640 × 360. It plays at the scene rate when frames are ready. Complex scenes can buffer or
+play more slowly. **Stop** interrupts playback. **Preview** requests one 800 × 450 still
+and refreshes the cache after an external asset change. The editor shares the export
+evaluator and leaves the active modeling viewport untouched.
+
+Drag a diamond on the transform, cut, effect or light row to change its frame. Click to
+seek. An occupied transform, light or cut frame is protected. **Undo** reverses a move.
+The transform track follows the selected object. The camera track changes camera path timing. Use **Blend (s)** to set crossfade length.
+**Path map** overlays a top view. Drag blue camera or orange target handles in X/Z.
+Use **Key here** to copy the nearest camera key at the playhead, then drag its handles.
+The text field controls height and key times in seconds. The overlay connects control
+points with straight lines even when the final motion uses spline interpolation.
+
+**Light keys…** adds up to four directional lights. Set the vector toward the source
+and RGB intensity at each key. The renderer eases between keys in scene time and holds
+the first and last values outside the keyed range. These lights supplement the base rig.
+Use **Remove key** on the last remaining key to delete a light.
+
+### Local direction
+
+**Direct…** takes a brief and a local GGUF model. Use an inference-enabled build or set
+`QTMESH_DIRECTOR_EXECUTABLE` to the absolute path of a trusted inference-enabled QtMesh
+binary with the same `canvas-plan` protocol. Only the brief and stage metadata are sent
+to that local process. Review and edit the JSON before applying. The proposal can change
+the selected actor and other unparented actors, clips, offsets, camera path and duration,
+and add cuts and effects. Actor IDs, clips, cut cameras, event targets and times are
+validated. Camera timestamps are seconds, cuts and events use frame numbers.
+Keyed transforms still take precedence. Applying is one undoable edit. Save and generate
+separately. A valid result can still miss artistic directions, so preview before approval.
+
+In Canvas search **Import scene** → **Assign clip** → **Render shot**. Enter
+`smith:Strike` for the clip and optionally `Wide` for the camera. Scene artifacts rebase
+relative paths. Re-running rereads external assets. Select a scene or movie from Canvas
+in Studio. The movie is a flattened clip. Use the scene for editable settings and event audio.
+
+### Conditioning passes
+
+Use **Render conditioning** in place of **Render shot** for an RGB movie with sidecars.
+Connect **RGB frame**, **Depth frame**, **Normal frame**, **Instance mask** or **Pose and
+camera** to extract a zero-based frame as an image or JSON artifact. Only RGB works on
+a plain Render shot. Extracting another frame reuses the existing render. Rerun the
+render node or the full graph to pick up externally edited assets. No data is automatically submitted to an AI provider.
+Studio also exposes **Export conditioning passes** (`generation.conditioning`).
+Select **Open take frames…** to inspect files for the reviewed cinematic take.
+The equivalent command for a two-frame inspection is
+
+```sh
+qtmesh render-scene forge.qmscene --start 72 --end 74 --passes all -o inspection
+```
+
+| Output | Convention |
+| --- | --- |
+| frame_000072.png | Graded RGB at output resolution |
+| depth_000072.png | 16-bit grayscale, positive eye depth × 1000, saturated at 65535, background 0 |
+| normal_000072.png | Visible surface normal from depth gradients in view space, RGB encodes −1 to 1, +Z toward camera |
+| mask_000072.png | 16-bit grayscale, 0 for background, object labels start at 1 in scene order |
+| pose_000072.json | Camera ID, world position and orientation, vertical FOV, frame, fps, dimensions and object transforms with bone poses from each first skeleton |
+
+World rotations are quaternions ordered W,X,Y,Z. Read consecutive JSON files to recover
+the sampled camera path. Auxiliary outputs use shutter-open poses. Isolated depth passes
+cost one additional render per object per frame. Transparent particles have no instance
+label. Preserve the original 16-bit files, since display previews may look nearly black.
+OpenGL depth access is required. Missing depth stops a conditioning export.
+
+## Lighting and finish
+
+In the cinematic scene window, choose **Look…** next to **Thirds**. Pick **Daylight**
+for a soft overcast fill or **Firelight** for warm highlights, sunset lighting and a
+soft background. **Clean** resets the look and retains authored lights and animation.
+**Apply** adds one undoable change and previews the current frame. Cancel discards all
+changes in the dialog. Save the scene, then generate a new Studio take to review it
+next to an approved version.
+
+Use **Environment fill** to balance the HDR map against the existing light rig. The
+worker uses the bundled HDR catalog and waits for the editor's irradiance and specular
+maps before rendering. It does not download files. PBR-tagged materials use the editor's
+IBL path where supported. Six directional lights sampled from the cubemap also light
+legacy diffuse materials. Set fill to zero to remove those extra lights. The environment
+lights the scene without replacing the sky or background mesh.
+
+**Soft shadows** adds one extra depth view per animated directional light. With no
+animated lights, the renderer uses one virtual key controlled by **Shadow key angle**.
+Each map is centered on the subject. Shadow attenuation is weighted by lamp intensity
+and applied to the composite, so it approximates per-light visibility. **Ambient
+occlusion** adds small contact details from the visible depth buffer. **Focus distance**
+uses scene units along the camera axis. Zero automatically follows the look-at distance.
+**Motion blur** takes three camera and animation samples during the specified fraction
+of a frame. Cuts and impact events stay locked to the output frame. It costs two extra
+renders. Leave it off for quick revisions.
+
+The optional version 1 `look` object supports these fields. Omitting the object keeps
+the original output.
+
+| Field | Range or values |
+| --- | --- |
+| hdr, volumes | Optional booleans for floating-point capture and bounded fire/smoke volumes. Both default off. |
+| environment, fill | Bundled HDR filename, e.g. `sunset_outdoor.hdr`. Fill 0–2, default 0.5 when enabled. |
+| curve, exposure | Off, ACES, AgX or Reinhard. Exposure −3 to +3 EV. |
+| saturation, warmth | Saturation 0–2, default 1. Warmth −1 to +1. |
+| shadows, occlusion | Each 0–1. Optional keyDirection is a nonzero XYZ vector toward the virtual light. |
+| bloom, fog | Bloom 0–3. Fog density 0–0.3 per scene unit. |
+| aperture, focus, shutter | Focus blur 0–4, focus distance 0–10000, shutter fraction 0–1. |
+
+## Worker and provider
+
+Run these examples in a copy of the fixture folder with the QtMesh binaries and FFmpeg on PATH.
+
+```sh
+qtmesh render-scene forge.qmscene --camera Wide --start 72 --end 73 -o still
+qtmesh render-scene forge.qmscene --camera CloseUp --start 0 --end 120 \
+  --fps 24 --resolution 1920x1080 --output forge.mp4
+qtmesh-studio-render forge.qtstudio --renderer "$(command -v qtmesh)" --approve-missing
+qtmesh-studio-render forge.qtstudio --renderer "$(command -v qtmesh)" --shot 1
+```
+
+The range includes start and excludes end, in output frames. For PNG output give a directory.
+For movies use a fresh MP4 name. PNGs remain in `NAME.mp4.frames/frame_000072.png` etc.
+Rerender any missing range to that directory. The worker reports `QTMESH_FRAME done total`
+on stderr. With `--cancel-file PATH`, create PATH to stop and retain complete frames.
+Remove the marker before retrying. H.264 encoding needs FFmpeg with libx264. Ogre still
+requires a usable graphics backend. No Blender, Python or model download is needed.
+
+Studio registers `qtmesh.cinematic` for Scene → Clip when the host renderer is supplied.
+The provider takes source, width, height, fps, duration in seconds, optional
+`generation.sceneCamera` and `generation.firstFrame`. It generates an MP4 and thumbnail.
+Take metadata includes the scene JSON, frame directory, settings and references. Assets are
+not copied or versioned. Keep asset revisions separately for reproducible re-renders.
+`--shot N` generates a new unapproved take (one-based). `--approve-missing` explicitly
+selects missing takes and exports. Each job gets its own directory.
+
+## Scene version 1
+
+Use the [forge scene](../../examples/cinematic/forge.qmscene) as a starting point.
+
+| Field | Meaning |
+| --- | --- |
+| version, frames, fps | Version 1, 1–10000 authored frames, 1–240 frames per second. |
+| objects | Ordered list of unique IDs and asset paths. Optional parent must precede the child. Bone names resolve on the parent skeleton. |
+| position, rotation, scale | XYZ triples, Euler degrees composed Y-X-Z, positive scale. Optional keys contain frame and all three triples in increasing order. Smoothstep by default, linear when linear is true. |
+| clip, offset, loop | Clip name, seconds added to scene time, loop or hold. blendClip, blendStart and blendSeconds specify a second clip and crossfade. |
+| camera, cameras, cuts | Active ID, list of cameras, optional ordered frame/camera pairs. Camera path is a semicolon-separated list of time:px,py,pz>tx,ty,tz in seconds. Vertical fov in degrees. Set linear or spline for interpolation, track to an object ID and orbit in degrees/second. |
+| lights, color, emission | SceneLightsIO v1 rig and ambient data. Per-object RGB color replaces the imported material. Optional emission uses that color with strength 0–1. |
+| lightTracks | Up to four tracks with ordered keys containing frame, direction and color. Direction Y must be positive. RGB intensities range from 0 to 32. |
+| collider | Optional object flag for spark bounces against the upper surface of its world-axis-aligned mesh bounds. |
+| quality | standard or fine. Fine uses 2× each dimension with downsampling up to 2048 per output dimension. Larger outputs fall back to standard. |
+| events | Frame, type, XYZ position, optional integer seed and emitter object ID. Impact sound defaults on. Sparks, impact, smoke, fire, embers, dust, magic and trail use lowercase names. A trail requires an emitter. Use an attached prop as a bone emitter. |
+
+## Boundaries and verification
+
+The scene worker reuses CameraObjects, SceneLightsIO and ModelTurntableRenderer. It streams
+one frame at a time. Studio mixes 48 kHz cues from the selected take's event snapshot.
+The scene editor owns scene tracks. Studio owns cut assembly and approval. Existing
+turntable, FFmpeg, local generation and optional Cycles providers remain separate.
+
+Run `python3 tests/cinematic_smoke.py /path/to/qtmesh /path/to/qtmesh-studio-render`
+with FFmpeg and ffprobe installed. This compares repeated frames on one machine, tests
+seeking, cancellation and errors, checks both localized movies and regenerates one take.
+Do not use PNG hashes as cross-GPU reference values.
+
+**Float HDR** uses a half-float target and resolves exposure and tone curves before
+8-bit output. Unsupported targets fall back to RGBA8 with a warning. Legacy shaders
+can still clamp or encode lighting internally. The movie remains SDR. Depth-aware
+focus blur rejects samples across silhouettes. Screen-space occlusion cannot see
+hidden geometry. Depth effects are skipped with a warning if depth readback fails.
+
+**Volumetric fire and smoke** integrates animated density through bounded plumes with
+opaque depth clipping. Fire adds a flickering point light. **Spark collider** enables
+analytic top-face bounces against selected object bounds. These effects do not simulate
+fluids, arbitrary triangle collisions or inter-particle forces. Compare results on
+NVIDIA before making cross-platform quality or speed claims.
+
+### Local measurement
+
+One Apple M5 release build rendered the five-second forge fixture with Fine AA at 1920 × 1080
+and exported both subtitle variants in 11.63 seconds. macOS `/usr/bin/time -l` reported
+828,112,896 bytes maximum resident set size for the invocation. This is a single run with
+simple test geometry and no speech generation. It is not an aggregate GPU memory measurement.
+On a separate 320 × 180 repeat test, a few spark edges varied by a pixel. The smoke test
+allows small RGB differences on at most twelve channels per image, and verifies identical
+compressed video streams for languages sharing a master.

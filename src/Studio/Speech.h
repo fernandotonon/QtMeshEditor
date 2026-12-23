@@ -2,6 +2,9 @@
 #include "../Core/Platform.h"
 
 namespace Studio {
+QString audioDirectory(const QString &id);
+QString audioPython(const QString &id);
+bool audioInstalled(const QString &id);
 void registerSpeech(QtMesh::Providers &providers);
 QStringList speechLanguages();
 QVariantList narratorChoices(const QString &language);

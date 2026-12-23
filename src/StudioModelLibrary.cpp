@@ -1,4 +1,9 @@
 #include "StudioModelLibrary.h"
+#include "Studio/Speech.h"
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QStandardPaths>
+#include <QFile>
 #include "Studio/VideoModels.h"
 #include "Studio/Blender.h"
 #include "ModelDownloader.h"
@@ -126,6 +131,87 @@ void StudioModelLibrary::next()
 
 void StudioModelLibrary::cancel()
 {
+    if (audioProcess) { audioProcess->kill(); return; }
     auto *downloads = ModelDownloader::instance();
     if (downloading() && downloads->currentModelName() == active) downloads->cancelDownload();
+}
+
+QVariantList StudioModelLibrary::audioPacks() const
+{
+    QVariantList packs;
+    auto add = [&](const QString &id, const QString &title, bool supported = true) {
+        packs.append(QVariantMap{{"id", id}, {"title", title}, {"supported", supported},
+                                 {"installed", Studio::audioInstalled(id)}});
+    };
+    add("kokoro", tr("Kokoro 82M · voices · 354 MB · Apache 2.0"));
+#if defined(Q_OS_MACOS) && defined(Q_PROCESSOR_ARM_64)
+    constexpr bool mlx = true;
+#else
+    constexpr bool mlx = false;
+#endif
+    add("qwen3-tts", tr("Qwen3-TTS · Apple Silicon · 1.7 GB · Apache 2.0"), mlx);
+    add("whisper", tr("Whisper Tiny · subtitles · 78 MB · MIT"));
+    return packs;
+}
+
+void StudioModelLibrary::installAudio(const QString &id)
+{
+    if (downloading()) return;
+    for (const auto &item : audioPacks()) {
+        const auto pack = item.toMap();
+        if (pack["id"] != id || !pack["supported"].toBool() || pack["installed"].toBool()) continue;
+        const auto python = QStandardPaths::findExecutable("python3.12",
+            QProcessEnvironment::systemEnvironment().value("PATH").split(QDir::listSeparator())
+            + QStringList{"/opt/homebrew/bin", "/usr/local/bin"});
+        if (python.isEmpty()) return finish(tr("Install Python 3.12 and add it to PATH first"));
+        auto files = new QTemporaryDir;
+        for (const auto &file : QDir(":/studio-audio").entryList(QDir::Files)) {
+            if (!files->isValid() || !QFile::copy(":/studio-audio/" + file, files->filePath(file))) {
+                delete files;
+                return finish(tr("Cannot prepare audio installer"));
+            }
+        }
+        runAudio(python, {"-I", files->filePath("studio_audio_install.py"), id, Studio::audioDirectory(id)}, true);
+        connect(audioProcess, &QObject::destroyed, [files] { delete files; });
+        return;
+    }
+}
+
+void StudioModelLibrary::transcribe(const QUrl &source, const QString &language)
+{
+    if (downloading()) return;
+    if (!source.isLocalFile() || !QFileInfo(source.toLocalFile()).isFile() ||
+        !Studio::audioInstalled("whisper") || !Studio::speechLanguages().contains(language))
+        return finish(tr("Select a local recording and install Whisper Tiny first"));
+    runAudio(Studio::audioPython("whisper"), {"-I", Studio::audioDirectory("whisper") + "/studio_audio.py",
+                                             "transcribe", language, source.toLocalFile()}, false);
+}
+
+void StudioModelLibrary::runAudio(const QString &program, const QStringList &args, bool installing)
+{
+    auto *job = audioProcess = new QProcess(this);
+    active = message = installing ? tr("Installing audio pack…") : tr("Transcribing locally…");
+    emit changed();
+    if (installing) connect(job, &QProcess::readyReadStandardOutput, this, [this, job] {
+        message = QString::fromUtf8(job->readAllStandardOutput()).trimmed().section('\n', -1).left(110);
+        emit changed();
+    });
+    connect(job, &QProcess::errorOccurred, this, [this, job](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) return;
+        audioProcess = nullptr;
+        job->deleteLater();
+        finish(job->errorString());
+    });
+    connect(job, &QProcess::finished, this, [this, job, installing](int code, QProcess::ExitStatus status) {
+        audioProcess = nullptr;
+        job->deleteLater();
+        if (status != QProcess::NormalExit) return finish(tr("Audio task interrupted"));
+        if (code) return finish(QString::fromUtf8(job->readAllStandardError()).trimmed().right(400));
+        if (installing) return finish(tr("Audio pack installed"));
+        const auto text = QString::fromUtf8(job->readAllStandardOutput()).trimmed();
+        if (text.isEmpty()) return finish(tr("No speech detected"));
+        finish(tr("Review transcript"));
+        emit transcript(text);
+    });
+    job->start(program, args);
 }

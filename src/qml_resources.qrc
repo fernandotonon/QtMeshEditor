@@ -1,4 +1,10 @@
 <RCC>
+  <qresource prefix="/studio-audio">
+    <file alias="studio_audio.py">../scripts/studio_audio.py</file>
+    <file alias="studio_audio_install.py">../scripts/studio_audio_install.py</file>
+    <file alias="studio_audio_models.json">../scripts/studio_audio_models.json</file>
+    <file alias="studio_kokoro.py">../scripts/studio_kokoro.py</file>
+  </qresource>
   <qresource prefix="/menus">
     <file alias="EditorPalette.qml">../qml/EditorPalette.qml</file>
     <file alias="OptionBackground.qml">../qml/menus/OptionBackground.qml</file>
@@ -74,6 +80,7 @@
     <file alias="EditorPrompt.qml">../qml/EditorPrompt.qml</file>
     <file alias="EditorText.qml">../qml/EditorText.qml</file>
     <file alias="EditorMcp.qml">../qml/EditorMcp.qml</file>
+    <file alias="CinematicEditor.qml">../qml/CinematicEditor.qml</file>
     <file alias="EditorAbout.qml">../qml/EditorAbout.qml</file>
     <file alias="EditorUpload.qml">../qml/EditorUpload.qml</file>
     <file alias="StudioWorkspace.qml">../qml/Studio/StudioWorkspace.qml</file>

@@ -12,6 +12,7 @@ namespace Studio {
 class Session final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap project READ data NOTIFY changed)
+    Q_PROPERTY(QVariantList recentProjects READ recentProjects NOTIFY recentProjectsChanged)
     Q_PROPERTY(QString file READ file NOTIFY changed)
     Q_PROPERTY(QString status READ status NOTIFY progress)
     Q_PROPERTY(double stageFraction READ stageFraction NOTIFY progress)
@@ -31,6 +32,8 @@ public:
     std::function<QVariantList()> canvasAssets;
     QVariantList assets() const { return canvasAssets ? canvasAssets() : QVariantList{}; }
     QVariantMap data() const { return document.toVariantMap(); }
+    QVariantList recentProjects() const;
+    Q_SIGNAL void recentProjectsChanged();
     QString file() const { return path; }
     QString status() const { return message; }
     double stageFraction() const { return fraction; }

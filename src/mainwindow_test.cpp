@@ -10,6 +10,8 @@
 #include <QMimeData>
 #include <QQuickItem>
 #include <QQuickView>
+#include <QQmlContext>
+#include "StudioModelLibrary.h"
 #include <QSettings>
 #include <QSignalSpy>
 #include <QDateTime>
@@ -493,7 +495,7 @@ TEST_F(MainWindowTest, WorkspaceSwitchKeepsCanvasAndEditorInOneWindow)
     EXPECT_FALSE(loader->isVisible());
     auto *header = editorItem(root, "editorHeader");
     ASSERT_NE(header, nullptr);
-    for (const auto *name : {"studioTitle", "studioNew", "studioOpen", "studioUndo", "studioRedo"}) {
+    for (const auto *name : {"studioTitle", "studioNew", "studioOpen", "studioRecent", "studioUndo", "studioRedo"}) {
         auto *tool = editorItem(root, name);
         ASSERT_NE(tool, nullptr) << name;
         EXPECT_TRUE(tool->isVisible()) << name;
@@ -1930,4 +1932,124 @@ TEST_F(MainWindowTest, CrashReportMenuToggleToEnabledShowsConfirmationPath)
 
     EXPECT_TRUE(crashAction->isChecked());
     SentryReporter::setEnabled(oldEnabled);
+}
+
+TEST_F(MainWindowTest, StudioAudioPacksAreExplicitAndLocal)
+{
+    window->show();
+    auto *models = qobject_cast<StudioModelLibrary *>(
+        window->engine()->rootContext()->contextProperty("studioModels").value<QObject *>());
+    ASSERT_NE(models, nullptr);
+    QStringList ids;
+    for (const auto &item : models->audioPacks())
+        ids.append(item.toMap()["id"].toString());
+    EXPECT_EQ(ids, (QStringList{"kokoro", "qwen3-tts", "whisper"}));
+    EXPECT_TRUE(QFile::exists(":/studio-audio/studio_audio_install.py"));
+    EXPECT_TRUE(QFile::exists(":/studio-audio/studio_audio_models.json"));
+    models->installAudio("../unknown");
+    EXPECT_FALSE(models->downloading());
+    QSignalSpy spy(models, &StudioModelLibrary::transcript);
+    models->transcribe(QUrl("https://example.invalid/speech.wav"), "en-US");
+    EXPECT_FALSE(models->downloading());
+    EXPECT_FALSE(models->status().isEmpty());
+    EXPECT_TRUE(spy.isEmpty());
+}
+
+TEST_F(MainWindowTest, CinematicEditorAndStudioSceneControlsLoad)
+{
+    window->show();
+    QQmlComponent editor(window->engine(), QUrl("qrc:/ModeBar/CinematicEditor.qml"));
+    if (editor.isLoading()) ASSERT_TRUE(QTest::qWaitFor([&]{ return !editor.isLoading(); }));
+    ASSERT_TRUE(editor.isReady()) << editor.errorString().toStdString();
+    QFile scene(tempDir.filePath("forge.qmscene"));
+    QFile asset(tempDir.filePath("hammer.obj"));
+    ASSERT_TRUE(asset.open(QIODevice::WriteOnly));
+    asset.close();
+    ASSERT_TRUE(scene.open(QIODevice::WriteOnly));
+    scene.write(R"({"version":1,"camera":"Wide","cameras":[{"id":"Wide","path":"0:1,2,3>0,1,0"}],
+                  "objects":[{"id":"hammer","asset":"hammer.obj"}]})");
+    scene.close();
+    const auto source = QUrl::fromLocalFile(scene.fileName());
+    QScopedPointer<QObject> dialog(editor.createWithInitialProperties({{"initialFile",source}}));
+    ASSERT_TRUE(dialog) << editor.errorString().toStdString();
+    EXPECT_EQ(dialog->property("file").toUrl(), source);
+    auto *look = dialog->findChild<QObject*>("cinematicLook");
+    ASSERT_NE(look,nullptr);
+    EXPECT_TRUE(QMetaObject::invokeMethod(look, "open"));
+    app->processEvents();
+    auto *preset = dialog->findChild<QObject*>("lookFirelight");
+    ASSERT_NE(preset,nullptr);
+    EXPECT_TRUE(QMetaObject::invokeMethod(preset, "clicked"));
+    const auto draft = look->property("draft").value<QJSValue>().toVariant().toMap();
+    EXPECT_EQ(draft.value("curve").toString(), "ACES");
+    EXPECT_TRUE(QMetaObject::invokeMethod(look, "reject"));
+    EXPECT_FALSE(dialog->property("dirty").toBool());
+    auto doc = Studio::project("Forge");
+    auto shot = Studio::shot();
+    shot["source"] = "forge.qmscene";
+    shot["generation"] = QJsonObject{{"provider","qtmesh.cinematic"}};
+    doc["shots"] = QJsonArray{shot};
+    const auto path = tempDir.filePath("forge.qtstudio");
+    ASSERT_TRUE(Studio::save(path,doc).isEmpty());
+    window->openLaunchFiles({path});
+    auto *root = window->rootObject();
+    ASSERT_TRUE(QTest::qWaitFor([&]{return editorItem(root,"studioGenerator") != nullptr;}));
+    auto *recent = editorItem(root,"studioRecent");
+    ASSERT_NE(recent,nullptr);
+    EXPECT_EQ(recent->property("count").toInt(),1);
+    EXPECT_TRUE(recent->isEnabled());
+    auto *picker = editorItem(root,"studioGenerator");
+    EXPECT_TRUE(QTest::qWaitFor([&]{return picker->property("currentText").toString().contains("Cinematic");}));
+    clickEditorItem(window, editorItem(root, "workspaceEditor"));
+    clickEditorItem(window, editorItem(root, "workspaceStudio"));
+    EXPECT_EQ(editorItem(root,"studioGenerator"), picker);
+    EXPECT_TRUE(picker->property("currentText").toString().contains("Cinematic"));
+}
+
+TEST_F(MainWindowTest, CinematicProposalValidationAndPlayback)
+{
+    window->show();
+    QFile asset(tempDir.filePath("prop.obj"));
+    ASSERT_TRUE(asset.open(QIODevice::WriteOnly));
+    asset.write("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n");
+    asset.close();
+    QFile scene(tempDir.filePath("play.qmscene"));
+    ASSERT_TRUE(scene.open(QIODevice::WriteOnly));
+    scene.write(R"({"version":1,"frames":3,"camera":"Wide","cameras":[{"id":"Wide","path":"0:1,2,3>0,0,0"}],
+                  "objects":[{"id":"left","asset":"prop.obj"},{"id":"right","asset":"prop.obj"}]})");
+    scene.close();
+    QQmlComponent editor(window->engine(), QUrl("qrc:/ModeBar/CinematicEditor.qml"));
+    if (editor.isLoading()) ASSERT_TRUE(QTest::qWaitFor([&]{ return !editor.isLoading(); }));
+    ASSERT_TRUE(editor.isReady()) << editor.errorString().toStdString();
+    QScopedPointer<QObject> dialog(editor.createWithInitialProperties({{"initialFile",QUrl::fromLocalFile(scene.fileName())}}));
+    ASSERT_TRUE(dialog);
+    auto *review=dialog->findChild<QObject*>("directionReview");
+    auto *proposal=dialog->findChild<QObject*>("directionProposal");
+    ASSERT_TRUE(review && proposal);
+    const QString plan=R"({"frames":3,"offset":0,"position":[-1,0,0],"clip":"","path":"0:1,2,3>0,0,0;50:0,1,3>0,0,0",
+        "actors":[{"id":"right","clip":"","offset":0,"position":[1,0,0]}],"cuts":[{"camera":"Wide","frame":1}],
+        "events":[{"frame":2,"type":"sparks","position":[0,0,0]}]})";
+    proposal->setProperty("text",plan);
+    ASSERT_TRUE(QMetaObject::invokeMethod(review,"apply"));
+    EXPECT_FALSE(dialog->property("dirty").toBool());
+    EXPECT_TRUE(review->property("message").toString().contains("seconds"));
+    auto valid=plan;
+    proposal->setProperty("text",valid.replace(";50:", ";0.1:"));
+    ASSERT_TRUE(QMetaObject::invokeMethod(review,"apply"));
+    ASSERT_TRUE(dialog->property("dirty").toBool()) << review->property("message").toString().toStdString();
+    const auto data=dialog->property("scene").value<QJSValue>().toVariant().toMap();
+    EXPECT_EQ(data["cuts"].toList().size(),1);
+    EXPECT_EQ(data["events"].toList().size(),1);
+    ASSERT_EQ(data["objects"].toList().size(),2);
+    EXPECT_EQ(data["objects"].toList()[1].toMap()["position"].toList().value(0).toInt(),1);
+    if (!qEnvironmentVariableIsSet("QTMESH_CANVAS_TEST_EDITOR")) return;
+    auto *play=dialog->findChild<QObject*>("cinematicPlay");
+    auto *frame=dialog->findChild<QObject*>("cinematicFrame");
+    auto *image=dialog->findChild<QObject*>("cinematicImage");
+    ASSERT_TRUE(play && frame && image);
+    ASSERT_TRUE(QMetaObject::invokeMethod(play,"clicked"));
+    EXPECT_TRUE(dialog->property("playing").toBool());
+    ASSERT_TRUE(QTest::qWaitFor([&]{return !dialog->property("playing").toBool();},60000));
+    EXPECT_EQ(frame->property("value").toInt(),2);
+    EXPECT_TRUE(image->property("source").toUrl().toLocalFile().endsWith("frame_000002.png"));
 }

@@ -44,6 +44,14 @@ public:
     /// no environment is loaded.
     Ogre::TexturePtr cubemap() const { return m_cubemap; }
 
+    /// Mean radiance of an active cubemap face for diffuse lighting on legacy materials.
+    HdrEquirect::RgbMean faceRadiance(int face) const
+    {
+        auto it = m_bakeCache.constFind(m_cacheKey);
+        if (face < 0 || face >= 6 || it == m_bakeCache.cend()) return {};
+        return HdrEquirect::faceMeanRgb(it->faces.faces[face],it->faceSize);
+    }
+
     /// Irradiance / prefiltered specular / BRDF LUT textures (Slice B).
     Ogre::TexturePtr irradianceMap() const { return m_irradiance; }
     Ogre::TexturePtr prefilteredSpecularMap() const { return m_prefiltered; }
