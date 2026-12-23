@@ -334,6 +334,8 @@ ImageTo3D/PartUnwrap.cpp
 ImageTo3D/PillowResample.cpp
 ImageTo3D/MeshGenPredictor.cpp
 ImageTo3D/CloudSettings.cpp
+ImageTo3D/CloudProvider.cpp
+ImageTo3D/CloudProviders.cpp
 ImageTo3D/MeshyPredictor.cpp
 ImageTo3D/RodinPredictor.cpp
 ImageTo3D/GameReadyPresets.cpp

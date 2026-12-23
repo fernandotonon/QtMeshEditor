@@ -6,6 +6,7 @@
 #include <QByteArray>
 #include <QImage>
 #include <QString>
+#include <QVariantMap>
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -253,6 +254,9 @@ public:
         // ShapeGuide::kTripoSGGuideDefaultTriangles when that is 0).
         bool    guideFromTripoSG = false;
         int     guideTripoSGResolution = 384;
+        /// Cloud providers (Meshy, Rodin): user-selected settings, validated by CloudProvider::resolve (see CloudProvider.h).
+        /// Empty = every default, so existing callers behave exactly as before.
+        QVariantMap providerOptions;
         std::function<void(const QString&)> rodinTaskCreated;
         QByteArray rodinApiKey;
         std::function<void(const QString&)> meshyTaskCreated;

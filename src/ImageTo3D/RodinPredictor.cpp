@@ -1,4 +1,5 @@
 #include "RodinPredictor.h"
+#include "CloudProvider.h"
 
 #include <QBuffer>
 #include <QDeadlineTimer>
@@ -163,6 +164,14 @@ Predictor::Result Job::run(const QImage& image, int pollMs)
         return fail("invalid Rodin selection or RODIN_API_KEY.");
     if (opts.targetTriangles && (opts.targetTriangles < 500 || opts.targetTriangles > 1000000))
         return fail("target triangle count must be between 500 and 1000000.");
+    const CloudProvider* provider = CloudProviderRegistry::instance().find(QStringLiteral("rodin"));
+    QString optionError;
+    const QVariantMap resolved = provider ? provider->resolve(opts.providerOptions, &optionError) : QVariantMap();
+    if (!provider || !optionError.isEmpty()) return fail(provider ? optionError : QStringLiteral("provider not registered."));
+    // The legacy --target-tris fallback is the effective budget when neither a budget nor a preset is chosen.
+    if (resolved.value("mesh_mode").toString() == QLatin1String("Quad") && resolved.value("polygon_budget").toInt() == 0
+        && resolved.value("quality").toString() == QLatin1String("auto") && opts.targetTriangles > 200000)
+        return fail("Quad meshes are limited to 200,000 faces; lower the target triangle count.");
     if (!check(0, 100)) return result;
 
     QBuffer png;
@@ -180,11 +189,7 @@ Predictor::Result Job::run(const QImage& image, int pollMs)
         part.setBody(value);
         form.append(part);
     };
-    field("tier", "Gen-2.5-Low");
-    field("geometry_file_format", "glb");
-    field("mesh_mode", "Raw");
-    field("material", opts.vertexColor && opts.bakeTexture ? "PBR" : "None");
-    if (opts.targetTriangles) field("quality_override", QByteArray::number(opts.targetTriangles));
+    for (const auto& f : RodinPredictor::requestFields(opts, resolved)) field(f.first, f.second);
 
     backoffMs = std::clamp(pollMs, 1, 1000);
     const auto created = post("rodin", {}, &form);
@@ -276,6 +281,32 @@ QByteArray RodinPredictor::resolveKey()
 {
     const QByteArray configured = qgetenv("RODIN_API_KEY").trimmed();
     return configured.isEmpty() ? QByteArray(trialKey) : configured;
+}
+
+QList<QPair<QByteArray, QByteArray>> RodinPredictor::requestFields(const MeshGenPredictor::Options& opts,
+                                                                   const QVariantMap& r)
+{
+    QList<QPair<QByteArray, QByteArray>> f;
+    auto add = [&f](const char* k, const QByteArray& v) { f.append({QByteArray(k), v}); };
+    auto str = [&r](const char* k) { return r.value(QString::fromLatin1(k)).toString().toLatin1(); };
+    add("tier", str("tier"));
+    add("geometry_file_format", "glb");
+    add("mesh_mode", str("mesh_mode"));
+    const bool textured = opts.vertexColor && opts.bakeTexture;
+    QByteArray material = str("material");
+    if (!textured) material = "None";                       // --no-color / --no-bake-texture always mean a mesh only
+    else if (material == "auto") material = "PBR";
+    add("material", material);
+    const int budget = r.value(QStringLiteral("polygon_budget")).toInt();
+    const QByteArray preset = str("quality");
+    if (budget > 0) add("quality_override", QByteArray::number(budget));
+    else if (preset != "auto") add("quality", preset);
+    else if (opts.targetTriangles) add("quality_override", QByteArray::number(opts.targetTriangles));   // --target-tris / MCP target_tris
+    if (r.value(QStringLiteral("ta_pose")).toBool()) add("TAPose", "true");
+    if (r.value(QStringLiteral("hd_texture")).toBool()) add("hd_texture", "true");
+    const int seed = r.value(QStringLiteral("seed")).toInt();
+    if (seed >= 0) add("seed", QByteArray::number(seed));
+    return f;
 }
 
 bool RodinPredictor::isTrial(const QByteArray& key)

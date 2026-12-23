@@ -78,6 +78,12 @@ public:
     bool rodinSaved() const;
     bool rodinPersonal() const;
     Q_INVOKABLE bool saveRodinKey(const QString& key);
+    /// Cloud providers and their user-selectable options, for the Inspector: [{id, name, options:[{id,label,help,type,
+    /// default,choices,min,max,group}]}]. Registry-driven: a newly registered provider shows up with no QML change.
+    Q_INVOKABLE QVariantList cloudProviders() const;
+    /// Validation message ("" = valid) and cost hint for a provider + chosen options, to show next to the button.
+    Q_INVOKABLE QString cloudOptionsError(const QString& providerId, const QVariantMap& options) const;
+    Q_INVOKABLE QString cloudCostHint(const QString& providerId, const QVariantMap& options) const;
     static bool confirmRodinUpload(const QString& path, bool personal, const QString& source = {});
     bool busy() const { return m_busy; }
     double bakeOnGuideMinStrength() const;

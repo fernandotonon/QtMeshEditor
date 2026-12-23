@@ -1,4 +1,5 @@
 #include "MeshyPredictor.h"
+#include "CloudProvider.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -117,19 +118,16 @@ QString MeshyJob::encode(const QImage& image)
     if (png.size() > 20 * 1024 * 1024)
         return QStringLiteral("Meshy: encoded PNG exceeds 20 MB.");
 
-    const bool textured = opts.vertexColor && opts.bakeTexture;
-    body = QJsonObject{
-        {"ai_model", "latest"},
-        {"image_url", QString::fromLatin1("data:image/png;base64," + png.toBase64())},
-        {"should_texture", textured},
-        {"target_formats", QJsonArray{"glb"}},
-    };
-    if (textured)
-        body["texture_model"] = QStringLiteral("meshy-7");
-    if (opts.targetTriangles > 0) {
-        body["should_remesh"] = true;
-        body["target_polycount"] = opts.targetTriangles;
-    }
+    const CloudProvider* provider = CloudProviderRegistry::instance().find(QStringLiteral("meshy"));
+    QString optionError;
+    const QVariantMap resolved = provider ? provider->resolve(opts.providerOptions, &optionError) : QVariantMap();
+    if (!provider) return QStringLiteral("Meshy: provider not registered.");
+    if (!optionError.isEmpty()) return optionError;
+    // Checked on the EFFECTIVE texture setting (--no-bake-texture / --no-color make the request mesh-only).
+    if (resolved.value("ai_model").toString() == QLatin1String("meshy-6-lite") && resolved.value("texture").toBool()
+        && opts.vertexColor && opts.bakeTexture && resolved.value("texture_resolution").toString() != QLatin1String("2k"))
+        return QStringLiteral("Meshy: Meshy 6 Lite textures are 2K only; pick 2K or another model.");
+    body = MeshyPredictor::requestBody(opts, resolved, QString::fromLatin1("data:image/png;base64," + png.toBase64()));
 
     const QString version = QCoreApplication::applicationVersion();
     userAgent = "QtMeshEditor";
@@ -293,4 +291,35 @@ MeshGenPredictor::Result MeshyPredictor::predict(const QImage& image,
                                                 const MeshGenPredictor::ProgressFn& progress)
 {
     return MeshyJob(opts, progress).run(image);
+}
+
+QJsonObject MeshyPredictor::requestBody(const MeshGenPredictor::Options& opts, const QVariantMap& r, const QString& imageUrl)
+{
+    auto str = [&r](const char* k) { return r.value(QString::fromLatin1(k)).toString(); };
+    const bool textured = r.value(QStringLiteral("texture")).toBool() && opts.vertexColor && opts.bakeTexture;
+    const QString model = str("ai_model");
+    QJsonObject body{
+        {"ai_model", model},
+        {"image_url", imageUrl},
+        {"should_texture", textured},
+        {"target_formats", QJsonArray{"glb"}},
+    };
+    if (textured) {
+        // Meshy 6 Lite brings its own texture model; the others use Meshy 7 textures.
+        if (model != QLatin1String("meshy-6-lite")) body["texture_model"] = QStringLiteral("meshy-7");
+        if (r.value(QStringLiteral("pbr")).toBool()) body["enable_pbr"] = true;
+        if (str("texture_resolution") != QLatin1String("2k") && model != QLatin1String("meshy-6-lite"))
+            body["texture_resolution"] = str("texture_resolution");
+    }
+    if (str("geometry_resolution") != QLatin1String("standard")) body["geometry_resolution"] = str("geometry_resolution");
+    // The explicit option wins; --target-tris / MCP target_tris stay honoured when it is unset.
+    const int polygons = r.value(QStringLiteral("polygon_budget")).toInt() > 0 ? r.value(QStringLiteral("polygon_budget")).toInt()
+                                                                                 : opts.targetTriangles;
+    if (polygons > 0) {
+        body["should_remesh"] = true;
+        body["target_polycount"] = polygons;
+        if (str("topology") == QLatin1String("quad")) body["topology"] = QStringLiteral("quad");
+    }
+    if (str("pose_mode") != QLatin1String("none")) body["pose_mode"] = str("pose_mode");
+    return body;
 }

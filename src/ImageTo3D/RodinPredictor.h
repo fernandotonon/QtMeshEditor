@@ -2,6 +2,9 @@
 
 #include "MeshGenPredictor.h"
 
+#include <QList>
+#include <QPair>
+
 class QNetworkAccessManager;
 class QJsonObject;
 
@@ -11,6 +14,10 @@ QByteArray resolveKey();
 bool isSubmission(const QString& tool, const QJsonObject& args);
 bool isTrial(const QByteArray& key);
 QString modeNotice(bool personal);
+
+// Form fields of POST /rodin for the (already resolved, see CloudProvider::resolve) provider options.
+// Pure, so the request can be unit-tested without a network.
+QList<QPair<QByteArray, QByteArray>> requestFields(const MeshGenPredictor::Options& opts, const QVariantMap& resolved);
 
 // Check the destination before submitting a task. QSaveFile still handles write errors.
 QString validateOutput(const QString& path);
