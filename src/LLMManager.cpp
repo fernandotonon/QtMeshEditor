@@ -1,10 +1,11 @@
+#include "EditorDialogs.h"
 #include "LLMManager.h"
+#include <QJSEngine>
 #include "GamificationManager.h"
 #include <QCoreApplication>
 #include <QStandardPaths>
 #include <QDebug>
 #include <QFileInfo>
-#include <QFileDialog>
 #include <QUrl>
 #include <QRegularExpression>
 #include "AppStorage.h"
@@ -23,7 +24,12 @@ LLMManager* LLMManager::qmlInstance(QQmlEngine *engine, QJSEngine *scriptEngine)
 {
     Q_UNUSED(engine)
     Q_UNUSED(scriptEngine)
-    return instance();
+    // The engine owns whatever a singleton factory returns unless told
+    // otherwise, and deletes it with the engine: the process-wide instance
+    // would then dangle for the next engine / MainWindow (Qt 6.12 crash).
+    auto* obj = instance();
+    QJSEngine::setObjectOwnership(obj, QJSEngine::CppOwnership);
+    return obj;
 }
 
 LLMManager::LLMManager(QObject *parent)
@@ -99,7 +105,7 @@ void LLMManager::populateRecommendedModels()
     // Recommended GGUF models from Hugging Face — ordered by size (smallest
     // first). Every URL is a SINGLE-FILE Q4_K_M (our downloader cannot
     // reassemble -00001-of-0000N splits) that resolved when this list was
-    // last verified (2026-10-08). Gemma 4 and Qwen 3.5/3.6 are hybrid
+    // last verified (2026-12-04). Gemma 4 and Qwen 3.5/3.6/3.8 are hybrid
     // "thinking" models: LLMWorker::formatChatPrompt formats them in their own
     // chat template with thinking OFF, so the agent's token budget goes to
     // its JSON. Superseded entries (Gemma 3 4B/12B/27B, Llama 3.2 3B,
@@ -147,11 +153,11 @@ void LLMManager::populateRecommendedModels()
         false
     });
     m_recommendedModels.append({
-        "Qwen 3.6 27B Q4_K_M",
-        "Qwen3.6-27B-Q4_K_M.gguf",
-        "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/main/Qwen3.6-27B-Q4_K_M.gguf",
-        "Qwen 3.6 27B dense. Top-tier local tool caller and coder; needs 24 GB RAM. Apache-2.0.",
-        16817244384, // ~16.8GB
+        "Qwen 3.8 27B Q4_K_M",
+        "Qwen3.8-27B-UD-Q4_K_M.gguf",
+        "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q4_K_M.gguf",
+        "Qwen 3.8 27B dense. Top-tier local tool caller and coder; needs 24 GB RAM. Apache-2.0.",
+        16564259744, // ~16.6GB
         false
     });
     m_recommendedModels.append({
@@ -392,19 +398,16 @@ void LLMManager::setModelsDirectoryFromUrl(const QUrl &url)
 
 void LLMManager::browseForModelsDirectory()
 {
-    QString dir = QFileDialog::getExistingDirectory(
-        nullptr,
+    QString dir = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Folder,
         "Select Models Directory",
-        m_modelsDirectory
-    );
+        m_modelsDirectory);
     if (!dir.isEmpty())
         setModelsDirectory(dir);
 }
 
 void LLMManager::browseForModelFile()
 {
-    QString file = QFileDialog::getOpenFileName(
-        nullptr,
+    QString file = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         "Load AI Model",
         m_modelsDirectory,
         "GGUF models (*.gguf);;Binary models (*.bin);;All files (*)"
@@ -722,6 +725,7 @@ QVariantList LLMManager::getRecommendedModelsInfo() const
 void LLMManager::onWorkerModelLoaded(const QString &modelPath)
 {
     qDebug() << "LLMManager: Model loaded:" << modelPath;
+    m_currentModelPath = modelPath;
     m_isLoading = false;
     emit isLoadingChanged();
     emit modelLoadCompleted(m_currentModelName);
@@ -744,6 +748,7 @@ void LLMManager::onWorkerContextReady(int nCtx)
 void LLMManager::onWorkerModelLoadError(const QString &error)
 {
     qWarning() << "LLMManager: Model load error:" << error;
+    m_currentModelPath.clear();
     m_isLoading = false;
     emit isLoadingChanged();
     m_currentModelName.clear();
@@ -759,6 +764,7 @@ void LLMManager::onWorkerModelUnloaded()
         emit effectiveContextSizeChanged();
     }
     qDebug() << "LLMManager: Model unloaded";
+    m_currentModelPath.clear();
     // Don't clear the model name if we're loading a new model (switching models)
     if (!m_isLoading) {
         m_currentModelName.clear();

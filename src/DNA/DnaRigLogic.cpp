@@ -225,7 +225,7 @@ bool RigEvaluator::setDriverRotation(const QString& joint, const std::array<doub
         return false;
     double w = q[0], x = q[1], y = q[2], z = q[3];
     const double n = std::sqrt(w * w + x * x + y * y + z * z);
-    if (n < 1e-12) { w = 1; x = y = z = 0; } else { w /= n; x /= n; y /= n; z /= n; }
+    if (n < 1e-12) { w = 1; x = 0; y = 0; z = 0; } else { w /= n; x /= n; y /= n; z /= n; }
     if (w < 0) { w = -w; x = -x; y = -y; z = -z; }
     const int base = it.value();
     d->instance->setRawControl(static_cast<std::uint16_t>(base), static_cast<float>(x));

@@ -1,3 +1,4 @@
+#include "EditorDialogs.h"
 #include "ImageSourceController.h"
 
 #include "ImageCaptioner.h"     // background SmolVLM caption of the picked image
@@ -5,13 +6,12 @@
 #include "SDWorker.h"           // Flux2Set detection
 #include "SentryReporter.h"
 
-#include <QApplication>
+#include <QGuiApplication>
 #include <QBuffer>
 #include <QByteArray>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QImage>
 #include <QMetaObject>
@@ -63,10 +63,9 @@ void ImageSourceController::setSelectedImage(const QString& path)
 void ImageSourceController::selectImage()
 {
     if (m_lockOwners.size() > 0 || m_imageGenActive) return;
-    const QString path = QFileDialog::getOpenFileName(
-        nullptr, tr("Select an image"), QString(),
-        tr("Images (*.png *.jpg *.jpeg *.bmp *.webp)"),
-        nullptr, QFileDialog::DontUseNativeDialog);
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
+        tr("Select an image"), QString(),
+        tr("Images (*.png *.jpg *.jpeg *.bmp *.webp)"));
     if (path.isEmpty()) return;
     applySelectedImage(path);
 }
@@ -224,22 +223,9 @@ QString ImageSourceController::saveSelectedImageInteractive()
     const QString suggested =
         QDir(startDir.isEmpty() ? QDir::homePath() : startDir)
             .filePath(suggestedImageFileName());
-    // Same recipe as MaterialEditorQML::openFileDialog — a dialog opened
-    // from a QQuickWidget context with a null parent and the NATIVE backend
-    // silently fails to appear on macOS (the button looks dead). Pump the
-    // queue, raise/activate the real window, parent to it, and use Qt's own
-    // dialog.
-    QApplication::processEvents();
-    if (QWidget* activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
-    const QString dest = QFileDialog::getSaveFileName(
-        QApplication::activeWindow(), tr("Save Source Image"), suggested,
-        tr("PNG image (*.png);;All files (*)"), nullptr,
-        QFileDialog::DontUseNativeDialog
-            | QFileDialog::DontUseCustomDirectoryIcons);
+    const QString dest = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
+        tr("Save Source Image"), suggested,
+        tr("PNG image (*.png);;All files (*)"));
     if (dest.isEmpty()) return {};          // cancelled — not an error
     // Return the path actually WRITTEN: saveSelectedImageAs appends .png to a
     // suffix-less name, so returning the raw dialog result would hand callers
@@ -437,15 +423,17 @@ void ImageSourceController::startCaptioning(const QString& path)
     QPointer<ImageSourceController> self(this);
     std::thread([self, path]() {
         QString cap;
-        const QString model = ImageCaptioner::ensureModelBlocking();
-        if (!model.isEmpty()) {
+        if (!ImageCaptioner::ensureModelBlocking().isEmpty()) {
             QImage img(path);
             if (!img.isNull())
                 cap = ImageCaptioner::caption(img);
         }
-        if (!self) return;
-        QMetaObject::invokeMethod(self, "setCaptionResult", Qt::QueuedConnection,
-                                  Q_ARG(QString, cap), Q_ARG(QString, path));
+        // ModelFetch hands the transfer to the main-thread downloader; the
+        // QPointer is read on the main thread, never on the worker.
+        QMetaObject::invokeMethod(qApp, [self, cap, path]() {
+            if (self)
+                self->setCaptionResult(cap, path);
+        }, Qt::QueuedConnection);
     }).detach();
 }
 

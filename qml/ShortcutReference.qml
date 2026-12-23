@@ -16,10 +16,10 @@ Rectangle {
     property color panelColor: palette.base
     property color textColor: palette.windowText
     property color borderColor: palette.mid
-    property color highlightColor: palette.highlight
+    property color highlightColor: palette.accent
     property color buttonColor: palette.button
     property color buttonTextColor: palette.buttonText
-    property color dimTextColor: Qt.darker(textColor, 1.4)
+    property color dimTextColor: palette.placeholderText
     property color keyBgColor: Qt.lighter(panelColor, 1.15)
 
     property string searchText: ""

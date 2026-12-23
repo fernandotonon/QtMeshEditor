@@ -8,7 +8,7 @@
 #include <exception>
 #include <OgreException.h>
 #include "EditorViewport.h"
-#include "ViewportTitleBar.h"
+#include <QQuickItem>
 #include "OgreWidget.h"
 #include "mainwindow.h"
 #include "Manager.h"
@@ -60,19 +60,13 @@ protected:
             }
         }
         ASSERT_NE(mainWindow, nullptr) << "Failed to initialize MainWindow for EditorViewport tests";
+        // Finish queued scene initialization while the primary Ogre context is
+        // current. Destroying a temporary viewport can unbind it on GLX.
+        app->processEvents();
     }
 
     static void TearDownTestSuite() {
-        // NOTE: We intentionally do NOT delete the MainWindow nor kill Manager here.
-        //
-        // The overall test suite has multiple fixtures that create/destroy Ogre-backed
-        // singletons in different orders. Deleting MainWindow during this suite teardown
-        // can crash inside Ogre-backed destructors (e.g. gizmos) if another fixture already
-        // tore down parts of Ogre. Leaking the window at process shutdown is acceptable for
-        // unit tests; gtest will exit immediately afterwards.
-        if (mainWindow) {
-            mainWindow->close();
-        }
+        delete mainWindow;
         if (app) app->processEvents();
         mainWindow = nullptr;
     }
@@ -92,14 +86,6 @@ protected:
 QApplication* EditorViewportTest::app = nullptr;
 MainWindow* EditorViewportTest::mainWindow = nullptr;
 
-namespace {
-class PaintableEditorViewport : public EditorViewport {
-public:
-    using EditorViewport::EditorViewport;
-    using EditorViewport::paintEvent;
-};
-}
-
 TEST_F(EditorViewportTest, GetMainWindowReturnsParent) {
     EditorViewport viewport(mainWindow, 1);
     EXPECT_EQ(viewport.getMainWindow(), mainWindow);
@@ -111,36 +97,21 @@ TEST_F(EditorViewportTest, GetOgreWidgetReturnsValid) {
     EXPECT_NE(ogreWidget, nullptr);
 }
 
-TEST_F(EditorViewportTest, PaintEventDoesNotOverridePaletteForFocusedViewport) {
-    PaintableEditorViewport viewport(mainWindow, 0);
-    QPalette markerPalette = viewport.palette();
-    markerPalette.setColor(QPalette::Window, QColor(12, 34, 56));
-    viewport.setPalette(markerPalette);
-
-    QPaintEvent paintEvent(viewport.rect());
-    viewport.paintEvent(&paintEvent);
-
-    EXPECT_EQ(viewport.palette().color(QPalette::Window), QColor(12, 34, 56));
-    EXPECT_NE(viewport.palette().color(QPalette::Window), QColor(0, 255, 127));
+TEST_F(EditorViewportTest, NativeSurfaceIsTheOgreRenderWindow) {
+    EditorViewport viewport(mainWindow, 7);
+    EXPECT_EQ(viewport.surface(), viewport.getOgreWidget());
+    EXPECT_EQ(viewport.getOgreWidget()->getIndex(), 7);
+    EXPECT_EQ(viewport.windowTitle(), "Viewport 7");
 }
 
-TEST_F(EditorViewportTest, OgreWidgetStartsFlushBelowTitleBar)
-{
-    EditorViewport viewport(mainWindow, 0);
-    viewport.resize(640, 360);
-    viewport.show();
-    app->processEvents();
-
-    auto* titleBar = viewport.titleBarWidgetCustom();
-    auto* ogreWidget = viewport.getOgreWidget();
-    ASSERT_NE(titleBar, nullptr);
-    ASSERT_NE(ogreWidget, nullptr);
-
-    const QRect titleGeom = titleBar->geometry();
-    const QRect ogreGeom = ogreWidget->geometry();
-    const int seamOffset = ogreGeom.top() - (titleGeom.bottom() + 1);
-
-    EXPECT_LE(std::abs(seamOffset), 2);
+TEST_F(EditorViewportTest, PreviewCanFollowOrInheritAnotherViewport) {
+    EditorViewport viewport(mainWindow, 7), other(mainWindow, 8);
+    viewport.setManualPreview(true);
+    EXPECT_TRUE(viewport.manualPreview());
+    other.inheritPreview(&viewport);
+    EXPECT_TRUE(other.manualPreview());
+    viewport.setManualPreview(false);
+    EXPECT_FALSE(viewport.manualPreview());
 }
 
 TEST_F(EditorViewportTest, WidgetAboutToCloseSignalEmitted) {

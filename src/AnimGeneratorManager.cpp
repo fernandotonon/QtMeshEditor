@@ -730,7 +730,7 @@ AnimGeneratorManager::Result AnimGeneratorManager::commit(const Doc& next, const
 
 bool AnimGeneratorManager::resolveTarget(Target* t, QString* error) const
 {
-    auto fail = [&](const QString& m) { if (error) *error = m; return false; };
+    auto fail = [&](const QString& m) { if (error) { *error = m; } return false; };
     switch (t->kind) {
     case TargetKind::Bone: {
         Ogre::Entity* e = entityByName(t->object);
@@ -812,7 +812,7 @@ double AnimGeneratorManager::clipLengthFor(const Target& t) const
 bool AnimGeneratorManager::captureBase(const QString& key, const Target& t, QJsonObject* base, QString* error,
                                        double clipLength)
 {
-    auto fail = [&](const QString& m) { if (error) *error = m; return false; };
+    auto fail = [&](const QString& m) { if (error) { *error = m; } return false; };
     QJsonObject b;
     b[QStringLiteral("target")] = formatTarget(t);
     switch (t.kind) {
@@ -1625,7 +1625,7 @@ int AnimGeneratorManager::loadSidecar(const QString& assetPath, const QHash<QStr
 {
     QFile f(sidecarPath(assetPath));
     if (!f.exists()) return 0;
-    if (!f.open(QIODevice::ReadOnly)) { if (error) *error = f.errorString(); return -1; }
+    if (!f.open(QIODevice::ReadOnly)) { if (error) { *error = f.errorString(); } return -1; }
     const QJsonObject json = QJsonDocument::fromJson(f.readAll()).object();
     Doc file;
     if (!parseDocument(json, &file, error)) return -1;
@@ -1646,7 +1646,7 @@ int AnimGeneratorManager::loadSidecar(const QString& assetPath, const QHash<QStr
         g.target = renamed(g.target);
         if (taken.contains(g.id)) {
             QSet<QString> reserved = taken;
-            for (const auto& f : file.gens) reserved.insert(f.id);
+            for (const auto& fileGen : file.gens) reserved.insert(fileGen.id);
             int n = 1;
             QString id;
             do { id = QStringLiteral("gen_%1").arg(n++); } while (reserved.contains(id));

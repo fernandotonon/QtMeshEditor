@@ -514,49 +514,49 @@ Ogre::MeshPtr PrimitiveObject::createMesh()
             mp = Procedural::SphereGenerator().setRadius(mRadius)
                     .setNumRings(mNumSegX).setNumSegments(mNumSegY)
                     .setUTile(mUTile).setVTile(mVTile).setSwitchUV(mSwitchUV)
-                    .realizeMesh(name.data());
+                    .realizeMesh(name);
             break;
         case AP_PLANE:
             mp = Procedural::PlaneGenerator().setSizeX(mSizeX).setSizeY(mSizeY)
                     .setNumSegX(mNumSegX).setNumSegY(mNumSegY)
                     .setUTile(mUTile).setVTile(mVTile).setSwitchUV(mSwitchUV)
-                    .realizeMesh(name.data());
+                    .realizeMesh(name);
             break;
         case AP_CYLINDER:
             mp = Procedural::CylinderGenerator().setHeight(mHeight).setRadius(mRadius)
                     .setNumSegBase(mNumSegX).setNumSegHeight(mNumSegZ)
                     .setUTile(mUTile).setVTile(mVTile).setSwitchUV(mSwitchUV)
-                    .realizeMesh(name.data());
+                    .realizeMesh(name);
             break;
         case AP_CONE:
             mp = Procedural::ConeGenerator().setRadius(mRadius).setHeight(mHeight)
                     .setNumSegBase(mNumSegX).setNumSegHeight(mNumSegZ)
                     .setUTile(mUTile).setVTile(mVTile).setSwitchUV(mSwitchUV)
-                    .realizeMesh(name.data());
+                    .realizeMesh(name);
             break;
         case AP_TORUS:
             mp = Procedural::TorusGenerator().setRadius(mRadius).setSectionRadius(mRadius2)
                     .setNumSegCircle(mNumSegX).setNumSegSection(mNumSegY)
                     .setUTile(mUTile).setVTile(mVTile).setSwitchUV(mSwitchUV)
-                    .realizeMesh(name.data());
+                    .realizeMesh(name);
             break;
         case AP_TUBE:
             mp = Procedural::TubeGenerator().setOuterRadius(mRadius).setInnerRadius(mRadius2).setHeight(mHeight)
                     .setNumSegBase(mNumSegX).setNumSegHeight(mNumSegZ)
                     .setUTile(mUTile).setVTile(mVTile).setSwitchUV(mSwitchUV)
-                    .realizeMesh(name.data());
+                    .realizeMesh(name);
             break;
         case AP_CAPSULE:
             mp = Procedural::CapsuleGenerator().setHeight(mHeight).setRadius(mRadius)
                     .setNumRings(mNumSegX).setNumSegments(mNumSegY).setNumSegHeight(mNumSegZ)
                     .setUTile(mUTile).setVTile(mVTile).setSwitchUV(mSwitchUV)
-                    .realizeMesh(name.data());
+                    .realizeMesh(name);
             break;
         case AP_ICOSPHERE:
             mp = Procedural::IcoSphereGenerator().setRadius(mRadius)
                     .setNumIterations(mNumSegX)
                     .setUTile(mUTile).setVTile(mVTile).setSwitchUV(mSwitchUV)
-                    .realizeMesh(name.data());
+                    .realizeMesh(name);
             break;
         case AP_ROUNDEDBOX:
             mp = Procedural::RoundedBoxGenerator().setSizeX(mSizeX).setSizeY(mSizeY).setSizeZ(mSizeZ).setChamferSize(mRadius)
@@ -564,12 +564,12 @@ Ogre::MeshPtr PrimitiveObject::createMesh()
                     .setNumSegY(static_cast<unsigned short>(mNumSegY))
                     .setNumSegZ(static_cast<unsigned short>(mNumSegZ))
                     .setUTile(mUTile).setVTile(mVTile).setSwitchUV(mSwitchUV)
-                    .realizeMesh(name.data());
+                    .realizeMesh(name);
             break;
         case AP_SPRING:
             mp = Procedural::SpringGenerator().setNumSegCircle(mNumSegX).setNumSegPath(mNumSegY)
                      .setUTile(mUTile).setVTile(mVTile).setSwitchUV(mSwitchUV)
-                     .realizeMesh(name.data());
+                     .realizeMesh(name);
             break;
         default:
             mp.reset();

@@ -127,7 +127,8 @@ void applyScatter(float radiusUv, float scatterFraction, float randU, float rand
                   float& outDu, float& outDv)
 {
     if (scatterFraction <= 0.0f) {
-        outDu = outDv = 0.0f;
+        outDu = 0.0f;
+        outDv = 0.0f;
         return;
     }
     const float amp = radiusUv * scatterFraction;

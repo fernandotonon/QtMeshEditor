@@ -12,7 +12,7 @@
 #include <QMenu>
 #include <QPainter>
 #include <QProgressBar>
-#include <QRegularExpression>
+#include "QtMeshId.h"
 #include <QSettings>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -144,37 +144,7 @@ private:
 
 QString CloudAccountMenuButton::initialsFromDisplayName(const QString& displayName)
 {
-    const QString trimmed = displayName.trimmed();
-    if (trimmed.isEmpty())
-        return QString();
-
-    const QStringList parts =
-        trimmed.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
-    if (parts.isEmpty())
-        return QString();
-
-    auto firstChar = [](const QString& word) {
-        for (const QChar ch : word) {
-            if (ch.isLetter())
-                return ch.toUpper();
-        }
-        return QChar();
-    };
-
-    if (parts.size() == 1) {
-        const QChar a = firstChar(parts.front());
-        return a.isNull() ? QString() : QString(a);
-    }
-
-    const QChar first = firstChar(parts.front());
-    const QChar last = firstChar(parts.back());
-    if (first.isNull() && last.isNull())
-        return QString();
-    if (first.isNull())
-        return QString(last);
-    if (last.isNull())
-        return QString(first);
-    return QString(first) + last;
+    return QtMeshId::initialsFromDisplayName(displayName);
 }
 
 CloudAccountMenuButton::CloudAccountMenuButton(QWidget* parent)
@@ -477,7 +447,6 @@ void CloudAccountMenuButton::updateGamificationSection(bool signedIn)
 
 void CloudAccountMenuButton::refresh()
 {
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const bool signedIn = CloudCredentialStore::hasSession();
     const QString display = cloudDisplayName();
 

@@ -99,7 +99,7 @@ void SelectionSet::onSceneNodeDestroyed(Ogre::SceneNode *node)
         if (!current)
             return;
 
-        if (mNodesSelected.removeOne(current) > 0)
+        if (mNodesSelected.removeOne(current))
             changed = true;
 
         for (unsigned short i = 0; i < current->numAttachedObjects(); ++i) {
@@ -107,10 +107,10 @@ void SelectionSet::onSceneNodeDestroyed(Ogre::SceneNode *node)
             if (!obj || obj->getMovableType() != "Entity")
                 continue;
             auto *ent = static_cast<Ogre::Entity *>(obj);
-            if (mEntitiesSelected.removeOne(ent) > 0)
+            if (mEntitiesSelected.removeOne(ent))
                 changed = true;
             for (unsigned short s = 0; s < ent->getNumSubEntities(); ++s) {
-                if (mSubEntitiesSelected.removeOne(ent->getSubEntity(s)) > 0)
+                if (mSubEntitiesSelected.removeOne(ent->getSubEntity(s)))
                     changed = true;
             }
         }

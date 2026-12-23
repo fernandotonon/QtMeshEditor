@@ -81,7 +81,7 @@ QByteArray BoneMap::toJson() const
 
 bool BoneMap::fromJson(const QByteArray& json, BoneMap* out, QString* error)
 {
-    auto fail = [&](const QString& e) { if (error) *error = e; return false; };
+    auto fail = [&](const QString& e) { if (error) { *error = e; } return false; };
     QJsonParseError pe;
     const QJsonDocument doc = QJsonDocument::fromJson(json, &pe);
     if (pe.error != QJsonParseError::NoError || !doc.isObject())

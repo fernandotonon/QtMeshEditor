@@ -227,8 +227,6 @@ int run(int argc, char* argv[])
     bool listOnly = false;
     bool listRigs = false;
     bool addLight = false;
-    bool removeLight = false;
-    bool editLight = false;
     bool applyRig = false;
     bool replaceRig = false;
 

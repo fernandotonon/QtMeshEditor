@@ -1,9 +1,13 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <thread>
+
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QThread>
 #include <QFileInfo>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -74,6 +78,43 @@ TEST_F(ModelFetchTest, DownloadsFromFileUrlEndToEnd)
     EXPECT_EQ(f.readAll(), QByteArray("MODEL-BYTES"));
 }
 
+TEST_F(ModelFetchTest, WorkerThreadCallerDrivesTheDownloaderOnItsOwnThread)
+{
+    // Segmentation and captioning call ensureBlocking from a worker thread. The
+    // downloader and its QNetworkAccessManager belong to the main thread, so the
+    // transfer must be started there, not on the caller's thread.
+    const QString src = writeFile("worker-mirror.onnx", "WORKER-BYTES");
+    const QString dst = p("worker/fetched.onnx");
+
+    std::atomic<bool> startedOnOwnerThread{false};
+    std::atomic<bool> startedElsewhere{false};
+    QThread* owner = dl->thread();
+    auto conn = QObject::connect(dl, &ModelDownloader::downloadStarted, dl, [&](const QString&) {
+        (QThread::currentThread() == owner ? startedOnOwnerThread : startedElsewhere) = true;
+    }, Qt::DirectConnection);
+
+    ModelFetch::Outcome out;
+    std::atomic<bool> finished{false};
+    std::thread worker([&]() {
+        ModelFetch::Request r;
+        r.url = QUrl::fromLocalFile(src).toString();
+        r.destination = dst; r.label = "WORKER"; r.timeoutMs = 10000;
+        out = ModelFetch::ensureBlocking(r);
+        finished = true;
+    });
+    QElapsedTimer t; t.start();
+    while (!finished && t.elapsed() < 15000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    worker.join();
+    QObject::disconnect(conn);
+
+    ASSERT_TRUE(out.ok) << out.error.toStdString();
+    EXPECT_TRUE(startedOnOwnerThread);
+    EXPECT_FALSE(startedElsewhere);
+    QFile f(dst); ASSERT_TRUE(f.open(QIODevice::ReadOnly));
+    EXPECT_EQ(f.readAll(), QByteArray("WORKER-BYTES"));
+}
+
 TEST_F(ModelFetchTest, DownloaderErrorTextReachesTheCaller)
 {
     // #1029's https gate emits a precise reason; eighteen consumers threw it
@@ -123,6 +164,33 @@ TEST_F(ModelFetchTest, SynchronousRejectionReturnsImmediatelyInsteadOfHanging)
     EXPECT_FALSE(out.timedOut) << "must not wait out the timeout on a synchronous rejection";
     EXPECT_LT(ms, 1000) << "hung for " << ms << " ms — the settled guard is not working";
     EXPECT_TRUE(out.error.contains("already in progress")) << out.error.toStdString();
+}
+
+TEST_F(ModelFetchTest, AbandonedWorkerRequestNeverCancelsSomebodyElsesDownload)
+{
+    // Another transfer owns the downloader and the main thread is busy, so the
+    // worker's queued start has not run yet when the worker gives up (here via
+    // its cancel probe). When the main thread catches up, the start must be
+    // skipped and the queued cancel must leave the other transfer alone.
+    dl->m_isDownloading = true;
+    dl->m_currentModelName = QStringLiteral("Other");
+
+    ModelFetch::Outcome out;
+    std::thread worker([&]() {
+        ModelFetch::Request r;
+        r.url = "https://example.invalid/b.onnx";
+        r.destination = p("b.onnx"); r.label = "B"; r.timeoutMs = 10000;
+        r.cancelled = []() { return true; };
+        out = ModelFetch::ensureBlocking(r);
+    });
+    worker.join();                          // the main thread processed nothing meanwhile
+    QCoreApplication::processEvents();      // now run the queued start + cancel
+
+    EXPECT_TRUE(out.cancelled);
+    EXPECT_TRUE(dl->isDownloading()) << "the other transfer was cancelled";
+    EXPECT_EQ(dl->currentModelName(), QStringLiteral("Other"));
+    dl->m_isDownloading = false;
+    dl->m_currentModelName.clear();
 }
 
 // --- #1025: an existing file must match its published digest to count as present ---

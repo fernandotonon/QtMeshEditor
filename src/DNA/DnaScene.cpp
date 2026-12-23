@@ -545,15 +545,13 @@ Ogre::SceneNode* importToScene(const QString& path, const ReadOptions& options, 
     if (node) {
         // Remember the file the character came from.
         const std::string abs = QFileInfo(path).absoluteFilePath().toStdString();
-        for (auto it = node->getAttachedObjectIterator(); it.hasMoreElements();) {
-            Ogre::MovableObject* mo = it.getNext();
+        for (Ogre::MovableObject* mo : node->getAttachedObjects()) {
             if (mo && mo->getMovableType() == "Entity")
                 mo->getUserObjectBindings().setUserAny(kSourcePathKey, Ogre::Any(abs));
         }
         // DCC-exported textures sitting next to the DNA (matched by file name, see DnaTextures.h)
         if (qEnvironmentVariable("QTMESH_DNA_TEXTURES") != QLatin1String("0")) {
-            for (auto it = node->getAttachedObjectIterator(); it.hasMoreElements();) {
-                Ogre::MovableObject* mo = it.getNext();
+            for (Ogre::MovableObject* mo : node->getAttachedObjects()) {
                 if (!mo || mo->getMovableType() != "Entity") continue;
                 Ogre::Entity* ent = static_cast<Ogre::Entity*>(mo);
                 const Ogre::Mesh::SubMeshNameMap& nm = ent->getMesh()->getSubMeshNameMap();

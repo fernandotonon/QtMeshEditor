@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <OgreLogManager.h>
 #include "Manager.h"
+#include "CLIPipeline.h"
 #include "TestHelpers.h"
 #ifdef ENABLE_MOCAP
 #include "Mocap/MocapCameraHints.h"
@@ -119,6 +120,15 @@ int main(int argc, char **argv)
 #ifdef ENABLE_MOCAP
     MocapCameraHints::ensureMultimediaBackendSafe();
 #endif
+
+    // Canvas runs these operations in isolated subprocesses even when
+    // BUILD_QT_MESH_EDITOR=OFF. Leave GoogleTest flags to GoogleTest.
+    if (argc > 1 && QStringList{"convert", "turntable", "optimize", "fix", "info"}
+                        .contains(QString::fromLocal8Bit(argv[1]))) {
+        QCoreApplication::setOrganizationName("QtMeshEditorTests");
+        QCoreApplication::setApplicationName("CanvasCLI");
+        return CLIPipeline::run(argc, argv);
+    }
 
     QApplication app(argc, argv);
 

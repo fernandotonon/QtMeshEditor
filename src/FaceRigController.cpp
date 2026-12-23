@@ -218,7 +218,7 @@ bool FaceRigController::runRigAsync(
     QPointer<FaceRigController> self(this);
 
     // WORKER thread: the heavy Ogre-free fit + transfer over all 52 shapes.
-    std::thread([self, geo, tmpl, opts, entName, cancel, anchors]() {
+    std::thread([self, geo, tmpl, opts, entName, cancel, anchors]() {   // NOSONAR(cpp:S5962): owns its data via shared_ptr copies; touches the controller only through QPointer on the main thread
         // Progress callback: marshal the counters to the main thread for the
         // progress bar; return false to stop the worker when cancel is set.
         auto progress = [self, cancel](int done, int total,

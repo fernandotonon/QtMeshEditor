@@ -46,19 +46,21 @@ QHash<QString, QString> buildTaxonomy()
     };
     add("scene", {"get_scene_info", "get_mesh_info", "select_entity", "create_primitive", "delete_entity", "duplicate_entity",
                   "transform_mesh", "transform_submesh", "group_nodes", "ungroup_node", "reparent_node",
+                  "list_submeshes", "set_submesh_visible", "move_submesh", "join_submeshes", "boolean_meshes", "edit_mesh_op", "create_lathe", "create_sweep", "scatter_instances", "create_camera", "list_cameras", "create_text", "create_curve", "set_curve_points", "list_curves", "edit_mode_set", "sculpt_set_brush", "sculpt_stroke", "look_through_camera", "render_camera_sequence",
+                  "split_submesh", "remove_submesh", "move_entity", "undo", "redo",
                   "set_pivot_mode", "get_pivot_mode", "set_snap_settings", "get_snap_settings",
-                  "validate_mesh", "get_memory_usage", "analyze_draw_calls"});
+                  "validate_mesh", "get_memory_usage", "analyze_draw_calls", "verify_asset", "agent_status"});
     add("scene_io", {"load_mesh", "export_mesh", "export_pose", "save_scene", "open_scene", "import_alembic",
                      "list_files", "search_files", "read_file"});
     add("view", {"take_screenshot", "get_camera_info", "camera_control", "toggle_skeleton_debug",
-                 "toggle_bone_weights", "toggle_normals", "toggle_mesh_info"});
-    add("materials", {"create_material", "modify_material", "get_material", "list_materials", "apply_material",
-                      "list_material_presets", "apply_material_preset", "describe_material", "list_textures",
+                 "toggle_bone_weights", "toggle_normals", "toggle_mesh_info", "inspect_image"});
+    add("materials", {"set_viewport_preview", "apply_preview_preset", "set_preview_state", "get_preview_state", "clear_preview_state", "create_material", "modify_material", "get_material", "list_materials", "apply_material",
+                      "list_material_presets", "apply_material_preset", "list_stylized_tunables", "set_stylized_tunable", "describe_material", "list_textures",
                       "set_texture"});
     add("lighting", {"create_light", "delete_light", "list_lights", "set_light_property", "apply_light_rig",
                      "set_hdr_environment", "get_hdr_environment", "set_tonemap", "set_env_intensity",
                      "set_env_tint"});
-    add("textures_ai", {"generate_mesh_texture", "generate_pbr_maps", "upscale_texture", "photo_depth",
+    add("textures_ai", {"bake_maps", "generate_mesh_texture", "generate_pbr_maps", "upscale_texture", "photo_depth",
                         "inpaint_texture", "generate_normal_map", "pack_textures", "pack_atlas", "apply_atlas"});
     add("mesh_optimize", {"generate_lods", "generate_auto_lods", "remove_lods", "get_lod_info",
                           "optimize_vertex_cache", "retopologize", "decimate_mesh", "weld_vertices",
@@ -68,8 +70,8 @@ QHash<QString, QString> buildTaxonomy()
                     "add_arkit_blendshapes"});
     add("segmentation", {"segment_mesh", "split_mesh_by_segments", "explode_mesh_parts", "join_mesh_parts"});
     add("mesh_deform", {"lattice_begin", "lattice_get", "lattice_set_points", "lattice_apply", "lattice_cancel", "lattice_deform"});
-    add("generation_3d", {"generate_mesh_from_image", "generate_body_from_photo", "generate_character"});
-    add("animation", {"animate", "list_skeletal_animations", "get_animation_info", "set_animation_length",
+    add("generation_3d", {"generate_mesh_from_image", "generate_reference_image", "batch_assets", "generate_body_from_photo", "generate_character"});
+    add("animation", {"simulate_physics", "animate", "list_skeletal_animations", "get_animation_info", "set_animation_length",
                       "set_animation_time", "add_keyframe", "remove_keyframe", "play_animation",
                       "merge_animations", "resample_animation", "simplify_animation", "analyze_animation",
                       "bake_animation_fps", "trim_animation", "set_playback_speed", "set_loop_region",
@@ -86,6 +88,9 @@ QHash<QString, QString> buildTaxonomy()
     add("node_animation", {"list_node_animations", "add_node_animation_clip", "set_node_keyframe",
                            "set_node_animation_playing", "delete_node_animation_clip", "move_node_keyframe",
                            "delete_node_keyframe", "get_node_animation"});
+    add("paint", {"set_face_shading_mode", "get_face_shading_summary", "fill_vertex_color", "extract_palette",
+                  "quantize_to_palette", "bake_ao_to_vertex", "bake_dirt_to_vertex", "reset_vertex_alpha",
+                  "eyedropper_sample", "set_vertex_paint_brush"});
     add("mocap", {"capture_face_from_video", "capture_body_from_video", "list_capture_devices",
                   "start_live_capture", "set_capture_channels", "stop_live_capture",
                   "generate_lipsync"});

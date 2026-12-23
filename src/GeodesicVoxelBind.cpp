@@ -216,7 +216,7 @@ void ddaSegment(const Grid& g, const V3& a0, const V3& b0,
     g.toCell(a.x, a.y, a.z, x, y, z);
     g.toCell(b.x, b.y, b.z, xe, ye, ze);
 
-    const V3 d = sub(b, a);
+    const V3 d = sub(b, a); // NOSONAR(cpp:S2234): direction a->b is b minus a
     const double len = std::sqrt(dot(d, d));
     if (len < 1e-12) {
         if (g.inside(x, y, z)) outCells.push_back(g.idx(x, y, z));
@@ -228,10 +228,10 @@ void ddaSegment(const Grid& g, const V3& a0, const V3& b0,
     const int stepZ = d.z > 0 ? 1 : (d.z < 0 ? -1 : 0);
 
     auto tToBoundary = [&](double origin, double gridO, int cell, int step,
-                           double dir) -> double {
+                           double dirComp) -> double {
         if (step == 0) return std::numeric_limits<double>::infinity();
         const double boundary = gridO + (cell + (step > 0 ? 1 : 0)) * g.voxel;
-        return (boundary - origin) / dir;
+        return (boundary - origin) / dirComp;
     };
 
     double tMaxX = tToBoundary(a.x, g.ox, x, stepX, d.x);

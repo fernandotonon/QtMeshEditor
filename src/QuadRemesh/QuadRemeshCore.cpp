@@ -198,7 +198,10 @@ Topology analyzeTopology(const std::vector<uint32_t>& indices, int vertexCount)
         parent.resize(fs.size());
         std::iota(parent.begin(), parent.end(), 0);
         std::function<int(int)> find = [&](int x) {
-            while (parent[x] != x) x = parent[x] = parent[parent[x]];
+            while (parent[x] != x) {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
             return x;
         };
         std::unordered_map<uint32_t, int> firstFaceByNeighbour;
@@ -407,7 +410,10 @@ bool voxelRemesh(const std::vector<float>& positions, const std::vector<uint32_t
         std::vector<int> parent(outPositions.size() / 3);
         std::iota(parent.begin(), parent.end(), 0);
         auto find = [&](int x) {
-            while (parent[x] != x) x = parent[x] = parent[parent[x]];
+            while (parent[x] != x) {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
             return x;
         };
         for (size_t t = 0; t < nt; ++t) {
@@ -632,7 +638,8 @@ void fitToSurface(std::vector<float>& positions, const std::vector<std::vector<u
 void surfaceDeviation(const std::vector<float>& samples, const std::vector<float>& positions,
                       const std::vector<uint32_t>& indices, float& mean, float& max)
 {
-    mean = max = 0.0f;
+    mean = 0.0f;
+    max = 0.0f;
     SurfaceLocator loc;
     loc.build(positions, indices);
     if (!loc.valid() || samples.empty()) return;

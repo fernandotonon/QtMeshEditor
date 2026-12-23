@@ -4,13 +4,13 @@
 #include <QImage>
 #include <QRect>
 #include <QSize>
-#include <QWidget>
+#include <QQuickPaintedItem>
 
 /**
  * Software framebuffer view for the PS1 emulator (#416).
  * Independent of OgreWidget / GL. Forwards keyboard/mouse as libretro joypad input.
  */
-class EmuViewport : public QWidget
+class EmuViewport : public QQuickPaintedItem
 {
     Q_OBJECT
 
@@ -26,7 +26,7 @@ public:
         bool smoothFiltering = false;
     };
 
-    explicit EmuViewport(QWidget *parent = nullptr);
+    explicit EmuViewport(QQuickItem *parent = nullptr);
 
     void setFrame(const QImage &frame);
     void setIntegerScale(bool enabled);
@@ -43,8 +43,7 @@ public:
                                         bool integerScale, bool smoothFiltering, AspectMode aspect);
 
 protected:
-    void paintEvent(QPaintEvent *event) override;
-    void resizeEvent(QResizeEvent *event) override;
+    void paint(QPainter *painter) override;
     void keyPressEvent(QKeyEvent *event) override;
     void keyReleaseEvent(QKeyEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;

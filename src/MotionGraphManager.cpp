@@ -791,7 +791,7 @@ int MotionGraphManager::loadSidecar(const QString& assetPath, const QHash<QStrin
 {
     QFile f(sidecarPath(assetPath));
     if (!f.exists()) return 0;
-    if (!f.open(QIODevice::ReadOnly)) { if (error) *error = f.errorString(); return -1; }
+    if (!f.open(QIODevice::ReadOnly)) { if (error) { *error = f.errorString(); } return -1; }
     const QJsonObject doc = QJsonDocument::fromJson(f.readAll()).object();
     if (doc.value(QStringLiteral("schema")).toString() != docSchema()) {
         if (error) *error = QStringLiteral("not a %1 file").arg(docSchema());
@@ -823,7 +823,7 @@ int MotionGraphManager::loadSidecar(const QString& assetPath, const QHash<QStrin
     }
     ensureSceneHook();
     for (const auto& [name, g] : parsed) m_graphs.insert(name, g);
-    if (m_entity.isEmpty() && !parsed.empty()) m_entity = parsed.front().first;
+    if (m_entity.isEmpty() && !parsed.empty()) { m_entity = parsed.front().first; }
     emit graphChanged();
     emit paramsChanged();
     crumb("load", QStringLiteral("%1 graphs").arg(parsed.size()));

@@ -306,6 +306,58 @@ QString UniRigPredictor::applyLabeling(std::vector<Joint>& joints, int upAxis, L
     return QStringLiteral("humanoid");
 }
 
+namespace {
+
+// Does an arm chain (proximal -> distal, from the spine) begin with a clavicle? The hand is where the chain fans
+// out into fingers: 4th joint = clavicle, upper arm, forearm, hand. Without a finger fan (UniRig sometimes gives a
+// hand one finger), a clavicle ROOT sits right beside the spine — within 15 % of the arm's sideways reach (`side`
+// = distance from the body's centre plane; a shoulder joint is half a chest away). Segment lengths alone are not
+// evidence: a short upper arm would read as a clavicle and shift every name outwards.
+template <typename KidList, typename SideFn>
+bool armStartsAtClavicle(const std::vector<int>& chain, const KidList& kids, const SideFn& side)
+{
+    if (chain.size() < 4) return false;
+    for (size_t i = 2; i < chain.size() && i < 5; ++i)
+        if (kids[size_t(chain[i])].size() >= 3) return i == 3;
+    const double reach = std::abs(side(chain.back()));
+    return reach > 1e-6 && std::abs(side(chain.front())) < 0.15 * reach;
+}
+
+// The facing vote of the legs' toe joints along the forward axis F: +1 / -1
+// when EVERY leg with a verified toe points the same way, 0 otherwise. A toe
+// is verified when the ankle has exactly one child (no competing branch the
+// longest-path walk might have picked instead), and the ankle -> toe step is
+// mostly FORWARD (not up/down, not sideways) and at least 2 % of the body
+// height. Degenerate axes give 0. Legs pointing in
+// opposite directions, or no verified toe at all, give 0.
+template <typename LimbList, typename JointList, typename KidList>
+int toeFacingVote(const LimbList& limbs, const JointList& joints, const KidList& kids,
+                  int U, int F, int SIDE, double bodyH)
+{
+    // degenerate axes (e.g. a skeleton with no measurable extent): no vote
+    if (U < 0 || U > 2 || F < 0 || F > 2 || SIDE < 0 || SIDE > 2 || U == F || U == SIDE || F == SIDE)
+        return 0;
+    int sign = 0;
+    for (const auto& l : limbs) {
+        if (l.isArm || l.chain.size() < 4) continue;
+        const int ankle = l.chain[2], toe = l.chain[3];
+        if (kids[size_t(ankle)].size() != 1) return 0;
+        const double dF = joints[size_t(toe)].pos[F] - joints[size_t(ankle)].pos[F];
+        const double dU = joints[size_t(toe)].pos[U] - joints[size_t(ankle)].pos[U];
+        const double dS = joints[size_t(toe)].pos[SIDE] - joints[size_t(ankle)].pos[SIDE];
+        // the step must point mostly FORWARD: not up/down, not sideways
+        if (std::fabs(dF) < 0.02 * bodyH || std::fabs(dF) < 0.5 * std::fabs(dU)
+            || std::fabs(dF) < std::fabs(dS))
+            return 0;
+        const int s = dF > 0 ? 1 : -1;
+        if (sign != 0 && s != sign) return 0;
+        sign = s;
+    }
+    return sign;
+}
+
+}  // namespace
+
 bool UniRigPredictor::labelJointsAnatomically(std::vector<Joint>& joints, int upAxis)
 {
     const int n = static_cast<int>(joints.size());
@@ -410,7 +462,7 @@ bool UniRigPredictor::labelJointsAnatomically(std::vector<Joint>& joints, int up
     // mis-naming them AND failing the plausibility check below. Which sign is
     // the character's LEFT is decided once the limb chains are known (below).
     const double sideOrigin = joints[root].pos[SIDE];
-    auto side = [&](int i) { return joints[i].pos[SIDE] - sideOrigin; };
+    auto side = [&joints, SIDE, sideOrigin](int i) { return joints[i].pos[SIDE] - sideOrigin; };
     // setName ENFORCES UNIQUENESS — Ogre::Skeleton::createBone rejects duplicate
     // names ("RightArm already exists"). When the geometric classification lands
     // two joints on the same anatomical role (e.g. a clavicle + upper-arm both
@@ -558,11 +610,19 @@ bool UniRigPredictor::labelJointsAnatomically(std::vector<Joint>& joints, int up
         const int F = 3 - SIDE - U;   // the remaining (forward) axis
         // Levi-Civita sign of (U, F, SIDE): +1 when e_U x e_F = +e_SIDE.
         const bool cyclic = (F == (U + 1) % 3);
-        const bool conventionPositive = cyclic;   // left = up x (+forward)
+        // Which way the body faces along F: the toes (foot -> toe points
+        // forward). Only VERIFIED toes count, and only when every leg agrees;
+        // otherwise the glTF convention (faces +F) stands.
+        const int toeVote = toeFacingVote(limbs, joints, kids, U, F, SIDE, bodyH);
+        const double toeAlongF = toeVote;
+        const bool facesNegativeF = toeVote < 0;
+        // left = up x forward
+        const bool conventionPositive = facesNegativeF ? !cyclic : cyclic;
         leftIsPositive = votes > 0 ? true : votes < 0 ? false : conventionPositive;
         if (qEnvironmentVariableIsSet("QTMESH_RETARGET_DEBUG"))
-            fprintf(stderr, "[UNIRIG-LABEL] left/right: emission-order votes=%d -> left is %sSIDE%s\n",
-                    votes, leftIsPositive ? "+" : "-", votes == 0 ? " (convention: faces +forward axis)" : "");
+            fprintf(stderr, "[UNIRIG-LABEL] left/right: emission-order votes=%d toe-vote=%.0f -> left is %sSIDE%s\n",
+                    votes, toeAlongF, leftIsPositive ? "+" : "-",
+                    votes == 0 ? " (fallback: facing from the toes, else +forward)" : "");
     }
 
     // #1013 plausibility bookkeeping: how many chains landed on each role/side.
@@ -573,7 +633,13 @@ bool UniRigPredictor::labelJointsAnatomically(std::vector<Joint>& joints, int up
         const QString pre = left ? QStringLiteral("Left") : QStringLiteral("Right");
         const QStringList armN = { pre + "Arm", pre + "ForeArm", pre + "Hand" };
         const QStringList legN = { pre + "UpLeg", pre + "Leg", pre + "Foot" };
-        const QStringList& seq = l.isArm ? armN : legN;
+        // UniRig emits the mixamo template, whose arm starts at the CLAVICLE (Shoulder). Naming that joint "Arm"
+        // shifted every arm name one joint inwards (clavicle = Arm, upper arm = ForeArm, forearm = Hand), so a
+        // name-keyed retarget (Kimodo, #523) swung the clavicle as the upper arm and closed the arms.
+        const QStringList clavN = { pre + "Shoulder", pre + "Arm", pre + "ForeArm", pre + "Hand" };
+        const QStringList* seqp = &legN;
+        if (l.isArm) seqp = armStartsAtClavicle(l.chain, kids, side) ? &clavN : &armN;
+        const QStringList& seq = *seqp;
         for (int idx = 0; idx < static_cast<int>(l.chain.size()); ++idx) {
             if (idx < seq.size()) setName(l.chain[idx], seq[idx]);
             // extra distal joints (fingers/toes) keep their positional name
@@ -1125,8 +1191,14 @@ UniRigPredictor::Result UniRigPredictor::predict(
         int64_t numLatents = 0;
         int64_t hidden = 0;
         {
+            // CPU EP on purpose: CoreML splits this graph into ~90 partitions
+            // (359 of 480 nodes) and the copies between them pushed the peak
+            // footprint past 22 GB on a 22k-vertex character, against ~9 GB on
+            // the CPU — which was also faster end to end (32 s vs 80 s).
             Ort::SessionOptions encSo;
-            OnnxRuntimeSettings::configureSessionOptions(encSo);
+            OnnxRuntimeSettings::SessionConfig encCfg;
+            encCfg.appendGpu = false;
+            OnnxRuntimeSettings::configureSessionOptions(encSo, encCfg);
             Ort::Session encoder = openSession(encSo, encoderModelPath);
             if (qEnvironmentVariableIsSet("QTMESH_ONNX_DEBUG")) {
                 const auto eps = Ort::GetAvailableProviders();
@@ -1242,8 +1314,15 @@ UniRigPredictor::Result UniRigPredictor::predict(
             latentData, latentData + static_cast<size_t>(numLatents) * hidden);
         } // encoder session released
 
+        // The KV-cache decoder runs on the CPU EP: its first step feeds an
+        // EMPTY past (sequence length 0), which the CoreML EP rejects ("has a
+        // dynamic shape ... but the runtime shape has zero elements") — on a
+        // Mac with the GPU preference on, every UniRig call fell back to the
+        // template rig.
         Ort::SessionOptions decSo;
-        OnnxRuntimeSettings::configureSessionOptions(decSo);
+        OnnxRuntimeSettings::SessionConfig decCfg;
+        decCfg.appendGpu = false;
+        OnnxRuntimeSettings::configureSessionOptions(decSo, decCfg);
         Ort::Session decoder = openSession(decSo, decoderModelPath);
         Ort::Session embed   = openSession(decSo, embedModelPath);
 
@@ -1357,15 +1436,21 @@ UniRigPredictor::Result UniRigPredictor::predict(
             case Phase::AfterBos:
                 // cls token, cls_none, part tokens, branch, or a coord bin
                 // (the root joint) — all legal openers. (EOS illegal — no joints.)
-                valid[kTokClsVroid] = valid[kTokClsMixamo] = valid[kTokClsArtXL] = 1;
+                valid[kTokClsVroid] = 1;
+                valid[kTokClsMixamo] = 1;
+                valid[kTokClsArtXL] = 1;
                 valid[kTokClsNone]  = 1;
-                valid[kTokSpring]   = valid[kTokPartBody] = valid[kTokPartHand] = 1;
+                valid[kTokSpring]   = 1;
+                valid[kTokPartBody] = 1;
+                valid[kTokPartHand] = 1;
                 valid[kTokBranch]   = 1;
                 for (int t = 0; t < kNumDiscrete; ++t) valid[t] = 1;
                 break;
             case Phase::AfterCls:
                 // After a cls token: a part token, branch, or a coord bin (root).
-                valid[kTokSpring]   = valid[kTokPartBody] = valid[kTokPartHand] = 1;
+                valid[kTokSpring]   = 1;
+                valid[kTokPartBody] = 1;
+                valid[kTokPartHand] = 1;
                 valid[kTokBranch]   = 1;
                 for (int t = 0; t < kNumDiscrete; ++t) valid[t] = 1;
                 break;
@@ -1422,24 +1507,29 @@ UniRigPredictor::Result UniRigPredictor::predict(
         };
 
         // ---- Manual KV-cache plumbing. -----------------------------------------
-        // Ort::Value created from a pointer does NOT own its data, so we keep the
-        // backing vectors alive in kvStorage/kvShapes and hand the cache between
-        // steps. kvCache holds the current "past" values (parallel to pastInIdx).
-        std::vector<std::vector<float>>   kvStorage;
-        std::vector<std::vector<int64_t>> kvShapes;
-        std::vector<Ort::Value> kvCache;
-        kvStorage.reserve(presentOutIdx.size() * 2 + pastInIdx.size() + 8);
-        kvShapes.reserve(presentOutIdx.size() * 2 + pastInIdx.size() + 8);
-
-        // Append an owned copy of a present KV tensor to `dst`.
-        auto kvStorePushFn = [&](const std::vector<int64_t>& shp, const float* src,
-                                 size_t cnt, std::vector<Ort::Value>& dst) {
-            kvShapes.push_back(shp);
-            kvStorage.emplace_back(src, src + cnt);
-            dst.push_back(Ort::Value::CreateTensor<float>(
-                mem, kvStorage.back().data(), kvStorage.back().size(),
-                kvShapes.back().data(), kvShapes.back().size()));
+        // Ort::Value created from a pointer does NOT own its data, so the
+        // backing vectors live in a KvBlock next to the values. Only the CURRENT
+        // step's cache is kept: each step builds a fresh block from the present
+        // outputs and the previous one is released once the decoder ran. (The
+        // first version appended every step's copy to one ever-growing storage
+        // vector — memory grew quadratically with the token count and a rig
+        // with many joints OOM'd past 30 GB.)
+        struct KvBlock {
+            std::vector<std::vector<float>>   storage;
+            std::vector<std::vector<int64_t>> shapes;
+            std::vector<Ort::Value>           values;
         };
+        auto kvBlockPush = [&](KvBlock& blk, std::vector<int64_t> shp,
+                               std::vector<float> data) {
+            blk.shapes.push_back(std::move(shp));
+            blk.storage.push_back(std::move(data));
+            blk.values.push_back(Ort::Value::CreateTensor<float>(
+                mem, blk.storage.back().data(), blk.storage.back().size(),
+                blk.shapes.back().data(), blk.shapes.back().size()));
+        };
+        KvBlock kvCache;
+        kvCache.storage.reserve(pastInIdx.size());
+        kvCache.shapes.reserve(pastInIdx.size());
 
         // Build the initial EMPTY past cache (one zero-length tensor per past
         // input, shaped to match the declared input rank with dynamic dims 0).
@@ -1450,11 +1540,7 @@ UniRigPredictor::Result UniRigPredictor::predict(
             std::vector<int64_t> dims(shape.size(), 0);
             for (size_t d = 0; d < shape.size(); ++d)
                 dims[d] = (shape[d] > 0) ? shape[d] : 0;   // dynamic / seq → 0 (empty)
-            kvShapes.push_back(dims);
-            kvStorage.emplace_back();             // empty backing
-            kvCache.push_back(Ort::Value::CreateTensor<float>(
-                mem, kvStorage.back().data(), 0,
-                kvShapes.back().data(), kvShapes.back().size()));
+            kvBlockPush(kvCache, std::move(dims), {});
         }
 
         // Run one decoder step. `inputVal` goes into the embeds slot (isEmbeds)
@@ -1467,9 +1553,9 @@ UniRigPredictor::Result UniRigPredictor::predict(
             std::vector<Ort::Value>  inV;
             inN.push_back(decInNames[embedsInIdx].c_str());
             inV.push_back(std::move(embedsVal));
-            for (size_t k = 0; k < pastInIdx.size(); ++k) {
+            for (size_t k = 0; k < pastInIdx.size() && k < kvCache.values.size(); ++k) {
                 inN.push_back(decInNames[pastInIdx[k]].c_str());
-                inV.push_back(std::move(kvCache[k]));
+                inV.push_back(std::move(kvCache.values[k]));
             }
             std::vector<const char*> outN;
             for (auto& s : decOutNames) outN.push_back(s.c_str());
@@ -1481,15 +1567,17 @@ UniRigPredictor::Result UniRigPredictor::predict(
             // 1:1 with the past inputs (only when counts line up — otherwise the
             // export is non-cached and we just re-run from scratch each step).
             if (!presentOutIdx.empty() && presentOutIdx.size() == pastInIdx.size()) {
-                std::vector<Ort::Value> nextCache;
+                KvBlock next;
+                next.storage.reserve(presentOutIdx.size());
+                next.shapes.reserve(presentOutIdx.size());
                 for (int oi : presentOutIdx) {
                     auto info = outVals[(size_t)oi].GetTensorTypeAndShapeInfo();
-                    auto shp  = info.GetShape();
                     const size_t cnt = (size_t)info.GetElementCount();
                     const float* src = outVals[(size_t)oi].GetTensorData<float>();
-                    kvStorePushFn(shp, src, cnt, nextCache);
+                    kvBlockPush(next, info.GetShape(), std::vector<float>(src, src + cnt));
                 }
-                kvCache = std::move(nextCache);
+                inV.clear();               // drop the views of the OLD block first
+                kvCache = std::move(next); // ...then release its storage
             }
             return outVals;
         };

@@ -1,4 +1,6 @@
+#include "EditorDialogs.h"
 #include "LightPropertiesController.h"
+#include <QJSEngine>
 
 #include "LightManager.h"
 #include "LightLinking.h"
@@ -13,8 +15,6 @@
 #include <OgreColourValue.h>
 #include <OgreLight.h>
 
-#include <QColorDialog>
-#include <QFileDialog>
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -48,7 +48,12 @@ LightPropertiesController* LightPropertiesController::instance()
 
 LightPropertiesController* LightPropertiesController::qmlInstance(QQmlEngine*, QJSEngine*)
 {
-    return instance();
+    // The engine owns whatever a singleton factory returns unless told
+    // otherwise, and deletes it with the engine: the process-wide instance
+    // would then dangle for the next engine / MainWindow (Qt 6.12 crash).
+    auto* obj = instance();
+    QJSEngine::setObjectOwnership(obj, QJSEngine::CppOwnership);
+    return obj;
 }
 
 void LightPropertiesController::kill()
@@ -948,9 +953,8 @@ bool LightPropertiesController::areaLightsEnabled() const
 
 void LightPropertiesController::browseIesProfile()
 {
-    QWidget* parent = Manager::getSingletonPtr() ? Manager::getSingleton()->getMainWindow() : nullptr;
-    const QString path = QFileDialog::getOpenFileName(
-        parent, QObject::tr("Select IES profile"), QString(), QObject::tr("IES files (*.ies)"));
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
+        QObject::tr("Select IES profile"), QString(), QObject::tr("IES files (*.ies)"));
     if (path.isEmpty())
         return;
 
@@ -1058,10 +1062,7 @@ void LightPropertiesController::endSliderEdit(int propertyClass)
 
 void LightPropertiesController::pickDiffuseColor()
 {
-    QWidget* parent = Manager::getSingletonPtr() ? Manager::getSingleton()->getMainWindow()
-                                                   : nullptr;
-    const QColor picked = QColorDialog::getColor(
-        diffuseColor(), parent, QObject::tr("Diffuse colour"), QColorDialog::DontUseNativeDialog);
+    const QColor picked = EditorDialogs::color(diffuseColor(), QObject::tr("Diffuse colour"));
     if (!picked.isValid())
         return;
     setDiffuseColor(picked);
@@ -1069,10 +1070,7 @@ void LightPropertiesController::pickDiffuseColor()
 
 void LightPropertiesController::pickSpecularColor()
 {
-    QWidget* parent = Manager::getSingletonPtr() ? Manager::getSingleton()->getMainWindow()
-                                                   : nullptr;
-    const QColor picked = QColorDialog::getColor(
-        specularColor(), parent, QObject::tr("Specular colour"), QColorDialog::DontUseNativeDialog);
+    const QColor picked = EditorDialogs::color(specularColor(), QObject::tr("Specular colour"));
     if (!picked.isValid())
         return;
     setSpecularColor(picked);

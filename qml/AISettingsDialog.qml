@@ -2,33 +2,130 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import MaterialEditorQML 1.0
-import "." as Local
 
 Dialog {
     id: aiSettingsDialog
+    objectName: "aiModelSettings"
     title: "AI Model Settings"
+    onClosed: {
+        meshyKey.clear()
+        meshyError.visible = false
+        rodinKey.clear()
+        rodinError.visible = false
+    }
     modal: true
     width: 680
     height: 620
 
     property int tabMargin: 20
 
-    // Theme colors from parent or system
-    property color backgroundColor: palette.window
-    property color panelColor: palette.base
-    property color textColor: palette.windowText
-    property color borderColor: palette.mid
-    property color highlightColor: palette.highlight
-    property color buttonColor: palette.button
-    property color buttonTextColor: palette.buttonText
+    EditorPalette { id: systemColors }
+    readonly property bool darkTheme: systemColors.darkTheme
+    readonly property color backgroundColor: systemColors.window
+    readonly property color panelColor: systemColors.base
+    readonly property color textColor: systemColors.windowText
+    readonly property color secondaryText: systemColors.placeholderText
+    readonly property color borderColor: systemColors.mid
+    readonly property color accentColor: systemColors.accent
+    readonly property color selectedFill: systemColors.light
+    readonly property color readyText: systemColors.readyText
+    readonly property color readyFill: systemColors.readyFill
+    readonly property color pendingText: systemColors.pendingText
+    readonly property color pendingFill: systemColors.pendingFill
+    readonly property color errorText: systemColors.errorText
+
     property string pendingDeleteModelId: ""
     property string pendingDeleteModelName: ""
     property string pendingDeleteLlmFile: ""
     property string pendingDeleteLlmName: ""
 
-    SystemPalette {
-        id: palette
-        colorGroup: SystemPalette.Active
+    component SettingsButton: Button {
+        id: button
+        implicitHeight: 28
+        horizontalPadding: 10
+        font.pixelSize: 12
+        contentItem: Text {
+            text: button.text
+            font: button.font
+            color: button.enabled ? textColor : secondaryText
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: 5
+            color: !button.enabled ? backgroundColor : button.down || button.hovered
+                ? selectedFill : systemColors.button
+            border.color: button.visualFocus || button.hovered ? accentColor : borderColor
+        }
+    }
+
+    component SettingsTab: TabButton {
+        id: tab
+        implicitHeight: 36
+        horizontalPadding: 8
+        contentItem: Text {
+            text: tab.text
+            font.pixelSize: 13
+            font.weight: Font.DemiBold
+            color: tab.checked ? accentColor : textColor
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            color: tab.checked || tab.hovered ? selectedFill : panelColor
+            border.color: tab.visualFocus ? accentColor : "transparent"
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 2
+                color: tab.checked ? accentColor : borderColor
+            }
+        }
+    }
+
+    component ModelStatus: Rectangle {
+        id: status
+        required property var manager
+        required property string message
+        readonly property bool loading: manager.isLoading
+        readonly property bool ready: manager.modelLoaded && !loading
+        readonly property color statusTextColor: loading ? pendingText : ready ? readyText : textColor
+        Layout.fillWidth: true
+        implicitHeight: 52
+        color: loading ? pendingFill : ready ? readyFill : panelColor
+        border.color: loading || ready ? Qt.alpha(statusTextColor, 0.5) : borderColor
+        radius: 6
+        RowLayout {
+            anchors.fill: parent
+            anchors.margins: 12
+            spacing: 10
+            Rectangle {
+                id: statusDot
+                implicitWidth: 10
+                implicitHeight: 10
+                radius: 5
+                color: status.ready || status.loading ? status.statusTextColor : secondaryText
+                SequentialAnimation on opacity {
+                    running: status.loading
+                    loops: Animation.Infinite
+                    NumberAnimation { to: 0.3; duration: 500 }
+                    NumberAnimation { to: 1.0; duration: 500 }
+                    onStopped: statusDot.opacity = 1
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: status.message
+                color: status.statusTextColor
+                font.pointSize: 11
+                elide: Text.ElideMiddle
+            }
+            SettingsButton {
+                text: qsTr("Unload")
+                visible: status.ready
+                onClicked: status.manager.unloadModel()
+            }
+        }
     }
 
     background: Rectangle {
@@ -66,26 +163,16 @@ Dialog {
             id: tabBar
             Layout.fillWidth: true
 
-            TabButton {
-                text: "Models"
-                width: implicitWidth
-            }
-            TabButton {
-                text: "Download"
-                width: implicitWidth
-            }
-            TabButton {
-                text: "QtMeshEditor Models"
-                width: implicitWidth
-            }
-            TabButton {
-                text: "Settings"
-                width: implicitWidth
-            }
-            TabButton {
-                text: "Image Models"
+            objectName: "modelSettingsTabs"
+            background: Rectangle { color: panelColor }
+            SettingsTab { text: qsTr("Models") }
+            SettingsTab { text: qsTr("Download") }
+            SettingsTab { text: qsTr("QtMesh Editor Models"); width: implicitWidth + 12 }
+            SettingsTab { text: qsTr("Settings") }
+            SettingsTab {
+                text: qsTr("Image Models")
                 visible: MaterialEditorQML.stableDiffusionEnabled
-                width: visible ? implicitWidth : 0
+                width: visible ? implicitWidth + 12 : 0
             }
         }
 
@@ -112,51 +199,12 @@ Dialog {
 
                         Item { Layout.preferredHeight: 10 }
 
-                        // Current Status
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 60
-                            color: LLMManager.modelLoaded ? "#e8f5e9" : "#fff3e0"
-                            border.color: LLMManager.modelLoaded ? "#4caf50" : "#ff9800"
-                            border.width: 1
-                            radius: 4
-
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.margins: 10
-                                spacing: 10
-
-                                Rectangle {
-                                    width: 12; height: 12; radius: 6
-                                    color: LLMManager.modelLoaded ? "#4caf50" :
-                                           LLMManager.isLoading ? "#ff9800" : "#9e9e9e"
-
-                                    SequentialAnimation on opacity {
-                                        running: LLMManager.isLoading
-                                        loops: Animation.Infinite
-                                        NumberAnimation { to: 0.3; duration: 500 }
-                                        NumberAnimation { to: 1.0; duration: 500 }
-                                    }
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: LLMManager.isLoading ? "Loading model..." :
-                                          LLMManager.modelLoaded ? "Model loaded: " + LLMManager.currentModelName :
-                                          "No model loaded"
-                                    color: textColor
-                                    font.pointSize: 11
-                                }
-
-                                Local.ThemedButton {
-                                    text: "Unload"
-                                    visible: LLMManager.modelLoaded && !LLMManager.isLoading
-                                    onClicked: LLMManager.unloadModel()
-                                }
-                            }
+                        ModelStatus {
+                            manager: LLMManager
+                            message: loading ? "Loading model…"
+                                : ready ? "Model loaded: " + manager.currentModelName : "No model loaded"
                         }
 
-                        // Model Selection
                         GroupBox {
                             Layout.fillWidth: true
                             title: "Available Models"
@@ -165,8 +213,10 @@ Dialog {
                                 anchors.fill: parent
                                 spacing: 10
 
-                                ComboBox {
+                                ThemedComboBox {
                                     id: modelCombo
+                                    objectName: "languageModelPicker"
+                                    implicitHeight: 36
                                     Layout.fillWidth: true
                                     model: LLMManager.availableModels
                                     enabled: !LLMManager.isLoading && LLMManager.availableModels.length > 0
@@ -178,24 +228,24 @@ Dialog {
                                     Layout.fillWidth: true
                                     spacing: 10
 
-                                    Local.ThemedButton {
+                                    SettingsButton {
                                         text: LLMManager.isLoading ? "Loading..." : "Load Model"
                                         enabled: !LLMManager.isLoading && modelCombo.currentIndex >= 0 &&
                                                  LLMManager.availableModels.length > 0
                                         onClicked: LLMManager.loadModel(modelCombo.currentText)
                                     }
-                                    Local.ThemedButton {
+                                    SettingsButton {
                                         text: "Load from file…"
                                         enabled: !LLMManager.isLoading
                                         onClicked: LLMManager.browseForModelFile()
                                     }
-                                    Local.ThemedButton {
+                                    SettingsButton {
                                         text: "Refresh"
                                         enabled: !LLMManager.isLoading
                                         onClicked: LLMManager.scanForModels()
                                     }
                                     Item { Layout.fillWidth: true }
-                                    Local.ThemedButton {
+                                    SettingsButton {
                                         text: "Open Models Folder"
                                         onClicked: Qt.openUrlExternally(LLMManager.modelsDirectoryUrl)
                                     }
@@ -209,164 +259,157 @@ Dialog {
             }
 
             // ============ Download Tab ============
-            ScrollView {
+            ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                clip: true
+                spacing: 12
 
-                Flickable {
-                    contentWidth: parent.width
-                    contentHeight: downloadCol.implicitHeight
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 20
+                    Layout.leftMargin: tabMargin
+                    Layout.rightMargin: tabMargin
+                    spacing: 10
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Recommended Models"
+                        font.pointSize: 12
+                        font.bold: true
+                        color: textColor
+                    }
+                    SettingsButton {
+                        text: "Remove All"
+                        enabled: !ModelDownloader.isDownloading && LLMManager.availableModels.length > 0
+                        onClicked: removeAllLlmModelsDialog.open()
+                    }
+                    SettingsButton {
+                        text: "Open Folder"
+                        onClicked: Qt.openUrlExternally(LLMManager.modelsDirectoryUrl)
+                    }
+                }
+
+                ListView {
+                    id: modelListView
+                    Layout.leftMargin: tabMargin
+                    Layout.rightMargin: tabMargin
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    model: LLMManager.recommendedModels
+
+                    delegate: Rectangle {
+                        width: modelListView.width
+                        height: Math.max(80, details.implicitHeight + 24)
+                        color: modelListView.currentIndex === index ? selectedFill : (index % 2 === 0 ? "transparent" : panelColor)
+                        border.color: modelListView.currentIndex === index ? accentColor : "transparent"
+                        border.width: modelListView.currentIndex === index ? 1 : 0
+                        radius: 4
+
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: modelListView.currentIndex = index
+                        }
+
+                        RowLayout {
+                            id: details
+                            anchors.fill: parent
+                            anchors.margins: 12
+                            spacing: 12
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 4
+
+                                Text {
+                                    text: modelData.name
+                                    font.pointSize: 11
+                                    font.bold: true
+                                    color: modelData.isDownloaded ? readyText : textColor
+                                }
+                                Text {
+                                    text: modelData.description
+                                    font.pixelSize: 12
+                                    color: secondaryText
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    text: formatSize(modelData.size) + (modelData.isDownloaded ? "  [Downloaded]" : "")
+                                    font.pixelSize: 12
+                                    color: modelData.isDownloaded ? readyText : secondaryText
+                                }
+                            }
+
+                            // Same affordance as the QtMeshEditor Models tab: free the disk
+                            // space of a downloaded GGUF (unloads it first if it is active).
+                            SettingsButton {
+                                text: "Delete"
+                                visible: modelData.isDownloaded
+                                enabled: !ModelDownloader.isDownloading
+                                onClicked: {
+                                    aiSettingsDialog.pendingDeleteLlmFile = modelData.fileName
+                                    aiSettingsDialog.pendingDeleteLlmName = modelData.name
+                                    removeLlmModelDialog.open()
+                                }
+                            }
+                        }
+                    }
+
+                    ScrollBar.vertical: ScrollBar { active: true }
+                }
+
+                // Download Progress
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: tabMargin
+                    Layout.rightMargin: tabMargin
+                    Layout.bottomMargin: 8
+                    implicitHeight: ModelDownloader.isDownloading ? 76 : 48
+                    color: panelColor
+                    border.color: borderColor
+                    border.width: 1
+                    radius: 4
+                    visible: ModelDownloader.isDownloading || downloadButton.enabled
 
                     ColumnLayout {
-                        id: downloadCol
-                        width: parent.width - tabMargin * 2
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        spacing: 12
-
-                        Item { Layout.preferredHeight: 8 }
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 8
 
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 10
+
+                            SettingsButton {
+                                id: downloadButton
+                                text: ModelDownloader.isDownloading ? "Cancel" : "Download Selected"
+                                enabled: modelListView.currentIndex >= 0
+                                onClicked: {
+                                    if (ModelDownloader.isDownloading) {
+                                        ModelDownloader.cancelDownload()
+                                    } else {
+                                        var model = LLMManager.recommendedModels[modelListView.currentIndex]
+                                        var destPath = LLMManager.modelsDirectory + "/" + model.fileName
+                                        ModelDownloader.startDownload(model.url, destPath, model.name)
+                                    }
+                                }
+                            }
+                            Item { Layout.fillWidth: true }
                             Text {
-                                Layout.fillWidth: true
-                                text: "Recommended Models"
-                                font.pointSize: 12
-                                font.bold: true
+                                text: ModelDownloader.isDownloading ?
+                                      formatSize(ModelDownloader.bytesReceived) + " / " +
+                                      formatSize(ModelDownloader.bytesTotal) + " (" +
+                                      formatSize(ModelDownloader.downloadSpeed) + "/s)" : ""
+                                font.pixelSize: 12
                                 color: textColor
                             }
-                            Local.ThemedButton {
-                                text: "Remove All"
-                                enabled: !ModelDownloader.isDownloading && LLMManager.availableModels.length > 0
-                                onClicked: removeAllLlmModelsDialog.open()
-                            }
-                            Local.ThemedButton {
-                                text: "Open Folder"
-                                onClicked: Qt.openUrlExternally(LLMManager.modelsDirectoryUrl)
-                            }
                         }
 
-                        ListView {
-                            id: modelListView
+                        ProgressBar {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: Math.min(contentHeight, 350)
-                            clip: true
-                            model: LLMManager.recommendedModels
-
-                            delegate: Rectangle {
-                                width: modelListView.width
-                                height: 80
-                                color: modelListView.currentIndex === index ? highlightColor : (index % 2 === 0 ? "transparent" : Qt.rgba(0,0,0,0.03))
-                                border.color: modelListView.currentIndex === index ? borderColor : "transparent"
-                                border.width: modelListView.currentIndex === index ? 1 : 0
-                                radius: 4
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onClicked: modelListView.currentIndex = index
-                                }
-
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 12
-                                    spacing: 12
-
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 4
-
-                                        Text {
-                                            text: modelData.name
-                                            font.pointSize: 11
-                                            font.bold: true
-                                            color: modelData.isDownloaded ? "#4caf50" : textColor
-                                        }
-                                        Text {
-                                            text: modelData.description
-                                            font.pointSize: 9
-                                            color: Qt.darker(textColor, 1.3)
-                                            wrapMode: Text.WordWrap
-                                            Layout.fillWidth: true
-                                        }
-                                        Text {
-                                            text: formatSize(modelData.size) + (modelData.isDownloaded ? "  [Downloaded]" : "")
-                                            font.pointSize: 9
-                                            color: modelData.isDownloaded ? "#4caf50" : Qt.darker(textColor, 1.5)
-                                        }
-                                    }
-
-                                    // Same affordance as the QtMeshEditor Models tab: free the disk
-                                    // space of a downloaded GGUF (unloads it first if it is active).
-                                    Local.ThemedButton {
-                                        text: "Delete"
-                                        visible: modelData.isDownloaded
-                                        enabled: !ModelDownloader.isDownloading
-                                        onClicked: {
-                                            aiSettingsDialog.pendingDeleteLlmFile = modelData.fileName
-                                            aiSettingsDialog.pendingDeleteLlmName = modelData.name
-                                            removeLlmModelDialog.open()
-                                        }
-                                    }
-                                }
-                            }
-
-                            ScrollBar.vertical: ScrollBar { active: true }
+                            from: 0; to: 1
+                            value: ModelDownloader.downloadProgress
+                            visible: ModelDownloader.isDownloading
                         }
-
-                        // Download Progress
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 80
-                            color: panelColor
-                            border.color: borderColor
-                            border.width: 1
-                            radius: 4
-                            visible: ModelDownloader.isDownloading || downloadButton.enabled
-
-                            ColumnLayout {
-                                anchors.fill: parent
-                                anchors.margins: 10
-                                spacing: 8
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-
-                                    Local.ThemedButton {
-                                        id: downloadButton
-                                        text: ModelDownloader.isDownloading ? "Cancel" : "Download Selected"
-                                        enabled: modelListView.currentIndex >= 0
-                                        onClicked: {
-                                            if (ModelDownloader.isDownloading) {
-                                                ModelDownloader.cancelDownload()
-                                            } else {
-                                                var model = LLMManager.recommendedModels[modelListView.currentIndex]
-                                                var destPath = LLMManager.modelsDirectory + "/" + model.fileName
-                                                ModelDownloader.startDownload(model.url, destPath, model.name)
-                                            }
-                                        }
-                                    }
-                                    Item { Layout.fillWidth: true }
-                                    Text {
-                                        text: ModelDownloader.isDownloading ?
-                                              formatSize(ModelDownloader.bytesReceived) + " / " +
-                                              formatSize(ModelDownloader.bytesTotal) + " (" +
-                                              formatSize(ModelDownloader.downloadSpeed) + "/s)" : ""
-                                        font.pointSize: 9
-                                        color: textColor
-                                    }
-                                }
-
-                                ProgressBar {
-                                    Layout.fillWidth: true
-                                    from: 0; to: 1
-                                    value: ModelDownloader.downloadProgress
-                                    visible: ModelDownloader.isDownloading
-                                }
-                            }
-                        }
-
-                        Item { Layout.preferredHeight: 10 }
                     }
                 }
             }
@@ -395,27 +438,27 @@ Dialog {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: "QtMeshEditor Models"
+                                text: "QtMesh Editor Models"
                                 font.pointSize: 12
                                 font.bold: true
                                 color: textColor
                             }
-                            Local.ThemedButton {
+                            SettingsButton {
                                 text: "Refresh"
                                 enabled: !AIModelCatalog.busy
                                 onClicked: AIModelCatalog.refresh()
                             }
-                            Local.ThemedButton {
+                            SettingsButton {
                                 text: "Download All"
                                 enabled: !AIModelCatalog.busy
                                 onClicked: AIModelCatalog.downloadAllModels()
                             }
-                            Local.ThemedButton {
+                            SettingsButton {
                                 text: "Remove All"
                                 enabled: !AIModelCatalog.busy
                                 onClicked: removeAllQtMeshModelsDialog.open()
                             }
-                            Local.ThemedButton {
+                            SettingsButton {
                                 text: "Open Folder"
                                 onClicked: Qt.openUrlExternally(AIModelCatalog.modelsRootUrl())
                             }
@@ -451,10 +494,10 @@ Dialog {
                                         text: formatSize(ModelDownloader.bytesReceived) + " / " +
                                               formatSize(ModelDownloader.bytesTotal) + " (" +
                                               formatSize(ModelDownloader.downloadSpeed) + "/s)"
-                                        font.pointSize: 9
-                                        color: Qt.darker(textColor, 1.4)
+                                        font.pixelSize: 12
+                                        color: secondaryText
                                     }
-                                    Local.ThemedButton {
+                                    SettingsButton {
                                         text: "Cancel"
                                         visible: AIModelCatalog.busy
                                         onClicked: ModelDownloader.cancelDownload()
@@ -477,8 +520,8 @@ Dialog {
                                 Layout.fillWidth: true
                                 implicitHeight: modelCardCol.implicitHeight + 20
                                 color: panelColor
-                                border.color: modelData.downloaded ? "#4caf50"
-                                             : modelData.partial ? "#ff9800" : borderColor
+                                border.color: modelData.downloaded ? readyText
+                                             : modelData.partial ? pendingText : borderColor
                                 border.width: 1
                                 radius: 4
 
@@ -501,6 +544,8 @@ Dialog {
                                                 spacing: 8
 
                                                 Text {
+                                                    Layout.fillWidth: true
+                                                    wrapMode: Text.WordWrap
                                                     text: modelData.name
                                                     color: textColor
                                                     font.pointSize: 11
@@ -510,19 +555,19 @@ Dialog {
                                                     width: statusText.implicitWidth + 14
                                                     height: 22
                                                     radius: 3
-                                                    color: modelData.downloaded ? "#e8f5e9"
-                                                         : modelData.partial ? "#fff3e0" : Qt.rgba(0,0,0,0.04)
-                                                    border.color: modelData.downloaded ? "#4caf50"
-                                                                : modelData.partial ? "#ff9800" : borderColor
+                                                    color: modelData.downloaded ? readyFill
+                                                         : modelData.partial ? pendingFill : backgroundColor
+                                                    border.color: modelData.downloaded ? readyText
+                                                                : modelData.partial ? pendingText : borderColor
                                                     Text {
                                                         id: statusText
                                                         anchors.centerIn: parent
                                                         text: modelData.downloaded ? "Downloaded"
                                                               : modelData.partial ? "Partial"
                                                               : !modelData.available ? "Unavailable in this build" : "Not downloaded"
-                                                        color: modelData.downloaded ? "#2e7d32"
-                                                             : modelData.partial ? "#e65100" : textColor
-                                                        font.pointSize: 8
+                                                        color: modelData.downloaded ? readyText
+                                                             : modelData.partial ? pendingText : textColor
+                                                        font.pixelSize: 11
                                                     }
                                                 }
                                             }
@@ -532,13 +577,13 @@ Dialog {
                                                 text: modelData.feature + " · " + modelData.size + " · " +
                                                       modelData.presentFiles + "/" + modelData.totalFiles + " files" +
                                                       (modelData.installedBytes > 0 ? " · " + formatSize(modelData.installedBytes) + " installed" : "")
-                                                color: Qt.darker(textColor, 1.35)
-                                                font.pointSize: 9
+                                                color: secondaryText
+                                                font.pixelSize: 12
                                                 elide: Text.ElideRight
                                             }
                                         }
 
-                                        Local.ThemedButton {
+                                        SettingsButton {
                                             text: modelData.available ? "Download" : "Unavailable"
                                             enabled: modelData.available && !modelData.downloaded && !AIModelCatalog.busy
                                             onClicked: AIModelCatalog.downloadModel(modelData.id)
@@ -549,7 +594,7 @@ Dialog {
                                                         : modelData.downloaded ? "Already downloaded"
                                                         : "Another download is in progress"
                                         }
-                                        Local.ThemedButton {
+                                        SettingsButton {
                                             text: "Delete"
                                             enabled: (modelData.downloaded || modelData.partial) && !AIModelCatalog.busy
                                             onClicked: {
@@ -563,8 +608,8 @@ Dialog {
                                     Text {
                                         Layout.fillWidth: true
                                         text: modelData.description
-                                        color: Qt.darker(textColor, 1.25)
-                                        font.pointSize: 9
+                                        color: secondaryText
+                                        font.pixelSize: 12
                                         wrapMode: Text.WordWrap
                                     }
 
@@ -572,8 +617,8 @@ Dialog {
                                         Layout.fillWidth: true
                                         visible: !modelData.available
                                         text: modelData.buildRequirement
-                                        color: "#b71c1c"
-                                        font.pointSize: 9
+                                        color: errorText
+                                        font.pixelSize: 12
                                         wrapMode: Text.WordWrap
                                     }
                                 }
@@ -602,6 +647,142 @@ Dialog {
                         spacing: 15
 
                         Item { Layout.preferredHeight: 8 }
+
+                        GroupBox {
+                            Layout.fillWidth: true
+                            title: qsTr("Meshy · Image to 3D")
+
+                            ColumnLayout {
+                                width: parent.width
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    color: aiSettingsDialog.textColor
+                                    text: MeshGenController.meshyEnvironment
+                                        ? qsTr("Using MESHY_API_KEY. It takes precedence over a saved key.")
+                                        : MeshGenController.meshyLegacy
+                                            ? qsTr("Your old key is stored unencrypted. Move it to the OS credential store or remove it.")
+                                            : qsTr("Meshy uploads images and spends account credits. Save your API key in the OS credential store or set MESHY_API_KEY.")
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    TextField {
+                                        id: meshyKey
+                                        objectName: "meshyKeyInput"
+                                        Layout.fillWidth: true
+                                        visible: !MeshGenController.meshyEnvironment
+                                        echoMode: TextInput.Password
+                                        placeholderText: MeshGenController.meshySaved
+                                            ? qsTr("Key saved · enter a replacement") : qsTr("Meshy API key")
+                                        color: aiSettingsDialog.textColor
+                                        placeholderTextColor: secondaryText
+                                        background: Rectangle {
+                                            radius: 5
+                                            color: panelColor
+                                            border.color: meshyKey.activeFocus ? accentColor : borderColor
+                                        }
+                                    }
+                                    SettingsButton {
+                                        visible: meshyKey.visible
+                                        text: qsTr("Save key")
+                                        enabled: meshyKey.text.trim().length > 0
+                                        onClicked: {
+                                            meshyError.visible = !MeshGenController.saveMeshyKey(meshyKey.text)
+                                            meshyKey.clear()
+                                        }
+                                    }
+                                    SettingsButton {
+                                        visible: MeshGenController.meshyLegacy && !MeshGenController.meshyEnvironment
+                                        text: qsTr("Move to OS storage")
+                                        onClicked: meshyError.visible = !MeshGenController.migrateMeshyKey()
+                                    }
+                                    SettingsButton {
+                                        visible: MeshGenController.meshySaved
+                                        text: qsTr("Remove saved key")
+                                        onClicked: {
+                                            meshyError.visible = !MeshGenController.saveMeshyKey("")
+                                            meshyKey.clear()
+                                        }
+                                    }
+                                }
+                                Text {
+                                    id: meshyError
+                                    visible: false
+                                    color: aiSettingsDialog.errorText
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("Could not update the credential store. Unlock it or use MESHY_API_KEY. Linux requires secret-tool.")
+                                }
+                            }
+                        }
+
+                        GroupBox {
+                            Layout.fillWidth: true
+                            title: qsTr("Rodin · Image to 3D")
+
+                            ColumnLayout {
+                                width: parent.width
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    color: aiSettingsDialog.textColor
+                                    text: MeshGenController.rodinEnvironment
+                                        ? (MeshGenController.rodinPersonal
+                                            ? qsTr("RODIN_API_KEY overrides the saved key. Each upload may spend personal credits.")
+                                            : qsTr("RODIN_API_KEY selects the public trial. Usage and rate limits apply."))
+                                        : MeshGenController.rodinSaved
+                                            ? qsTr("Personal key saved in the OS credential store. Each upload may spend credits. Remove the key to return to the public trial.")
+                                            : qsTr("Public trial · No key needed. Usage and rate limits apply. Availability is not guaranteed. Save a personal key to use your own credits.")
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    TextField {
+                                        id: rodinKey
+                                        objectName: "rodinKeyInput"
+                                        Layout.fillWidth: true
+                                        visible: !MeshGenController.rodinEnvironment
+                                        echoMode: TextInput.Password
+                                        inputMethodHints: Qt.ImhHiddenText | Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
+                                        placeholderText: MeshGenController.rodinSaved
+                                            ? qsTr("Key saved · enter a replacement") : qsTr("Rodin API key")
+                                        color: aiSettingsDialog.textColor
+                                        placeholderTextColor: secondaryText
+                                        background: Rectangle {
+                                            radius: 5
+                                            color: panelColor
+                                            border.color: rodinKey.activeFocus ? accentColor : borderColor
+                                        }
+                                    }
+                                    SettingsButton {
+                                        objectName: "rodinSaveKey"
+                                        visible: rodinKey.visible
+                                        text: qsTr("Save key")
+                                        enabled: rodinKey.text.trim().length > 0
+                                        onClicked: {
+                                            rodinError.visible = !MeshGenController.saveRodinKey(rodinKey.text)
+                                            rodinKey.clear()
+                                        }
+                                    }
+                                    SettingsButton {
+                                        objectName: "rodinRemoveKey"
+                                        visible: MeshGenController.rodinSaved
+                                        text: qsTr("Remove saved key")
+                                        onClicked: {
+                                            rodinError.visible = !MeshGenController.saveRodinKey("")
+                                            rodinKey.clear()
+                                        }
+                                    }
+                                }
+                                Text {
+                                    id: rodinError
+                                    visible: false
+                                    color: aiSettingsDialog.errorText
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("Could not update the personal key. Check the key and unlock the OS credential store, or use RODIN_API_KEY. Linux requires secret-tool.")
+                                }
+                            }
+                        }
 
                         GroupBox {
                             Layout.fillWidth: true
@@ -686,9 +867,9 @@ Dialog {
                                 Text {
                                     Layout.fillWidth: true
                                     text: OnnxRuntimeSettings.gpuProviderNote
-                                    font.pointSize: 9
-                                    color: OnnxRuntimeSettings.gpuProviderReady ? "#2e7d32"
-                                          : (OnnxRuntimeSettings.preferGpu ? "#e65100" : Qt.darker(textColor, 1.3))
+                                    font.pixelSize: 12
+                                    color: OnnxRuntimeSettings.gpuProviderReady ? readyText
+                                          : (OnnxRuntimeSettings.preferGpu ? pendingText : secondaryText)
                                     wrapMode: Text.WordWrap
                                 }
                             }
@@ -707,7 +888,7 @@ Dialog {
                                     text: LLMManager.modelsDirectory
                                     readOnly: true
                                 }
-                                Local.ThemedButton {
+                                SettingsButton {
                                     text: "Browse..."
                                     onClicked: LLMManager.browseForModelsDirectory()
                                 }
@@ -740,15 +921,15 @@ Dialog {
                                     Layout.fillWidth: true
                                     wrapMode: Text.Wrap
                                     text: "No model is loaded when the app starts, so the AI uses no memory until you open the chat. Switch or unload models from the chat header."
-                                    font.pointSize: 9
-                                    color: Qt.darker(textColor, 1.3)
+                                    font.pixelSize: 12
+                                    color: secondaryText
                                 }
 
                                 Text {
                                     visible: LLMManager.lastModelName !== ""
                                     text: "Last model: " + LLMManager.lastModelName
-                                    font.pointSize: 9
-                                    color: Qt.darker(textColor, 1.3)
+                                    font.pixelSize: 12
+                                    color: secondaryText
                                 }
                             }
                         }
@@ -756,9 +937,9 @@ Dialog {
                         Text {
                             Layout.fillWidth: true
                             text: "Note: LLM settings take effect when loading a new model. ONNX GPU preference applies to newly created ONNX sessions."
-                            font.pointSize: 9
+                            font.pixelSize: 12
                             font.italic: true
-                            color: Qt.darker(textColor, 1.5)
+                            color: secondaryText
                             wrapMode: Text.WordWrap
                         }
 
@@ -786,51 +967,12 @@ Dialog {
 
                         Item { Layout.preferredHeight: 8 }
 
-                        // SD Model Status
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 60
-                            color: SDManager.modelLoaded ? "#e8f5e9" : "#fff3e0"
-                            border.color: SDManager.modelLoaded ? "#4caf50" : "#ff9800"
-                            border.width: 1
-                            radius: 4
-
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.margins: 10
-                                spacing: 10
-
-                                Rectangle {
-                                    width: 12; height: 12; radius: 6
-                                    color: SDManager.modelLoaded ? "#4caf50" :
-                                           SDManager.isLoading ? "#ff9800" : "#9e9e9e"
-
-                                    SequentialAnimation on opacity {
-                                        running: SDManager.isLoading
-                                        loops: Animation.Infinite
-                                        NumberAnimation { to: 0.3; duration: 500 }
-                                        NumberAnimation { to: 1.0; duration: 500 }
-                                    }
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: SDManager.isLoading ? "Loading SD model..." :
-                                          SDManager.modelLoaded ? "SD Model loaded: " + SDManager.currentModelName :
-                                          "No SD model loaded"
-                                    color: textColor
-                                    font.pointSize: 11
-                                }
-
-                                Local.ThemedButton {
-                                    text: "Unload"
-                                    visible: SDManager.modelLoaded && !SDManager.isLoading
-                                    onClicked: SDManager.unloadModel()
-                                }
-                            }
+                        ModelStatus {
+                            manager: SDManager
+                            message: loading ? "Loading SD model…"
+                                : ready ? "SD Model loaded: " + manager.currentModelName : "No SD model loaded"
                         }
 
-                        // SD Model Selection
                         GroupBox {
                             Layout.fillWidth: true
                             title: "Available Image Models"
@@ -839,8 +981,10 @@ Dialog {
                                 anchors.fill: parent
                                 spacing: 10
 
-                                ComboBox {
+                                ThemedComboBox {
                                     id: sdModelCombo
+                                    objectName: "imageModelPicker"
+                                    implicitHeight: 36
                                     Layout.fillWidth: true
                                     model: SDManager.availableModels
                                     enabled: !SDManager.isLoading && SDManager.availableModels.length > 0
@@ -852,19 +996,19 @@ Dialog {
                                     Layout.fillWidth: true
                                     spacing: 10
 
-                                    Local.ThemedButton {
+                                    SettingsButton {
                                         text: SDManager.isLoading ? "Loading..." : "Load Model"
                                         enabled: !SDManager.isLoading && sdModelCombo.currentIndex >= 0 &&
                                                  SDManager.availableModels.length > 0
                                         onClicked: SDManager.loadModel(sdModelCombo.currentText)
                                     }
-                                    Local.ThemedButton {
+                                    SettingsButton {
                                         text: "Refresh"
                                         enabled: !SDManager.isLoading
                                         onClicked: SDManager.scanForModels()
                                     }
                                     Item { Layout.fillWidth: true }
-                                    Local.ThemedButton {
+                                    SettingsButton {
                                         text: "Open Folder"
                                         onClicked: Qt.openUrlExternally("file://" + SDManager.modelsDirectory)
                                     }
@@ -889,9 +1033,9 @@ Dialog {
 
                             delegate: Rectangle {
                                 width: sdModelListView.width
-                                height: 80
-                                color: sdModelListView.currentIndex === index ? highlightColor : (index % 2 === 0 ? "transparent" : Qt.rgba(0,0,0,0.03))
-                                border.color: sdModelListView.currentIndex === index ? borderColor : "transparent"
+                                height: Math.max(80, details.implicitHeight + 24)
+                                color: sdModelListView.currentIndex === index ? selectedFill : (index % 2 === 0 ? "transparent" : panelColor)
+                                border.color: sdModelListView.currentIndex === index ? accentColor : "transparent"
                                 border.width: sdModelListView.currentIndex === index ? 1 : 0
                                 radius: 4
 
@@ -901,6 +1045,7 @@ Dialog {
                                 }
 
                                 RowLayout {
+                                    id: details
                                     anchors.fill: parent
                                     anchors.margins: 12
                                     spacing: 12
@@ -913,19 +1058,19 @@ Dialog {
                                             text: modelData.name
                                             font.pointSize: 11
                                             font.bold: true
-                                            color: modelData.isDownloaded ? "#4caf50" : textColor
+                                            color: modelData.isDownloaded ? readyText : textColor
                                         }
                                         Text {
                                             text: modelData.description
-                                            font.pointSize: 9
-                                            color: Qt.darker(textColor, 1.3)
+                                            font.pixelSize: 12
+                                            color: secondaryText
                                             wrapMode: Text.WordWrap
                                             Layout.fillWidth: true
                                         }
                                         Text {
                                             text: formatSize(modelData.size) + (modelData.isDownloaded ? "  [Downloaded]" : "")
-                                            font.pointSize: 9
-                                            color: modelData.isDownloaded ? "#4caf50" : Qt.darker(textColor, 1.5)
+                                            font.pixelSize: 12
+                                            color: modelData.isDownloaded ? readyText : secondaryText
                                         }
                                     }
                                 }
@@ -951,7 +1096,7 @@ Dialog {
                                 RowLayout {
                                     Layout.fillWidth: true
 
-                                    Local.ThemedButton {
+                                    SettingsButton {
                                         id: sdDownloadButton
                                         text: ModelDownloader.isDownloading ? "Cancel" : "Download Selected"
                                         enabled: sdModelListView.currentIndex >= 0
@@ -971,7 +1116,7 @@ Dialog {
                                               formatSize(ModelDownloader.bytesReceived) + " / " +
                                               formatSize(ModelDownloader.bytesTotal) + " (" +
                                               formatSize(ModelDownloader.downloadSpeed) + "/s)" : ""
-                                        font.pointSize: 9
+                                        font.pixelSize: 12
                                         color: textColor
                                     }
                                 }
@@ -1021,7 +1166,7 @@ Dialog {
                                     }
                                     Text {
                                         text: "distilled model; 8 resolves hands, 12+ invents extra objects"
-                                        color: textColor; opacity: 0.6
+                                        color: secondaryText
                                         font.pixelSize: 10
                                         wrapMode: Text.Wrap
                                         Layout.fillWidth: true
@@ -1042,7 +1187,7 @@ Dialog {
                                     }
                                     Text {
                                         text: "distilled model; 16 is the documented default"
-                                        color: textColor; opacity: 0.6
+                                        color: secondaryText
                                         font.pixelSize: 10
                                         wrapMode: Text.Wrap
                                         Layout.fillWidth: true
@@ -1140,7 +1285,7 @@ Dialog {
 
         Text {
             width: 360
-            text: "Remove all downloaded QtMeshEditor model files?"
+            text: "Remove all downloaded QtMesh Editor model files?"
             color: textColor
             wrapMode: Text.WordWrap
         }
@@ -1164,7 +1309,7 @@ Dialog {
 
             Item { Layout.fillWidth: true }
 
-            Local.ThemedButton {
+            SettingsButton {
                 text: "Close"
                 onClicked: aiSettingsDialog.accept()
             }

@@ -38,7 +38,7 @@ const char* kOgreHsDataKey = "HS_SRS_DATA";
 bool materialHasImprint(Ogre::Entity* entity)
 {
     // Ogre imprints on Technique(0)'s bindings (not a pass) —
-    // verified against v14.5.2 imprintSkeletonData.
+    // verified against v14.5.2 and v14.6.4 imprintSkeletonData.
     for (size_t i = 0; i < entity->getNumSubEntities(); ++i) {
         const auto& mat = entity->getSubEntity(i)->getMaterial();
         if (!mat || mat->getNumTechniques() == 0)

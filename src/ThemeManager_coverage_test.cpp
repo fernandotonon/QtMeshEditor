@@ -42,39 +42,36 @@ protected:
 TEST_F(ThemeManagerPrefCoverageTests, DarkBranchSetsWindowAndHighlight) {
     ThemeManager::applyThemePreference(QStringLiteral("dark"));
     const QPalette& p = app->palette();
-    EXPECT_EQ(p.color(QPalette::Window), QColor(53, 53, 53));
-    EXPECT_EQ(p.color(QPalette::Highlight), QColor(42, 130, 218));
+    EXPECT_EQ(p.color(QPalette::Window), QColor("#24272d"));
+    EXPECT_EQ(p.color(QPalette::Highlight), QColor("#285d9a"));
 }
 
 TEST_F(ThemeManagerPrefCoverageTests, DarkBranchSetsFullPalette) {
     ThemeManager::applyThemePreference(QStringLiteral("dark"));
     const QPalette& p = app->palette();
-    EXPECT_EQ(p.color(QPalette::WindowText), QColor(Qt::white));
-    EXPECT_EQ(p.color(QPalette::Base), QColor(35, 35, 35));
-    EXPECT_EQ(p.color(QPalette::AlternateBase), QColor(53, 53, 53));
-    EXPECT_EQ(p.color(QPalette::ToolTipBase), QColor(25, 25, 25));
-    EXPECT_EQ(p.color(QPalette::Text), QColor(Qt::white));
-    EXPECT_EQ(p.color(QPalette::Button), QColor(53, 53, 53));
-    EXPECT_EQ(p.color(QPalette::ButtonText), QColor(Qt::white));
-    EXPECT_EQ(p.color(QPalette::Link), QColor(42, 130, 218));
-    EXPECT_EQ(p.color(QPalette::HighlightedText), QColor(Qt::black));
+    EXPECT_EQ(p.color(QPalette::WindowText), QColor("#f0f3f8"));
+    EXPECT_EQ(p.color(QPalette::Base), QColor("#2e323a"));
+    EXPECT_EQ(p.color(QPalette::AlternateBase), QColor("#2e323a"));
+    EXPECT_EQ(p.color(QPalette::ToolTipBase), QColor("#2e323a"));
+    EXPECT_EQ(p.color(QPalette::Text), QColor("#f0f3f8"));
+    EXPECT_EQ(p.color(QPalette::Button), QColor("#3c434f"));
+    EXPECT_EQ(p.color(QPalette::ButtonText), QColor("#f0f3f8"));
+    EXPECT_EQ(p.color(QPalette::Link), QColor("#94c6ff"));
+    EXPECT_EQ(p.color(QPalette::HighlightedText), QColor("#ffffff"));
 }
 
 // --- "light" branch ----------------------------------------------------------
 
-TEST_F(ThemeManagerPrefCoverageTests, LightBranchSetsGhostwhitePalette) {
+TEST_F(ThemeManagerPrefCoverageTests, LightBranchSetsLightSurfacesAndDarkText) {
     // First drive the palette to a known non-light state so we observe a change.
     ThemeManager::applyThemePreference(QStringLiteral("dark"));
-    ASSERT_EQ(app->palette().color(QPalette::Window), QColor(53, 53, 53));
+    ASSERT_EQ(app->palette().color(QPalette::Window), QColor("#24272d"));
 
     ThemeManager::applyThemePreference(QStringLiteral("light"));
 
-    // QApplication::setPalette(const QColor&) builds a palette whose Window
-    // color is the supplied color (ghostwhite).
-    const QColor ghostwhite(QStringLiteral("ghostwhite"));
-    ASSERT_TRUE(ghostwhite.isValid());
-    EXPECT_EQ(app->palette().color(QPalette::Window), ghostwhite);
-    // ghostwhite is a light color, so themeName() should report "light".
+    EXPECT_EQ(app->palette().color(QPalette::Window), QColor("#f4f6f9"));
+    EXPECT_EQ(app->palette().color(QPalette::ButtonText), QColor("#1b2533"));
+    EXPECT_EQ(app->palette().color(QPalette::Base), QColor("#ffffff"));
     EXPECT_EQ(ThemeManager::instance()->themeName(), QString("light"));
 }
 
@@ -127,18 +124,18 @@ TEST_F(ThemeManagerPrefCoverageTests, CustomBranchWithInvalidStoredValueIsNoOp) 
 
 TEST_F(ThemeManagerPrefCoverageTests, DarkIsTrimmedAndLowercased) {
     ThemeManager::applyThemePreference(QStringLiteral("  Dark  "));
-    EXPECT_EQ(app->palette().color(QPalette::Window), QColor(53, 53, 53));
-    EXPECT_EQ(app->palette().color(QPalette::Highlight), QColor(42, 130, 218));
+    EXPECT_EQ(app->palette().color(QPalette::Window), QColor("#24272d"));
+    EXPECT_EQ(app->palette().color(QPalette::Highlight), QColor("#285d9a"));
 }
 
 TEST_F(ThemeManagerPrefCoverageTests, LightMixedCaseIsNormalized) {
     ThemeManager::applyThemePreference(QStringLiteral("dark"));
-    ASSERT_EQ(app->palette().color(QPalette::Window), QColor(53, 53, 53));
+    ASSERT_EQ(app->palette().color(QPalette::Window), QColor("#24272d"));
 
     ThemeManager::applyThemePreference(QStringLiteral("\tLiGhT\n"));
 
     EXPECT_EQ(app->palette().color(QPalette::Window),
-              QColor(QStringLiteral("ghostwhite")));
+              QColor(QStringLiteral("#f4f6f9")));
 }
 
 TEST_F(ThemeManagerPrefCoverageTests, CustomMixedCaseAndWhitespaceIsNormalized) {

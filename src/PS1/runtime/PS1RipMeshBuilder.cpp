@@ -473,7 +473,6 @@ void writeSubMesh(const ReconstructedSubMesh &sub, Ogre::SubMesh *ogreSub)
     decl->addElement(0, offset, Ogre::VET_FLOAT3, Ogre::VES_NORMAL);
     offset += Ogre::VertexElement::getTypeSize(Ogre::VET_FLOAT3);
     decl->addElement(0, offset, Ogre::VET_FLOAT2, Ogre::VES_TEXTURE_COORDINATES);
-    offset += Ogre::VertexElement::getTypeSize(Ogre::VET_FLOAT2);
     decl->addElement(1, 0, Ogre::VET_COLOUR, Ogre::VES_DIFFUSE);
 
     const size_t stride0 = decl->getVertexSize(0);
@@ -518,7 +517,7 @@ void writeSubMesh(const ReconstructedSubMesh &sub, Ogre::SubMesh *ogreSub)
 }
 
 bool buildMeshResources(const ReconstructedMesh &mesh, const QString &captureId,
-                        const CaptureSnapshot *textureSource, TextureBuildContext *ctx,
+                        const CaptureSnapshot * /*textureSource*/, TextureBuildContext *ctx,
                         Ogre::MeshPtr &ogreMeshOut, Ogre::AxisAlignedBox &localBoundsOut)
 {
     const QString meshName = mesh.meshName + QLatin1Char('_') + captureId;

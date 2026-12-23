@@ -27,7 +27,6 @@ THE SOFTWARE.
 */
 
 #include <QDebug>
-#include <QTimer>
 #include <QCoreApplication>
 #include <QTimer>
 #include <QNativeGestureEvent>
@@ -40,7 +39,9 @@ THE SOFTWARE.
 #include "ViewportSettingsKeys.h"
 
 #include "OgreWidget.h"
+#include <cmath>
 #include "Manager.h"
+#include "OgrePrimarySurface.h"
 #include "SpaceCamera.h"
 #include "EditorViewport.h"
 #include "QtInputManager.h"
@@ -50,6 +51,7 @@ THE SOFTWARE.
 #include "HDR/HdrViewportController.h"
 #include "ShadowController.h"
 #include "ViewportLightSoloController.h"
+#include "MaterialPreviewState.h"
 #include "SentryReporter.h"
 
 namespace {
@@ -125,21 +127,19 @@ static bool brushCursorActive()
     return weights && weights->weightPaintEnabled();
 }
 
-OgreWidget::OgreWidget( QWidget *parent ):
-    QWidget( parent )
+OgreWidget::OgreWidget(int index, QWindow* parent) :
+    QWindow(parent), m_index(index)
 {
-    setAttribute( Qt::WA_PaintOnScreen );
-    setAttribute( Qt::WA_OpaquePaintEvent );
-    setMinimumSize(100,100);
-    setMouseTracking(true);
-
-    setFocusPolicy(Qt::ClickFocus); //one click to get focus
+    connect(this, &QWindow::visibleChanged, this, [this](bool visible) {
+        if (mOgreWindow) mOgreWindow->setActive(visible);
+    });
+    resize(640, 480);
 
     auto applyBrushCursor = [this]() {
         if (brushCursorActive())
-            QWidget::setCursor(vertexPaintBrushCursor());
+            QWindow::setCursor(vertexPaintBrushCursor());
         else
-            QWidget::setCursor(Qt::ArrowCursor);
+            QWindow::setCursor(Qt::ArrowCursor);
     };
     connect(EditModeController::instance(), &EditModeController::vertexPaintChanged,
             this, applyBrushCursor);
@@ -151,70 +151,19 @@ OgreWidget::OgreWidget( QWidget *parent ):
 
 OgreWidget::~OgreWidget()
 {
+    MaterialPreviewState::notifyViewportClosed(this);   // closing a viewport drops its override
     HdrViewportController::getSingleton()->unregisterWidget(this);
     ShadowController::instance()->unregisterViewport(this);
     ViewportLightSoloController::instance()->unregisterWidget(this);
 
-    // Safely clean up OGRE resources
-    // Order is important: remove listeners first, then destroy camera, then detach render target, then remove viewports
-    
-    if(mOgreRoot)
-    {
-        try {
-            // Remove frame listener first
-            mOgreRoot->removeFrameListener(this);
-        } catch (...) {
-            // Ignore exceptions during shutdown
-        }
-    }
-    
-    // Destroy camera BEFORE removing viewports (viewport may reference camera)
-    // This must happen before removing viewports
-    mCamera.reset();
-    
-    if(mOgreWindow)
-    {
-        try {
-            // Remove all viewports (they should be cleared after camera destruction)
-            try {
-                mOgreWindow->removeAllViewports();
-            } catch (...) {
-                // Ignore exceptions during shutdown
-            }
-            
-            // Detach render target from root if root still exists
-            if(mOgreRoot)
-            {
-                try {
-                    mOgreRoot->detachRenderTarget(mOgreWindow);
-                } catch (...) {
-                    // Ignore exceptions during shutdown
-                }
-            }
-            
-            // Deactivate window
-            try {
-                mOgreWindow->setActive(false);
-            } catch (...) {
-                // Ignore exceptions during shutdown
-            }
-            
-            mViewport = nullptr;
-            mOgreWindow = nullptr;
-        } catch (...) {
-            // If something goes wrong, just nullify pointers
-            mViewport = nullptr;
-            mOgreWindow = nullptr;
-        }
-    }
-
+    teardownOgreWindow();
     destroy();
 }
 
 
 int OgreWidget::getIndex() const
 {
-    return (qobject_cast<EditorViewport *>(parent()))->getIndex();
+    return m_index;
 }
 
 QColor OgreWidget::getBackgroundColor() const
@@ -266,14 +215,10 @@ void OgreWidget::initOgreWindow(void)
 {
     mOgreRoot = Manager::getSingleton()->getRoot();
 
+    OgrePrimarySurface::ensure(Manager::getSingleton(), "EditorHidden");
+
     // Get the parameters of the window QT created
-    Ogre::String winHandle;
-#ifdef WIN32
-    // Windows code
-    winHandle = Ogre::StringConverter::toString((unsigned long)(this->parentWidget()->winId()));
-#else
-    winHandle  = Ogre::StringConverter::toString(winId());
-#endif
+    const auto winHandle = Ogre::StringConverter::toString(winId());
 
     Ogre::NameValuePairList params;
 
@@ -299,13 +244,16 @@ void OgreWidget::initOgreWindow(void)
         name+=".";
     }
 
-    mOgreWindow = mOgreRoot->createRenderWindow( name.toStdString().data(),
+    mOgreWindow = mOgreRoot->createRenderWindow( name.toStdString(),
                            width(),
                            height(),
                            false,
                            &params );
 
-    mOgreWindow->setActive(true);
+    // frameEnded draws each exposed surface once with its own lighting pass.
+    mOgreWindow->setAutoUpdated(false);
+    mOgreWindow->setActive(isExposed());
+    mOgreWindow->addListener(this);   // per-viewport material preview override (#615)
 
     mCamera = std::make_unique<SpaceCamera>(this);
 
@@ -335,35 +283,20 @@ void OgreWidget::teardownOgreWindow()
     }
 
     mCamera.reset();
+    m_previewPass.reset();
 
-    if (mOgreWindow)
-    {
-        try {
-            try {
-                mOgreWindow->removeAllViewports();
-            } catch (...) {
-            }
-
-            if (mOgreRoot)
-            {
-                try {
-                    mOgreRoot->detachRenderTarget(mOgreWindow);
-                } catch (...) {
-                }
-            }
-
-            try {
-                mOgreWindow->setActive(false);
-            } catch (...) {
-            }
-
-            mViewport = nullptr;
-            mOgreWindow = nullptr;
-        } catch (...) {
-            mViewport = nullptr;
-            mOgreWindow = nullptr;
-        }
+    if (!mOgreWindow) return;
+    try {
+        mOgreWindow->setActive(false);
+        mOgreWindow->removeListener(this);
+        mOgreWindow->removeAllViewports();
+        // Detaching alone leaks the renderer and its native GL context.
+        if (mOgreRoot) mOgreRoot->destroyRenderTarget(mOgreWindow);
+    } catch (const Ogre::Exception& error) {
+        qWarning() << "Could not destroy viewport" << error.what();
     }
+    mViewport = nullptr;
+    mOgreWindow = nullptr;
 }
 
 void OgreWidget::rebuildRenderWindow()
@@ -404,7 +337,7 @@ void OgreWidget::rebuildRenderWindow()
     }
     if (mCamera)
         mCamera->setAspectRatio((Ogre::Real)width() / (Ogre::Real)height());
-    update();
+    requestUpdate();
 }
 
 bool OgreWidget::frameStarted(const Ogre::FrameEvent& e)
@@ -440,6 +373,16 @@ bool OgreWidget::frameStarted(const Ogre::FrameEvent& e)
     return true;
 }
 
+void OgreWidget::preRenderTargetUpdate(const Ogre::RenderTargetEvent&)
+{
+    m_previewPass = std::make_shared<MaterialPreviewState::ViewportPass>(this);
+}
+
+void OgreWidget::postRenderTargetUpdate(const Ogre::RenderTargetEvent&)
+{
+    m_previewPass.reset();   // puts every material back for the next window
+}
+
 bool OgreWidget::frameRenderingQueued(const Ogre::FrameEvent &e)
 {
     return true;
@@ -448,7 +391,7 @@ bool OgreWidget::frameRenderingQueued(const Ogre::FrameEvent &e)
 bool OgreWidget::frameEnded(const Ogre::FrameEvent& e)
 {
     // Safety check: don't access window if widget is being destroyed
-    if(mOgreWindow && mOgreRoot)
+    if(isExposed() && mOgreWindow && mOgreRoot)
     {
         try {
             mOgreWindow->windowMovedOrResized();
@@ -464,14 +407,11 @@ bool OgreWidget::frameEnded(const Ogre::FrameEvent& e)
     return true;
 }
 
-QPaintEngine* OgreWidget:: paintEngine() const
-{    return nullptr;  }
-
 void OgreWidget::resizeEvent(QResizeEvent *e)
 {
-    QWidget::resizeEvent(e);
+    QWindow::resizeEvent(e);
 
-    if(e->isAccepted())
+    if (!e->size().isEmpty())
     {
         const QSize &newSize = e->size();
         if(mOgreWindow)
@@ -481,18 +421,18 @@ void OgreWidget::resizeEvent(QResizeEvent *e)
         }
         if(mCamera)
             mCamera->setAspectRatio((Ogre::Real)width()/(Ogre::Real)height());
-        update();
+        requestUpdate();
     }
 }
 
 void OgreWidget::moveEvent(QMoveEvent *e)
 {
-    QWidget::moveEvent(e);
+    QWindow::moveEvent(e);
 
     if(e->isAccepted() && mOgreWindow)
     {
         mOgreWindow->windowMovedOrResized();
-        update();
+        requestUpdate();
     }
 }
 
@@ -510,6 +450,11 @@ void OgreWidget::keyReleaseEvent(QKeyEvent *e)
 
 void OgreWidget::wheelEvent(QWheelEvent *e)
 {
+    // During an Edit Mode gizmo drag with proportional / soft selection on, the wheel resizes the falloff radius.
+    if (auto* edit = EditModeController::instance(); edit && edit->liveDragActive()) {
+        const double steps = e->angleDelta().y() / 120.0;
+        if (steps != 0.0 && edit->adjustFalloffRadius(std::pow(1.1, steps))) { e->accept(); return; }
+    }
     QtInputManager::getInstance().wheelEvent(e);
     mCamera->wheelEvent(e);
 }
@@ -526,11 +471,13 @@ bool OgreWidget::event(QEvent *e)
             return true;
         }
     }
-    return QWidget::event(e);
+    return QWindow::event(e);
 }
 
 void OgreWidget::mousePressEvent(QMouseEvent *e)
 {
+    requestActivate();
+    emit focusOnWidget(this);
     QtInputManager::getInstance().mousePressEvent(e);
 
     mCamera->mousePressEvent(e);
@@ -539,7 +486,7 @@ void OgreWidget::mousePressEvent(QMouseEvent *e)
     {
         QCursor cursor = this->cursor();
         cursor.setShape(Qt::SizeAllCursor);
-        QWidget::setCursor(cursor);
+        QWindow::setCursor(cursor);
 
         e->accept();
 
@@ -547,11 +494,11 @@ void OgreWidget::mousePressEvent(QMouseEvent *e)
     else if(e->buttons().testFlag(Qt::LeftButton))
     {
         if (brushCursorActive()) {
-            QWidget::setCursor(vertexPaintBrushCursor());
+            QWindow::setCursor(vertexPaintBrushCursor());
         } else {
             QCursor cursor = this->cursor();
             cursor.setShape(Qt::ClosedHandCursor);
-            QWidget::setCursor(cursor);
+            QWindow::setCursor(cursor);
         }
         e->accept();
     }
@@ -572,9 +519,9 @@ void OgreWidget::mouseMoveEvent(QMouseEvent *e)
         if (edit->isEditModeActive() && edit->vertexPaintEnabled())
             edit->updateVertexPaintPreview(this, e->pos());
         if (brushCursorActive()) {
-            QWidget::setCursor(vertexPaintBrushCursor());
+            QWindow::setCursor(vertexPaintBrushCursor());
         } else {
-            QWidget::unsetCursor();
+            QWindow::unsetCursor();
         }
     }
 }
@@ -585,11 +532,11 @@ void OgreWidget::mouseReleaseEvent(QMouseEvent *e)
     mCamera->mouseReleaseEvent(e);
 
     if (brushCursorActive()) {
-        QWidget::setCursor(vertexPaintBrushCursor());
+        QWindow::setCursor(vertexPaintBrushCursor());
     } else {
         QCursor cursor = this->cursor();
         cursor.setShape(Qt::ArrowCursor);
-        QWidget::setCursor(cursor);
+        QWindow::setCursor(cursor);
     }
 }
 
@@ -597,7 +544,6 @@ void OgreWidget::focusInEvent(QFocusEvent* e)
 {
 
     emit focusOnWidget(this);
-    parentWidget()->update(); //required to show the highlight on the DockWidget
     mViewport->setVisibilityMask(SCENE_VISIBILITY_FLAGS | GUI_VISIBILITY_FLAGS);
     e->accept();
 
@@ -606,7 +552,6 @@ void OgreWidget::focusInEvent(QFocusEvent* e)
 void OgreWidget::focusOutEvent(QFocusEvent* e)
 {
 
-    parentWidget()->update(); //required to show the highlight on the DockWidget
     mViewport->setVisibilityMask(SCENE_VISIBILITY_FLAGS);
     e->accept();
 }

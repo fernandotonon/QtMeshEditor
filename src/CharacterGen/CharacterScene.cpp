@@ -342,8 +342,7 @@ Ogre::SceneNode* createCharacterInScene(const Assets& assets, const Params& para
     if (!lashFile.isEmpty()) pruneGeneratedTextures(QFileInfo(lashFile).absolutePath(), QStringLiteral("lash_*.png"), kKeptHairTextures, lashFile);
     if (!eyeFile.isEmpty()) pruneGeneratedTextures(QFileInfo(eyeFile).absolutePath(), QStringLiteral("eye_*.png"), kKeptHairTextures, eyeFile);
     if (!hairFile.isEmpty()) pruneGeneratedTextures(QFileInfo(hairFile).absolutePath(), QStringLiteral("hair_*.png"), kKeptHairTextures, hairFile);
-    for (auto it = node->getAttachedObjectIterator(); it.hasMoreElements();) {
-        Ogre::MovableObject* mo = it.getNext();
+    for (Ogre::MovableObject* mo : node->getAttachedObjects()) {
         if (mo->getMovableType() == "Entity") applyTints(static_cast<Ogre::Entity*>(mo), params, QString::fromStdString(node->getName()), skinFile, hairFile, eyeFile, lashFile);   // node names are unique: a reused material would keep the old tint
     }
     SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.character"),

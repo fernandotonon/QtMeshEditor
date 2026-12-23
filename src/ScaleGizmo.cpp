@@ -9,7 +9,7 @@ const float ScaleGizmo::mSolidThickness = 30.0f;
 const float ScaleGizmo::mCubeSize = 3.0f; // Cube handle is 3x the shaft thickness
 
 ScaleGizmo::ScaleGizmo(Ogre::SceneNode* linkNode, const Ogre::String &name, Ogre::Real scale)
-    : m_pXaxis(nullptr), m_pYaxis(nullptr), m_pZaxis(nullptr), mFade(0.4f), mHighlighted(false)
+    : mFade(0.4f), mHighlighted(false), m_pXaxis(nullptr), m_pYaxis(nullptr), m_pZaxis(nullptr)
 {
     mScale = scale;
 
@@ -39,14 +39,17 @@ ScaleGizmo::ScaleGizmo(Ogre::SceneNode* linkNode, const Ogre::String &name, Ogre
 
 ScaleGizmo::~ScaleGizmo()
 {
-    Ogre::SceneManager* pSceneMgr = m_pXaxis->getParentSceneNode()->getCreator();
+    // Ask each object for its own manager: when the gizmo's node was destroyed
+    // first the axes are only detached, so getParentSceneNode() is null.
     GizmoAxisHelpers::forEachAxis(m_pXaxis, m_pYaxis, m_pZaxis,
-                                  [pSceneMgr](Ogre::ManualObject* axis) {
-                                      pSceneMgr->destroyManualObject(axis);
+                                  [](Ogre::ManualObject* axis) {
+                                      if (!axis) return;
+                                      if (auto* sceneMgr = axis->_getManager())
+                                          sceneMgr->destroyManualObject(axis);
                                   });
 }
 
-void ScaleGizmo::createCube(Ogre::ManualObject* obj, const Ogre::ColourValue& colour,
+void ScaleGizmo::createCube(Ogre::ManualObject* obj, const Ogre::ColourValue& /*colour*/,
                             const Ogre::Vector3& center, float halfSize)
 {
     // 8 vertices of a cube centered at 'center'

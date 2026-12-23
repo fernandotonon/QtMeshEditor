@@ -28,84 +28,68 @@ THE SOFTWARE.
 
 // LCOV_EXCL_START — wraps OgreWidget, requires Ogre render window + display
 
-#include <QtDebug>
-
 #include "EditorViewport.h"
+#include "MaterialPreviewState.h"
 #include "OgreWidget.h"
-#include "ViewportTitleBar.h"
 #include "mainwindow.h"
 
-#include <Ogre.h>
-
-#ifdef __gnu_linux__
-    #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-        #include <QX11Info>
-    #endif
-#endif
-
 EditorViewport::EditorViewport(MainWindow* parent, int index)
-    :QDockWidget(tr("Viewport ") + QString::number(index)), mIndex(index),
-      m_pOgreWidget(nullptr), m_pMainWindow(parent)
+    : QObject(parent), m_index(index), m_mainWindow(parent),
+      m_surface(new OgreWidget(index, parent))
 {
-    // Essential behavior of dock widget
-    setAllowedAreas( Qt::AllDockWidgetAreas);
-    setFeatures( DockWidgetClosable | DockWidgetMovable | DockWidgetFloatable);
-
-    m_pOgreWidget = new OgreWidget(this);
-    m_pOgreWidget->setContentsMargins(0, 0, 0, 0);
-
-    setWidget(m_pOgreWidget);
-    setContentsMargins(0, 0, 0, 0);
-    if (layout())
-        layout()->setContentsMargins(0, 0, 0, 0);
-
-    // Replace Qt's default dock title bar with a compact strip that hosts
-    // the per-viewport display toggles (Show Grid / Show Normals /
-    // Show Mesh Info / Show View Cube). This used to be a free-floating
-    // QQuickWidget overlay
-    // sitting on top of the OgreWidget, but it had to be a top-level Qt::Tool
-    // window to compose correctly over Ogre's WA_PaintOnScreen surface, which
-    // collided with the View Cube and gave us nothing to anchor to in
-    // multi-viewport layouts. Embedding the controls in the title bar is
-    // both simpler and per-viewport by construction.
-    QAction* gridAction     = m_pMainWindow ? m_pMainWindow->actionShowGrid()     : nullptr;
-    QAction* normalsAction  = m_pMainWindow ? m_pMainWindow->actionShowNormals()  : nullptr;
-    QAction* meshInfoAction = m_pMainWindow ? m_pMainWindow->actionShowMeshInfo() : nullptr;
-    QAction* viewCubeAction = m_pMainWindow ? m_pMainWindow->actionShowViewCube() : nullptr;
-    QAction* lightsAction   = m_pMainWindow ? m_pMainWindow->actionShowLightIcons() : nullptr;
-    m_titleBar = new ViewportTitleBar(this, gridAction, normalsAction, meshInfoAction,
-                                      viewCubeAction, lightsAction, this);
-    setTitleBarWidget(m_titleBar);
-    if (layout())
-        layout()->setContentsMargins(0, 0, 0, 0);
+    QQmlEngine::setObjectOwnership(m_surface, QQmlEngine::CppOwnership);
+    connect(MaterialPreviewState::instance(), &MaterialPreviewState::previewStateChanged,
+            this, &EditorViewport::previewChanged);
 }
 
 EditorViewport::~EditorViewport()
 {
-    m_pOgreWidget = nullptr;
-    destroy();
+    delete m_surface;
 }
 
-int EditorViewport::getIndex() const
-{   return mIndex;  }
+OgreWidget* EditorViewport::getOgreWidget() const { return m_surface; }
+QWindow* EditorViewport::surface() const { return m_surface; }
 
-OgreWidget* EditorViewport::getOgreWidget()   const
-{   return m_pOgreWidget;   }
-
-MainWindow*   EditorViewport::getMainWindow() const
-{   return m_pMainWindow;   }
-
-void EditorViewport::paintEvent(QPaintEvent *e)
+bool EditorViewport::manualPreview() const
 {
-    QDockWidget::paintEvent(e);
-    //m_pOgreWidget->update();
-    e->accept();
+    return MaterialPreviewState::instance()->viewportIsManual(m_surface);
 }
 
-void EditorViewport::closeEvent(QCloseEvent *e)
+void EditorViewport::setManualPreview(bool manual)
 {
-    emit widgetAboutToClose(this); // Alert Main Window to rearrange other widget
-    e->accept();
+    auto* state = MaterialPreviewState::instance();
+    if (manual) {
+        state->setViewportManual(m_surface, windowTitle());
+        state->setEditViewport(m_surface);
+    } else {
+        state->setViewportFollow(m_surface);
+    }
 }
 
-// LCOV_EXCL_STOP
+void EditorViewport::inheritPreview(EditorViewport* other)
+{
+    if (!other || other == this) return;
+    auto* state = MaterialPreviewState::instance();
+    state->inheritViewport(m_surface, windowTitle(), other->getOgreWidget());
+    state->setEditViewport(m_surface);
+}
+
+// Keep the native surface parent stable. Reparenting through a transient
+// WindowContainer delegate can invalidate Ogre's external NSView on macOS.
+void EditorViewport::placeIn(QQuickItem* area)
+{
+    m_area = area;
+    syncGeometry();
+}
+
+void EditorViewport::syncGeometry()
+{
+    if (!m_surface) return;
+    const bool show = m_area && m_area->isVisible() && m_area->width() > 0
+                      && m_area->height() > 0 && m_mainWindow->isVisible();
+    if (show) {
+        const QRect rect = m_area->mapRectToScene(m_area->boundingRect()).toRect();
+        if (m_surface->geometry() != rect) m_surface->setGeometry(rect);
+    }
+    if (m_surface->isVisible() != show) m_surface->setVisible(show);
+}

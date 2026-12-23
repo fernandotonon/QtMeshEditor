@@ -753,7 +753,6 @@ private:
     void writeDefinitions()
     {
         // Count object types
-        int defCount = 1; // GlobalSettings always
         int modelCount = (m_mesh ? static_cast<int>(m_mesh->getNumSubMeshes()) : 0); // one mesh model per submesh
         int geomCount = (m_mesh ? static_cast<int>(m_mesh->getNumSubMeshes()) : 0);
         int matCount = 0;
@@ -894,18 +893,6 @@ private:
                            animStackCount + animLayerCount +
                            animCurveNodeCount + animCurveCount;
 
-        defCount += (modelCount > 0 ? 1 : 0);
-        defCount += (geomCount > 0 ? 1 : 0);
-        defCount += (matCount > 0 ? 1 : 0);
-        defCount += (nodeAttrCount > 0 ? 1 : 0);
-        defCount += (deformerCount > 0 ? 1 : 0);
-        defCount += (poseCount > 0 ? 1 : 0);
-        defCount += (textureCount > 0 ? 1 : 0);
-        defCount += (videoCount > 0 ? 1 : 0);
-        defCount += (animStackCount > 0 ? 1 : 0);
-        defCount += (animLayerCount > 0 ? 1 : 0);
-        defCount += (animCurveNodeCount > 0 ? 1 : 0);
-        defCount += (animCurveCount > 0 ? 1 : 0);
 
         m_w.beginNode("Definitions");
         m_w.endProperties();
@@ -1678,6 +1665,8 @@ private:
     {
         std::vector<const Ogre::Pose*> ordered; // preserve deterministic order
         std::set<const Ogre::Pose*> seen;
+        if (!m_mesh || !clip)
+            return ordered;
         const Ogre::PoseList& poseList = m_mesh->getPoseList();
         for (const auto& [handle, track] : clip->_getVertexTrackList())
         {

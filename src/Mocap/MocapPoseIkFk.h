@@ -84,7 +84,8 @@ inline void fkPoseIkJoints(
     const Vec3 head = mid(canonLmPts[7], canonLmPts[8]);
     out[PoseIK::Abdomen] = mid(hip, chest);
     out[PoseIK::Chest] = chest;
-    out[PoseIK::Neck] = out[PoseIK::Neck1] = mid(chest, head);
+    out[PoseIK::Neck] = mid(chest, head);
+    out[PoseIK::Neck1] = out[PoseIK::Neck];
     out[PoseIK::Head] = head;
     struct Chain { int upper, lower, end, a, b, c; };
     const Chain chains[] = {

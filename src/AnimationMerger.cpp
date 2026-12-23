@@ -955,10 +955,11 @@ AnimationMerger::InbetweenResult AnimationMerger::inbetweenAnimation(
             // Non-bracketed: hold the evaluated pose at t0 for both ends so the
             // model still receives a coherent full-skeleton pose, but we won't
             // write keys back to this track.
-            c.startKey = c.endKey = (numKf > 0) ? evalAt(track, t0)
-                                                : SimpleKey{ t0, Ogre::Vector3::ZERO,
-                                                             Ogre::Quaternion::IDENTITY,
-                                                             Ogre::Vector3::UNIT_SCALE };
+            c.endKey = (numKf > 0) ? evalAt(track, t0)
+                                   : SimpleKey{ t0, Ogre::Vector3::ZERO,
+                                                Ogre::Quaternion::IDENTITY,
+                                                Ogre::Vector3::UNIT_SCALE };
+            c.startKey = c.endKey;
         }
         ctxs.push_back(c);
     }
@@ -1025,9 +1026,12 @@ AnimationMerger::InbetweenResult AnimationMerger::inbetweenAnimation(
             const int bi = canonToTrack[cj];
             if (bi >= 0) { packPose(ctxs[bi].startKey, startPose, at);
                            packPose(ctxs[bi].endKey,   endPose,   at); }
-            else { startPose[at+6] = endPose[at+6] = 1.0f;        // identity quat
-                   startPose[at+7] = startPose[at+8] = startPose[at+9] = 1.0f;
-                   endPose[at+7] = endPose[at+8] = endPose[at+9] = 1.0f; }
+            else {
+                startPose[at+6] = 1.0f;                            // identity quat
+                endPose[at+6] = 1.0f;
+                std::fill_n(startPose.begin() + at + 7, 3, 1.0f);  // unit scale
+                std::fill_n(endPose.begin() + at + 7, 3, 1.0f);
+            }
         }
         MotionInbetween::Options opts; opts.gapFrames = gapFrames;
         const MotionInbetween::Result mr =
@@ -1532,12 +1536,12 @@ AnimationMerger::extractCanonicalClips(Ogre::Entity* entity, int fps,
                 anim->apply(skel, std::min(length,
                     static_cast<float>(fStar) / static_cast<float>(fps)));
                 skel->_updateTransforms();
-                Ogre::Vector3 a = Cbind * hlAnim;
+                Ogre::Vector3 aDir = Cbind * hlAnim;
                 Ogre::Vector3 b = Cbind * hlBind;
-                a.y = 0.0f; b.y = 0.0f;
-                if (a.squaredLength() > 1e-9f && b.squaredLength() > 1e-9f)
+                aDir.y = 0.0f; b.y = 0.0f;
+                if (aDir.squaredLength() > 1e-9f && b.squaredLength() > 1e-9f)
                     animFacingSquare =
-                        a.normalisedCopy().dotProduct(b.normalisedCopy())
+                        aDir.normalisedCopy().dotProduct(b.normalisedCopy())
                         > 0.766f;
             }
             if (!animUpright || !animFacingSquare) {
@@ -1814,9 +1818,9 @@ AnimationMerger::extractCanonicalClips(Ogre::Entity* entity, int fps,
                 static_cast<float>(w.x), static_cast<float>(w.y),
                 static_cast<float>(w.z), static_cast<float>(w.w)};
         }
-        const auto dirBetween = [&](int a, int bIdx,
+        const auto dirBetween = [&](int aIdx, int bIdx,
                                     std::array<float, 3>& outDir) {
-            const Ogre::Bone* ba = roleBone[static_cast<size_t>(a)];
+            const Ogre::Bone* ba = roleBone[static_cast<size_t>(aIdx)];
             const Ogre::Bone* bb = roleBone[static_cast<size_t>(bIdx)];
             if (!ba || !bb) return false;
             Ogre::Vector3 v = bb->_getDerivedPosition()
@@ -2199,7 +2203,7 @@ bool AnimationMerger::detectBackwardFacing(Ogre::Entity* entity)
     float loB = 0, hiB = 0;
     for (unsigned short i = 0; i < skel->getNumBones(); ++i) {
         const float y = skel->getBone(i)->_getDerivedPosition().y;
-        if (i == 0) { loB = hiB = y; }
+        if (i == 0) { loB = y; hiB = y; }
         loB = std::min(loB, y); hiB = std::max(hiB, y);
     }
     const float skelH = std::max(1e-6f, hiB - loB);
@@ -2904,10 +2908,10 @@ BodyRetargeter::evaluateFrame(
             return local;
         const Ogre::Quaternion twist(Ogre::Radian(angle), axis);
         const Ogre::Quaternion swing = delta * twist.Inverse();
-        Ogre::Quaternion out = tb.bindLocal[static_cast<size_t>(boneIdx)] * swing
+        Ogre::Quaternion limitedLocal = tb.bindLocal[static_cast<size_t>(boneIdx)] * swing
                                * Ogre::Quaternion(Ogre::Radian(limited), axis);
-        out.normalise();
-        return out;
+        limitedLocal.normalise();
+        return limitedLocal;
     };
     if (mediaPipeWorld33) {
         const auto pose = BodyPoseGeometry::solve(mediaPipeWorld33, mediaPipeVisibility33, &d->previousGeometry);
@@ -4566,10 +4570,6 @@ AnimationMerger::ApplyMotionResult AnimationMerger::applyMotionClip(
             }
     }
     const int Jc = canonN;   // 22 (V1) or 52 (V2, fingers folded in)
-    auto canonParentJc = [clipIsV2](int i) {
-        return clipIsV2 ? MotionInbetween::canonicalParentOfV2(i)
-                        : MotionInbetween::canonicalParentOf(i);
-    };
 
     // The rig's STANDING pose the legacy transport composes onto — declared
     // here so the SYNTHETIC bind-referenced path below can fill it before
@@ -5580,7 +5580,7 @@ AnimationMerger::ApplyMotionResult AnimationMerger::applyMotionClip(
     // approximately. A true IK/look-at retarget that handles the rig↔canonical
     // topology mismatch (multi-bone spines, canonical≠skeleton parents) is the
     // follow-up for exact gesture placement (see #411 retarget notes).
-    static const int kParentCanon[22] = {
+    static const int kClipParentCanon[22] = {
         -1, 0, 1, 2, 3, 4,   // hip, abdomen, chest, neck, neck1, head
          2, 6, 7, 8,          // rcollar, rshoulder, relbow, rhand
          2, 10, 11, 12,       // lcollar, lshoulder, lelbow, lhand
@@ -5611,7 +5611,7 @@ AnimationMerger::ApplyMotionResult AnimationMerger::applyMotionClip(
     std::vector<std::vector<Ogre::Quaternion>> cmuLocalDelta(
         J, std::vector<Ogre::Quaternion>(frames, Ogre::Quaternion::IDENTITY));
     for (int c = 0; c < J; ++c) {
-        const int pc = kParentCanon[c];
+        const int pc = kClipParentCanon[c];
         const Ogre::Quaternion localRef = (worldFrame && pc >= 0)
             ? clipQ(refFrame, pc).Inverse() * clipQ(refFrame, c)
             : clipQ(refFrame, c);

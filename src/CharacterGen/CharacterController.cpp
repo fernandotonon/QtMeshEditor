@@ -1,3 +1,4 @@
+#include "EditorDialogs.h"
 #include "CharacterController.h"
 #include "../ImageTo3D/ImageSourceController.h"
 #include <QThread>
@@ -16,9 +17,7 @@
 #include "../SentryReporter.h"
 #include "../UndoManager.h"
 
-#include <QApplication>
 #include <QColor>
-#include <QColorDialog>
 #include <QFileInfo>
 #include <QSettings>
 #include <QBuffer>
@@ -327,8 +326,7 @@ void CharacterController::finishPhoto(const std::shared_ptr<CharacterGen::PhotoC
 
 QString CharacterController::pickColour(const QString& initial) const
 {
-    const QColor c = QColorDialog::getColor(QColor(initial), QApplication::activeWindow(), QStringLiteral("Colour"),
-                                            QColorDialog::DontUseNativeDialog);
+    const QColor c = EditorDialogs::color(QColor(initial), QStringLiteral("Colour"));
     return c.isValid() ? c.name() : QString();
 }
 QStringList CharacterController::eyeNames() const { return CharacterGen::colourNames(CharacterGen::ColourKind::Eye); }
@@ -757,7 +755,7 @@ void CharacterController::clearHair()
 
 void CharacterController::setHairParam(const QString& key, double value)
 {
-    if (!CharacterGen::Hair::setParam(m_hairParams, key, value)) return;
+    if (!CharacterGen::Hair::setParam(m_hairParams, key, value)) { return; }
     emit hairParamsChanged();
     saveHairStudioSettings();
 }

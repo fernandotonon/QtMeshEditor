@@ -5,9 +5,9 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QLibraryInfo>
-#include <QQuickWidget>
+#include <QQuickView>
 #include <QQmlEngine>
-#include <QWidget>
+#include <QWindow>
 #include <cmath>
 
 #ifdef Q_OS_MACOS
@@ -17,8 +17,8 @@
 
 ViewCubeController* ViewCubeController::s_instance = nullptr;
 
-ViewCubeController::ViewCubeController(QWidget* mainWindow, QObject* parent)
-    : QObject(parent)
+ViewCubeController::ViewCubeController(QObject* mainWindow, QObject* parent)
+    : QObject(parent ? parent : mainWindow)
     , m_mainWindow(mainWindow)
 {
     s_instance = this;
@@ -28,6 +28,7 @@ ViewCubeController::ViewCubeController(QWidget* mainWindow, QObject* parent)
 
 ViewCubeController::~ViewCubeController()
 {
+    delete m_cubeWidget;
     if (s_instance == this)
         s_instance = nullptr;
 }
@@ -47,26 +48,20 @@ ViewCubeController* ViewCubeController::qmlInstance(QQmlEngine* engine, QJSEngin
     return s_instance;
 }
 
-// LCOV_EXCL_START — QQuickWidget creation requires native window + display
+// LCOV_EXCL_START — QQuickView creation requires native window + display
 void ViewCubeController::initWidget()
 {
-    m_cubeWidget = new QQuickWidget();
-#if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
-    // On Linux/Windows, Qt::Tool stays on top of all app windows.
-    // Use Qt::SubWindow to avoid taskbar entry without staying on top.
-    m_cubeWidget->setWindowFlags(Qt::FramelessWindowHint | Qt::SubWindow);
-#else
-    m_cubeWidget->setWindowFlags(Qt::FramelessWindowHint | Qt::Tool);
-#endif
-    m_cubeWidget->setAttribute(Qt::WA_TranslucentBackground);
-    m_cubeWidget->setClearColor(Qt::transparent);
-    m_cubeWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
-    m_cubeWidget->setFixedSize(64, 64);
+    m_cubeWidget = new QQuickView();
+    m_cubeWidget->setFlags(Qt::FramelessWindowHint | Qt::Tool | Qt::WindowDoesNotAcceptFocus);
+    m_cubeWidget->setTransientParent(qobject_cast<QWindow*>(m_mainWindow));
+    m_cubeWidget->setColor(Qt::transparent);
+    m_cubeWidget->setResizeMode(QQuickView::SizeRootObjectToView);
+    m_cubeWidget->resize(64, 64);
 
     qmlRegisterSingletonType<ViewCubeController>("ViewCubeModule", 1, 0, "ViewCubeController",
-        [](QQmlEngine* engine, QJSEngine*) -> QObject* {
+        [](QQmlEngine*, QJSEngine*) -> QObject* {
             auto* inst = ViewCubeController::instance();
-            engine->setObjectOwnership(inst, QQmlEngine::CppOwnership);
+            QQmlEngine::setObjectOwnership(inst, QQmlEngine::CppOwnership);
             return inst;
         });
 
@@ -253,7 +248,7 @@ bool ViewCubeController::eventFilter(QObject* obj, QEvent* event)
             updateWidgetVisibility();
             return QObject::eventFilter(obj, event);
         }
-        if (type == QEvent::Show) {
+        if (type == QEvent::Show || type == QEvent::Hide) {
             updateWidgetVisibility();
             return QObject::eventFilter(obj, event);
         }
@@ -293,7 +288,7 @@ void ViewCubeController::reposition()
     QPoint topRight = m_activeWidget->mapToGlobal(
         QPoint(m_activeWidget->width() - cubeSize - margin, margin));
 
-    m_cubeWidget->move(topRight);
+    m_cubeWidget->setPosition(topRight);
 }
 
 void ViewCubeController::updateWidgetVisibility()

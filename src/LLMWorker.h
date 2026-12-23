@@ -47,7 +47,7 @@ public:
     /// chat template. llama.cpp's built-in llama_chat_apply_template does not
     /// run Jinja, knows no Gemma 4, and cannot switch a hybrid model's
     /// thinking off — so the families we ship are formatted here.
-    enum class PromptFamily { Unknown, ChatML, Gemma, Gemma4, Llama3 };
+    enum class PromptFamily { Unknown, ChatML, Gemma, Gemma4, Llama3, Qwen4 };
     static PromptFamily detectPromptFamily(const QString &embeddedTemplate);
     /// The model's own chat format for one system + user turn, ending at the
     /// start of the assistant reply. Hybrid "thinking" models (Qwen 3.5/3.6)

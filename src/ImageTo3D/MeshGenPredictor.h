@@ -3,8 +3,10 @@
 
 #include "BackgroundRemover.h"
 #include "MeshGenBaker.h"   // ColorSampler (shared colour bake)
+#include <QByteArray>
 #include <QImage>
 #include <QString>
+#include <QVariantMap>
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -72,7 +74,21 @@ public:
     // Gaussians natively over ONNX; TripoSplatPredictor + SplatToMesh turn
     // them into a closed mesh, and the splat colours are baked into the
     // diffuse texture. Can also write the raw splats as a 3DGS .ply.
-    enum class Backend { TripoSR, TripoSG, Trellis2, Pixal3D, TripoSplat };
+    enum class Backend { TripoSR, TripoSG, Trellis2, Pixal3D, TripoSplat, Meshy, Rodin };
+
+    static QString backendName(Backend backend)
+    {
+        switch (backend) {
+        case Backend::Rodin: return QStringLiteral("rodin");
+        case Backend::Meshy: return QStringLiteral("meshy");
+        case Backend::TripoSplat: return QStringLiteral("triposplat");
+        case Backend::Pixal3D: return QStringLiteral("pixal3d");
+        case Backend::Trellis2: return QStringLiteral("trellis2");
+        case Backend::TripoSG: return QStringLiteral("triposg");
+        case Backend::TripoSR: return QStringLiteral("triposr");
+        }
+        return {};
+    }
 
     // True for the backends served by the trellis-cli runtime. Both share the
     // Trellis2Predictor path, the game-ready pass and the native PBR bake —
@@ -83,6 +99,11 @@ public:
     // The backend a surface should preselect when the user didn't choose one:
     // Trellis2 when its runtime is available on this machine, else TripoSR.
     static Backend defaultBackend();
+
+    // Parses a UV layout name ("parts" / "xatlas", case-insensitive) into
+    // Options::partUvIslands. Returns false (and leaves *partIslands alone)
+    // for anything else. Shared by the CLI --uv-layout and MCP uv_layout.
+    static bool parseUvLayout(const QString& name, bool* partIslands);
 
     struct Options {
         Options();                    // out-of-line (same idiom as UniRig::Options)
@@ -123,6 +144,16 @@ public:
         // to vertex colours (Result::warning set) if the unwrap/bake fails.
         bool bakeTexture = true;
         int  textureSize = 1024;
+        // UV layout of the baked texture. true: part-based islands
+        // (PartUnwrap — regions by colour, cut to discs, area-preserving
+        // flattening), so the texture reads as face / hands / clothes and can
+        // be painted on; false: plain xatlas charts (hundreds of near-planar
+        // scraps, ~10 % tighter packing). Applies wherever a texture is baked
+        // (TRELLIS.2, Pixal3D, TripoSR, TripoSplat, TripoSG's GUI colour
+        // bake); no effect when nothing is baked (TripoSG on CLI/MCP is
+        // geometry-only). Falls back to xatlas on its own when the unwrap
+        // cannot handle a mesh.
+        bool partUvIslands = true;
         // #1017: after baking, AI-fill the texels no chart covered (the atlas
         // gutter) with LaMa, so bilinear filtering and MIPs pull continued
         // texture across UV seams instead of the dilation pass's smeared
@@ -205,12 +236,43 @@ public:
         // Empty = don't keep. The kept path lands in Result::sourceInterchangePath.
         QString trellis2SourceKeepDir;
         QString trellis2SourceKeepBaseName;
+        // Shape guide (TRELLIS.2 / Pixal3D) — see Trellis2Predictor::Options and
+        // ShapeGuide.h. Editor-frame mesh; empty = none.
+        std::vector<float>    guidePositions;
+        std::vector<uint32_t> guideIndices;
+        float   guideStrength = 0.33f;
+        bool    bakeOntoGuide = false;
+        float   guideRayReach = 0.08f;
+        bool    guideKeepPlacement = true;
+        QString guideEncoderPath;
+        // TRELLIS.2 / Pixal3D: build the guide with TripoSG from the same image
+        // first (ShapeGuide::kTripoSGGuideId; overrides guidePositions/Indices).
+        // Needs ENABLE_ONNX and the TripoSG models already on disk (callers run
+        // TripoSGPredictor::ensureModelBlocking on a thread with an event loop).
+        // Resolution 384, not TripoSG's 256: see ShapeGuide::kTripoSGGuideResolution.
+        // The guide is simplified to targetTriangles (or
+        // ShapeGuide::kTripoSGGuideDefaultTriangles when that is 0).
+        bool    guideFromTripoSG = false;
+        int     guideTripoSGResolution = 384;
+        /// Cloud providers (Meshy, Rodin): user-selected settings, validated by CloudProvider::resolve (see CloudProvider.h).
+        /// Empty = every default, so existing callers behave exactly as before.
+        QVariantMap providerOptions;
+        std::function<void(const QString&)> rodinTaskCreated;
+        QByteArray rodinApiKey;
+        std::function<void(const QString&)> meshyTaskCreated;
+        QString meshyApiKey;
+        QString meshyBaseUrl;
+        int meshyPollIntervalMs = 5000;
+        int meshyTimeoutMs = 10 * 60 * 1000;
     };
 
     struct Result {
         bool ok = false;
         QString error;                 // populated when !ok
         QString warning;               // non-fatal (e.g. bake fell back to vertex colours)
+        QString guideNote;             // what the shape guide did (empty = no guide)
+        int  uvCharts = 0;             // UV islands of the baked atlas (0 = no bake)
+        bool partUvIslands = false;    // islands came from PartUnwrap (else plain xatlas)
         std::vector<float>    positions; // Nx3, world space
         std::vector<uint32_t> indices;   // Mx3
         std::vector<float>    colors;    // Nx3 in [0,1], empty if not generated
@@ -242,6 +304,11 @@ public:
         //   -90°X: (x, y, z) -> (x, z, -y)   (a proper rotation, det +1, so
         //   triangle winding and normals are unaffected).
         bool bakeTrellisUprightX = false;
+        // Scale MeshGenBuilder puts on the scene node. Generations come out in
+        // a unit-ish box and get x2 to arrive at a workable size; a result
+        // already in its own units (a baked shape guide handed back at the
+        // guide's size, a blockout put into the scene) must keep 1.
+        float nodeScale = 2.0f;
 
         // ---- TRELLIS.2 extras (empty/null for the other backends) -------------
         // Real baked PBR maps from the sparse attribute volume (Trellis2Bake).
@@ -265,6 +332,9 @@ public:
         // TripoSplat: the .ply written for Options::splatPlyPath (empty if
         // none was requested or the write failed — see warning).
         QString splatPlyPath;
+        QByteArray glbData;
+        QString meshyTaskId;
+        QString rodinTaskId;
     };
 
     // True only when built with ENABLE_ONNX. (Model presence is checked per call.)
@@ -298,6 +368,7 @@ public:
         Refine,   // iso-surface reprojection probes (per-chunk)
         Bake,     // texture bake colour queries (per-chunk, baker-reported)
         Color,    // per-vertex colour fallback pass (per-chunk)
+        Remote,   // Cloud task progress (0–100)
     };
 
     // Progress/cancel callback. Invoked per unit of work with

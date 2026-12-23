@@ -233,7 +233,7 @@ SubMeshData* MeshProcessor::processMesh(aiMesh* mesh, const aiScene* scene,
     return subMeshData;
 }
 
-Ogre::MeshPtr MeshProcessor::createMesh(const Ogre::String& name, const Ogre::String& group, MaterialProcessor& materialProcessor) {
+Ogre::MeshPtr MeshProcessor::createMesh(const Ogre::String& name, const Ogre::String& /*group*/, MaterialProcessor& materialProcessor) {
     // Create the mesh
     Ogre::MeshPtr ogreMesh = Ogre::MeshManager::getSingleton().createManual(name, Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
 
@@ -257,16 +257,16 @@ Ogre::MeshPtr MeshProcessor::createMesh(const Ogre::String& name, const Ogre::St
             const unsigned short idx =
                 static_cast<unsigned short>(ogreMesh->getNumSubMeshes() - 1);
             const Ogre::Mesh::SubMeshNameMap& nameMap = ogreMesh->getSubMeshNameMap();
-            std::string name = subMeshData->name;
-            if (nameMap.find(name) != nameMap.end()) {
+            std::string subName = subMeshData->name;
+            if (nameMap.find(subName) != nameMap.end()) {
                 unsigned int suffix = 1;
                 std::string candidate;
                 do {
-                    candidate = name + "_" + std::to_string(suffix++);
+                    candidate = subName + "_" + std::to_string(suffix++);
                 } while (nameMap.find(candidate) != nameMap.end());
-                name = candidate;
+                subName = candidate;
             }
-            ogreMesh->nameSubMesh(name, idx);
+            ogreMesh->nameSubMesh(subName, idx);
         }
 
         // Create the vertex data
@@ -480,7 +480,7 @@ bool MeshProcessor::computeFrameAlign(const aiNode* node, Ogre::Matrix4& frameAl
                                       Ogre::Matrix3& frameAlignNormal) const
 {
     frameAlign = m_refWorldInv * BoneProcessor::nodeWorldTransform(node);
-    frameAlign.extract3x3Matrix(frameAlignLinear);
+    frameAlignLinear = frameAlign.linear();
     // A singular linear part (zero-scale node) has no valid normal matrix —
     // Matrix3::Inverse() would return ZERO and null every normal. Skip the
     // alignment entirely (identity outputs).

@@ -179,9 +179,9 @@ void SubMeshTransform::writePositions(Ogre::Entity* entity, unsigned int subMesh
                     pReal[2] = positions[j].z;
                 }
 
-                auto* dest = static_cast<unsigned char*>(
+                auto* animDest = static_cast<unsigned char*>(
                     animBuf->lock(Ogre::HardwareBuffer::HBL_DISCARD));
-                memcpy(dest, animCopy.data(), animBufSize);
+                memcpy(animDest, animCopy.data(), animBufSize);
                 animBuf->unlock();
             }
         }

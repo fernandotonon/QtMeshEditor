@@ -9,6 +9,7 @@ The MIT License
 */
 
 #include "NodeAnimationManager.h"
+#include <QJSEngine>
 
 #include "Manager.h"
 #include "SentryReporter.h"
@@ -174,7 +175,12 @@ NodeAnimationManager* NodeAnimationManager::instance()
 NodeAnimationManager* NodeAnimationManager::qmlInstance(QQmlEngine*, QJSEngine*)
 {
     assertMainThread();
-    return instance();
+    // The engine owns whatever a singleton factory returns unless told
+    // otherwise, and deletes it with the engine: the process-wide instance
+    // would then dangle for the next engine / MainWindow (Qt 6.12 crash).
+    auto* obj = instance();
+    QJSEngine::setObjectOwnership(obj, QJSEngine::CppOwnership);
+    return obj;
 }
 
 void NodeAnimationManager::kill()

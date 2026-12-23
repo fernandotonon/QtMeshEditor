@@ -107,14 +107,12 @@ TEST_F(PropertiesPanelControllerTests, ThemeColorsTrackApplicationPalette)
     app->processEvents();
 
     EXPECT_EQ(controller->panelColor(), window);
-    EXPECT_EQ(controller->headerColor(), window.darker(110));
+    EXPECT_EQ(controller->headerColor(), palette.color(QPalette::AlternateBase));
     EXPECT_EQ(controller->textColor(), text);
     EXPECT_EQ(controller->borderColor(), mid);
     EXPECT_EQ(controller->inputColor(), base);
     EXPECT_EQ(controller->highlightColor(), highlight);
-    // controlBgColor is a lightened Button used as the unchecked-checkbox
-    // background — must differ from the panel itself so toggles stay visible.
-    EXPECT_EQ(controller->controlBgColor(), button.lighter(115));
+    EXPECT_EQ(controller->controlBgColor(), button);
     EXPECT_NE(controller->controlBgColor(), controller->panelColor());
 }
 
@@ -485,7 +483,7 @@ TEST_F(PropertiesPanelControllerTests, AnimationDataAndControlsWorkForAnimatedEn
     SelectionSet::getSingleton()->selectOne(node);
 
     AnimationWidget widget;
-    controller->setAnimationWidget(&widget);
+    controller->setAnimationWidget(&widget.overlays);
 
     EXPECT_TRUE(controller->hasAnimations());
     const QVariantList groups = controller->animationData();
@@ -548,7 +546,7 @@ TEST_F(PropertiesPanelControllerTests, SkeletonAndWeightTogglesEmitForMatchingEn
     const QString entityName = QString::fromStdString(entity->getName());
 
     AnimationWidget widget;
-    controller->setAnimationWidget(&widget);
+    controller->setAnimationWidget(&widget.overlays);
 
     QSignalSpy animationSpy(controller, &PropertiesPanelController::animationStateChanged);
     ASSERT_TRUE(animationSpy.isValid());
@@ -648,10 +646,10 @@ TEST_F(PropertiesPanelControllerTests, SetSettingCoversViewportSentryAndThemeBra
     controller->setSetting(AppSettingsKeys::telemetryEnabled(), true);
 
     controller->setSetting(AppSettingsKeys::appearanceTheme(), "dark");
-    EXPECT_EQ(app->palette().color(QPalette::Window), QColor(53, 53, 53));
+    EXPECT_EQ(app->palette().color(QPalette::Window), QColor("#24272d"));
 
     controller->setSetting(AppSettingsKeys::palette(), "light");
-    EXPECT_EQ(app->palette().color(QPalette::Window), QColor("ghostwhite"));
+    EXPECT_EQ(app->palette().color(QPalette::Window), QColor("#f4f6f9"));
 }
 
 TEST_F(PropertiesPanelControllerTests, PlayingStateOnlyEmitsWhenValueChanges)

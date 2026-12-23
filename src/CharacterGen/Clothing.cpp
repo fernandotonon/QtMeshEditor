@@ -34,7 +34,7 @@ struct LimbCoord {
 
 LimbCoord limbCoord(const V3& p, const V3& a, const V3& b, const V3& c)
 {
-    const V3 ab = sub(b, a);
+    const V3 ab = sub(b, a);   // NOSONAR(cpp:S2234): vector from a to b (b - a), order is intended
     const V3 bc = sub(c, b);
     const double l1 = length(ab);
     const double l2 = length(bc);
@@ -271,7 +271,7 @@ private:
     uint32_t layoutFor(const CornerPoint& cp)
     {
         const uint32_t v = vertexFor(cp);
-        uint32_t uv = cp.uvA;
+        uint32_t uv;
         if (cp.a != cp.b) {   // a new texture coordinate for a cut corner (the UVs of its two ends may differ across a seam)
             const uint64_t ukey = (uint64_t(pairKey(cp.a, cp.b)) * 1000003ULL) ^ (uint64_t(cp.uvA) << 21) ^ (uint64_t(cp.uvB) << 42) ^ (cp.a > cp.b ? 1ULL : 0ULL);
             const auto it = m_uvOfCut.find(ukey);
@@ -331,7 +331,7 @@ bool parseTopStyle(const QString& id, TopKind* out)
     const QString s = id.trimmed().toLower();
     const std::array<std::pair<const char*, TopKind>, 4> table = {{{"none", TopKind::None}, {"tshirt", TopKind::TShirt}, {"longsleeve", TopKind::LongSleeve}, {"tank", TopKind::Tank}}};
     for (const auto& e : table)
-        if (s == QLatin1String(e.first)) { if (out) *out = e.second; return true; }
+        if (s == QLatin1String(e.first)) { if (out) { *out = e.second; } return true; }
     return false;
 }
 
@@ -340,7 +340,7 @@ bool parseBottomStyle(const QString& id, BottomKind* out)
     const QString s = id.trimmed().toLower();
     const std::array<std::pair<const char*, BottomKind>, 3> table = {{{"none", BottomKind::None}, {"shorts", BottomKind::Shorts}, {"pants", BottomKind::Pants}}};
     for (const auto& e : table)
-        if (s == QLatin1String(e.first)) { if (out) *out = e.second; return true; }
+        if (s == QLatin1String(e.first)) { if (out) { *out = e.second; } return true; }
     return false;
 }
 

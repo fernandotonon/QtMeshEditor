@@ -413,7 +413,7 @@ private:
     static float dist2(const float* p, const float* q)
     { float s=0; for (int i=0;i<3;++i) { const float d=p[i]-q[i]; s+=d*d; } return s; }
     static float distToSeg(const float* q, const float* A, const float* B, float t)
-    { float pt[3]; for (int i=0;i<3;++i) pt[i]=A[i]+(B[i]-A[i])*t; return dist2(q, pt); }
+    { float pt[3]; for (int i=0;i<3;++i) { pt[i]=A[i]+(B[i]-A[i])*t; } return dist2(q, pt); }
 
     const std::vector<float>* m_pts = nullptr;
     const std::vector<int>* m_faces = nullptr;

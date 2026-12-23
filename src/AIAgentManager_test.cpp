@@ -9,6 +9,8 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -60,7 +62,10 @@ public:
             tool("auto_rig", "Rig.", {{"template", prop("string", "t")}}),
             tool("delete_entity", "Delete.", {{"entity_name", prop("string", "e")}}, {"entity_name"}),
             tool("export_mesh", "Export.", {{"output_path", prop("string", "p")}}, {"output_path"}),
-            tool("generate_mesh_from_image", "Image or prompt to 3D.", {{"image_path", prop("string", "img")}, {"prompt", prop("string", "text")}}),
+            tool("generate_mesh_from_image", "Image or prompt to 3D.", {{"image_path", prop("string", "img")},
+                {"prompt", prop("string", "text")}, {"backend", prop("string", "backend")},
+                {"output", prop("string", "output")}, {"confirm_rodin_upload", prop("boolean", "upload")},
+                {"allow_rodin_charges", prop("boolean", "charges")}}),
         };
     }
     QJsonObject callTool(const QString& name, const QJsonObject& args) override
@@ -169,6 +174,101 @@ struct AgentFixture : public ::testing::Test {
 } // namespace
 
 // ---------------------------------------------------------------------------
+
+struct RodinAgent : AgentFixture {
+    QTemporaryDir dir;
+    QString output = dir.filePath("new model.glb");
+    const QString toolName = "generate_mesh_from_image";
+    const QByteArray previous = qgetenv("RODIN_API_KEY");
+
+    void SetUp() override
+    {
+        AgentFixture::SetUp();
+        qputenv("RODIN_API_KEY", "mock-personal");
+        const QString image = dir.filePath("input.png");
+        QFile input(image);
+        ASSERT_TRUE(input.open(QIODevice::WriteOnly));
+        input.close();
+        planner->replies << planJson({{toolName, {{"backend", "rodin"}, {"image_path", image},
+            {"output", output}, {"confirm_rodin_upload", true}, {"allow_rodin_charges", true}}}});
+    }
+
+    void TearDown() override
+    {
+        m->setTrustedMode(false);
+        AgentFixture::TearDown();
+        if (previous.isNull()) qunsetenv("RODIN_API_KEY");
+        else qputenv("RODIN_API_KEY", previous);
+    }
+
+    bool start()
+    {
+        return m->startTask("make a model")
+            && pumpUntil(m, [this] { return m->state() == State::AwaitingConfirmation; });
+    }
+};
+
+TEST_F(RodinAgent, EvenTrustedPlansCannotSelfApproveOrRetry)
+{
+    m->setTrustedMode(true);
+    exec->scripted[toolName] << err("could not write GLB");
+    ASSERT_TRUE(start());
+    EXPECT_TRUE(m->pendingRodin());
+    EXPECT_TRUE(m->pendingConfirmation().contains("input.png"));
+    EXPECT_TRUE(m->pendingConfirmation().contains("personal key"));
+    EXPECT_FALSE(m->pendingConfirmation().contains("mock-personal"));
+    EXPECT_TRUE(exec->calls.isEmpty());
+    m->confirmPendingStep(true);
+    ASSERT_TRUE(pumpToEnd(m));
+    EXPECT_EQ(m->state(), State::Failed);
+    EXPECT_EQ(m->replanCount(), 0);
+    ASSERT_EQ(exec->calls.size(), 1);
+    EXPECT_TRUE(exec->callArgs.first().value("allow_rodin_charges").toBool());
+    EXPECT_TRUE(exec->callArgs.first().value("confirm_rodin_upload").toBool());
+}
+
+TEST_F(RodinAgent, DeniedTrialMakesNoCall)
+{
+    qunsetenv("RODIN_API_KEY");
+    ASSERT_TRUE(start());
+    EXPECT_TRUE(m->pendingConfirmation().contains("public trial"));
+    m->confirmPendingStep(false);
+    ASSERT_TRUE(pumpToEnd(m));
+    EXPECT_TRUE(exec->calls.isEmpty());
+}
+
+TEST_F(RodinAgent, VerifiesTheSavedMeshInsteadOfTheScene)
+{
+    qunsetenv("RODIN_API_KEY");
+    ASSERT_TRUE(start());
+    const auto fixture = QFileInfo(QString::fromUtf8(__FILE__)).absolutePath()
+        + "/../tests/fixtures/combined_skel_morph.glb";
+    ASSERT_TRUE(QFile::copy(fixture, output));
+    auto result = ok("Saved Rodin GLB.");
+    result["meshPath"] = output;
+    exec->scripted[toolName] << result;
+    m->confirmPendingStep(true, true);
+    ASSERT_TRUE(pumpToEnd(m));
+    EXPECT_EQ(m->state(), State::Completed);
+    ASSERT_EQ(exec->calls.size(), 1);
+    EXPECT_FALSE(exec->callArgs.first().value("allow_rodin_charges").toBool());
+    EXPECT_TRUE(m->observations().last().artifacts.contains(output));
+}
+
+TEST_F(RodinAgent, MissingFileStopsPlanWithoutRegenerating)
+{
+    ASSERT_TRUE(start());
+    auto result = ok("Saved Rodin GLB.");
+    result["meshPath"] = output;
+    result["rodinTaskId"] = "mock-task";
+    exec->scripted[toolName] << result;
+    m->confirmPendingStep(true);
+    ASSERT_TRUE(pumpToEnd(m));
+    EXPECT_EQ(m->state(), State::Failed);
+    EXPECT_TRUE(m->lastError().contains("mock-task"));
+    EXPECT_EQ(exec->calls.size(), 1);
+    EXPECT_EQ(m->replanCount(), 0);
+}
 
 TEST(AIAgentManagerParse, ExtractsTheFirstBalancedObjectEvenWithoutTheOpeningBrace)
 {
@@ -589,6 +689,8 @@ TEST(AIAgentManagerModels, RecommendedModelCheckIsCaseInsensitiveAndSizeAware)
     EXPECT_TRUE(AIAgentManager::isRecommendedModelName("gemma-4-12b-it-Q4_K_M.gguf"));
     EXPECT_TRUE(AIAgentManager::isRecommendedModelName("gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"));
     EXPECT_TRUE(AIAgentManager::isRecommendedModelName("Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"));
+    EXPECT_TRUE(AIAgentManager::isRecommendedModelName("Qwen3.8-27B-UD-Q4_K_M"));
+    EXPECT_TRUE(AIAgentManager::isRecommendedModelName("Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002"));
     EXPECT_FALSE(AIAgentManager::isRecommendedModelName("gemma-4-E4B-it-Q4_K_M.gguf"));
     EXPECT_FALSE(AIAgentManager::isRecommendedModelName("Qwen3.5-0.8B-Q4_K_M.gguf"));
     EXPECT_FALSE(AIAgentManager::isRecommendedModelName("gemma-3-1b-it-Q4_K_M.gguf"));

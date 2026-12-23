@@ -27,7 +27,7 @@ THE SOFTWARE.
 */
 
 #include <QCoreApplication>
-#include <QMessageBox>
+#include "EditorDialogs.h"
 #include <QStandardPaths>
 #include <QDir>
 
@@ -41,6 +41,7 @@ THE SOFTWARE.
 
 #include "PoseLibrary.h"
 #include "RTShaderHelper.h"
+#include <OgreMeshSerializer.h>
 #include <OgreSkeletonManager.h>
 #include <OgreSkeleton.h>
 #include <OgreBone.h>
@@ -131,7 +132,7 @@ QString Manager::defaultImportExtensions()
 // Constructor & Destructor
 
 Manager::Manager(MainWindow* parent):
-    mRoot(nullptr), mSceneMgr(nullptr), mPlane(nullptr), m_pMainWindow(parent), m_pViewportGrid(nullptr)
+    mRoot(nullptr), mSceneMgr(nullptr), m_pMainWindow(parent), m_pViewportGrid(nullptr), mPlane(nullptr)
 {
     initRoot();         // Init Ogre Root
     initRenderSystem(); // Init Ogre Render System
@@ -146,6 +147,9 @@ Manager::Manager(MainWindow* parent):
 }
 Manager::~Manager()
 {
+    if (auto* hdr = HDREnvironmentManager::getSingletonPtr())
+        hdr->releaseRenderResources();
+
     // Clean up viewport grid first
     if(m_pViewportGrid)
     {
@@ -194,7 +198,7 @@ Manager::~Manager()
             // Shutdown the root - this will clean up all render targets and resources
             // Note: Render targets should already be detached by OgreWidget destructors
             mRoot->shutdown();
-        } catch (const Ogre::Exception& e) {
+        } catch (const Ogre::Exception&) {
             // Log but continue - some resources may already be destroyed
             // This can happen when multiple tests run in sequence
         } catch (...) {
@@ -247,7 +251,7 @@ Ogre::SceneNode* Manager::addSceneNode(const QString &_name, const Ogre::Any& an
     while(hasSceneNode(QString(_name+(number?QString::number(number):""))))
         ++number;
 
-    sn = getSceneMgr()->getRootSceneNode()->createChildSceneNode(QString(_name+(number?QString::number(number):"")).toStdString().data());
+    sn = getSceneMgr()->getRootSceneNode()->createChildSceneNode(QString(_name+(number?QString::number(number):"")).toStdString());
     sn->getUserObjectBindings().setUserAny(anything);
 
     emit sceneNodeCreated(sn);
@@ -287,7 +291,7 @@ Ogre::SceneNode* Manager::duplicateSceneNode(Ogre::SceneNode* source)
     const auto& srcBindings = source->getUserObjectBindings();
     auto& dstBindings = newNode->getUserObjectBindings();
     // Copy the "default" user any (used by PrimitiveObject::isPrimitive)
-    if (!srcBindings.getUserAny().isEmpty())
+    if (srcBindings.getUserAny().has_value())
         dstBindings.setUserAny(srcBindings.getUserAny());
 
     // Deep-clone attached entities (each gets its own Mesh copy so
@@ -327,9 +331,7 @@ Ogre::SceneNode* Manager::duplicateSceneNode(Ogre::SceneNode* source)
                     cloneSkelName.toStdString(), srcSkel->getGroup(), true);
 
                 // Copy bones using the skeleton's bone iterator (handles may not be sequential)
-                auto srcBoneIt = srcSkel->getBoneIterator();
-                while (srcBoneIt.hasMoreElements()) {
-                    Ogre::Bone* srcBone = srcBoneIt.getNext();
+                for (Ogre::Bone* srcBone : srcSkel->getBones()) {
                     Ogre::Bone* newBone = clonedSkel->createBone(
                         srcBone->getName(), srcBone->getHandle());
                     newBone->setPosition(srcBone->getInitialPosition());
@@ -339,9 +341,7 @@ Ogre::SceneNode* Manager::duplicateSceneNode(Ogre::SceneNode* source)
                 }
 
                 // Rebuild bone hierarchy
-                auto srcBoneIt2 = srcSkel->getBoneIterator();
-                while (srcBoneIt2.hasMoreElements()) {
-                    Ogre::Bone* srcBone = srcBoneIt2.getNext();
+                for (Ogre::Bone* srcBone : srcSkel->getBones()) {
                     Ogre::Node* srcParent = srcBone->getParent();
                     if (srcParent && srcSkel->hasBone(srcParent->getName())) {
                         Ogre::Bone* dstParent = clonedSkel->getBone(srcParent->getName());
@@ -606,7 +606,7 @@ void Manager::destroySceneNode(const QString & name)
         return;
 
     try {
-        Ogre::SceneNode* node = mSceneMgr->getSceneNode(name.toStdString().data());
+        Ogre::SceneNode* node = mSceneMgr->getSceneNode(name.toStdString());
         if (node)
         {
             destroySceneNode(node);
@@ -802,7 +802,7 @@ void Manager::destroyAllAttachedMovableObjects(Ogre::SceneNode* node)
 
 Ogre::SceneNode *Manager::getSceneNode(const QString &_name)
 {
-    return hasSceneNode(_name) ? getSceneMgr()->getSceneNode(_name.toStdString().data()) : nullptr;
+    return hasSceneNode(_name) ? getSceneMgr()->getSceneNode(_name.toStdString()) : nullptr;
 }
 
 bool Manager::hasSceneNode(const QString &_name)
@@ -927,19 +927,23 @@ void Manager::initRoot()
         qDebug() << "  Video config:" << videoCfgPath;
         qDebug() << "  Log:" << logPath;
         
-        mRoot = new Ogre::Root(pluginsCfgPath.toStdString().data(),
-                               videoCfgPath.toStdString().data(),
-                               logPath.toStdString().data());
+        mRoot = new Ogre::Root(pluginsCfgPath.toStdString(),
+                               videoCfgPath.toStdString(),
+                               logPath.toStdString());
         if (!mRoot)
         {
             throw std::logic_error("Erro: Iniciando Root\nFILE: "+std::string(__FILE__)+"\nLINE: "+QString::number(__LINE__).toStdString());
         }
+#if OGRE_VERSION >= ((14 << 16) | (6 << 8))
+        // Ogre 14.6 refuses pre-1.8 .mesh files (Ogre 1.7 and older) unless
+        // this is enabled. Opening and upgrading old meshes is something an
+        // editor is used for, so keep loading them as before.
+        Ogre::MeshSerializer::enablePre1_8Formats(true);
+#endif
     }
     catch (std::logic_error const& le)
     {
-        QMessageBox mBox;
-        mBox.setText(le.what());
-        mBox.exec();
+        EditorDialogs::startupMessage("QtMesh Editor", le.what());
     }
 }
 
@@ -985,9 +989,7 @@ void Manager::initSceneMgr()
 
     if (!mSceneMgr)
     {
-        QMessageBox mBox;
-        mBox.setText(QStringLiteral("Error: Failed to create SceneManager"));
-        mBox.exec();
+        EditorDialogs::startupMessage("QtMesh Editor", QStringLiteral("Error: Failed to create SceneManager"));
     }
 }
 

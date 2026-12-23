@@ -66,10 +66,10 @@ AssetScanController* AssetScanController::instance()
     return m_pSingleton;
 }
 
-AssetScanController* AssetScanController::qmlInstance(QQmlEngine* engine, QJSEngine* /*scriptEngine*/)
+AssetScanController* AssetScanController::qmlInstance(QQmlEngine* /*engine*/, QJSEngine* /*scriptEngine*/)
 {
     auto* inst = instance();
-    engine->setObjectOwnership(inst, QQmlEngine::CppOwnership);
+    QQmlEngine::setObjectOwnership(inst, QQmlEngine::CppOwnership);
     return inst;
 }
 

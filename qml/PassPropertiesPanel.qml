@@ -49,6 +49,94 @@ GroupBox {
         anchors.fill: parent
         spacing: 15
 
+        // Preview (#610): non-destructive. Hides/shows this pass in the viewport
+        // only; never saved to the .material file or an export.
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            ThemedCheckBox {
+                id: previewCheck
+                text: "Show pass in preview"
+                // previewRevision / the selection indices are read so the binding
+                // re-evaluates; the Q_INVOKABLE itself has no notify signal.
+                checked: { MaterialEditorQML.previewRevision; MaterialEditorQML.selectedPassIndex; return MaterialEditorQML.previewPassEnabled() }
+                enabled: MaterialEditorQML.selectedPassIndex >= 0
+                onToggled: MaterialEditorQML.setPreviewPassEnabled(checked)
+                ToolTip.visible: hovered
+                ToolTip.text: "Preview only: turns this pass off in the viewport without touching the material. Not saved."
+            }
+            ThemedButton {
+                text: "Reset preview"
+                visible: { MaterialEditorQML.previewRevision; return MaterialEditorQML.previewActive() }
+                onClicked: MaterialEditorQML.clearPreview()
+            }
+        }
+
+        ThemedLabel {
+            Layout.fillWidth: true
+            visible: { MaterialEditorQML.previewRevision; return MaterialEditorQML.previewTargetLabel() !== "" }
+            text: { MaterialEditorQML.previewRevision; return "Editing " + MaterialEditorQML.previewTargetLabel() + " only (per-viewport override)" }
+            color: highlightColor
+            wrapMode: Text.WordWrap
+        }
+
+        // Quick channel-isolate presets (#613). Picking one applies it at once;
+        // "Custom" shows when the toggles were hand-edited since.
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            ThemedLabel { text: "Preview preset:"; Layout.alignment: Qt.AlignVCenter }
+            ThemedComboBox {
+                id: presetCombo
+                Layout.fillWidth: true
+                // `ids` only changes when the preset LIST changes: re-assigning the model on
+                // every preview change reset the combo (it fell back to "Custom").
+                property var ids: MaterialEditorQML.previewPresetIds()
+                property string cur: { MaterialEditorQML.previewRevision; return MaterialEditorQML.currentPreviewPreset() }
+                model: { var l = []; for (var i = 0; i < ids.length; ++i) l.push(MaterialEditorQML.previewPresetLabel(ids[i])); l.push("Custom"); return l }
+                Connections {
+                    target: MaterialEditorQML
+                    function onPreviewChanged() {
+                        var n = MaterialEditorQML.previewPresetIds()
+                        if (n.join("|") !== presetCombo.ids.join("|")) presetCombo.ids = n
+                    }
+                }
+                // A Binding (not a plain currentIndex:) survives the combo's own
+                // imperative currentIndex write when the user picks an item.
+                Binding {
+                    target: presetCombo; property: "currentIndex"
+                    value: { var i = presetCombo.ids.indexOf(presetCombo.cur); return i >= 0 ? i : presetCombo.ids.length }
+                }
+                onActivated: function(index) {
+                    if (index < ids.length) MaterialEditorQML.applyPreviewPreset(ids[index])
+                }
+                ToolTip.visible: hovered
+                ToolTip.text: "Preview only: one-click channel isolation. Never saved to the material."
+            }
+            ThemedButton {
+                text: "Save…"
+                visible: { MaterialEditorQML.previewRevision; return MaterialEditorQML.currentPreviewPreset() === "" }
+                onClicked: savePresetRow.visible = !savePresetRow.visible
+            }
+        }
+        RowLayout {
+            id: savePresetRow
+            visible: false
+            Layout.fillWidth: true
+            spacing: 8
+            ThemedTextField { id: presetNameField; Layout.fillWidth: true; placeholderText: "Preset name" }
+            ThemedButton {
+                text: "Save preset"
+                onClicked: {
+                    var err = MaterialEditorQML.savePreviewPreset(presetNameField.text)
+                    presetSaveStatus.text = err === "" ? "Saved" : err
+                    if (err === "") { presetNameField.text = ""; savePresetRow.visible = false }
+                }
+            }
+        }
+        ThemedLabel { id: presetSaveStatus; visible: text !== ""; text: ""; Layout.fillWidth: true }
+
+
         // Lighting and Depth Settings
         GroupBox {
             title: "Lighting & Depth"

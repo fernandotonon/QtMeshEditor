@@ -91,6 +91,10 @@ Twist Dance.fbx.skeleton
 website/dist/
 website/node_modules/
 docs/*
+!docs/agentic-canvas.md
+!docs/studio/
+**/*.qtstudio.media/
+*.qtstudio.lock
 !docs/AUTO_UPDATER_DESIGN.md
 !docs/AI_MODELS.md
 !docs/KIMODO.md
@@ -170,6 +174,7 @@ __pycache__/
 .venv-mocap/
 !docs/TRELLIS2.md
 !docs/trellis2-dependencies.md
+!docs/GENERIC_SEGMENTATION_DESIGN.md
 
 # Flatpak / RPM local build trees (#1081)
 .flatpak-build/

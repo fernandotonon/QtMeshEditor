@@ -54,7 +54,7 @@ bool solveLinear(std::vector<double> A, std::vector<double>& B, size_t n, size_t
 bool Set::solve(QString* error)
 {
     m_solved = false;
-    auto fail = [&](const QString& m) { if (error) *error = m; return false; };
+    auto fail = [&](const QString& m) { if (error) { *error = m; } return false; };
     if (drivers.isEmpty()) return fail(QStringLiteral("a corrective set needs at least one driver joint"));
     if (samples.empty()) return fail(QStringLiteral("a corrective set needs at least one sample pose"));
     for (const Sample& s : samples) {
@@ -167,7 +167,7 @@ QJsonObject Set::toJson() const
 
 bool Set::fromJson(const QJsonObject& o, Set* out, QString* error)
 {
-    auto fail = [&](const QString& m) { if (error) *error = m; return false; };
+    auto fail = [&](const QString& m) { if (error) { *error = m; } return false; };
     if (o.value(QStringLiteral("schema")).toString() != QStringLiteral("qtmesh-pose-correctives-v1"))
         return fail(QStringLiteral("not a qtmesh-pose-correctives-v1 document"));
     Set s;
@@ -175,7 +175,7 @@ bool Set::fromJson(const QJsonObject& o, Set* out, QString* error)
     for (const auto& d : o.value(QStringLiteral("drivers")).toArray()) s.drivers << d.toString();
     s.sigma = o.value(QStringLiteral("sigma")).toDouble(0.0);
     s.ridge = o.value(QStringLiteral("ridge")).toDouble(1e-6);
-    auto number = [&](const QJsonValue& v, double* d) { if (!v.isDouble()) return false; *d = v.toDouble(); return std::isfinite(*d); };
+    auto number = [&](const QJsonValue& v, double* d) { if (!v.isDouble()) { return false; } *d = v.toDouble(); return std::isfinite(*d); };
     for (const auto& sv : o.value(QStringLiteral("samples")).toArray()) {
         const QJsonObject so = sv.toObject();
         Sample sm;
@@ -221,7 +221,7 @@ constexpr quint32 kMaxSets = 4096, kMaxSamples = 1u << 20, kMaxDrivers = 64, kMa
 
 bool writeBinary(QIODevice* out, const std::vector<Set>& sets, QString* error)
 {
-    auto fail = [&](const QString& m) { if (error) *error = m; return false; };
+    auto fail = [&](const QString& m) { if (error) { *error = m; } return false; };
     if (!out || !out->isWritable()) return fail(QStringLiteral("the output is not writable"));
     QDataStream ds(out);
     ds.setVersion(QDataStream::Qt_6_0);
@@ -244,7 +244,7 @@ bool writeBinary(QIODevice* out, const std::vector<Set>& sets, QString* error)
 
 bool readBinary(QIODevice* in, std::vector<Set>* sets, QString* error)
 {
-    auto fail = [&](const QString& m) { if (error) *error = m; return false; };
+    auto fail = [&](const QString& m) { if (error) { *error = m; } return false; };
     if (!in || !in->isReadable()) return fail(QStringLiteral("the input is not readable"));
     QDataStream ds(in);
     ds.setVersion(QDataStream::Qt_6_0);

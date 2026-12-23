@@ -3,18 +3,18 @@
 
 #include <QObject>
 #include <QList>
-#include <QLabel>
+class QQuickView;
 #include <QPointer>
 #include <Ogre.h>
 
 class OgreWidget;
-class QMainWindow;
+
 
 class MeshInfoOverlay : public QObject
 {
     Q_OBJECT
 public:
-    explicit MeshInfoOverlay(QMainWindow* parent);
+    explicit MeshInfoOverlay(QObject* parent);
     ~MeshInfoOverlay() override;
 
     bool isVisible() const { return mVisible; }
@@ -38,9 +38,9 @@ private:
     void repositionLabel();
     QList<Ogre::Entity*> collectEntities(bool& isSelection) const;
 
-    QMainWindow* mMainWindow;
+    QObject* mMainWindow;
     bool mVisible = false;
-    QPointer<QLabel> mLabel;                  // top-level transparent overlay window
+    QQuickView* mLabel = nullptr;                  // top-level transparent overlay window
     QPointer<OgreWidget> mActiveWidget;       // currently focused viewport
 };
 

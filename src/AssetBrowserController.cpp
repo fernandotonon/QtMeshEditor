@@ -48,10 +48,8 @@ AssetBrowserController::AssetBrowserController()
     refreshFiles();
 }
 
-AssetBrowserController::~AssetBrowserController()
-{
-    // m_watcher is a child QObject, cleaned up automatically
-}
+// m_watcher is a child QObject, cleaned up automatically
+AssetBrowserController::~AssetBrowserController() = default;
 
 AssetBrowserController* AssetBrowserController::instance()
 {
@@ -60,10 +58,10 @@ AssetBrowserController* AssetBrowserController::instance()
     return m_pSingleton;
 }
 
-AssetBrowserController* AssetBrowserController::qmlInstance(QQmlEngine* engine, QJSEngine* /*scriptEngine*/)
+AssetBrowserController* AssetBrowserController::qmlInstance(QQmlEngine* /*engine*/, QJSEngine* /*scriptEngine*/)
 {
     auto* inst = instance();
-    engine->setObjectOwnership(inst, QQmlEngine::CppOwnership);
+    QQmlEngine::setObjectOwnership(inst, QQmlEngine::CppOwnership);
     return inst;
 }
 

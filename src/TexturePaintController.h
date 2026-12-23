@@ -10,6 +10,7 @@
 #include "PaintLayerStack.h"
 #include "PaintBakeTargets.h"
 #include "PaintChannel.h"
+#include "EditableMesh.h"
 #include "SymmetryMirrorMap.h"
 #include "ProjectionPainter.h"
 #include "DecalSession.h"
@@ -73,6 +74,8 @@ class TexturePaintController : public QObject
     QML_SINGLETON
 
     Q_PROPERTY(bool texturePaintEnabled READ texturePaintEnabled WRITE setTexturePaintEnabled NOTIFY texturePaintChanged)
+    /// Preview auto-isolate while painting a channel (#616); a user preference, default on.
+    Q_PROPERTY(bool autoIsolateChannel READ autoIsolateChannel WRITE setAutoIsolateChannel NOTIFY autoIsolateChanged)
     // Brush params are mirrored from EditModeController so the toolbar brush
     // popup is the single source of truth — read-only here, used by QML for
     // live preview text in the Texture Paint section.
@@ -214,10 +217,15 @@ public:
     static TexturePaintController* instance();
     static TexturePaintController* qmlInstance(QQmlEngine* engine, QJSEngine* scriptEngine);
     static void kill();
+    /// Drop the cached vertex-paint EditableMesh when it belongs to `entity`
+    /// (another system rewrote that entity's buffers). Never constructs the singleton.
+    static void forgetPaintMeshFor(Ogre::Entity* entity);
 
     /// @name Paint-mode toggle (mirrors vertex-paint toggle on EditMode)
     /// @{
     bool texturePaintEnabled() const { return m_paintEnabled; }
+    bool autoIsolateChannel() const;
+    void setAutoIsolateChannel(bool on);
     void setTexturePaintEnabled(bool enabled);
     /// @}
 
@@ -366,6 +374,10 @@ public:
     QStringList blendModeNames() const;
 
     Q_INVOKABLE int addPaintLayer(const QString& name = QString());
+    /// Load an image file (a baked AO / curvature / normal map ...) as a NEW paint layer scaled to the session's
+    /// texture size (one undo step). Returns the layer index, -1 without a session or on an unreadable file;
+    /// `error` (optional) says why.
+    int importImageAsLayer(const QString& path, const QString& name = QString(), QString* error = nullptr);
     Q_INVOKABLE void deletePaintLayer(int index);
     Q_INVOKABLE int duplicatePaintLayer(int index);
     Q_INVOKABLE void movePaintLayerUp(int index);
@@ -384,7 +396,7 @@ public:
     /// If the current selection includes a multi-layer paint session, ask
     /// whether to continue (export stores the flattened composite only).
     /// Returns false when the user cancels.
-    bool confirmFlattenLayersForExport(QWidget* parent) const;
+    bool confirmFlattenLayersForExport() const;
     /// Recompose visible layers and push the composite into the live texture
     /// + embedded cache so mesh export sees painted pixels.
     void flushPaintTextureForExport(Ogre::Entity* entity);
@@ -866,6 +878,7 @@ signals:
     void stampChanged();
     void layersChanged();
     void activeChannelChanged();
+    void autoIsolateChanged();
     /// Fires whenever the paintChannels() picker model may have changed —
     /// on channel switch AND on layer add/remove/paint (so hasLayers badges
     /// stay live without a channel switch).
@@ -1046,6 +1059,8 @@ private:
     /// Sample the buffer color at a UV and set it as the brush color.
     void pickColorAtUV(const Ogre::Vector2& uv);
 
+    struct PreviewSuspendGuard;
+    void syncMaterialPreview();
     bool m_paintEnabled = false;
     /// Composite display buffer uploaded to the GPU.
     TexturePaintBuffer m_buffer;
@@ -1230,6 +1245,10 @@ private:
     // doesn't depend on the user-facing Edit Mode workspace.
     std::unique_ptr<EditableMesh> m_paintMesh;
     Ogre::Entity* m_paintMeshEntity = nullptr;
+    // VertexPaint (#631): live vertex-target stroke bookkeeping (one undo step per stroke).
+    std::vector<EditableSubMesh> m_vertexStrokeBefore;
+    bool m_vertexStrokeDirty = false;
+    void paintVertexDab(const Ogre::Vector3& localPos, const Ogre::Vector3& localNormal);
 
     // Texture slot model. Populated from the selected entity's
     // materials. The active slot drives which TUS the painter writes
@@ -1388,6 +1407,7 @@ private:
     bool m_wandStrokeActive = false;
     Ogre::Vector2 m_wandSeedUV = Ogre::Vector2::ZERO;
     double m_wandStartTolerance = 0.15;
+    Ogre::Vector3 m_wandSeedLocal = Ogre::Vector3::ZERO;  ///< Vertex-target wand seed (mesh-local).
     QPoint m_wandStartScreenPos;
 
     /// Regenerate `m_maskOverlayUri` (PNG, base64) from `m_mask`.

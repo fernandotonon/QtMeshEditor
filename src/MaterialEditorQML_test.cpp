@@ -2728,7 +2728,7 @@ TEST_F(MaterialEditorQMLTest, PreviewNormalMap_SizeIsClampedToBounds) {
 //
 // The Material Editor and the Inspector should agree on which palette
 // role drives which kind of surface (Window for panels, Base for input
-// fields, Window.darker(110) for header strips). Without this, the
+// fields, AlternateBase for header strips). Without this, the
 // Material Editor window looked visibly darker on macOS dark mode and
 // the inner GroupBoxes did not match the Inspector tools.
 // ===========================================================================
@@ -2747,10 +2747,9 @@ TEST_F(MaterialEditorQMLTest, ThemeColors_InputColorIsBaseRole) {
     EXPECT_EQ(editor->inputColor(), palette.color(QPalette::Base));
 }
 
-TEST_F(MaterialEditorQMLTest, ThemeColors_HeaderColorIsWindowDarker110) {
-    // Hairline contrast strip — Inspector convention is Window.darker(110).
+TEST_F(MaterialEditorQMLTest, ThemeColors_HeaderUsesAlternateBase) {
     const QPalette palette = QApplication::palette();
-    EXPECT_EQ(editor->headerColor(), palette.color(QPalette::Window).darker(110));
+    EXPECT_EQ(editor->headerColor(), palette.color(QPalette::AlternateBase));
 }
 
 TEST_F(MaterialEditorQMLTest, ThemeColors_InputAndHeaderAreValid) {

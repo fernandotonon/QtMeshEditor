@@ -12,6 +12,7 @@ The MIT License
 
 #include "EditableMesh.h"
 #include "SentryReporter.h"
+#include "VertexShading.h"
 
 #include <OgreHardwareBufferManager.h>
 #include <OgreLogManager.h>
@@ -509,7 +510,6 @@ static Ogre::MeshPtr buildMeshFromTriSoup(const std::string& meshName, const Tri
     off += Ogre::VertexElement::getTypeSize(Ogre::VET_FLOAT3);
     if (haveColors) {
         decl->addElement(0, off, Ogre::VET_COLOUR, Ogre::VES_DIFFUSE);
-        off += Ogre::VertexElement::getTypeSize(Ogre::VET_COLOUR);
     }
     const size_t vsize = decl->getVertexSize(0);
     auto vbuf = Ogre::HardwareBufferManager::getSingleton().createVertexBuffer(
@@ -890,6 +890,7 @@ struct PsyqExportFace {
     /// path. Slots beyond the active corner count are default-constructed.
     bool hasCornerColors = false;
     std::array<QColor, 4> cornerColors{};
+    int shading = -1;         ///< Authored FaceShadingMode of the source polygon, -1 = none.
 };
 
 struct PsyqWeldedTri {
@@ -1011,7 +1012,8 @@ static void mergeSubmeshTrisToQuads(const std::vector<uint32_t>& I0,
                 }
             }
             outFaces.push_back(f);
-            used[i] = used[j] = 1;
+            used[i] = 1;
+            used[j] = 1;
             merged = true;
         }
 
@@ -1536,7 +1538,6 @@ static Ogre::MeshPtr buildMeshFromTexturedSoups(
         }
         if (hasColor) {
             decl->addElement(0, off, Ogre::VET_COLOUR, Ogre::VES_DIFFUSE);
-            off += Ogre::VertexElement::getTypeSize(Ogre::VET_COLOUR);
         }
         const size_t vsize = decl->getVertexSize(0);
         auto vbuf = Ogre::HardwareBufferManager::getSingleton().createVertexBuffer(
@@ -1623,7 +1624,8 @@ static Ogre::MeshPtr buildMeshFromTexturedSoups(
 
 Ogre::MeshPtr importPsyqPlyWithFaceMaterialsImpl(const QString& filePath,
                                                  const std::string& meshName,
-                                                 const QVector<FaceMaterial>& faceMaterials)
+                                                 const QVector<FaceMaterial>& faceMaterials,
+                                                 QVector<QPair<int, int>>* outFaceMap)
 {
     const QString fileName = QFileInfo(filePath).fileName();
     QFile f(filePath);
@@ -1678,6 +1680,11 @@ Ogre::MeshPtr importPsyqPlyWithFaceMaterialsImpl(const QString& filePath,
         return soups[idx];
     };
 
+    // (soup index, polygon index inside that soup) per PLY face, so the caller can map the MAT
+    // entry of face `fi` to a face of the built mesh: polygons of a soup appear in first-appearance
+    // (= PLY face) order (see recoverPolygonsFromProvenance).
+    std::vector<std::pair<int, int>> soupFace(faces.size(), {-1, -1});
+    std::vector<int> soupPolys;
     for (size_t fi = 0; fi < faces.size(); ++fi) {
         const PsyqFace& pf = faces[fi];
         const FaceMaterial& fm = faceMaterials[static_cast<int>(fi)];
@@ -1685,6 +1692,11 @@ Ogre::MeshPtr importPsyqPlyWithFaceMaterialsImpl(const QString& filePath,
         // every malformed face to slot 0; -1 routes the face to the solid bucket.
         const int submeshKey = (fm.textured && fm.textureIndex >= 0) ? fm.textureIndex : -1;
         TexturedSubmeshSoup& soup = getSoup(submeshKey, fm.unlit);
+        if (pf.corners == 3 || pf.corners == 4) {
+            const int soupIdx = static_cast<int>(texToSoup.at(SoupKey{submeshKey, fm.unlit}));
+            if (static_cast<size_t>(soupIdx) >= soupPolys.size()) soupPolys.resize(static_cast<size_t>(soupIdx) + 1, 0);
+            soupFace[fi] = {soupIdx, soupPolys[static_cast<size_t>(soupIdx)]++};
+        }
 
         // Psy-Q MAT G/H entries are typically written with 4 RGB triples regardless
         // of face shape — the Blender RSD exporter pads triangles with a trailing
@@ -1742,6 +1754,18 @@ Ogre::MeshPtr importPsyqPlyWithFaceMaterialsImpl(const QString& filePath,
     }
 
     Ogre::MeshPtr outMesh = buildMeshFromTexturedSoups(meshName, soups);
+    if (outFaceMap && outMesh) {
+        // Empty soups are skipped when the submeshes are built: translate soup -> submesh index.
+        std::vector<int> builtIndex(soups.size(), -1);
+        int next = 0;
+        for (size_t si = 0; si < soups.size(); ++si)
+            if (!soups[si].corners.empty()) builtIndex[si] = next++;
+        outFaceMap->clear();
+        outFaceMap->reserve(static_cast<int>(faces.size()));
+        for (const auto& sf : soupFace)
+            outFaceMap->push_back(sf.first >= 0 ? QPair<int, int>(builtIndex[static_cast<size_t>(sf.first)], sf.second)
+                                                : QPair<int, int>(-1, -1));
+    }
     SentryReporter::addBreadcrumb(QStringLiteral("file.import"),
         QStringLiteral("PS1 PLY (textured) imported: %1 (%2 faces, %3 submeshes)")
             .arg(fileName)
@@ -1754,9 +1778,10 @@ Ogre::MeshPtr importPsyqPlyWithFaceMaterialsImpl(const QString& filePath,
 
 Ogre::MeshPtr importPsyqPlyWithFaceMaterials(const QString& filePath,
                                              const std::string& meshName,
-                                             const QVector<FaceMaterial>& faceMaterials)
+                                             const QVector<FaceMaterial>& faceMaterials,
+                                             QVector<QPair<int, int>>* outFaceMap)
 {
-    return importPsyqPlyWithFaceMaterialsImpl(filePath, meshName, faceMaterials);
+    return importPsyqPlyWithFaceMaterialsImpl(filePath, meshName, faceMaterials, outFaceMap);
 }
 
 bool exportPsyqPlyFromEntity(const Ogre::Entity* entity,
@@ -2022,7 +2047,13 @@ bool exportPsyqPlyFromEntity(const Ogre::Entity* entity,
 
         allExportFaces.reserve(ngonFaces.size() * 2);
 
+        // Authored per-face shading (VertexPaint #631): polygon k of this submesh <-> modes[k].
+        std::vector<uint8_t> shadingModes;
+        VertexShading::readModesFromMesh(mesh.get(), static_cast<size_t>(sd.sourceIndex), &shadingModes);
+        size_t polyIndex = 0;
+
         for (const auto& poly : ngonFaces) {
+            const size_t firstNewFace = allExportFaces.size();
             const size_t ps = poly.size();
             if (ps == 3) {
                 ensureMeshCorner(poly[0]);
@@ -2091,6 +2122,10 @@ bool exportPsyqPlyFromEntity(const Ogre::Entity* entity,
                     allExportFaces.push_back(t);
                 }
             }
+            if (polyIndex < shadingModes.size())
+                for (size_t k = firstNewFace; k < allExportFaces.size(); ++k)
+                    allExportFaces[k].shading = static_cast<int>(shadingModes[polyIndex]);
+            ++polyIndex;
         }
 
         if (sd.uvBuf && uvBase
@@ -2366,6 +2401,7 @@ bool exportPsyqPlyFromEntity(const Ogre::Entity* entity,
             eft.v = ef.v_uv;
             eft.hasCornerColors = ef.hasCornerColors;
             eft.cornerColors = ef.cornerColors;
+            eft.shading = ef.shading;
             outFaceTextures->push_back(eft);
         }
     }

@@ -1013,6 +1013,9 @@ VATBaker::BakeResult VATBaker::bake(Ogre::Entity* entity, const Options& opts)
     state->setLoop(false);
     struct LoopRestore {
         Ogre::AnimationState* s; bool loop;
+        LoopRestore(Ogre::AnimationState* st, bool lp) : s(st), loop(lp) {}
+        LoopRestore(const LoopRestore&) = delete;
+        LoopRestore& operator=(const LoopRestore&) = delete;
         ~LoopRestore() { if (s) s->setLoop(loop); }
     } loopRestore{ state, wasLooping };
 

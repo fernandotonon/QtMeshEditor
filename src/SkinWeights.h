@@ -91,6 +91,21 @@ struct SkinWeightsOptions {
     // the geodesic-voxel staircase and inverse-distance banding.
     // 0 disables. Default 3.
     int smoothIterations = 3;
+
+    // Algorithm::Envelope (#563): per-bone capsule radii aligned with
+    // the BoneSegment list prepareJob builds. Empty → a default
+    // capsule sized from the mesh diagonal. falloffCurve: 0 linear,
+    // 1 smoothstep, 2 bezier. paintedMask (optional, length =
+    // vertexCount) skips painted vertices so envelope+paint mode
+    // keeps brush overrides; ownership stays with the caller.
+    struct EnvelopeRadii {
+        double headRadius = 0.05;
+        double tailRadius = 0.05;
+        double outerRadius = 0.15;
+    };
+    std::vector<EnvelopeRadii> envelopes;
+    int envelopeFalloff = 1;
+    const std::uint8_t* paintedMask = nullptr;
 };
 
 struct SkinWeightsSubmeshReport {
@@ -144,6 +159,8 @@ public:
                            // GeodesicVoxel when models/ONNX are
                            // unavailable). "unirig" is kept as a
                            // deprecated string alias.
+        Envelope,          // #563 — Maya-style tubular envelopes
+                           // (head/tail inner + outer radius).
     };
 
     // Called per progress step with (done, total); return false to

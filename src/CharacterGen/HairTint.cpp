@@ -57,11 +57,11 @@ bool parseHairColour(const QString& text, Rgb* out)
 {
     const QString s = normalised(text);
     for (const HairColourPreset& p : hairColourPresets())
-        if (p.name == s) { if (out) *out = p.colour; return true; }
+        if (p.name == s) { if (out) { *out = p.colour; } return true; }
     const QString t = text.trimmed();
     if (t.size() == 7 && t.startsWith(QLatin1Char('#'))) {
         const QColor c(t);
-        if (c.isValid()) { if (out) *out = Rgb{float(c.redF()), float(c.greenF()), float(c.blueF())}; return true; }
+        if (c.isValid()) { if (out) { *out = Rgb{float(c.redF()), float(c.greenF()), float(c.blueF())}; } return true; }
     }
     return false;
 }

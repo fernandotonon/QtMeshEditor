@@ -5,7 +5,7 @@
 
 #include <functional>
 
-class QWidget;
+class QObject;
 
 /// Shows import/export failures with an optional "Report Problem…" affordance (#701).
 class FeedbackReportHelper {
@@ -17,7 +17,7 @@ public:
     static void setOpenFeedbackHandler(OpenFeedbackHandler handler);
 
     /// Warning dialog with OK + optional Report Problem. Returns true if report was chosen.
-    static bool showFailureWithReportOption(QWidget* parent,
+    static bool showFailureWithReportOption(QObject* parent,
                                             const QString& title,
                                             const QString& text,
                                             const FeedbackPrefill& prefill);

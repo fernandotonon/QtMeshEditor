@@ -12,7 +12,7 @@ class NormalVisualizer : public QObject
 {
     Q_OBJECT
 public:
-    NormalVisualizer(Ogre::SceneManager* sceneMgr, QObject* parent = nullptr);
+    explicit NormalVisualizer(Ogre::SceneManager* sceneMgr, QObject* parent = nullptr);
     ~NormalVisualizer() override;
 
     bool isVisible() const { return mVisible; }

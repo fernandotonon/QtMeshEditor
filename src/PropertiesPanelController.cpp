@@ -1,4 +1,4 @@
-#include <QWidget>
+#include "EditorDialogs.h"
 #include "PropertiesPanelController.h"
 #include "PoseSpaceRbf.h"
 #include "SceneTreeModel.h"
@@ -8,7 +8,7 @@
 #include "SelectionSet.h"
 #include "TransformOperator.h"
 #include "PrimitiveObject.h"
-#include "AnimationWidget.h"
+#include "AnimationOverlays.h"
 #include "AnimationBlender.h"
 #include "SkeletonTransform.h"
 #include "AnimationControlController.h"
@@ -34,9 +34,7 @@
 #include "AppSettingsKeys.h"
 #include "ThemeManager.h"
 #include "mainwindow.h"
-#include <QApplication>
-#include <QMessageBox>
-#include <QFileDialog>
+#include <QGuiApplication>
 #include <QSettings>
 #include <QPalette>
 #include <Ogre.h>
@@ -136,7 +134,7 @@ PropertiesPanelController::PropertiesPanelController() : QObject(nullptr)
     mSceneTreeModel = new SceneTreeModel(this);
 
     // Refresh theme colors when the application palette changes (Light/Dark/Custom switch)
-    connect(qApp, &QApplication::paletteChanged, this, [this]() {
+    connect(qApp, &QGuiApplication::paletteChanged, this, [this]() {
         emit themeChanged();
     });
 }
@@ -144,41 +142,37 @@ PropertiesPanelController::PropertiesPanelController() : QObject(nullptr)
 // Theme colors from QPalette
 QColor PropertiesPanelController::panelColor() const
 {
-    return QApplication::palette().color(QPalette::Window);
+    return QGuiApplication::palette().color(QPalette::Window);
 }
 
 QColor PropertiesPanelController::headerColor() const
 {
-    return QApplication::palette().color(QPalette::Window).darker(110);
+    return QGuiApplication::palette().color(QPalette::AlternateBase);
 }
 
 QColor PropertiesPanelController::textColor() const
 {
-    return QApplication::palette().color(QPalette::WindowText);
+    return QGuiApplication::palette().color(QPalette::WindowText);
 }
 
 QColor PropertiesPanelController::borderColor() const
 {
-    return QApplication::palette().color(QPalette::Mid);
+    return QGuiApplication::palette().color(QPalette::Mid);
 }
 
 QColor PropertiesPanelController::inputColor() const
 {
-    return QApplication::palette().color(QPalette::Base);
+    return QGuiApplication::palette().color(QPalette::Base);
 }
 
 QColor PropertiesPanelController::controlBgColor() const
 {
-    // A lighter shade of the panel background — gives small toggles
-    // (custom checkboxes, small buttons) a visible silhouette in dark mode
-    // without being as dark as Base (which is QColor(35,35,35) and would
-    // disappear next to QPalette::Window).
-    return QApplication::palette().color(QPalette::Button).lighter(115);
+    return QGuiApplication::palette().color(QPalette::Button);
 }
 
 QColor PropertiesPanelController::highlightColor() const
 {
-    return QApplication::palette().color(QPalette::Highlight);
+    return QGuiApplication::palette().color(QPalette::Highlight);
 }
 
 bool PropertiesPanelController::autoUpdaterEnabled() const
@@ -277,7 +271,7 @@ bool PropertiesPanelController::mergeAnimationsEnabled() const
 void PropertiesPanelController::triggerMergeAnimations()
 {
     SentryReporter::addBreadcrumb("ui.action", "Scene panel: Merge Animations");
-    for (QWidget* w : QApplication::topLevelWidgets()) {
+    for (QWindow* w : QGuiApplication::topLevelWindows()) {
         if (auto* mw = qobject_cast<MainWindow*>(w)) {
             mw->triggerMergeAnimations();
             return;
@@ -288,7 +282,7 @@ void PropertiesPanelController::triggerMergeAnimations()
 void PropertiesPanelController::triggerMaterialEditor()
 {
     SentryReporter::addBreadcrumb("ui.action", "Mode Tools: Material Editor");
-    for (QWidget* w : QApplication::topLevelWidgets()) {
+    for (QWindow* w : QGuiApplication::topLevelWindows()) {
         if (auto* mw = qobject_cast<MainWindow*>(w)) {
             mw->triggerMaterialEditor();
             return;
@@ -392,18 +386,7 @@ void PropertiesPanelController::renameSceneTreeLight(const QString& oldName, con
 
 void PropertiesPanelController::clearSceneTreeAllNodes()
 {
-    QWidget* parent = nullptr;
-    for (QWidget* w : QApplication::topLevelWidgets()) {
-        if (auto* mw = qobject_cast<MainWindow*>(w)) {
-            parent = mw;
-            break;
-        }
-    }
-
-    if (QMessageBox::question(parent, tr("Clear scene"),
-            tr("Remove all objects from the scene?"),
-            QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
-        != QMessageBox::Yes) {
+    if (!EditorDialogs::confirm(nullptr, tr("Clear scene"), tr("Remove all objects from the scene?"))) {
         return;
     }
 
@@ -528,7 +511,7 @@ Ogre::MaterialPtr materialForReceiveShadowEdit(Ogre::SubEntity* sub)
         return mat;
 
     Ogre::MaterialPtr clone =
-        mat->clone(instanceName.toStdString(), false, mat->getGroup());
+        mat->clone(instanceName.toStdString(), mat->getGroup());
     sub->setMaterial(clone);
     return clone;
 }
@@ -1154,7 +1137,7 @@ void PropertiesPanelController::toggleAnimationEnabled(const QString& entityName
         if (state)
         {
             state->setEnabled(enabled);
-            if (enabled) state->setLoop(true);
+            if (enabled) { state->setLoop(true); }
             emit animationStateChanged();
         }
     }
@@ -1245,16 +1228,9 @@ void PropertiesPanelController::toggleBoneWeights(const QString& entityName, boo
     }
 }
 
-void PropertiesPanelController::setPanelWidget(QWidget* widget)
-{
-    mPanelWidget = widget;
-}
-
 void PropertiesPanelController::focusPanel()
 {
-    if (!mPanelWidget) return;
-    mPanelWidget->activateWindow();
-    mPanelWidget->setFocus(Qt::MouseFocusReason);
+    if (EditorDialogs::editorWindow) EditorDialogs::editorWindow->requestActivate();
 }
 
 void PropertiesPanelController::refreshSkeletonOverlays(const QString& entityName)
@@ -1624,13 +1600,10 @@ bool PropertiesPanelController::exportCurrentPose(const QString& path)
     if (outputPath.isEmpty())
     {
         QString filter = "STL (*.stl)";
-        outputPath = QFileDialog::getSaveFileName(
-            nullptr,
+        outputPath = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
             QObject::tr("Export Current Pose"),
             QString::fromStdString(animatedEntity->getName()) + "_pose",
-            MeshImporterExporter::exportFileDialogFilter(),
-            &filter,
-            QFileDialog::DontUseNativeDialog);
+            MeshImporterExporter::exportFileDialogFilter(), {}, &filter);
         if (outputPath.isEmpty()) return false;
 
         outputPath = MeshImporterExporter::formatFileURI(outputPath, filter);

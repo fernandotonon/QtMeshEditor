@@ -49,7 +49,7 @@ void applyControls(RigEvaluator& ev, const QList<QPair<QString, double>>& contro
     ev.resetControls();
     for (const auto& c : controls) {
         const int idx = resolveControl(ev, c.first);
-        if (idx < 0) { if (missing && !missing->contains(c.first)) missing->append(c.first); continue; }
+        if (idx < 0) { if (missing && !missing->contains(c.first)) { missing->append(c.first); } continue; }
         ev.setRawControl(idx, float(c.second));
     }
     ev.calculate();

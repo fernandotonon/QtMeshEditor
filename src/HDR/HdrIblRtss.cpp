@@ -26,6 +26,8 @@ public:
     const Ogre::String& getType() const override { return kType; }
     int getExecutionOrder() const override { return Ogre::RTShader::FFP_LIGHTING + 10; }
 
+    // Keep the base's const char* / Any overloads visible next to our override.
+    using Ogre::RTShader::SubRenderState::setParameter;
     bool setParameter(const Ogre::String& name, const Ogre::String& value) override
     {
         if (name == kParamIrradiance && !value.empty()) {
@@ -202,6 +204,13 @@ private:
 class QtmeHdrIblFactory : public Ogre::RTShader::SubRenderStateFactory
 {
 public:
+    // This factory is a static object, destroyed at process exit. When the
+    // ShaderGenerator was never shut down (headless runs, tests) its render
+    // states still hold our instances, and the base destructor asserts that
+    // none are left — a RuntimeAssertionException thrown from a destructor
+    // aborts the process. Free what is left first.
+    ~QtmeHdrIblFactory() override { destroyAllInstances(); }
+
     const Ogre::String& getType() const override { return kType; }
 
 protected:

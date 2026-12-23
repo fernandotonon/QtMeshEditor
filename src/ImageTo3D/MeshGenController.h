@@ -29,16 +29,47 @@ class MeshGenController : public QObject
     QML_ELEMENT
     QML_SINGLETON
 
-    Q_PROPERTY(bool available READ available CONSTANT)
+    Q_PROPERTY(bool available READ available NOTIFY meshyConfigChanged)
+    Q_PROPERTY(bool localAvailable READ localAvailable CONSTANT)
+    Q_PROPERTY(bool meshyConfigured READ meshyConfigured NOTIFY meshyConfigChanged)
+    Q_PROPERTY(bool meshyEnvironment READ meshyEnvironment CONSTANT)
+    Q_PROPERTY(bool meshyLegacy READ meshyLegacy NOTIFY meshyConfigChanged)
+    Q_PROPERTY(bool meshySaved READ meshySaved NOTIFY meshyConfigChanged)
+    Q_PROPERTY(bool rodinEnvironment READ rodinEnvironment CONSTANT)
+    Q_PROPERTY(bool rodinSaved READ rodinSaved NOTIFY rodinConfigChanged)
+    Q_PROPERTY(bool rodinPersonal READ rodinPersonal NOTIFY rodinConfigChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    // Strength from which baking onto the shape guide is offered
+    // (ShapeGuide::kBakeOnGuideMinStrength; the slider marks it).
+    Q_PROPERTY(double bakeOnGuideMinStrength READ bakeOnGuideMinStrength CONSTANT)
 
 public:
+    ~MeshGenController() override;
     static MeshGenController* instance();
     static MeshGenController* create(QQmlEngine*, QJSEngine*);
     static void kill();
 
-    bool available() const;         // ENABLE_ONNX build
+    bool available() const;
+    bool localAvailable() const;
+    bool meshyConfigured() const;
+    bool meshyEnvironment() const;
+    bool meshySaved() const;
+    bool meshyLegacy() const;
+    Q_INVOKABLE bool migrateMeshyKey();
+    Q_INVOKABLE bool saveMeshyKey(const QString& key);
+    bool rodinEnvironment() const;
+    bool rodinSaved() const;
+    bool rodinPersonal() const;
+    Q_INVOKABLE bool saveRodinKey(const QString& key);
+    /// Cloud providers and their user-selectable options, for the Inspector: [{id, name, options:[{id,label,help,type,
+    /// default,choices,min,max,group}]}]. Registry-driven: a newly registered provider shows up with no QML change.
+    Q_INVOKABLE QVariantList cloudProviders() const;
+    /// Validation message ("" = valid) and cost hint for a provider + chosen options, to show next to the button.
+    Q_INVOKABLE QString cloudOptionsError(const QString& providerId, const QVariantMap& options) const;
+    Q_INVOKABLE QString cloudCostHint(const QString& providerId, const QVariantMap& options) const;
+    static bool confirmRodinUpload(const QString& path, bool personal, const QString& source = {});
     bool busy() const { return m_busy; }
+    double bakeOnGuideMinStrength() const;
 
     // Generate from the currently-selected image (selectImage() first). No-op if
     // nothing selected or already busy. Emits progress → (completed | error).
@@ -88,6 +119,22 @@ public:
     Q_INVOKABLE QVariantList gameReadyPresets() const;
     Q_INVOKABLE int gameReadyDefaultIndex() const;
 
+    // ── Shape guide (TRELLIS.2 / Pixal3D, ShapeGuide.h) ─────────────────────
+    // Preset blockouts: [{id, label, category, hint}]. generateSelected()
+    // takes options {"guide": <preset id | "selected" | mesh file>,
+    // "guide_strength": 0..1 (0.33), "bake_onto_guide": bool,
+    // "guide_reach": 0..1 (0.08)}.
+    Q_INVOKABLE QVariantList guidePresets() const;
+    // Puts a preset into the scene as an ordinary editable mesh and selects
+    // it, so it can be reshaped (Edit Mode) and then used as "selected".
+    // Returns the new node's name ("" on failure).
+    Q_INVOKABLE QString insertGuidePreset(const QString& id);
+    // Name of the selected mesh entity ("" when none) — the "Selected mesh"
+    // guide source.
+    Q_INVOKABLE QString selectedMeshName() const;
+    // File dialog for a guide mesh (.obj/.glb/.fbx/...). "" when cancelled.
+    Q_INVOKABLE QString pickGuideFile();
+
     Q_INVOKABLE bool modelsPresent(int quality = 0) const;
     // Download the decoder + the given tier's encoder (blocks on the caller's
     // event loop, driven by ModelDownloader → its progress bar updates in the
@@ -96,6 +143,8 @@ public:
     Q_INVOKABLE void downloadModels(int quality = 0);
 
 signals:
+    void meshyConfigChanged();
+    void rodinConfigChanged();
     void busyChanged();
     // stage: "prep" | "background" | "encode" | "decode" | "surface" | "build"
     void progress(const QString& stage, int done, int total);

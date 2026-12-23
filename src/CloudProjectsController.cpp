@@ -47,7 +47,6 @@ bool CloudProjectsController::signedIn() const
 
 void CloudProjectsController::ensureSession()
 {
-    CloudCredentialStore::migrateLegacySettingsIfNeeded();
     const QString token = CloudCredentialStore::loadSession().token;
     if (!m_session || m_session->bearerToken() != token) {
         if (m_session)

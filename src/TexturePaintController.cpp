@@ -1,3 +1,4 @@
+#include "EditorDialogs.h"
 #include "TexturePaintController.h"
 
 #include "TextureInpaint.h"
@@ -17,6 +18,8 @@
 #include "SpaceCamera.h"
 #include "UndoManager.h"
 #include "VertexColorBaker.h"
+#include "VertexPaintController.h"
+#include "VertexPaintOps.h"
 #include "EmbeddedTextureCache.h"
 #include "PropertiesPanelController.h"
 #include "RTShaderHelper.h"
@@ -33,7 +36,7 @@
 #include <OgreEntity.h>
 #include <OgreSceneNode.h>
 
-#include <QApplication>
+#include <QGuiApplication>
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QPainter>
@@ -45,22 +48,20 @@
 #include <QQmlError>
 #include <QQuickWindow>
 #include <QSettings>
+#include "MaterialPreviewPaintLink.h"
+#include "MaterialPreviewState.h"
 #include <QSet>
 #include <QTimer>
 #include <QByteArray>
-#include <QColorDialog>
 #include <QDir>
 #include <QDateTime>
 #include <QStandardPaths>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QImage>
 #include <QRandomGenerator>
 #include <QUndoCommand>
 #include <QUrl>
 #include <QVariantMap>
-#include <QWidget>
-#include <QMessageBox>
 #include <QtMath>
 
 #include <OgreCamera.h>
@@ -99,8 +100,8 @@ public:
                               int layerIndex,
                               std::vector<uint8_t> before,
                               std::vector<uint8_t> after,
-                              int width,
-                              int height,
+                              int /*width*/,
+                              int /*height*/,
                               std::string entityName,
                               int channel)
         : QUndoCommand(QStringLiteral("Texture paint"))
@@ -108,8 +109,6 @@ public:
         , m_layerIndex(layerIndex)
         , m_before(std::move(before))
         , m_after(std::move(after))
-        , m_width(width)
-        , m_height(height)
         , m_entityName(std::move(entityName))
         , m_channel(channel)
     {
@@ -139,8 +138,6 @@ private:
     int m_layerIndex = 0;
     std::vector<uint8_t> m_before;
     std::vector<uint8_t> m_after;
-    int m_width = 0;
-    int m_height = 0;
     std::string m_entityName;
     int m_channel = 0;
     bool m_skipFirstRedo = true;
@@ -156,7 +153,7 @@ public:
                         int channel,
                         PaintLayerStack::Snapshot before,
                         PaintLayerStack::Snapshot after)
-        : QUndoCommand(std::move(label))
+        : QUndoCommand(label)
         , m_controller(controller)
         , m_entityName(std::move(entityName))
         , m_channel(channel)
@@ -199,8 +196,8 @@ public:
                                   int layerIndex,
                                   std::vector<uint8_t> before,
                                   std::vector<uint8_t> after,
-                                  int width,
-                                  int height,
+                                  int /*width*/,
+                                  int /*height*/,
                                   std::string entityName,
                                   int channel,
                                   QString label)
@@ -209,8 +206,6 @@ public:
         , m_layerIndex(layerIndex)
         , m_before(std::move(before))
         , m_after(std::move(after))
-        , m_width(width)
-        , m_height(height)
         , m_entityName(std::move(entityName))
         , m_channel(channel)
     {}
@@ -234,8 +229,6 @@ private:
     int m_layerIndex = 0;
     std::vector<uint8_t> m_before;
     std::vector<uint8_t> m_after;
-    int m_width = 0;
-    int m_height = 0;
     std::string m_entityName;
     int m_channel = 0;
     bool m_skipFirstRedo = true;
@@ -415,6 +408,14 @@ TexturePaintController* TexturePaintController::instance()
     if (!s_instance)
         s_instance = new TexturePaintController();
     return s_instance;
+}
+
+void TexturePaintController::forgetPaintMeshFor(Ogre::Entity* entity)
+{
+    if (!s_instance || !entity || s_instance->m_paintMeshEntity != entity) return;
+    s_instance->m_paintMesh.reset();
+    s_instance->m_paintMeshEntity = nullptr;
+    s_instance->m_hitCache.valid = false;
 }
 
 TexturePaintController* TexturePaintController::qmlInstance(QQmlEngine*, QJSEngine*)
@@ -662,6 +663,45 @@ void TexturePaintController::setTexturePaintEnabled(bool enabled)
     SentryReporter::addBreadcrumb("ui.action",
         enabled ? "Texture paint: enabled" : "Texture paint: disabled");
     emit texturePaintChanged();
+    syncMaterialPreview();
+}
+
+bool TexturePaintController::autoIsolateChannel() const
+{
+    return MaterialPreviewPaintLink::instance()->enabled();
+}
+
+void TexturePaintController::setAutoIsolateChannel(bool on)
+{
+    if (autoIsolateChannel() == on) return;
+    MaterialPreviewPaintLink::instance()->setEnabled(on);
+    syncMaterialPreview();   // turning it on mid-session isolates the current channel
+    emit autoIsolateChanged();
+}
+
+// Paint v2 auto-isolate (#616): show only the channel being painted in the
+// material preview; the previous preview state comes back when painting ends.
+// Runs the enclosed paint-session setup with the REAL textures bound (an
+// ExportScope puts every material's real values back — whatever the user's own
+// toggles are — and re-applies the preview afterwards), then re-syncs the
+// auto-isolate. Without it a session created while a preview is applied would
+// capture a 1x1 neutral as the channel's original/base texture.
+struct TexturePaintController::PreviewSuspendGuard {
+    explicit PreviewSuspendGuard(TexturePaintController* c) : ctrl(c) {}
+    ~PreviewSuspendGuard() { ctrl->syncMaterialPreview(); }
+    TexturePaintController* ctrl;
+    MaterialPreviewState::ExportScope realTextures;   // destroyed after the sync above
+};
+
+void TexturePaintController::syncMaterialPreview()
+{
+    Ogre::Entity* entity = m_paintEnabled ? activeEntity() : nullptr;
+    const QString channel = m_target == TargetVertex
+        ? QStringLiteral("vertexcolor")
+        : QString::fromLatin1(PaintChannelNS::id(m_activeChannel));
+    MaterialPreviewPaintLink::instance()->sync(
+        QStringLiteral("texture"), entity != nullptr, channel,
+        MaterialPreviewPaintLink::materialsOf(entity));
 }
 
 void TexturePaintController::setBrushTool(int tool)
@@ -883,6 +923,27 @@ ProjectionPainter::Options TexturePaintController::projectionOptions() const
     return opts;
 }
 
+int TexturePaintController::importImageAsLayer(const QString& path, const QString& name, QString* error)
+{
+    auto fail = [&](const QString& m) { if (error) *error = m; return -1; };
+    if (!hasActiveSession()) return fail(tr("no texture paint session (enable texture paint on a mesh first)"));
+    QImage img(path);
+    if (img.isNull()) return fail(tr("could not read the image '%1'").arg(path));
+    const int w = m_buffer.width(), h = m_buffer.height();
+    if (w <= 0 || h <= 0) return fail(tr("the paint buffer is empty"));
+    img = img.convertToFormat(QImage::Format_RGBA8888);
+    if (img.width() != w || img.height() != h) img = img.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    TexturePaintBuffer layer(w, h);
+    for (int y = 0; y < h; ++y)
+        std::memcpy(layer.data().data() + size_t(y) * size_t(w) * 4, img.constScanLine(y), size_t(w) * 4);
+    layer.markDirty(0, 0, w, h);
+    const QString layerName = name.isEmpty() ? QFileInfo(path).completeBaseName() : name;
+    SentryReporter::addBreadcrumb(QStringLiteral("paint.bake.import_layer"), layerName);
+    const int idx = commitProjectedLayer(layer, layerName);
+    if (idx < 0) return fail(tr("could not add the layer"));
+    return idx;
+}
+
 int TexturePaintController::commitProjectedLayer(const TexturePaintBuffer& projected,
                                                  const QString& name)
 {
@@ -1061,27 +1122,19 @@ bool TexturePaintController::projectFromPhoto(const QString& path)
 
 void TexturePaintController::chooseStencilImage()
 {
-    QApplication::processEvents();
-    const QString path = QFileDialog::getOpenFileName(
-        QApplication::activeWindow(),
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         QStringLiteral("Choose stencil image"),
         QDir::currentPath(),
-        QStringLiteral("Image files (*.png *.jpg *.jpeg *.tga *.bmp);;All files (*)"),
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+        QStringLiteral("Image files (*.png *.jpg *.jpeg *.tga *.bmp);;All files (*)"));
     if (!path.isEmpty()) setStencilImagePath(path);
 }
 
 bool TexturePaintController::chooseAndProjectPhoto()
 {
-    QApplication::processEvents();
-    const QString path = QFileDialog::getOpenFileName(
-        QApplication::activeWindow(),
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         QStringLiteral("Project photo onto mesh"),
         QDir::currentPath(),
-        QStringLiteral("Image files (*.png *.jpg *.jpeg *.tga *.bmp);;All files (*)"),
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+        QStringLiteral("Image files (*.png *.jpg *.jpeg *.tga *.bmp);;All files (*)"));
     if (path.isEmpty()) return false;
     return projectFromPhoto(path);
 }
@@ -1110,14 +1163,10 @@ bool TexturePaintController::beginDecal(const QString& imagePath)
 
 bool TexturePaintController::beginDecalInteractive()
 {
-    QApplication::processEvents();
-    const QString path = QFileDialog::getOpenFileName(
-        QApplication::activeWindow(),
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         QStringLiteral("Choose decal image"),
         QDir::currentPath(),
-        QStringLiteral("Image files (*.png *.jpg *.jpeg *.tga *.bmp);;All files (*)"),
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+        QStringLiteral("Image files (*.png *.jpg *.jpeg *.tga *.bmp);;All files (*)"));
     if (path.isEmpty()) return false;
     return beginDecal(path);
 }
@@ -1682,19 +1731,7 @@ void TexturePaintController::openRampEditor()
             m_rampEditorWindow = obj;
             if (auto* w = qobject_cast<QQuickWindow*>(obj)) {
                 w->setModality(Qt::ApplicationModal);
-                QWindow* parentWindow = nullptr;
-                if (auto* aw = QApplication::activeWindow())
-                    parentWindow = aw->windowHandle();
-                if (!parentWindow) {
-                    for (QWidget* tw : QApplication::topLevelWidgets()) {
-                        if (tw && tw->isVisible() && tw->windowHandle()) {
-                            parentWindow = tw->windowHandle();
-                            break;
-                        }
-                    }
-                }
-                if (parentWindow)
-                    w->setTransientParent(parentWindow);
+                w->setTransientParent(EditorDialogs::parentWindow(EditorDialogs::editorWindow));
                 connect(w, &QQuickWindow::closing, this,
                     [this, w, engine]() {
                         if (m_rampEditorWindow != w) return;
@@ -2190,6 +2227,8 @@ void TexturePaintController::setPaintTarget(int target)
     PaintTarget t = static_cast<PaintTarget>(target);
     if (t == m_target) return;
 
+    PreviewSuspendGuard previewOff(this);
+
     // Abort any active stroke first — switching target mid-stroke
     // crashes because beginStroke captured one set of buffers and
     // updateStroke would write into the other.
@@ -2222,12 +2261,14 @@ void TexturePaintController::setPaintTarget(int target)
     emit paintTargetChanged();
     emit sessionChanged();
     emit smartSelectChanged();  // the mask UI is texture-only
+    syncMaterialPreview();
 }
 
 void TexturePaintController::setActiveSlotIndex(int index)
 {
     if (index < 0 || index >= m_slots.size()) return;
     if (m_activeSlot == index) return;
+    PreviewSuspendGuard previewOff(this);
     // Preserve the user's current buffer resolution across slot
     // switches — without this, jumping slots always falls back to 1024
     // even after the user picked 2048.
@@ -2705,6 +2746,16 @@ bool TexturePaintController::ensurePaintableTexture(int resolution)
         SentryReporter::addBreadcrumb("ui.action",
             QStringLiteral("Texture paint: loaded existing %1×%2 from '%3'")
                 .arg(m_buffer.width()).arg(m_buffer.height()).arg(existingTex));
+        const int lane = PaintChannelNS::ormLane(m_activeChannel);
+        if (lane >= 0) {
+            // Paint the channel's own lane, not the RGB of a packed ORM image
+            // (see extractOrmLane). The greyed buffer must never be written
+            // back into that image in place: after a glTF import it is the
+            // same texture the `metallic` slot renders as the packed map.
+            PaintChannelNS::extractOrmLane(m_buffer.data(), lane);
+            m_originalTexture.reset();
+            m_forceManualPaintTexture = true;
+        }
     }
 
     static unsigned int s_unique = 0;
@@ -3349,11 +3400,97 @@ bool TexturePaintController::hitTestUVForStroke(const QPoint& screenPos,
     return true;
 }
 
+void TexturePaintController::paintVertexDab(const Ogre::Vector3& localPos, const Ogre::Vector3& localNormal)
+{
+    auto* vp = VertexPaintController::instance();
+    if (m_tool == ToolColorPicker) {
+        // Eyedropper (#636): flat face -> its colour, smooth face -> the blend at the cursor.
+        QColor picked;
+        if (vp->eyedrop(*m_paintMesh, localPos, &picked))
+            if (auto* em = EditModeController::instance()) em->setVertexPaintColor(picked);
+        return;
+    }
+    if (m_tool == ToolFill) {
+        // Bucket on the Vertex target: fills the selection / the region under the cursor with the
+        // chosen fill mode (solid, random palette, gradient). One fill per press.
+        if (m_strokeJustBegan) {
+            m_strokeJustBegan = false;
+            if (vp->bucketFill(*m_paintMesh, m_paintMeshEntity, localPos)) {
+                // The fill rewrote the entity through its own undo command: drop the stale cache
+                // (re-read at the next stroke) so later strokes don't paint over old colours.
+                m_paintMesh.reset();
+                m_paintMeshEntity = nullptr;
+                m_hitCache.valid = false;
+            }
+        }
+        return;
+    }
+    if (m_tool == ToolSmartSelect) {
+        // Magic Wand on the Vertex target: select a face / island / material / sharp-edge region
+        // (the wand mode lives in the Inspector's Vertex section). One selection per press.
+        if (m_strokeJustBegan) {
+            m_strokeJustBegan = false;
+            vp->wandSelect(*m_paintMesh, m_paintMeshEntity, localPos, 0);
+            // Hold + drag horizontally scrubs the tolerance (sharp-edge angle / colour), like the texture wand.
+            m_wandStrokeActive = true;
+            m_wandSeedLocal = localPos;
+            m_wandStartTolerance = vp->wandTolerance();
+        }
+        return;
+    }
+    const QColor c = texturePaintColor();
+    VertexPaint::BrushParams p;
+    p.center = localPos;
+    p.normal = localNormal;
+    p.radius = static_cast<float>(texturePaintRadius());
+    p.colour = Ogre::ColourValue(static_cast<float>(c.redF()), static_cast<float>(c.greenF()),
+                                 static_cast<float>(c.blueF()), static_cast<float>(c.alphaF()));
+    p.strength = static_cast<float>(texturePaintStrength());
+    p.falloff = static_cast<float>(texturePaintFalloff());
+    const auto* em = EditModeController::instance();
+    p.square = em && em->vertexPaintShape() == EditModeController::ShapeSquare;
+    if (m_colorSource == ColorGradient && m_activeRamp.isValid()) {
+        p.useColourSource = true;
+        p.colourSource.source = BrushEngine::ColorSource::Gradient;
+        p.colourSource.ramp = &m_activeRamp;
+        p.colourSource.mode = static_cast<BrushEngine::GradientMode>(m_gradientMode);
+    }
+    if (m_footprintType == BrushFootprint::FootprintType::StampImage && !m_stampImage.empty()) {
+        p.stamp = &m_stampImage;
+        p.stampRotationRad = BrushFootprint::degToRad(m_stampSettings.fixedAngleDeg);
+    }
+    // Symmetry: mirrored about the mesh-local origin (world-space mirroring of a
+    // vertex brush is a follow-up; local covers the common authoring case).
+    const int axes = (m_symmetryEnabled && m_symmetryAxes != SymAxisNone) ? m_symmetryAxes : 0;
+    bool topology = false;
+    if (vp->paintDab(*m_paintMesh, m_paintMeshEntity, p, axes, m_symmetryPivotLocal, &topology)) {
+        m_vertexStrokeDirty = true;
+        if (topology) m_hitCache.valid = false;
+    }
+}
+
 void TexturePaintController::processPendingStrokeUpdate()
 {
     if (!m_strokeActive || !m_paintEnabled) return;
     OgreWidget* widget = m_pendingStrokeWidget;
     const QPoint screenPos = m_pendingStrokePos;
+
+    if (m_tool == ToolSmartSelect && m_wandStrokeActive && m_target == TargetVertex) {
+        auto* vp = VertexPaintController::instance();
+        const QString mode = vp->wandMode();
+        if (widget && m_paintMesh && m_paintMeshEntity
+            && (mode == QLatin1String("sharp") || mode == QLatin1String("colour"))) {
+            int vw = 0, vh = 0;
+            widget->pixelSizeForCameraPicking(vw, vh);
+            const double dx = static_cast<double>(screenPos.x() - m_wandStartScreenPos.x());
+            const double t = std::clamp(m_wandStartTolerance + dx / static_cast<double>(vw > 0 ? vw : 800), 0.0, 1.0);
+            const int before = vp->wandSharpAngle();
+            vp->setWandTolerance(t);
+            if (vp->wandSharpAngle() != before)  // 1/120 steps: skip no-op re-selects on big meshes
+                vp->wandSelect(*m_paintMesh, m_paintMeshEntity, m_wandSeedLocal, 0);
+        }
+        return;
+    }
 
     if (m_tool == ToolSmartSelect && m_wandStrokeActive) {
         if (widget) {
@@ -3379,19 +3516,7 @@ void TexturePaintController::processPendingStrokeUpdate()
         Ogre::Vector3 localPos, localNormal;
         if (!hitTestLocalPoint(widget, screenPos, localPos, localNormal)) return;
         drawHoverRingAt(localPos, localNormal);
-        const QColor c = texturePaintColor();
-        const Ogre::ColourValue paint(c.redF(), c.greenF(), c.blueF(), c.alphaF());
-        const auto* em = EditModeController::instance();
-        const bool square = em && em->vertexPaintShape() == EditModeController::ShapeSquare;
-        const bool changed = EditModeController::applyVertexColorBrush(
-            *m_paintMesh, localPos,
-            static_cast<float>(texturePaintRadius()),
-            paint,
-            static_cast<float>(texturePaintStrength()),
-            static_cast<float>(texturePaintFalloff()),
-            square);
-        if (changed)
-            m_paintMesh->commitVertexColorsToEntity(m_paintMeshEntity);
+        paintVertexDab(localPos, localNormal);
         return;
     }
 
@@ -3795,6 +3920,9 @@ bool TexturePaintController::beginStroke(OgreWidget* widget, const QPoint& scree
             return false;
         }
         m_paintMesh->ensureVertexColorBuffers(m_paintMeshEntity);
+        m_vertexStrokeBefore = m_paintMesh->subMeshes();
+        m_vertexStrokeDirty = false;
+        VertexPaintController::instance()->beginVertexStroke();
     } else {
         // Tear down a stale session if the selection moved to a
         // different entity since the session was created. Without
@@ -4078,6 +4206,11 @@ void TexturePaintController::endStroke()
         m_strokePreSnapshot.clear();
         m_strokeActive = false;
         SentryReporter::addBreadcrumb("ui.action", "Vertex paint stroke end");
+        if (m_vertexStrokeDirty && m_paintMesh && m_paintMeshEntity)
+            VertexPaintController::instance()->finishStroke(m_paintMeshEntity, std::move(m_vertexStrokeBefore),
+                                                            m_paintMesh->subMeshes());
+        m_vertexStrokeBefore.clear();
+        m_vertexStrokeDirty = false;
         return;
     }
 
@@ -4195,15 +4328,10 @@ QString TexturePaintController::savePaintBufferInteractive()
             "Texture paint: save dialog skipped (no session)");
         return QString();
     }
-    QApplication::processEvents();
-    QWidget* parent = QApplication::activeWindow();
-    const QString path = QFileDialog::getSaveFileName(
-        parent,
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
         QStringLiteral("Save painted texture"),
         QDir::currentPath() + "/paint.png",
-        QStringLiteral("PNG image (*.png);;JPEG image (*.jpg *.jpeg);;TGA image (*.tga);;BMP image (*.bmp)"),
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+        QStringLiteral("PNG image (*.png);;JPEG image (*.jpg *.jpeg);;TGA image (*.tga);;BMP image (*.bmp)"));
     if (path.isEmpty()) return QString();
     if (!savePaintBuffer(path)) {
         SentryReporter::addBreadcrumb("ui.action",
@@ -4219,13 +4347,7 @@ void TexturePaintController::pickBrushColorInteractive()
 {
     auto* em = EditModeController::instance();
     if (!em) return;
-    // DontUseNativeDialog: native pickers deadlock / freeze against Ogre's
-    // GL surface on Linux (and occasionally macOS). Same fix as the
-    // background-color picker in MainWindow.
-    QWidget* parent = QApplication::activeWindow();
-    const QColor picked = QColorDialog::getColor(
-        em->vertexPaintColor(), parent, QStringLiteral("Brush color"),
-        QColorDialog::ShowAlphaChannel | QColorDialog::DontUseNativeDialog);
+    const QColor picked = EditorDialogs::color(em->vertexPaintColor(), QStringLiteral("Brush color"), true);
     if (picked.isValid())
         em->setVertexPaintColor(picked);
 }
@@ -4295,15 +4417,10 @@ QString TexturePaintController::bakeToOriginalFile()
 
 QString TexturePaintController::loadPaintBufferInteractive()
 {
-    QApplication::processEvents();
-    QWidget* parent = QApplication::activeWindow();
-    const QString path = QFileDialog::getOpenFileName(
-        parent,
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         QStringLiteral("Load texture into paint buffer"),
         QDir::currentPath(),
-        QStringLiteral("Image files (*.png *.jpg *.jpeg *.tga *.bmp);;All files (*)"),
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+        QStringLiteral("Image files (*.png *.jpg *.jpeg *.tga *.bmp);;All files (*)"));
     if (path.isEmpty()) return QString();
     if (!loadPaintBuffer(path)) {
         SentryReporter::addBreadcrumb("ui.action",
@@ -4807,6 +4924,7 @@ void TexturePaintController::setActiveChannel(int channel)
     // the panel shows no active session and the next stroke can't start).
     if (newChannel == m_activeChannel) {
         if (!hasActiveSession() && activeEntity()) {
+            PreviewSuspendGuard previewOff(this);
             const int res = m_buffer.width() > 0 ? m_buffer.width() : 1024;
             ensurePaintableTexture(res);
             restoreChannelSession(newChannel);
@@ -4819,6 +4937,8 @@ void TexturePaintController::setActiveChannel(int channel)
     SentryReporter::addBreadcrumb(
         "paint.channel",
         QStringLiteral("switch to %1").arg(PaintChannelNS::id(newChannel)));
+
+    PreviewSuspendGuard previewOff(this);   // sessions below must see the real textures
 
     // Preserve the working resolution across channel switches (same rationale
     // as setActiveSlotIndex).
@@ -4863,6 +4983,7 @@ void TexturePaintController::setActiveChannel(int channel)
     emit activeChannelChanged();
     emit layersChanged();
     emit slotsChanged();
+    syncMaterialPreview();
 }
 
 namespace {
@@ -5313,11 +5434,8 @@ QString TexturePaintController::bakePbrSet(const QString& targetId,
 
 QString TexturePaintController::chooseBakeOutputDir()
 {
-    // DontUseNativeDialog matches the other texture-export pickers in this
-    // project (see MaterialEditorQML::chooseTextureExportPath).
-    return QFileDialog::getExistingDirectory(
-        nullptr, tr("Bake PBR set to folder"), QString(),
-        QFileDialog::ShowDirsOnly | QFileDialog::DontUseNativeDialog);
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Folder,
+        tr("Bake PBR set to folder"), QString());
 }
 
 QString TexturePaintController::bakePreviewUrl(const QString& targetId, int index,
@@ -5601,7 +5719,7 @@ void TexturePaintController::setUvOverlayVisible(bool on)
 {
     if (m_uvOverlayVisible == on) return;
     m_uvOverlayVisible = on;
-    if (on && m_uvOverlayUri.isEmpty()) refreshUvOverlay();
+    if (on && m_uvOverlayUri.isEmpty()) { refreshUvOverlay(); }
     emit uvOverlayChanged();
 }
 
@@ -5798,7 +5916,7 @@ void TexturePaintController::updateMeshHover(OgreWidget* widget, const QPoint& s
 
 void TexturePaintController::clearMeshHover()
 {
-    if (m_ringObj) m_ringObj->clear();
+    if (m_ringObj) { m_ringObj->clear(); }
     emit hoveredUVChanged(-1.0, -1.0);
 }
 
@@ -7710,7 +7828,7 @@ QImage TexturePaintController::snapshotLayerImage(int index) const
     return view.copy();
 }
 
-bool TexturePaintController::confirmFlattenLayersForExport(QWidget* parent) const
+bool TexturePaintController::confirmFlattenLayersForExport() const
 {
     if (layerCount() <= 1 || !hasActiveSession() || !m_sessionEntity)
         return true;
@@ -7748,7 +7866,7 @@ bool TexturePaintController::confirmFlattenLayersForExport(QWidget* parent) cons
     if (!includesPaintSession)
         return true;
 
-    if (!parent)
+    if (!EditorDialogs::editorWindow)
         return true;
 
     const QString msg = tr(
@@ -7759,15 +7877,14 @@ bool TexturePaintController::confirmFlattenLayersForExport(QWidget* parent) cons
         "Continue export?")
                             .arg(layerCount());
 
-    const auto choice = QMessageBox::warning(parent, tr("Flatten Texture Layers?"), msg,
-                                QMessageBox::Ok | QMessageBox::Cancel,
-                                QMessageBox::Ok);
+    const bool choice = EditorDialogs::choose(nullptr, tr("Flatten Texture Layers?"), msg,
+        {tr("OK"), tr("Cancel")}) == 0;
     SentryReporter::addBreadcrumb(
         QStringLiteral("ui.action"),
-        choice == QMessageBox::Ok
+        choice
             ? QStringLiteral("Export flatten layers confirmed (%1 layers)").arg(layerCount())
             : QStringLiteral("Export flatten layers cancelled (%1 layers)").arg(layerCount()));
-    return choice == QMessageBox::Ok;
+    return choice;
 }
 
 void TexturePaintController::flushPaintTextureForExport(Ogre::Entity* entity)

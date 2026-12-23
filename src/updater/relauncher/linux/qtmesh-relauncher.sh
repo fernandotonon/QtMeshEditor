@@ -19,6 +19,7 @@ while IFS='=' read -r key value; do
     payload_dir) payload_dir="$value" ;;
     executable_path) executable_path="$value" ;;
     artifact_kind) artifact_kind="$value" ;;
+    *) ;;
   esac
 done < "$manifest"
 

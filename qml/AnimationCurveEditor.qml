@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import AnimationControl 1.0
 import PropertiesPanel 1.0
+import "qrc:/menus"
 
 // Curve editor — per-channel animation curves with Bezier handles.
 //
@@ -524,7 +525,7 @@ Rectangle {
         }
     }
 
-    Menu {
+    ThemedMenu {
         id: modeMenu
         property string boneName: ""
         property string channelId: ""
@@ -547,10 +548,10 @@ Rectangle {
                 boneName, channelId, keyTime, inT, outT, mode)
         }
 
-        MenuItem { text: "Bezier";   onTriggered: modeMenu.applyMode(CurveEditModel.ModeBezier) }
-        MenuItem { text: "Linear";   onTriggered: modeMenu.applyMode(CurveEditModel.ModeLinear) }
-        MenuItem { text: "Stepped";  onTriggered: modeMenu.applyMode(CurveEditModel.ModeStepped) }
-        MenuItem { text: "Auto";     onTriggered: modeMenu.applyMode(CurveEditModel.ModeAuto) }
+        ThemedMenuItem { text: "Bezier";   onTriggered: modeMenu.applyMode(CurveEditModel.ModeBezier) }
+        ThemedMenuItem { text: "Linear";   onTriggered: modeMenu.applyMode(CurveEditModel.ModeLinear) }
+        ThemedMenuItem { text: "Stepped";  onTriggered: modeMenu.applyMode(CurveEditModel.ModeStepped) }
+        ThemedMenuItem { text: "Auto";     onTriggered: modeMenu.applyMode(CurveEditModel.ModeAuto) }
     }
 
     function pickKeyframeAt(px, py) {

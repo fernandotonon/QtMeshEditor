@@ -127,12 +127,11 @@ std::vector<Sample> resampleSegment(const CurveEditModel* model,
 
     const double curvature = peakCurvature(model, skeleton, anim, bone, channel,
                                            t0, t1, kfTimes, kfValues, 16);
-    int hz = (curvature > kCurvatureEps) ? kBoostHz : kBaseHz;
+    const int hz = (curvature > kCurvatureEps) ? kBoostHz : kBaseHz;
 
     int sampleCount = static_cast<int>(std::ceil(duration * hz));
     if (sampleCount > kMaxSamples) {
         sampleCount = kMaxSamples;
-        hz = static_cast<int>(std::round(sampleCount / duration));
     }
     if (sampleCount < 1) sampleCount = 1;
 

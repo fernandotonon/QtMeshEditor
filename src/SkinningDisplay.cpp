@@ -21,7 +21,7 @@ const char* kModeBindKey = "qtme.skinning.display";
 // Ogre 1.8) — mirrored here so Linear mode can erase the imprint
 // and return the material to the default path. Ogre stores AND
 // reads it on `getTechnique(0)`'s UserObjectBindings (verified
-// v14.5.2: imprintSkeletonData line ~494, preAddToRenderState line
+// v14.5.2 and v14.6.4: imprintSkeletonData line ~494, preAddToRenderState line
 // ~170) — NOT on a pass.
 const char* kOgreHsDataKey = "HS_SRS_DATA";
 
@@ -106,9 +106,8 @@ bool SkinningDisplay::apply(Ogre::Entity* entity, Mode mode, QString* error)
     const Ogre::Any modeAny(static_cast<int>(mode));
     entity->getUserObjectBindings().setUserAny(kModeBindKey, modeAny);
     if (auto* sm = entity->_getManager()) {
-        auto it = sm->getMovableObjectIterator("Entity");
-        while (it.hasMoreElements()) {
-            auto* other = static_cast<Ogre::Entity*>(it.getNext());
+        for (const auto& kv : sm->getMovableObjects("Entity")) {
+            auto* other = static_cast<Ogre::Entity*>(kv.second);
             if (!other || other == entity) continue;
             bool shares = false;
             for (size_t i = 0; i < other->getNumSubEntities() && !shares; ++i) {

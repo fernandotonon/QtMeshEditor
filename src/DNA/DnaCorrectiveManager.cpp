@@ -188,7 +188,7 @@ void DnaCorrectiveManager::setEnabled(bool on)
     } else {
         evaluateNow();
     }
-    if (!on) evaluateNow();   // re-apply a held preview pose without correctives
+    if (!on) { evaluateNow(); }   // re-apply a held preview pose without correctives
     emit changed();
 }
 
@@ -275,7 +275,7 @@ bool DnaCorrectiveManager::applyTo(const QString& name, Character& c, bool corre
                 const std::string cn = c.psdChannels[si][i].toStdString();
                 if (!states->hasAnimationState(cn)) continue;
                 Ogre::AnimationState* st = states->getAnimationState(cn);
-                if (std::abs(w[i]) < 1e-3) { if (st->getEnabled()) st->setEnabled(false); continue; }
+                if (std::abs(w[i]) < 1e-3) { if (st->getEnabled()) { st->setEnabled(false); } continue; }
                 st->setTimePosition(0.0f);
                 st->setWeight(float(w[i]));
                 if (!st->getEnabled()) st->setEnabled(true);
@@ -300,7 +300,8 @@ bool DnaCorrectiveManager::applyTo(const QString& name, Character& c, bool corre
         for (Ogre::Bone* b : skel->getBones())
             if (b && !b->getParent()) b->_update(true, false);
         if (Ogre::AnimationStateSet* states = e->getAllAnimationStates()) states->_notifyDirty();
-        c.stats.calcMs = c.stats.applyMs = 0.0;
+        c.stats.calcMs = 0.0;
+        c.stats.applyMs = 0.0;
         return true;
     }
 

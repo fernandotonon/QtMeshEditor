@@ -1,10 +1,14 @@
 #include "ModelDownloader.h"
+#include <QJSEngine>
 #include <QCryptographicHash>
 #include <QFileInfo>
 #include <QUrl>
 #include <QMetaObject>
 #include <QDir>
 #include <QDebug>
+#include <QCoreApplication>
+#include <QMutex>
+#include <QMutexLocker>
 
 namespace {
 // #1029: streamed SHA-256 of a file. Deliberately NOT the updater's
@@ -38,8 +42,15 @@ ModelDownloader* ModelDownloader::s_instance = nullptr;
 
 ModelDownloader* ModelDownloader::instance()
 {
+    // Worker threads reach the downloader through ModelFetch, so the first call
+    // may come from one: serialise creation and give the object to the main
+    // thread, whose event loop runs its network manager and timers.
+    static QMutex creation;
+    QMutexLocker lock(&creation);
     if (!s_instance) {
         s_instance = new ModelDownloader();
+        if (auto* app = QCoreApplication::instance(); app && s_instance->thread() != app->thread())
+            s_instance->moveToThread(app->thread());
     }
     return s_instance;
 }
@@ -48,7 +59,12 @@ ModelDownloader* ModelDownloader::qmlInstance(QQmlEngine *engine, QJSEngine *scr
 {
     Q_UNUSED(engine)
     Q_UNUSED(scriptEngine)
-    return instance();
+    // The engine owns whatever a singleton factory returns unless told
+    // otherwise, and deletes it with the engine: the process-wide instance
+    // would then dangle for the next engine / MainWindow (Qt 6.12 crash).
+    auto* obj = instance();
+    QJSEngine::setObjectOwnership(obj, QJSEngine::CppOwnership);
+    return obj;
 }
 
 ModelDownloader::ModelDownloader(QObject *parent)
@@ -580,12 +596,12 @@ void ModelDownloader::onDownloadFinished()
         bool integrityOk = true;
         if (!m_expectedSha256.isEmpty()) {
             QString why;
-            const QString actual = sha256HexOfFile(m_tempFilePath, &why);
-            integrityOk = !actual.isEmpty()
-                          && actual.compare(m_expectedSha256, Qt::CaseInsensitive) == 0;
+            const QString actualSha = sha256HexOfFile(m_tempFilePath, &why);
+            integrityOk = !actualSha.isEmpty()
+                          && actualSha.compare(m_expectedSha256, Qt::CaseInsensitive) == 0;
             if (!integrityOk && why.isEmpty())
                 why = QStringLiteral("expected %1…, got %2…")
-                          .arg(m_expectedSha256.left(12), actual.left(12));
+                          .arg(m_expectedSha256.left(12), actualSha.left(12));
             if (!integrityOk) {
                 qCritical() << "ModelDownloader: SHA-256 mismatch for" << m_currentModelName
                            << "—" << why << "— deleting partial file";

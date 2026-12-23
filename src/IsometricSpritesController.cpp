@@ -1,3 +1,4 @@
+#include "EditorDialogs.h"
 #include "IsometricSpritesController.h"
 
 #include "GamificationManager.h"
@@ -6,9 +7,7 @@
 #include "SelectionSet.h"
 #include "SentryReporter.h"
 
-#include <QApplication>
 #include <QDir>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QImage>
 #include <QStandardPaths>
@@ -142,18 +141,10 @@ QString IsometricSpritesController::chooseOutputPath(const QString &startPath)
     SentryReporter::addBreadcrumb("ui.action",
                                   QStringLiteral("Isometric sprite save dialog opened (seed=%1)").arg(seed));
 
-    QApplication::processEvents();
-    QWidget *parent = QApplication::activeWindow();
-    if (parent) {
-        parent->raise();
-        parent->activateWindow();
-    }
-    QApplication::processEvents();
 
-    const QString chosen = QFileDialog::getSaveFileName(
-        nullptr, QStringLiteral("Save isometric sprite sheet"), seed,
-        QStringLiteral("PNG image (*.png)"), nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+    const QString chosen = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
+        QStringLiteral("Save isometric sprite sheet"), seed,
+        QStringLiteral("PNG image (*.png)"));
 
     SentryReporter::addBreadcrumb(
         "ui.action",

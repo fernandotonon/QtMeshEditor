@@ -422,7 +422,7 @@ bool walkPrimitives(const uint8_t *ram, size_t ramSize, uint32_t flags, size_t t
  *  so the old "8 bytes per prim" assumption underestimated the real extent and could
  *  cause prefix-equal blobs to dedupe or the scanner to resume inside the same blob
  *  (#674 review). */
-size_t computeTmdSpan(const uint8_t *ram, size_t ramSize, uint32_t flags, size_t tmdStart,
+size_t computeTmdSpan(const uint8_t * /*ram*/, size_t ramSize, uint32_t flags, size_t tmdStart,
                       const QVector<ObjectHeader> &headers, size_t primStreamEnd)
 {
     size_t maxEnd = tmdStart + kTmdHeaderSize + size_t(headers.size()) * kObjHeaderSize;

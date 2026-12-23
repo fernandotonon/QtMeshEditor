@@ -715,9 +715,9 @@ TripoSplatPredictor::Output TripoSplatPredictor::predict(
         {
             Ort::Session flow = open("flow");
             const std::vector<double> ts = timeSchedule(steps, opts.shift);
-            const bool cfg = opts.guidanceScale > 1.0f;
+            const bool useCfg = opts.guidanceScale > 1.0f;
             std::vector<float> zero1, zero2;
-            if (cfg) {
+            if (useCfg) {
                 zero1.assign(f1.size(), 0.0f);
                 zero2.assign(f2.size(), 0.0f);
             }
@@ -741,7 +741,7 @@ TripoSplatPredictor::Output TripoSplatPredictor::predict(
                     return fail(QStringLiteral("cancelled"));
                 const float t = float(1000.0 * ts[size_t(i)]);
                 velocity(f1, f2, t, vl, vc);
-                if (cfg) {
+                if (useCfg) {
                     velocity(zero1, zero2, t, nl, nc);
                     const float g = opts.guidanceScale;
                     for (size_t k = 0; k < vl.size(); ++k) vl[k] = g * vl[k] - (g - 1) * nl[k];

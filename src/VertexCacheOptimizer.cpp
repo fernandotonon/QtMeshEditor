@@ -40,7 +40,9 @@ struct ScoreTable {
     ScoreTable() {
         // Slots 0..2 are the most-recently-emitted three vertices of the
         // current triangle — they share the same flat score (Forsyth).
-        cache[0] = cache[1] = cache[2] = kLastTriScore;
+        cache[0] = kLastTriScore;
+        cache[1] = kLastTriScore;
+        cache[2] = kLastTriScore;
         for (int i = 3; i <= kMaxCachePos; ++i) {
             const float p = static_cast<float>(kMaxCachePos - i)
                           / static_cast<float>(kMaxCachePos - 3);

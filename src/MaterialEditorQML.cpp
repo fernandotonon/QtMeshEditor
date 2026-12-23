@@ -1,4 +1,8 @@
+#include "EditorDialogs.h"
+#include "MaterialPreviewState.h"
+#include "MaterialPreviewPresets.h"
 #include "MaterialEditorQML.h"
+#include "StylizedShaders.h"
 #include "GamificationManager.h"
 #include "HDR/HdrMaterialScript.h"
 #include "MaterialPreviewRenderer.h"
@@ -28,9 +32,10 @@
 #ifdef ENABLE_STABLE_DIFFUSION
 #include "SDManager.h"
 #endif
+// PhotoDepth has a stub when ONNX is off (isAvailable() == false).
+#include "PhotoDepth.h"
 #ifdef ENABLE_ONNX
 #include "AIAssistManager.h"
-#include "PhotoDepth.h"
 #include <QImageReader>
 #include "TextureUpscaler.h"
 #include <QPointer>
@@ -50,11 +55,8 @@
 #include <OgreRTShaderSystem.h>
 #include <QDebug>
 #include <QBuffer>
-#include <QFileDialog>
 #include <algorithm>
-#include <QColorDialog>
-#include <QApplication>
-#include <QMainWindow>
+#include <QGuiApplication>
 #include <QQmlEngine>
 #include <QJSEngine>
 #include <QQmlApplicationEngine>
@@ -96,6 +98,10 @@ bool isPaintPipelineMaterial(const QString &name)
 MaterialEditorQML::MaterialEditorQML(QObject *parent)
     : QObject(parent)
 {
+    // #610: keep the Preview checkboxes in step with the shared preview state
+    // (an MCP/CLI toggle must show up in the panel).
+    connect(MaterialPreviewState::instance(), &MaterialPreviewState::previewStateChanged,
+            this, [this](const QString&) { ++m_previewRevision; emit previewChanged(); });
     // Track runtime palette swaps (Options → Theme: Light/Dark/Custom).
     // Without this, opening the Material Editor in a separate
     // QQmlApplicationEngine left the window stuck on whatever palette
@@ -103,7 +109,7 @@ MaterialEditorQML::MaterialEditorQML(QObject *parent)
     // on Linux/Fusion where the Material Editor opened light while the
     // rest of the app was dark.
     if (qApp) {
-        connect(qApp, &QApplication::paletteChanged, this, [this]() {
+        connect(qApp, &QGuiApplication::paletteChanged, this, [this]() {
             emit themeChanged();
         });
     }
@@ -182,64 +188,64 @@ MaterialEditorQML* MaterialEditorQML::qmlInstance(QQmlEngine *engine, QJSEngine 
 }
 
 // -----------------------------------------------------------------------
-// Theme color getters — derive live from QApplication::palette() so the
+// Theme color getters — derive live from QGuiApplication::palette() so the
 // Material Editor follows runtime Light/Dark/Custom palette swaps. The
 // role mapping matches PropertiesPanelController / ThemeManager so the
 // Material Editor and the Inspector keep a single palette vocabulary.
 // -----------------------------------------------------------------------
 QColor MaterialEditorQML::backgroundColor() const
 {
-    return QApplication::palette().color(QPalette::Window);
+    return QGuiApplication::palette().color(QPalette::Window);
 }
 
 QColor MaterialEditorQML::panelColor() const
 {
-    return QApplication::palette().color(QPalette::Window);
+    return QGuiApplication::palette().color(QPalette::Window);
 }
 
 QColor MaterialEditorQML::inputColor() const
 {
-    return QApplication::palette().color(QPalette::Base);
+    return QGuiApplication::palette().color(QPalette::Base);
 }
 
 QColor MaterialEditorQML::headerColor() const
 {
-    return QApplication::palette().color(QPalette::Window).darker(110);
+    return QGuiApplication::palette().color(QPalette::AlternateBase);
 }
 
 QColor MaterialEditorQML::textColor() const
 {
-    return QApplication::palette().color(QPalette::WindowText);
+    return QGuiApplication::palette().color(QPalette::WindowText);
 }
 
 QColor MaterialEditorQML::borderColor() const
 {
-    return QApplication::palette().color(QPalette::Mid);
+    return QGuiApplication::palette().color(QPalette::Mid);
 }
 
 QColor MaterialEditorQML::highlightColor() const
 {
-    return QApplication::palette().color(QPalette::Highlight);
+    return QGuiApplication::palette().color(QPalette::Highlight);
 }
 
 QColor MaterialEditorQML::buttonColor() const
 {
-    return QApplication::palette().color(QPalette::Button);
+    return QGuiApplication::palette().color(QPalette::Button);
 }
 
 QColor MaterialEditorQML::buttonTextColor() const
 {
-    return QApplication::palette().color(QPalette::ButtonText);
+    return QGuiApplication::palette().color(QPalette::ButtonText);
 }
 
 QColor MaterialEditorQML::disabledTextColor() const
 {
-    return QApplication::palette().color(QPalette::PlaceholderText);
+    return QGuiApplication::palette().color(QPalette::PlaceholderText);
 }
 
 QColor MaterialEditorQML::accentColor() const
 {
-    return QApplication::palette().color(QPalette::Highlight);
+    return QGuiApplication::palette().color(QPalette::Highlight);
 }
 
 void MaterialEditorQML::loadMaterial(const QString &materialName)
@@ -279,6 +285,7 @@ void MaterialEditorQML::loadMaterial(const QString &materialName)
         }
 
         // Serialize material to text
+        MaterialPreviewState::ExportScope previewScope;  // #610: never serialize a preview
         Ogre::MaterialSerializer ms;
         ms.queueForExport(m_ogreMaterial, false, false, materialName.toStdString());
         setMaterialText(QString::fromStdString(ms.getQueuedAsString()));
@@ -391,6 +398,7 @@ bool MaterialEditorQML::applyMaterial()
         // Remove existing material if it exists
         if (Ogre::MaterialManager::getSingleton().resourceExists(m_materialName.toStdString())) {
             Ogre::MaterialManager::getSingleton().remove(m_materialName.toStdString());
+            MaterialPreviewState::notifyMaterialReplaced(m_materialName);   // #610: the preview state of the old one is void
         }
 
         // Parse the new material script
@@ -786,6 +794,81 @@ void MaterialEditorQML::setSelectedTextureUnitIndex(int index)
     }
 }
 
+bool MaterialEditorQML::previewPassEnabled() const
+{
+    return MaterialPreviewState::instance()->isPassEnabled(m_materialName, m_selectedPassIndex);
+}
+
+bool MaterialEditorQML::setPreviewPassEnabled(bool enabled)
+{
+    if (m_materialName.isEmpty() || m_selectedPassIndex < 0) return false;
+    return MaterialPreviewState::instance()->setPassEnabled(m_materialName, m_selectedPassIndex, enabled);
+}
+
+bool MaterialEditorQML::previewUnitEnabled() const
+{
+    return MaterialPreviewState::instance()->isTextureUnitEnabled(
+        m_materialName, m_selectedPassIndex, m_selectedTextureUnitIndex);
+}
+
+bool MaterialEditorQML::setPreviewUnitEnabled(bool enabled)
+{
+    if (m_materialName.isEmpty() || m_selectedPassIndex < 0 || m_selectedTextureUnitIndex < 0)
+        return false;
+    return MaterialPreviewState::instance()->setTextureUnitEnabled(
+        m_materialName, m_selectedPassIndex, m_selectedTextureUnitIndex, enabled);
+}
+
+bool MaterialEditorQML::previewActive() const
+{
+    return MaterialPreviewState::instance()->hasPreview(m_materialName);
+}
+
+void MaterialEditorQML::clearPreview()
+{
+    MaterialPreviewState::instance()->clear(m_materialName);
+}
+
+QString MaterialEditorQML::previewTargetLabel() const
+{
+    return MaterialPreviewState::instance()->editViewportLabel();
+}
+
+QStringList MaterialEditorQML::previewPresetIds() const
+{
+    return MaterialPreviewState::instance()->presetIds();
+}
+
+QString MaterialEditorQML::previewPresetLabel(const QString& id) const
+{
+    return MaterialPreviewState::instance()->presetLabel(id);
+}
+
+QString MaterialEditorQML::currentPreviewPreset() const
+{
+    return MaterialPreviewState::instance()->currentPreset(m_materialName);
+}
+
+bool MaterialEditorQML::applyPreviewPreset(const QString& id)
+{
+    if (m_materialName.isEmpty()) return false;
+    return MaterialPreviewState::instance()->applyPreset(m_materialName, id);
+}
+
+QString MaterialEditorQML::savePreviewPreset(const QString& label)
+{
+    const QString err = MaterialPreviewState::instance()->saveCurrentAsPreset(m_materialName, label);
+    if (err.isEmpty()) { ++m_previewRevision; emit previewChanged(); }   // refresh pickers
+    return err;
+}
+
+bool MaterialEditorQML::deletePreviewPreset(const QString& id)
+{
+    const bool ok = MaterialPreviewState::instance()->deleteCustomPreset(id);
+    if (ok) { ++m_previewRevision; emit previewChanged(); }
+    return ok;
+}
+
 void MaterialEditorQML::setLightingEnabled(bool enabled)
 {
     if (m_lightingEnabled != enabled) {
@@ -801,6 +884,16 @@ void MaterialEditorQML::setLightingEnabled(bool enabled)
     }
 }
 
+// While a pass is previewed off, a flag the editor writes is its new real value.
+void MaterialEditorQML::notePreviewPassFlags(Ogre::Pass* pass)
+{
+    if (!pass) return;
+    bool r, g, b, a;
+    pass->getColourWriteEnabled(r, g, b, a);
+    MaterialPreviewState::noteAuthoredPassFlags(m_materialName, m_selectedPassIndex, r, g, b, a,
+                                                pass->getDepthWriteEnabled());
+}
+
 void MaterialEditorQML::setDepthWriteEnabled(bool enabled)
 {
     if (m_depthWriteEnabled != enabled) {
@@ -809,6 +902,7 @@ void MaterialEditorQML::setDepthWriteEnabled(bool enabled)
         Ogre::Pass* pass = getCurrentPass();
         if (pass) {
             pass->setDepthWriteEnabled(enabled);
+            notePreviewPassFlags(pass);
             updateMaterialText();
         }
         
@@ -1305,8 +1399,7 @@ void MaterialEditorQML::createNewTextureUnit(const QString &name)
 // LCOV_EXCL_START — opens native file dialog, requires user interaction
 void MaterialEditorQML::selectTexture()
 {
-    QString filePath = QFileDialog::getOpenFileName(
-        nullptr, 
+    QString filePath = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         tr("Select a texture"),
         QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
         tr("Texture File (*.bmp *.jpg *.jpeg *.gif *.raw *.png *.tga *.dds *.tim)"));
@@ -1371,7 +1464,7 @@ void MaterialEditorQML::removeTexture()
     try {
         // Get the texture unit index
         int textureUnitIndex = -1;
-        const auto textureUnits = pass->getTextureUnitStates();
+        const auto& textureUnits = pass->getTextureUnitStates();
         for (size_t i = 0; i < textureUnits.size(); ++i) {
             if (textureUnits[i] == textureUnit) {
                 textureUnitIndex = static_cast<int>(i);
@@ -1443,7 +1536,7 @@ void MaterialEditorQML::updateTechniqueList()
         // Build pass map for this technique
         QMap<int, Ogre::Pass*> passMap;
         QStringList passNames;
-        const auto passes = tech->getPasses();
+        const auto& passes = tech->getPasses();
         int passIndex = 0;
         
         for (Ogre::Pass* pass : passes) {
@@ -1493,7 +1586,7 @@ void MaterialEditorQML::updateTextureUnitList()
         return;
     }
 
-    const auto textureUnits = pass->getTextureUnitStates();
+    const auto& textureUnits = pass->getTextureUnitStates();
     int unitIndex = 0;
     
     for (Ogre::TextureUnitState *textureUnit : textureUnits) {
@@ -1837,7 +1930,7 @@ void MaterialEditorQML::updateTextureUnitProperties()
         m_textureName = texName.isEmpty() ? "*Select a texture*" : texName;
         
         // Get scroll animation speeds
-        const auto effects = textureUnit->getEffects();
+        const auto& effects = textureUnit->getEffects();
         m_scrollAnimUSpeed = 0.0;
         m_scrollAnimVSpeed = 0.0;
         
@@ -1908,6 +2001,7 @@ void MaterialEditorQML::updateMaterialText()
     if (!m_ogreMaterial) return;
 
     try {
+        MaterialPreviewState::ExportScope previewScope;  // #610: never serialize a preview
         Ogre::MaterialSerializer ms;
         ms.queueForExport(m_ogreMaterial, false, false, m_materialName.toStdString());
         QString text = QString::fromStdString(ms.getQueuedAsString());
@@ -2411,10 +2505,9 @@ QString MaterialEditorQML::chooseTextureExportPath()
     QString suggested = m_textureName.isEmpty()
         ? QStringLiteral("texture.png") : m_textureName;
     if (!suggested.contains('.')) suggested += ".png";
-    return QFileDialog::getSaveFileName(
-        nullptr, tr("Export Texture"), suggested,
-        tr("PNG (*.png);;JPEG (*.jpg);;All Files (*)"),
-        nullptr, QFileDialog::DontUseNativeDialog);
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
+        tr("Export Texture"), suggested,
+        tr("PNG (*.png);;JPEG (*.jpg);;All Files (*)"));
 }
 
 void MaterialEditorQML::openTextureFileDialog()
@@ -2431,6 +2524,7 @@ void MaterialEditorQML::exportMaterial(const QString &fileName)
     }
     
     try {
+        MaterialPreviewState::ExportScope previewScope;  // #610: never serialize a preview
         Ogre::MaterialSerializer ms;
         ms.exportMaterial(m_ogreMaterial, fileName.toStdString());
         emit materialApplied(); // Reuse this signal to indicate success
@@ -2458,39 +2552,17 @@ void MaterialEditorQML::openColorPicker(const QString &colorType)
         currentColor = Qt::white;
     }
     
-    // Find the main application window as parent
-    QWidget* parent = nullptr;
-    QWidgetList topLevelWidgets = QApplication::topLevelWidgets();
-    for (QWidget* widget : topLevelWidgets) {
-        if (widget->isVisible() && widget->inherits("QMainWindow")) {
-            parent = widget;
-            break;
-        }
-    }
-    
-    // Create color dialog with proper parent
-    QColorDialog colorDialog(currentColor, parent);
-    colorDialog.setWindowTitle(QString("Select %1 Color").arg(colorType.toUpper()));
-    colorDialog.setOption(QColorDialog::ShowAlphaChannel, false);
-    colorDialog.setOption(QColorDialog::DontUseNativeDialog, false); // Use native dialog for better compatibility
-    
-    // Make dialog modal to application
-    colorDialog.setWindowModality(Qt::ApplicationModal);
-    
-    // Use exec() only - it handles showing and modal behavior
-    if (colorDialog.exec() == QDialog::Accepted) {
-        QColor selectedColor = colorDialog.selectedColor();
-        
-        if (selectedColor.isValid()) {
-            if (colorType == "ambient") {
-                setAmbientColor(selectedColor);
-            } else if (colorType == "diffuse") {
-                setDiffuseColor(selectedColor);
-            } else if (colorType == "specular") {
-                setSpecularColor(selectedColor);
-            } else if (colorType == "emissive") {
-                setEmissiveColor(selectedColor);
-            }
+    const QColor selectedColor = EditorDialogs::color(
+        currentColor, tr("Select %1 Color").arg(colorType.toUpper()));
+    if (selectedColor.isValid()) {
+        if (colorType == "ambient") {
+            setAmbientColor(selectedColor);
+        } else if (colorType == "diffuse") {
+            setDiffuseColor(selectedColor);
+        } else if (colorType == "specular") {
+            setSpecularColor(selectedColor);
+        } else if (colorType == "emissive") {
+            setEmissiveColor(selectedColor);
         }
     }
 }
@@ -2666,6 +2738,7 @@ void MaterialEditorQML::setColourWriteRed(bool enabled)
         Ogre::Pass* pass = getCurrentPass();
         if (pass) {
             pass->setColourWriteEnabled(enabled, m_colourWriteGreen, m_colourWriteBlue, m_colourWriteAlpha);
+            notePreviewPassFlags(pass);
             updateMaterialText();
         }
         emit colourWriteRedChanged();
@@ -2679,6 +2752,7 @@ void MaterialEditorQML::setColourWriteGreen(bool enabled)
         Ogre::Pass* pass = getCurrentPass();
         if (pass) {
             pass->setColourWriteEnabled(m_colourWriteRed, enabled, m_colourWriteBlue, m_colourWriteAlpha);
+            notePreviewPassFlags(pass);
             updateMaterialText();
         }
         emit colourWriteGreenChanged();
@@ -2692,6 +2766,7 @@ void MaterialEditorQML::setColourWriteBlue(bool enabled)
         Ogre::Pass* pass = getCurrentPass();
         if (pass) {
             pass->setColourWriteEnabled(m_colourWriteRed, m_colourWriteGreen, enabled, m_colourWriteAlpha);
+            notePreviewPassFlags(pass);
             updateMaterialText();
         }
         emit colourWriteBlueChanged();
@@ -2705,6 +2780,7 @@ void MaterialEditorQML::setColourWriteAlpha(bool enabled)
         Ogre::Pass* pass = getCurrentPass();
         if (pass) {
             pass->setColourWriteEnabled(m_colourWriteRed, m_colourWriteGreen, m_colourWriteBlue, enabled);
+            notePreviewPassFlags(pass);
             updateMaterialText();
         }
         emit colourWriteAlphaChanged();
@@ -2919,6 +2995,7 @@ void MaterialEditorQML::setTextureAddressMode(int mode)
                 case 1: tus->setTextureAddressingMode(Ogre::TAM_CLAMP); break;
                 case 2: tus->setTextureAddressingMode(Ogre::TAM_MIRROR); break;
                 case 3: tus->setTextureAddressingMode(Ogre::TAM_BORDER); break;
+                default: break;
             }
             updateMaterialText();
         }
@@ -2950,6 +3027,7 @@ void MaterialEditorQML::setTextureFiltering(int filtering)
                 case 1: tus->setTextureFiltering(Ogre::TFO_BILINEAR); break;
                 case 2: tus->setTextureFiltering(Ogre::TFO_TRILINEAR); break;
                 case 3: tus->setTextureFiltering(Ogre::TFO_ANISOTROPIC); break;
+                default: break;
             }
             updateMaterialText();
         }
@@ -3053,6 +3131,7 @@ void MaterialEditorQML::setEnvironmentMapping(int mapping)
                 case 2: tus->setEnvironmentMap(true, Ogre::TextureUnitState::ENV_CURVED); break;
                 case 3: tus->setEnvironmentMap(true, Ogre::TextureUnitState::ENV_REFLECTION); break;
                 case 4: tus->setEnvironmentMap(true, Ogre::TextureUnitState::ENV_NORMAL); break;
+                default: break;
             }
             updateMaterialText();
         }
@@ -3253,25 +3332,13 @@ QString MaterialEditorQML::openFileDialog()
     // Use absolute path if the directory exists, otherwise use current directory
     QString startDir = texturesDir.exists() ? texturesDir.absolutePath() : QDir::currentPath();
     
-    // Force Qt to process all pending events first
-    QApplication::processEvents();
 
-    // Force the application to be active and on top
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
 
-    QApplication::processEvents();
 
-    QString selectedFile = QFileDialog::getOpenFileName(
-        QApplication::activeWindow(),
+    QString selectedFile = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         "Select Texture File",
         startDir,
-        "Texture files (*.jpg *.jpeg *.png *.dds *.tga *.bmp *.tim);;All files (*)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons
-    );
+        "Texture files (*.jpg *.jpeg *.png *.dds *.tga *.bmp *.tim);;All files (*)");
 
     if (!selectedFile.isEmpty()) {
         return selectedFile;
@@ -3349,23 +3416,13 @@ QString MaterialEditorQML::openMaterialImportDialog()
     // Use absolute path if the directory exists, otherwise use current directory
     QString startDir = materialsDir.exists() ? materialsDir.absolutePath() : QDir::currentPath();
     
-    QApplication::processEvents();
 
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
 
-    QApplication::processEvents();
 
-    QString selectedFile = QFileDialog::getOpenFileName(
-        QApplication::activeWindow(),
+    QString selectedFile = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         "Import Material File",
         startDir,
-        "Material files (*.material);;All files (*)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons
-    );
+        "Material files (*.material);;All files (*)");
 
     if (!selectedFile.isEmpty()) {
         return selectedFile;
@@ -3389,23 +3446,13 @@ QString MaterialEditorQML::openMaterialExportDialog(const QString &materialName)
     }
     QString defaultPath = QDir(startDir).filePath(defaultFileName);
     
-    QApplication::processEvents();
 
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
 
-    QApplication::processEvents();
 
-    QString selectedFile = QFileDialog::getSaveFileName(
-        QApplication::activeWindow(),
+    QString selectedFile = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
         "Export Material File",
         defaultPath,
-        "Material files (*.material);;All files (*)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons
-    );
+        "Material files (*.material);;All files (*)");
 
     if (!selectedFile.isEmpty()) {
         return selectedFile;
@@ -3422,28 +3469,11 @@ QString MaterialEditorQML::showNativeFileDialog(QObject *parentWindow)
     // Use absolute path if the directory exists, otherwise use current directory
     QString startDir = texturesDir.exists() ? texturesDir.absolutePath() : QDir::currentPath();
     
-    QWidget *parentWidget = qobject_cast<QWidget *>(parentWindow);
-    if (!parentWidget) {
-        parentWidget = QApplication::activeWindow();
-    }
-    if (!parentWidget) {
-        QWidgetList topLevelWidgets = QApplication::topLevelWidgets();
-        for (QWidget *widget : topLevelWidgets) {
-            if (widget->isWindow() && widget->isVisible()) {
-                parentWidget = widget;
-                break;
-            }
-        }
-    }
-
-    QString selectedFile = QFileDialog::getOpenFileName(
-        parentWidget,
+    Q_UNUSED(parentWindow)
+    QString selectedFile = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         "Select Texture File",
         startDir,
-        "Image files (*.jpg *.jpeg *.png *.dds *.tga *.bmp);;All files (*)",
-        nullptr,
-        QFileDialog::Options()
-    );
+        "Image files (*.jpg *.jpeg *.png *.dds *.tga *.bmp);;All files (*)");
 
     if (!selectedFile.isEmpty()) {
         return QFileInfo(selectedFile).fileName();
@@ -3464,21 +3494,11 @@ QString MaterialEditorQML::savePackedTextureDialog()
     QDir texturesDir(texturesPath);
     QString startDir = texturesDir.exists() ? texturesDir.absolutePath() : QDir::currentPath();
 
-    QApplication::processEvents();
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
 
-    QString selectedFile = QFileDialog::getSaveFileName(
-        QApplication::activeWindow(),
+    QString selectedFile = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
         "Save Packed Texture",
         startDir + "/packed.png",
-        "PNG (*.png);;TGA (*.tga);;JPEG (*.jpg *.jpeg);;BMP (*.bmp)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons
-    );
+        "PNG (*.png);;TGA (*.tga);;JPEG (*.jpg *.jpeg);;BMP (*.bmp)");
     return selectedFile;
 }
 
@@ -3576,21 +3596,11 @@ QString MaterialEditorQML::saveNormalMapDialog()
     QDir texturesDir(texturesPath);
     QString startDir = texturesDir.exists() ? texturesDir.absolutePath() : QDir::currentPath();
 
-    QApplication::processEvents();
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
 
-    QString selectedFile = QFileDialog::getSaveFileName(
-        QApplication::activeWindow(),
+    QString selectedFile = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
         "Save Normal Map",
         startDir + "/normal.png",
-        "PNG (*.png);;TGA (*.tga);;JPEG (*.jpg *.jpeg);;BMP (*.bmp)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons
-    );
+        "PNG (*.png);;TGA (*.tga);;JPEG (*.jpg *.jpeg);;BMP (*.bmp)");
     return selectedFile;
 }
 
@@ -3649,21 +3659,11 @@ QString MaterialEditorQML::saveAtlasDialog()
     QDir texturesDir(texturesPath);
     QString startDir = texturesDir.exists() ? texturesDir.absolutePath() : QDir::currentPath();
 
-    QApplication::processEvents();
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
 
-    return QFileDialog::getSaveFileName(
-        QApplication::activeWindow(),
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
         "Save Atlas",
         startDir + "/atlas.png",
-        "PNG (*.png);;TGA (*.tga);;JPEG (*.jpg *.jpeg);;BMP (*.bmp)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons
-    );
+        "PNG (*.png);;TGA (*.tga);;JPEG (*.jpg *.jpeg);;BMP (*.bmp)");
 }
 
 QString MaterialEditorQML::saveAtlasManifestDialog()
@@ -3672,21 +3672,11 @@ QString MaterialEditorQML::saveAtlasManifestDialog()
     QDir texturesDir(texturesPath);
     QString startDir = texturesDir.exists() ? texturesDir.absolutePath() : QDir::currentPath();
 
-    QApplication::processEvents();
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
 
-    return QFileDialog::getSaveFileName(
-        QApplication::activeWindow(),
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
         "Save Atlas Manifest",
         startDir + "/atlas.json",
-        "JSON (*.json)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons
-    );
+        "JSON (*.json)");
 }
 
 QString MaterialEditorQML::previewAtlas(const QStringList& sourcePaths,
@@ -3774,54 +3764,27 @@ QString MaterialEditorQML::packAtlas(const QStringList& sourcePaths,
 QString MaterialEditorQML::openManifestDialog()
 {
     QString startDir = QDir::currentPath();
-    QApplication::processEvents();
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
-    return QFileDialog::getOpenFileName(
-        QApplication::activeWindow(),
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         "Open Atlas Manifest",
-        startDir, "JSON (*.json);;All Files (*)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+        startDir, "JSON (*.json);;All Files (*)");
 }
 
 QString MaterialEditorQML::openMeshDialog()
 {
     QString startDir = QDir::currentPath();
-    QApplication::processEvents();
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
-    return QFileDialog::getOpenFileName(
-        QApplication::activeWindow(),
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
         "Open Mesh File",
         startDir,
-        "Mesh files (*.fbx *.gltf *.glb *.dae *.obj *.ply *.stl *.mesh);;All Files (*)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+        "Mesh files (*.fbx *.gltf *.glb *.dae *.obj *.ply *.stl *.mesh);;All Files (*)");
 }
 
 QString MaterialEditorQML::saveAtlasedMeshDialog()
 {
     QString startDir = QDir::currentPath();
-    QApplication::processEvents();
-    if (QWidget *activeWin = QApplication::activeWindow()) {
-        activeWin->raise();
-        activeWin->activateWindow();
-    }
-    QApplication::processEvents();
-    return QFileDialog::getSaveFileName(
-        QApplication::activeWindow(),
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
         "Save Atlased Mesh",
         startDir + "/atlased.fbx",
-        "FBX (*.fbx);;glTF (*.gltf);;glTF Binary (*.glb);;Collada (*.dae);;OBJ (*.obj);;PLY (*.ply);;STL (*.stl);;Ogre Mesh (*.mesh)",
-        nullptr,
-        QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons);
+        "FBX (*.fbx);;glTF (*.gltf);;glTF Binary (*.glb);;Collada (*.dae);;OBJ (*.obj);;PLY (*.ply);;STL (*.stl);;Ogre Mesh (*.mesh)");
 }
 
 QString MaterialEditorQML::applyAtlas(const QString& meshPath,
@@ -3899,6 +3862,9 @@ QString MaterialEditorQML::applyAtlas(const QString& meshPath,
     struct ImportCleanup {
         Manager* mgr;
         QList<Ogre::Entity*> imported;
+        ImportCleanup(Manager* m, QList<Ogre::Entity*> list) : mgr(m), imported(std::move(list)) {}
+        ImportCleanup(const ImportCleanup&) = delete;
+        ImportCleanup& operator=(const ImportCleanup&) = delete;
         ~ImportCleanup() {
             if (!mgr) return;
             try {
@@ -3929,6 +3895,9 @@ QString MaterialEditorQML::applyAtlas(const QString& meshPath,
     struct LocationCleanup {
         Ogre::String dir;
         bool added;
+        LocationCleanup(Ogre::String d, bool a) : dir(std::move(d)), added(a) {}
+        LocationCleanup(const LocationCleanup&) = delete;
+        LocationCleanup& operator=(const LocationCleanup&) = delete;
         ~LocationCleanup() {
             if (!added) return;
             try {
@@ -4420,7 +4389,7 @@ void MaterialEditorQML::generatePhotoDepth(const QString &photoPath)
     QPointer<MaterialEditorQML> self(this);
     // Inference is pure CPU and takes a second or two on a large photo — run it
     // off the GUI thread and marshal the result back, as the upscale path does.
-    std::thread([self, photo, model, outPath]() {
+    std::thread([self, photo, model, outPath]() {  // NOSONAR(cpp:S5962): captures only values + a QPointer checked on the main thread
         const PhotoDepth::Result res = PhotoDepth::estimate(photo, model);
         const bool ok = res.ok && !res.depth.isNull()
                         && res.depth.save(outPath, "PNG");
@@ -4480,7 +4449,7 @@ void MaterialEditorQML::upscaleCurrentTexture(int scale)
     // Then run the pure-CPU tiled inference + save on a worker so the UI doesn't
     // freeze, reporting per-tile progress + honoring cancel, and marshal results
     // back via queued invocations. (CLI/MCP keep the synchronous path.)
-    std::thread([self, src, model, outPath, cancel]() {
+    std::thread([self, src, model, outPath, cancel]() {  // NOSONAR(cpp:S5962): captures only values + a QPointer checked on the main thread
         TextureUpscaler::ProgressFn onProgress = [self, cancel](int done, int total) -> bool {
             if (cancel->load()) return false;  // cancel requested
             QMetaObject::invokeMethod(qApp, [self, done, total]() {
@@ -4693,7 +4662,7 @@ void MaterialEditorQML::generateMeshTextureMultiView(const QString &prompt,
                                                      double controlStrength,
                                                      const QStringList &views,
                                                      const QString &frontPhotoPath,
-                                                     bool generatePbr)
+                                                     [[maybe_unused]] bool generatePbr)
 {
     // No hard requirement for a prompt: the describe-then-generate flow may
     // arrive with an empty caption (model not yet downloaded / captioner
@@ -5574,6 +5543,12 @@ void MaterialEditorQML::importMaterialFile(const QString &filePath)
         QString directory = fileInfo.absolutePath();
         QString fileName = fileInfo.fileName();
         
+        // A stylized-preset script references embedded GLSL programs: register them first.
+        QFile scriptFile(filePath);
+        const bool stylized = scriptFile.open(QIODevice::ReadOnly)
+            && scriptFile.readAll().contains("QtMesh/Stylized/");
+        if (stylized) StylizedShaders::ensurePrograms();
+
         // Add resource location
         Ogre::ResourceGroupManager::getSingleton().addResourceLocation(
             directory.toStdString(), "FileSystem", fileName.toStdString(), true);
@@ -5584,6 +5559,7 @@ void MaterialEditorQML::importMaterialFile(const QString &filePath)
         // Reload materials
         Ogre::MaterialManager::getSingleton().reloadAll(true);
         Ogre::MeshManager::getSingleton().reloadAll(true);
+        if (stylized) StylizedShaders::adoptAllLoadedMaterials();
         
         qDebug() << "Successfully imported material file:" << filePath;
     } catch (const std::exception& e) {
@@ -5613,6 +5589,7 @@ void MaterialEditorQML::exportMaterial(const QString &fileName, const QString &m
             return;
         }
         
+        MaterialPreviewState::ExportScope previewScope;  // #610: never serialize a preview
         Ogre::MaterialSerializer ms;
         ms.exportMaterial(material, fileName.toStdString());
         
@@ -5683,7 +5660,7 @@ void MaterialEditorQML::openMaterialEditorWindow(const QString &materialName)
         qDebug() << "Opening Material Editor for:" << materialName;
         
         // Connect to check for loading errors
-        connect(engine, &QQmlApplicationEngine::objectCreated, this, [this, engine, materialName](QObject *obj, const QUrl &objUrl) {
+        connect(engine, &QQmlApplicationEngine::objectCreated, this, [engine, materialName](QObject *obj, const QUrl & /*objUrl*/) {
             if (!obj) {
                 qDebug() << "QML Material Editor failed to load";
                 engine->deleteLater();

@@ -173,12 +173,19 @@ TEST(SkinWeightsTest, AlgorithmStringRoundTrip)
     EXPECT_EQ(SkinWeights::algorithmToString(
                   SkinWeights::Algorithm::SkinTokens),
               QStringLiteral("skintokens"));
+    EXPECT_EQ(SkinWeights::algorithmToString(
+                  SkinWeights::Algorithm::Envelope),
+              QStringLiteral("envelope"));
     EXPECT_EQ(SkinWeights::algorithmFromString("inverse-distance"),
               SkinWeights::Algorithm::InverseDistance);
     EXPECT_EQ(SkinWeights::algorithmFromString("geodesic-voxel"),
               SkinWeights::Algorithm::GeodesicVoxel);
     EXPECT_EQ(SkinWeights::algorithmFromString("skintokens"),
               SkinWeights::Algorithm::SkinTokens);
+    EXPECT_EQ(SkinWeights::algorithmFromString("envelope"),
+              SkinWeights::Algorithm::Envelope);
+    EXPECT_EQ(SkinWeights::algorithmFromString("envelopes"),
+              SkinWeights::Algorithm::Envelope);
     // "unirig" stays as a deprecated alias of the ML skinner.
     EXPECT_EQ(SkinWeights::algorithmFromString("unirig"),
               SkinWeights::Algorithm::SkinTokens);

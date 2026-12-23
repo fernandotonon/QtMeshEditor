@@ -9,7 +9,7 @@ const float TranslationGizmo::mSolidThickness = 30.0f;
 
 
 TranslationGizmo::TranslationGizmo(Ogre::SceneNode* linkNode, const Ogre::String &name, Ogre::Real scale, bool leftHandCs)
-    : m_pXaxis(nullptr), m_pYaxis(nullptr), m_pZaxis(nullptr), mFade(0.4f), mHighlighted(false)
+    : mFade(0.4f), mHighlighted(false), m_pXaxis(nullptr), m_pYaxis(nullptr), m_pZaxis(nullptr)
 {
     mScale        = scale;
     mLeftHandCs   = leftHandCs;
@@ -41,12 +41,13 @@ TranslationGizmo::TranslationGizmo(Ogre::SceneNode* linkNode, const Ogre::String
 
 TranslationGizmo::~TranslationGizmo()
 {
-    Ogre::SceneManager* pSceneMgr = m_pXaxis->getParentSceneNode()->getCreator();
-    //TODO unload material ??
-
+    // Ask each object for its own manager: when the gizmo's node was destroyed
+    // first the axes are only detached, so getParentSceneNode() is null.
     GizmoAxisHelpers::forEachAxis(m_pXaxis, m_pYaxis, m_pZaxis,
-                                  [pSceneMgr](Ogre::ManualObject* axis) {
-                                      pSceneMgr->destroyManualObject(axis);
+                                  [](Ogre::ManualObject* axis) {
+                                      if (!axis) return;
+                                      if (auto* sceneMgr = axis->_getManager())
+                                          sceneMgr->destroyManualObject(axis);
                                   });
 }
 
@@ -196,7 +197,6 @@ void TranslationGizmo::createSolidZaxis(const Ogre::ColourValue& colour)
        z = -1.0f;
 
     float shaftLength = mScale * 0.85f; // Arrow shaft ends at 85% to make room for arrow head
-    float headLength = mScale * 0.15f;  // Arrow head is 15% of total length
     float headBaseRadius = thickness * 2.5f; // Arrow head base is 2.5x thicker than shaft
 
     m_pZaxis->clear();

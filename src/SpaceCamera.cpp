@@ -35,16 +35,21 @@ THE SOFTWARE.
 #include "SelectionSet.h"
 #include "OgreWidget.h"
 #include <QDebug>
+#include <stdexcept>
+
+namespace {
+// Raised when Ogre fails to create the viewport camera.
+struct CameraCreationError : std::logic_error {
+    using std::logic_error::logic_error;
+};
+} // namespace
 
 const QPoint    SpaceCamera::invalidPoint(-1,-1);
 //SpaceCamera*    SpaceCamera::mSpaceCamera = NULL;
 
 SpaceCamera::SpaceCamera(OgreWidget* parent)
-    :mSceneMgr(Manager::getSingleton()->getSceneMgr())
-    ,mCameraNode(nullptr)
-    ,mTarget(nullptr)
-    ,mCamera(nullptr)
-    ,mCameraSpeed(0.5f)
+    :mCameraSpeed(0.5f)
+    ,mSceneMgr(Manager::getSingleton()->getSceneMgr())
     ,mOldPos(invalidPoint)
 {
     QString name = "Camera " + QString::number(parent->getIndex());
@@ -54,7 +59,7 @@ SpaceCamera::SpaceCamera(OgreWidget* parent)
     mCamera = mSceneMgr->createCamera(name.toLocal8Bit().constData());
 
     if (mCamera == nullptr)
-        throw std::logic_error("TPCamera::TPCamera - 'Ogre::Camera* camera' == NULL");
+        throw CameraCreationError("TPCamera::TPCamera - 'Ogre::Camera* camera' == NULL");
 
     mCamera->setFarClipDistance(999999999.9f);
     mCamera->setNearClipDistance( 1.0f );
@@ -445,10 +450,8 @@ void SpaceCamera::frameSelection()
         for (Ogre::SceneNode* node : sel->getNodesSelectionList())
         {
             // Get world AABB of all attached objects
-            auto it = node->getAttachedObjectIterator();
-            while (it.hasMoreElements())
+            for (Ogre::MovableObject* obj : node->getAttachedObjects())
             {
-                Ogre::MovableObject* obj = it.getNext();
                 aabb.merge(obj->getWorldBoundingBox(true));
             }
             // If node has no attached objects, at least include its position

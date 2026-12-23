@@ -138,7 +138,7 @@ void PS1RipManager::initializeWorkerThread()
     connect(m_worker, &PS1RipWorker::framePresented, this, &PS1RipManager::framePresented);
     connect(m_worker, &PS1RipWorker::frameCaptureReady, this,
             [this](const QString &captureId, const CaptureSnapshot &snapshot, int,
-                   PsxVramMirrorMode vramMirrorMode, Gp0CaptureStats captureStats) {
+                   PsxVramMirrorMode vramMirrorMode, const Gp0CaptureStats &captureStats) {
                 SentryReporter::addBreadcrumb(QStringLiteral("file.export"),
                                               QStringLiteral("ps1_rip_frame:%1").arg(captureId));
                 const QString goldenId = goldenSceneId();

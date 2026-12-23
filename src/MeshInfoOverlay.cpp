@@ -10,10 +10,12 @@
 #include "mainwindow.h"
 
 #include <QEvent>
+#include <QQuickView>
+#include <QQuickItem>
 #include <QLocale>
 #include <QSet>
 
-MeshInfoOverlay::MeshInfoOverlay(QMainWindow* parent)
+MeshInfoOverlay::MeshInfoOverlay(QObject* parent)
     : QObject(parent)
     , mMainWindow(parent)
 {
@@ -52,6 +54,7 @@ bool MeshInfoOverlay::eventFilter(QObject* obj, QEvent* event)
         return QObject::eventFilter(obj, event);
     }
 
+    if (obj == mActiveWidget && type == QEvent::Show) refresh();
     if (type == QEvent::Move || type == QEvent::Resize) {
         if (mVisible && mLabel && mActiveWidget)
             repositionLabel();
@@ -187,31 +190,15 @@ QString MeshInfoOverlay::formatStats(const QList<Ogre::Entity*>& entities, bool 
     return text;
 }
 
-// LCOV_EXCL_START — QLabel overlay requires parent OgreWidget + display
 void MeshInfoOverlay::ensureLabel()
 {
-    if (mLabel)
-        return;
-
-    // Create as a top-level frameless transparent window.  This gives the
-    // label its own compositor surface, completely independent of Ogre's
-    // direct-to-native rendering in OgreWidget (WA_PaintOnScreen with
-    // null paintEngine).  Child widgets of OgreWidget leave ghost text
-    // because Qt cannot clear old pixels on a surface it doesn't own.
-    mLabel = new QLabel(mMainWindow);
-    mLabel->setWindowFlags(Qt::Tool | Qt::FramelessWindowHint
-                           | Qt::WindowTransparentForInput);
-    mLabel->setAttribute(Qt::WA_TranslucentBackground);
-    mLabel->setAttribute(Qt::WA_ShowWithoutActivating);
-    mLabel->setStyleSheet(
-        "background-color: rgba(0, 0, 0, 100);"
-        "color: white;"
-        "font-family: monospace;"
-        "font-size: 11px;"
-        "padding: 6px 10px;"
-        "border-radius: 4px;"
-    );
-    mLabel->hide();
+    if (mLabel) return;
+    mLabel = new QQuickView();
+    mLabel->setFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowTransparentForInput
+                     | Qt::WindowDoesNotAcceptFocus);
+    mLabel->setTransientParent(qobject_cast<QWindow*>(mMainWindow));
+    mLabel->setColor(Qt::transparent);
+    mLabel->setSource(QUrl("qrc:/ModeBar/MeshStats.qml"));
 }
 
 void MeshInfoOverlay::repositionLabel()
@@ -219,7 +206,7 @@ void MeshInfoOverlay::repositionLabel()
     if (!mLabel || !mActiveWidget)
         return;
     QPoint globalPos = mActiveWidget->mapToGlobal(QPoint(8, 8));
-    mLabel->move(globalPos);
+    mLabel->setPosition(globalPos);
 }
 
 void MeshInfoOverlay::setVisible(bool visible)
@@ -252,8 +239,7 @@ void MeshInfoOverlay::refresh()
     auto entities = collectEntities(isSelection);
     QString text = formatStats(entities, isSelection);
 
-    mLabel->setText(text);
-    mLabel->adjustSize();
+    if (auto* item = mLabel->rootObject()) item->setProperty("stats", text);
     repositionLabel();
     mLabel->show();
 }

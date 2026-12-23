@@ -171,7 +171,7 @@ FileFrameSource::FileFrameSource(const QString& filePath, double targetFps,
 
 FileFrameSource::~FileFrameSource()
 {
-    stop();
+    FileFrameSource::stop();
     // Tear down in dependency order: the player holds the sink pointer via
     // setVideoSink(), so it must die (or be unbound) BEFORE the sink. Member
     // destruction runs in reverse declaration order (m_sink before m_player),
@@ -280,7 +280,7 @@ CameraFrameSource::CameraFrameSource(const QString& deviceId, QObject* parent)
 
 CameraFrameSource::~CameraFrameSource()
 {
-    stop();
+    CameraFrameSource::stop();
     // The capture session references the sink via setVideoSink(); detach and
     // destroy the session (and camera) BEFORE the sink. Member destruction
     // runs in reverse declaration order (m_sink before m_session), so do it

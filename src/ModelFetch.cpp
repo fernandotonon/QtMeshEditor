@@ -9,6 +9,13 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QMetaObject>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QThread>
+
+#include <atomic>
+#include <memory>
 #include <QObject>
 #include <QTimer>
 
@@ -24,20 +31,30 @@ QHash<QString, VerifiedDigest>& verifiedDigests()
     static QHash<QString, VerifiedDigest> cache;
     return cache;
 }
+// ensureBlocking is called from worker threads too (segmentation, captioning).
+QMutex& verifiedDigestsMutex()
+{
+    static QMutex m;
+    return m;
+}
 
 bool existingFileMatchesDigest(const QString& path, const QString& expected, QString* why)
 {
     const QFileInfo fi(path);
-    auto& cache = verifiedDigests();
     QString digest;
-    const auto it = cache.constFind(path);
-    if (it != cache.constEnd() && it->size == fi.size() && it->mtime == fi.lastModified()) {
-        digest = it->digest;
-    } else {
+    {
+        QMutexLocker lock(&verifiedDigestsMutex());
+        const auto& cache = verifiedDigests();
+        const auto it = cache.constFind(path);
+        if (it != cache.constEnd() && it->size == fi.size() && it->mtime == fi.lastModified())
+            digest = it->digest;
+    }
+    if (digest.isEmpty()) {
         QString err;
         digest = ModelDownloader::sha256HexOfFile(path, &err);
-        if (digest.isEmpty()) { if (why) *why = err; return false; }
-        cache.insert(path, {fi.size(), fi.lastModified(), digest});
+        if (digest.isEmpty()) { if (why) { *why = err; } return false; }
+        QMutexLocker lock(&verifiedDigestsMutex());
+        verifiedDigests().insert(path, {fi.size(), fi.lastModified(), digest});
     }
     if (digest.compare(expected.trimmed(), Qt::CaseInsensitive) == 0) return true;
     if (why) *why = QStringLiteral("SHA-256 mismatch: published %1…, on disk %2…")
@@ -136,7 +153,37 @@ Outcome ensureBlocking(const Request& req)
         cancelPoll.start(200);
     }
 
-    dl->startDownload(req.url, req.destination, req.label, req.expectedSha256);
+    // ModelDownloader (and its QNetworkAccessManager) lives on the main thread.
+    // From a worker thread, start it there with a queued call; its signals then
+    // reach this thread's local loop as queued events. Calling it directly from
+    // a worker would drive the network manager from the wrong thread.
+    //
+    // The queued start and the queued cancel below both run on the downloader's
+    // thread, in that order. `offThreadState` records what the start did, so a
+    // cancel never aborts somebody else's transfer (the start was rejected as
+    // busy) and a request the worker already gave up on never starts.
+    const bool offThread = QThread::currentThread() != dl->thread();
+    struct OffThreadState {
+        std::atomic<bool> abandoned{false};  // set by the worker before it queues a cancel
+        bool started = false;                // downloader thread only
+    };
+    const auto offThreadState = std::make_shared<OffThreadState>();
+    if (offThread) {
+        const QString url = req.url, dest = req.destination, label = req.label,
+                      sha = req.expectedSha256;
+        QMetaObject::invokeMethod(dl, [dl, url, dest, label, sha, offThreadState]() {
+            if (offThreadState->abandoned)
+                return;
+            // A busy downloader rejects the request; only a transfer this call
+            // began (idle before, running our label after) belongs to us.
+            const bool busyBefore = dl->isDownloading();
+            dl->startDownload(url, dest, label, sha);
+            offThreadState->started = !busyBefore && dl->isDownloading()
+                                      && dl->currentModelName() == label;
+        }, Qt::QueuedConnection);
+    } else {
+        dl->startDownload(req.url, req.destination, req.label, req.expectedSha256);
+    }
     if (!settled)
         loop.exec();
 
@@ -146,7 +193,16 @@ Outcome ensureBlocking(const Request& req)
     if (out.timedOut || out.cancelled) {
         // Only OUR timeout / cancel stops the transfer: a synchronous rejection means someone
         // else's download owns the downloader.
-        dl->cancelDownload();
+        if (offThread) {
+            offThreadState->abandoned = true;
+            const QString label = req.label;
+            QMetaObject::invokeMethod(dl, [dl, label, offThreadState]() {
+                if (offThreadState->started && dl->isDownloading()
+                    && dl->currentModelName() == label)
+                    dl->cancelDownload();
+            }, Qt::QueuedConnection);
+        } else
+            dl->cancelDownload();
         out.error = out.cancelled ? QStringLiteral("cancelled")
                                   : QStringLiteral("download timed out after %1 s").arg(effectiveTimeout / 1000);
     }

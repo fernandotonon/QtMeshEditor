@@ -1,4 +1,13 @@
+#include "EditorDialogs.h"
 #include "MeshGenController.h"
+#include "CloudProvider.h"
+#include "RodinPredictor.h"
+#include "RodinSettings.h"
+#include "MeshySettings.h"
+#include "AppStorage.h"
+#include "Manager.h"
+#include <QSaveFile>
+#include <QUuid>
 
 #include "GamificationManager.h"
 
@@ -7,6 +16,11 @@
 #include "TripoSGPredictor.h"
 #include "TripoSplatPredictor.h"
 #include "Trellis2Predictor.h"
+#include "ShapeGuide.h"
+#include "ShapeGuideScene.h"
+#include "SelectionSet.h"
+#include <OgreEntity.h>
+#include <memory>
 #include "MeshGenBuilder.h"
 #include "BackgroundRemover.h"
 #include "MeshImporterExporter.h"
@@ -19,8 +33,7 @@
 
 #include <QBuffer>
 #include <QByteArray>
-#include <QApplication>
-#include <QFileDialog>
+#include <QGuiApplication>
 #include <QDateTime>
 #include <QDir>
 
@@ -35,6 +48,20 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QUrl>
+
+namespace {
+// The selected mesh entity, resolved like the rest of the editor resolves a
+// selection (an entity, the parent of a selected submesh, or a mesh on a
+// selected node or one of its descendants).
+Ogre::Entity* selectedMeshEntity()
+{
+    auto* sel = SelectionSet::getSingletonPtr();
+    if (!sel)
+        return nullptr;
+    const QList<Ogre::Entity*> ents = sel->getResolvedEntities();
+    return ents.isEmpty() ? nullptr : ents.first();
+}
+} // namespace
 
 #include <thread>
 #include "AppStorage.h"
@@ -75,6 +102,16 @@ MeshGenController* MeshGenController::create(QQmlEngine* engine, QJSEngine*)
     return instance();
 }
 
+MeshGenController::~MeshGenController()
+{
+    m_cancel = true;
+    // Both backends post to this QObject and write into Pending. Finish those
+    // writes before either the result or the controller's members go away.
+    if (m_pending && m_pending->worker.joinable())
+        m_pending->worker.join();
+    delete m_pending;
+}
+
 void MeshGenController::kill()
 {
     delete s_instance;
@@ -95,6 +132,82 @@ bool MeshGenController::available() const
     // sets this org name) skips the surface. Pure-data pieces are covered directly.
     if (QCoreApplication::organizationName() == QLatin1String("QtMeshEditorTests"))
         return false;
+    // Rodin can be selected explicitly even without a local runtime or a key.
+    return true;
+}
+
+bool MeshGenController::meshyConfigured() const { return MeshySettings::configured(); }
+bool MeshGenController::meshyEnvironment() const { return !MeshySettings::environmentKey().isEmpty(); }
+bool MeshGenController::meshySaved() const { return MeshySettings::saved(); }
+
+bool MeshGenController::saveMeshyKey(const QString& key)
+{
+    const bool ok = MeshySettings::save(key);
+    emit meshyConfigChanged();
+    return ok;
+}
+
+bool MeshGenController::meshyLegacy() const { return MeshySettings::legacy(); }
+
+bool MeshGenController::migrateMeshyKey()
+{
+    const bool ok = MeshySettings::migrate();
+    emit meshyConfigChanged();
+    return ok;
+}
+
+bool MeshGenController::rodinEnvironment() const { return RodinSettings::environment(); }
+bool MeshGenController::rodinSaved() const { return RodinSettings::saved(); }
+bool MeshGenController::rodinPersonal() const { return RodinSettings::personal(); }
+
+QVariantList MeshGenController::cloudProviders() const
+{
+    return CloudProviderRegistry::instance().describeAll();
+}
+
+QString MeshGenController::cloudOptionsError(const QString& providerId, const QVariantMap& options) const
+{
+    const CloudProvider* p = CloudProviderRegistry::instance().find(providerId);
+    if (!p) return {};
+    QString err;
+    p->resolve(options, &err);
+    return err;
+}
+
+QString MeshGenController::cloudCostHint(const QString& providerId, const QVariantMap& options) const
+{
+    const CloudProvider* p = CloudProviderRegistry::instance().find(providerId);
+    if (!p) return {};
+    QString err;
+    const QVariantMap r = p->resolve(options, &err);
+    return err.isEmpty() ? p->costHint(r) : QString();
+}
+
+bool MeshGenController::saveRodinKey(const QString& key)
+{
+    const bool ok = RodinSettings::save(key);
+    emit rodinConfigChanged();
+    return ok;
+}
+
+bool MeshGenController::confirmRodinUpload(const QString& path, bool personal, const QString& source)
+{
+    const QString message = personal
+        ? tr("Upload this image to Hyper3D Rodin using your personal key? This may spend account credits. "
+             "Stopping locally may still incur charges.")
+        : tr("Upload this image to Hyper3D Rodin for a public trial? Usage and rate limits apply. "
+             "Availability is not guaranteed. No personal credits will be used.");
+    const auto image = QUrl::fromLocalFile(path);
+    const auto description = source.isEmpty() ? path : tr("Source: %1\nUpload: %2").arg(source, path);
+    const QStringList buttons{tr("Cancel"), personal ? tr("Upload and use credits") : tr("Upload for trial")};
+    std::unique_ptr<QQuickWindow> dialog(EditorDialogs::window(nullptr, "EditorPrompt",
+        {{"title", tr("Generate with Rodin")}, {"message", message + "\n\n" + description},
+         {"previewImage", image}, {"buttons", buttons}}));
+    return EditorDialogs::exec(dialog.get()) && dialog->property("choice").toInt() == 1;
+}
+
+bool MeshGenController::localAvailable() const
+{
     // The TRELLIS.2 sidecar backend needs no ONNX build — a machine with its
     // runtime installed gets the section even on a non-ONNX build.
     return MeshGenPredictor::isAvailable() || Trellis2Predictor::runtimeAvailable();
@@ -137,7 +250,7 @@ bool MeshGenController::modelsPresent(int quality) const
 void MeshGenController::downloadModels(int quality)
 {
     if (m_busy) return;
-    if (!available()) {
+    if (!MeshGenPredictor::isAvailable()) {
         emit modelDownloadFinished(false);
         emit error(tr("Image-to-3D needs an ONNX build (rebuild with -DENABLE_ONNX)."));
         return;
@@ -180,10 +293,9 @@ void MeshGenController::pickImageAndGenerate(int resolution, bool removeBackgrou
                                              int quality, const QVariantMap& options)
 {
     if (m_busy) return;
-    const QString path = QFileDialog::getOpenFileName(
-        nullptr, tr("Select an image to reconstruct in 3D"), QString(),
-        tr("Images (*.png *.jpg *.jpeg *.bmp *.webp)"),
-        nullptr, QFileDialog::DontUseNativeDialog);
+    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
+        tr("Select an image to reconstruct in 3D"), QString(),
+        tr("Images (*.png *.jpg *.jpeg *.bmp *.webp)"));
     if (path.isEmpty()) return;
     generate(path, resolution, removeBackground, quality, options);
 }
@@ -227,6 +339,69 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
     QImage image(fi.absoluteFilePath());
     if (image.isNull()) { emit error(tr("Could not load image: %1").arg(imagePath)); return; }
 
+    const auto provider = options.value("backend").toString();
+    if (provider == "meshy" || provider == "rodin") {
+        const bool rodin = provider == "rodin";
+        if (!rodin && !meshyConfigured()) {
+            emit error(tr("Configure Meshy in AI Model Settings."));
+            return;
+        }
+        MeshGenPredictor::Options opts;
+        if (const CloudProvider* cp = CloudProviderRegistry::instance().find(provider)) {
+            QString optError;
+            opts.providerOptions = cp->resolve(options.value("provider_options").toMap(), &optError);
+            if (!optError.isEmpty()) { emit error(optError); return; }
+        }
+        m_cancel = false;
+        setBusy(true);
+        if (rodin) {
+            const bool personal = rodinPersonal();
+            if (!confirmRodinUpload(fi.absoluteFilePath(), personal) || m_cancel.load()) {
+                setBusy(false);
+                emit statusMessage(tr("Rodin upload cancelled."));
+                return;
+            }
+            opts.backend = MeshGenPredictor::Backend::Rodin;
+            opts.rodinApiKey = RodinSettings::desktopKey();
+            if (opts.rodinApiKey.isEmpty() || RodinPredictor::isTrial(opts.rodinApiKey) == personal) {
+                setBusy(false);
+                emit error(tr("Rodin credentials unavailable or changed. Check AI Model Settings and confirm again."));
+                return;
+            }
+            opts.rodinTaskCreated = [this, personal](const QString& id) {
+                QMetaObject::invokeMethod(this, [this, id, personal] {
+                    emit statusMessage(personal
+                        ? tr("Rodin task %1 — stopping locally may still incur charges.").arg(id)
+                        : tr("Rodin trial task %1").arg(id));
+                }, Qt::QueuedConnection);
+            };
+        } else {
+            opts.backend = MeshGenPredictor::Backend::Meshy;
+            opts.meshyTaskCreated = [this](const QString& id) {
+                QMetaObject::invokeMethod(this, [this, id] {
+                    emit statusMessage(tr("Meshy task %1 — stopping locally may still incur charges.").arg(id));
+                }, Qt::QueuedConnection);
+            };
+        }
+        delete m_pending;
+        m_pending = new Pending();
+        m_pending->worker = std::thread([this, image, opts] {
+            m_pending->result = MeshGenPredictor::predict(image, {}, {}, opts,
+                [this](MeshGenPredictor::Stage, int done, int total) {
+                    if (total <= 0) return !m_cancel.load();
+                    QMetaObject::invokeMethod(this, [this, done, total] {
+                        emit progress(QStringLiteral("remote"), done, total);
+                    }, Qt::QueuedConnection);
+                    return !m_cancel.load();
+                });
+            QMetaObject::invokeMethod(this, "buildOnMainThread", Qt::QueuedConnection);
+        });
+        return;
+    }
+    if (!localAvailable()) {
+        emit error(tr("No local generation backend available."));
+        return;
+    }
     m_quality = qualityFromInt(quality);
 
     // Parse the user-selectable pipeline stages (defaults match the predictor's
@@ -243,6 +418,8 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
     const bool wantSmooth  = optBool("smooth", true);
     const bool wantRefine  = optBool("refine", true);
     const bool wantBake    = optBool("bake_texture", true);
+    const bool wantPartUv  =
+        options.value(QLatin1String("uv_layout")).toString().toLower() != QLatin1String("xatlas");
     const bool wantClean   = optBool("remove_degenerates", true);
     m_upscaleTexture       = optBool("upscale_texture", false);
     m_generatePbr          = optBool("generate_pbr", true) && wantBake;
@@ -371,7 +548,13 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
     } else if (useSG) {
         // TripoSG always runs the fp32 DiT — the int8 tier is dropped
         // (quantized geometry degrades to blobs; no ARM speed win).
-        const QString enc = TripoSGPredictor::ensureModelBlocking(false);
+        const QString enc = TripoSGPredictor::ensureModelBlocking(
+            false, [this]() { return m_cancel.load(); });
+        if (m_cancel.load()) {
+            setBusy(false);
+            emit statusMessage(tr("Cancelled."));
+            return;
+        }
         if (enc.isEmpty()) {
             setBusy(false);
             emit error(tr("TripoSG models unavailable — they download on first "
@@ -412,6 +595,73 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
         m_upscaleModelPath = AIAssistManager::instance()->ensureUpscaleModel(2);
     }
 
+    // Shape guide: resolved HERE (main thread — scene access, and the encoder
+    // download needs the downloader's event loop); the worker only reads it.
+    auto guide = std::make_shared<ShapeGuide::Mesh>();
+    const QString guideSpec = options.value(QLatin1String("guide")).toString().trimmed();
+    const float guideStrength = options.contains(QLatin1String("guide_strength"))
+        ? std::clamp(options.value(QLatin1String("guide_strength")).toFloat(), 0.0f, 1.0f)
+        : 0.33f;
+    const bool bakeOntoGuide = options.value(QLatin1String("bake_onto_guide")).toBool();
+    const float guideReach = options.contains(QLatin1String("guide_reach"))
+        ? std::clamp(options.value(QLatin1String("guide_reach")).toFloat(), 0.0f, 1.0f)
+        : 0.08f;
+    QString guideEncoder;
+    const bool guideFromTripoSG = useT2 && ShapeGuide::isTripoSGGuide(guideSpec);
+    if (useT2 && !guideSpec.isEmpty() && guideSpec != QLatin1String("none")) {
+        QString gerr;
+        bool okGuide = false;
+        if (guideFromTripoSG) {
+            // Generated from the image on the worker; the graphs download HERE
+            // (the downloader needs the main thread).
+            emit statusMessage(tr("Checking TripoSG models…"));
+            okGuide = TripoSGPredictor::isAvailable()
+                && !TripoSGPredictor::ensureModelBlocking(
+                       false, [this]() { return m_cancel.load(); }).isEmpty();
+            if (m_cancel.load()) {
+                setBusy(false);
+                emit statusMessage(tr("Cancelled."));
+                return;
+            }
+            if (!okGuide)
+                gerr = TripoSGPredictor::isAvailable()
+                    ? tr("TripoSG models unavailable")
+                    : tr("the TripoSG guide needs an ONNX-enabled build");
+        } else if (guideSpec == QLatin1String("selected")) {
+            Ogre::Entity* e = selectedMeshEntity();
+            if (e) {
+                okGuide = ShapeGuideScene::fromEntity(e, *guide, &gerr);
+            } else {
+                gerr = tr("select a mesh to use as the shape guide");
+                okGuide = false;
+            }
+        } else {
+            okGuide = ShapeGuideScene::resolve(guideSpec, *guide, &gerr);
+        }
+        if (!okGuide) {
+            setBusy(false);
+            emit error(tr("Shape guide: %1").arg(gerr));
+            return;
+        }
+        if (guideStrength > 0.0f) {
+            emit statusMessage(tr("Checking shape-guide encoder…"));
+            guideEncoder = ShapeGuide::ensureEncoderBlocking(
+                &gerr, [this]() { return m_cancel.load(); });
+            if (m_cancel.load()) {
+                setBusy(false);
+                emit statusMessage(tr("Cancelled."));
+                return;
+            }
+            if (guideEncoder.isEmpty())
+                emit statusMessage(tr("Shape-guide encoder unavailable (%1) — the guide "
+                                      "will only be used for the bake.").arg(gerr));
+        }
+        SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.shape_guide"),
+            QStringLiteral("gui guide=%1 strength=%2 bake=%3 tris=%4")
+                .arg(guideSpec.startsWith('/') ? QStringLiteral("file") : guideSpec)
+                .arg(guideStrength).arg(bakeOntoGuide).arg(guide->indices.size() / 3));
+    }
+
     SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.image_to_3d"),
         QStringLiteral("MeshGenController generate %1 res=%2 rembg=%3 smooth=%4 "
                        "refine=%5 bake=%6 upscale=%7 pbr=%8")
@@ -438,7 +688,9 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
                                      flowSteps,
                                      backend, t2Seed, t2Preset, t2TargetTris,
                                      t2TargetTrisStrict, t2MaxTexture,
-                                     t2Supersample, wantClean,
+                                     t2Supersample, wantClean, wantPartUv,
+                                     guide, guideStrength, bakeOntoGuide,
+                                     guideReach, guideEncoder, guideFromTripoSG,
                                      imageStem = fi.completeBaseName()]() {
         auto post = [this](const QString& stage, int done, int total) {
             QMetaObject::invokeMethod(this, "progress", Qt::QueuedConnection,
@@ -489,6 +741,7 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
         opts.smoothMesh      = wantSmooth;
         opts.refineSurface   = wantRefine;
         opts.bakeTexture     = wantBake;
+        opts.partUvIslands   = wantPartUv;
         opts.removeDegenerates = wantClean;
         opts.textureSize     = textureSize;
         opts.backend         = backend;
@@ -534,6 +787,15 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
                 QDir(AppStorage::persistentRoot())
                     .filePath(QStringLiteral("generated_sources"));
             opts.trellis2SourceKeepBaseName = imageStem;
+            if (!guide->empty() || guideFromTripoSG) {
+                opts.guideFromTripoSG = guideFromTripoSG;
+                opts.guidePositions = guide->positions;
+                opts.guideIndices = guide->indices;
+                opts.guideStrength = guideStrength;
+                opts.bakeOntoGuide = bakeOntoGuide;
+                opts.guideRayReach = guideReach;
+                opts.guideEncoderPath = guideEncoder;
+            }
         }
 
         QMetaObject::invokeMethod(this, "statusMessage", Qt::QueuedConnection,
@@ -552,6 +814,7 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
                     case MeshGenPredictor::Stage::Refine:  name = "refine";  break;
                     case MeshGenPredictor::Stage::Bake:    name = "bake";    break;
                     case MeshGenPredictor::Stage::Color:   name = "color";   break;
+                    case MeshGenPredictor::Stage::Remote:  break;
                 }
                 if (name) post(QString::fromLatin1(name), done, total);
             }
@@ -614,6 +877,36 @@ void MeshGenController::buildOnMainThread()
     if (!m_pending) { finish(); return; }
     const MeshGenPredictor::Result& r = m_pending->result;
 
+    const bool rodin = !r.rodinTaskId.isEmpty();
+    if (rodin || !r.meshyTaskId.isEmpty()) {
+        const auto fail = [&](const QString& reason) {
+            const QString message = rodin ? tr("Rodin task %1 — %2").arg(r.rodinTaskId, reason)
+                                          : tr("Meshy task %1 — %2").arg(r.meshyTaskId, reason);
+            finish();
+            emit error(message);
+        };
+        if (!r.ok) return fail(r.error);
+        QDir dir(QDir(AppStorage::persistentRoot()).filePath("generated_meshes"));
+        const QString path = dir.filePath(QUuid::createUuid().toString(QUuid::WithoutBraces) + ".glb");
+        QSaveFile file(path);
+        if (!dir.mkpath(".") || !file.open(QIODevice::WriteOnly)
+            || file.write(r.glbData) != r.glbData.size() || !file.commit())
+            return fail(tr("Could not save GLB to %1").arg(path));
+        if (m_cancel.load()) return fail(tr("Cancelled before import. Saved %1").arg(path));
+        auto* manager = Manager::getSingletonPtr();
+        if (!manager) return fail(tr("Scene unavailable. Saved %1").arg(path));
+        const auto before = manager->getEntities().size();
+        MeshImporterExporter::importer({path});
+        if (manager->getEntities().size() <= before)
+            return fail(tr("Import failed. Saved %1").arg(path));
+        QVariantMap result{{"ok", true}, {"path", path}};
+        if (rodin) result["rodinTaskId"] = r.rodinTaskId;
+        else result["meshyTaskId"] = r.meshyTaskId;
+        m_pending->result.glbData.clear();
+        finish();
+        emit completed(result);
+        return;
+    }
     if (!r.ok) {
         finish();
         emit error(r.error.isEmpty() ? tr("Image-to-3D failed.") : r.error);
@@ -653,7 +946,15 @@ void MeshGenController::buildOnMainThread()
             out["entityName"] = QString::fromStdString(obj->getName());
     }
     if (!r.warning.isEmpty()) out["warning"] = r.warning;
+    if (!r.guideNote.isEmpty()) out["guideNote"] = r.guideNote;
     if (!r.splatPlyPath.isEmpty()) out["splatPath"] = r.splatPlyPath;
+    if (r.uvCharts > 0) {
+        out["uvCharts"] = r.uvCharts;
+        SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.image_to_3d"),
+            QStringLiteral("uv layout %1, %2 islands")
+                .arg(r.partUvIslands ? QStringLiteral("parts") : QStringLiteral("xatlas"))
+                .arg(r.uvCharts));
+    }
     emit statusMessage(!r.warning.isEmpty()
                            ? tr("Generated %1 verts, %2 tris (%3)")
                                  .arg(r.vertexCount).arg(r.triangleCount).arg(r.warning)
@@ -688,4 +989,50 @@ int MeshGenController::gameReadyDefaultIndex() const
 {
     const int i = GameReady::indexOf(GameReady::defaultId());
     return i < 0 ? 0 : i;
+}
+
+QVariantList MeshGenController::guidePresets() const
+{
+    QVariantList out;
+    for (const ShapeGuide::PresetInfo& p : ShapeGuide::presets())
+        out.append(QVariantMap{{QStringLiteral("id"), p.id},
+                               {QStringLiteral("label"), p.label},
+                               {QStringLiteral("category"), p.category},
+                               {QStringLiteral("hint"), p.hint}});
+    return out;
+}
+
+QString MeshGenController::insertGuidePreset(const QString& id)
+{
+    if (!ShapeGuide::isPreset(id))
+        return {};
+    Ogre::SceneNode* node =
+        ShapeGuideScene::insert(ShapeGuide::preset(id), QStringLiteral("blockout_") + id);
+    if (!node)
+        return {};
+    SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
+                                  QStringLiteral("insert shape guide %1").arg(id));
+    if (auto* sel = SelectionSet::getSingleton()) {
+        sel->clear();
+        sel->append(node);
+    }
+    return QString::fromStdString(node->getName());
+}
+
+double MeshGenController::bakeOnGuideMinStrength() const
+{
+    return ShapeGuide::kBakeOnGuideMinStrength;
+}
+
+QString MeshGenController::selectedMeshName() const
+{
+    Ogre::Entity* e = selectedMeshEntity();
+    return e ? QString::fromStdString(e->getName()) : QString();
+}
+
+QString MeshGenController::pickGuideFile()
+{
+    return EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
+        tr("Choose a shape-guide mesh"), QString(),
+        tr("Meshes (*.obj *.glb *.gltf *.fbx *.dae *.mesh *.ply *.stl);;All files (*)"));
 }

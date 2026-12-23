@@ -26,8 +26,8 @@ public:
     /** Matrix bound at the last drawing-environment command (#658). */
     virtual uint32_t submitMatrixId() const { return UINT32_MAX; }
 
-    virtual void onFrameBegin() {}
-    virtual void onFrameEnd() {}
+    virtual void onFrameBegin() { /* default: no-op; overridden by hook implementations that track frames */ }
+    virtual void onFrameEnd() { /* default: no-op; overridden by hook implementations that track frames */ }
 
     virtual uint32_t onGteMatrix(const MatrixRecord &matrix) { (void)matrix; return 0; }
     virtual void onGpuPrim(const PrimRecord &prim) { (void)prim; }

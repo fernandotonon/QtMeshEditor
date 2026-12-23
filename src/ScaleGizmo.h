@@ -14,8 +14,10 @@ namespace Ogre
 class ScaleGizmo
 {
 public:
-    ScaleGizmo(Ogre::SceneNode* linkNode, const Ogre::String &name = "ScaleGizmo", Ogre::Real scale = 1.0f);
-    ~ScaleGizmo();
+    explicit ScaleGizmo(Ogre::SceneNode* linkNode, const Ogre::String &name = "ScaleGizmo", Ogre::Real scale = 1.0f);
+    virtual ~ScaleGizmo();
+    ScaleGizmo(const ScaleGizmo&) = delete;
+    ScaleGizmo& operator=(const ScaleGizmo&) = delete;
 
     // Accessors
     bool isHighlighted(void) const;

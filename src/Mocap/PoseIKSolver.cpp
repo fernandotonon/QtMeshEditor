@@ -128,7 +128,7 @@ bool Solver::limbSegmentDirection(
         if (visible(seg.from) && visible(seg.to)) {
             const Vec3& a = p[static_cast<size_t>(seg.from)];
             const Vec3& b = p[static_cast<size_t>(seg.to)];
-            Vec3 dir = sub(b, a);
+            Vec3 dir = sub(b, a); // NOSONAR(cpp:S2234): direction from seg.from (a) to seg.to (b)
             if (normalize(dir)) {
                 outDir = dir;
                 return true;

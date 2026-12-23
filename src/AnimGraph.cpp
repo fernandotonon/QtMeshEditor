@@ -179,7 +179,7 @@ QString displayName(const Transition& t)
 
 bool validate(const Graph& g, QString* error)
 {
-    auto fail = [&](const QString& m) { if (error) *error = m; return false; };
+    auto fail = [&](const QString& m) { if (error) { *error = m; } return false; };
     QSet<QString> names;
     for (const auto& s : g.states) {
         if (s.name.trimmed().isEmpty()) return fail(QStringLiteral("a state has no name"));
@@ -364,7 +364,7 @@ QJsonObject toJson(const Graph& g)
 
 bool fromJson(const QJsonObject& o, Graph* out, QString* error)
 {
-    auto fail = [&](const QString& m) { if (error) *error = m; return false; };
+    auto fail = [&](const QString& m) { if (error) { *error = m; } return false; };
     if (o.value(QStringLiteral("schema")).toString() != schemaId())
         return fail(QStringLiteral("not a %1 document").arg(schemaId()));
     Graph g;

@@ -55,7 +55,7 @@ TEST_F(HDREnvironmentManagerOgreTest, LoadEnvironment_CreatesCubeMapTexture)
     QSignalSpy envSpy(mgr, &HDREnvironmentManager::environmentChanged);
 
     ASSERT_TRUE(mgr->loadEnvironment(path));
-    EXPECT_EQ(mgr->currentEnvironment(), path);
+    EXPECT_EQ(mgr->currentEnvironment(), QFileInfo(path).canonicalFilePath());
     EXPECT_EQ(mgr->currentCacheKey(), HdrEquirect::sha1HexOfFile(path));
     EXPECT_GT(mgr->faceSize(), 0);
     EXPECT_FALSE(mgr->isIblReady());
@@ -67,6 +67,23 @@ TEST_F(HDREnvironmentManagerOgreTest, LoadEnvironment_CreatesCubeMapTexture)
     EXPECT_EQ(cubemap->getHeight(), static_cast<Ogre::uint32>(mgr->faceSize()));
     EXPECT_EQ(cubemap->getNumFaces(), 6u);
     EXPECT_EQ(envSpy.count(), 1);
+}
+
+TEST_F(HDREnvironmentManagerOgreTest, ShuttingDownRendererInvalidatesEnvironment)
+{
+    QTemporaryDir tmp;
+    const QString path = tmp.filePath(QStringLiteral("session.exr"));
+    const std::vector<float> rgb(16 * 8 * 3, 0.5f);
+    ASSERT_TRUE(MinimalEXR::writeRGB32F(path, 16, 8, rgb));
+    auto* hdr = HDREnvironmentManager::getSingleton();
+    ASSERT_TRUE(hdr->loadEnvironment(path));
+
+    Manager::kill();
+    EXPECT_TRUE(hdr->currentEnvironment().isEmpty());
+    EXPECT_TRUE(hdr->currentCacheKey().isEmpty());
+    EXPECT_FALSE(hdr->cubemap());
+    EXPECT_FALSE(hdr->isIblReady());
+    EXPECT_EQ(hdr->faceSize(), 0);
 }
 
 TEST_F(HDREnvironmentManagerOgreTest, ReloadSameFile_ReusesInMemoryCubemapBake)

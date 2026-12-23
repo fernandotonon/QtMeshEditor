@@ -31,7 +31,7 @@ struct SubMeshData {
 
 class MeshProcessor {
 public:
-    MeshProcessor(Ogre::SkeletonPtr skeleton, bool isZup = false,
+    explicit MeshProcessor(Ogre::SkeletonPtr skeleton, bool isZup = false,
                   const Ogre::Quaternion& bakeRotation = Ogre::Quaternion::IDENTITY);
     void processNode(aiNode* node, const aiScene* scene);
     Ogre::MeshPtr createMesh(const Ogre::String& name, const Ogre::String& group, MaterialProcessor &materialProcessor);

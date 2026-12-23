@@ -145,6 +145,14 @@ public:
     /// Exit 1 when built without ENABLE_ONNX.
     static int cmdMaterialInpaint(const QString& srcPath, const QString& maskPath,
                                   QString outputPath, int maskDilatePx);
+    /// Epic #610 / #617: non-destructive material preview render.
+    /// `--preview-list-presets` prints the presets; `--preview-apply <id>` and/or
+    /// `--preview-toggle "pass:0=off,tus:0.1=off"` apply them to every material of
+    /// the model and render ONE PNG to \p outputPath. Nothing is written back to
+    /// the model or its materials.
+    static int cmdMaterialPreview(const QString& inputPath, const QString& outputPath,
+                                  const QString& presetId, const QString& toggleSpec,
+                                  bool listOnly, int width, int height);
     static int cmdMaterialUpscale(const QString& srcPath, QString outputPath,
                                   int scale);
     /// #406: LLM-assisted material authoring. Headless equivalent of the
@@ -250,6 +258,9 @@ public:
     /// headless asset pipelines. Slice 1: engine-agnostic / RGBA8 /
     /// positions only.
     static int cmdVat(int argc, char* argv[]);
+    /// `qtmesh vat <file> --mode bone-texture …` (#1166): bone texture
+    /// animation bake (per-frame skinning matrices, see BoneTextureBaker).
+    static int cmdVatBoneTexture(int argc, char* argv[]);
 
     /// xatlas-backed automatic UV unwrap. `qtmesh uv mesh.fbx
     /// --unwrap [--resolution N] [--padding P] [--channel C] -o
@@ -293,6 +304,7 @@ public:
     static int cmdSegment(int argc, char* argv[]);
     /// `qtmesh lattice <file> --apply <lattice.json> -o <out>` / `--info` (LatticeDeformer).
     static int cmdLattice(int argc, char* argv[]);
+    static int cmdSubmesh(int argc, char* argv[]);
 
     /// AI image-to-3D (epic #764, TripoSR via ONNX): generate a mesh from a
     /// single image. `generate3d <image> [-o out.glb] [--resolution 16..1024]

@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "portrait",
+      "op": "Generate image",
+      "x": 0,
+      "y": 354,
+      "value": "Full-body stylized fantasy ranger, front view, symmetrical relaxed A-pose, arms angled away from the torso, legs apart, visible hands and boots, simple fitted leather tunic, no weapons or props, neutral studio lighting, plain white background, entire character centered with space around the silhouette."
+    },
+    {
+      "id": "trellis",
+      "op": "Generate mesh",
+      "x": 310,
+      "y": 354,
+      "value": "trellis2",
+      "parent": "portrait",
+      "edge": "in-trellis"
+    },
+    {
+      "id": "rig",
+      "op": "Rig and skin",
+      "x": 620,
+      "y": 354,
+      "value": "",
+      "parent": "trellis",
+      "edge": "in-rig"
+    },
+    {
+      "id": "walk",
+      "op": "Generate motion",
+      "x": 930,
+      "y": 0,
+      "value": "A person walks forward at a steady pace.",
+      "parent": "rig",
+      "edge": "in-walk",
+      "clipName": "Walk"
+    },
+    {
+      "id": "run",
+      "op": "Generate motion",
+      "x": 930,
+      "y": 236,
+      "value": "A person runs forward with an athletic stride.",
+      "parent": "rig",
+      "edge": "in-run",
+      "clipName": "Run"
+    },
+    {
+      "id": "idle",
+      "op": "Generate motion",
+      "x": 930,
+      "y": 472,
+      "value": "A person stands still, breathing gently and shifting their weight.",
+      "parent": "rig",
+      "edge": "in-idle",
+      "clipName": "Idle"
+    },
+    {
+      "id": "jump",
+      "op": "Generate motion",
+      "x": 930,
+      "y": 708,
+      "value": "A person bends their knees, jumps straight up, then lands on both feet.",
+      "parent": "rig",
+      "edge": "in-jump",
+      "clipName": "Jump"
+    },
+    {
+      "id": "locomotion",
+      "op": "Collect animations",
+      "x": 1240,
+      "y": 118,
+      "value": "",
+      "parent": "walk",
+      "edge": "in-locomotion",
+      "second": "run",
+      "secondEdge": "extra-locomotion"
+    },
+    {
+      "id": "actions",
+      "op": "Collect animations",
+      "x": 1240,
+      "y": 590,
+      "value": "",
+      "parent": "idle",
+      "edge": "in-actions",
+      "second": "jump",
+      "secondEdge": "extra-actions"
+    },
+    {
+      "id": "combine",
+      "op": "Collect animations",
+      "x": 1550,
+      "y": 354,
+      "value": "",
+      "parent": "locomotion",
+      "edge": "in-combine",
+      "second": "actions",
+      "secondEdge": "extra-combine"
+    },
+    {
+      "id": "glb",
+      "op": "Export GLB",
+      "x": 1860,
+      "y": 354,
+      "value": "",
+      "parent": "combine",
+      "edge": "in-glb"
+    }
+  ]
+}

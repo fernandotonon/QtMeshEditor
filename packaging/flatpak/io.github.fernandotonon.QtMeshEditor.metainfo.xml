@@ -5,7 +5,7 @@
 -->
 <component type="desktop-application">
   <id>io.github.fernandotonon.QtMeshEditor</id>
-  <name>QtMeshEditor</name>
+  <name>QtMesh Editor</name>
   <summary>Free 3D asset tool for indie game developers</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
@@ -44,6 +44,8 @@
     <category>Viewer</category>
   </categories>
   <keywords>
+    <keyword>QtMeshEditor</keyword>
+    <keyword>QtMesh</keyword>
     <keyword>3D</keyword>
     <keyword>mesh</keyword>
     <keyword>FBX</keyword>
@@ -53,6 +55,8 @@
   <content_rating type="oars-1.1"/>
   <releases>
     <!-- CI / pack-flatpak-from-deb.sh rewrites the version + date before build. -->
-    <release version="3.64.0" date="2026-11-05"/>
+    <release version="4.0.0" date="2026-12-20"/>
+    <release version="3.76.0" date="2026-12-04"/>
+    <release version="3.75.3" date="2026-12-02"/>
   </releases>
 </component>

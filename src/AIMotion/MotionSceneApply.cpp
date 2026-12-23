@@ -1,5 +1,7 @@
 #include "MotionSceneApply.h"
 
+#include "HandShapes.h"
+
 #include "../AnimationMerger.h"
 #include "../AnimationRetargeter.h"
 #include "../MotionInbetween.h"
@@ -10,6 +12,7 @@
 #include <QJsonArray>
 
 #include <algorithm>
+#include <map>
 
 #include <OgreAnimation.h>
 #include <OgreEntity.h>
@@ -58,6 +61,99 @@ bool loadMotionFiles(const QStringList& files, std::vector<Motion>* out, QString
     return true;
 }
 
+namespace {
+
+// Per node track of a looped clip: how its last key relates to its first (a loop ends on its first pose plus the
+// stride), captured before foot pinning so that relation can be put back afterwards.
+struct LoopSeam {
+    std::map<unsigned short, std::pair<Ogre::Quaternion, Ogre::Vector3>> lastFromFirst;   ///< rotation, translation
+};
+
+LoopSeam captureLoopSeam(const Ogre::Skeleton* skel, const std::string& clip)
+{
+    LoopSeam seam;
+    if (!skel->hasAnimation(clip)) return seam;
+    for (const auto& [handle, track] : skel->getAnimation(clip)->_getNodeTrackList()) {
+        const auto n = static_cast<unsigned short>(track->getNumKeyFrames());
+        if (n < 2) continue;
+        const auto* first = track->getNodeKeyFrame(0);
+        const auto* last = track->getNodeKeyFrame(n - 1);
+        seam.lastFromFirst[handle] = {last->getRotation() * first->getRotation().Inverse(), last->getTranslate() - first->getTranslate()};
+    }
+    return seam;
+}
+
+// Blend the last keys of each track (6 at most, the last fully) so the last key is again its first key plus the
+// captured relation: the wrap of the loop stays seamless and the change is spread over a few frames, not a pop.
+void restoreLoopSeam(const Ogre::Skeleton* skel, const std::string& clip, const LoopSeam& seam)
+{
+    if (!skel->hasAnimation(clip)) return;
+    for (const auto& [handle, track] : skel->getAnimation(clip)->_getNodeTrackList()) {
+        const auto it = seam.lastFromFirst.find(handle);
+        const auto n = static_cast<unsigned short>(track->getNumKeyFrames());
+        if (it == seam.lastFromFirst.end() || n < 2) continue;
+        const auto* first = track->getNodeKeyFrame(0);
+        const auto* last = track->getNodeKeyFrame(n - 1);
+        const Ogre::Quaternion wantRot = it->second.first * first->getRotation();
+        const Ogre::Quaternion fixRot = wantRot * last->getRotation().Inverse();
+        const Ogre::Vector3 fixPos = first->getTranslate() + it->second.second - last->getTranslate();
+        const int k = std::min<int>(6, n - 1);
+        for (int j = 0; j < k; ++j) {
+            auto* kf = track->getNodeKeyFrame(static_cast<unsigned short>(n - k + j));
+            const float w = float(j + 1) / float(k);
+            kf->setRotation(Ogre::Quaternion::Slerp(w, Ogre::Quaternion::IDENTITY, fixRot, true) * kf->getRotation());
+            kf->setTranslate(kf->getTranslate() + fixPos * w);
+        }
+        track->_keyFrameDataChanged();
+    }
+}
+
+// Foot pinning, keeping a loop's seam (pinFeet anchors each contact span on its own and can rewrite the last frame).
+void pinFeetKeepingLoop(Ogre::Skeleton* skel, const std::string& clip, bool loop)
+{
+    const LoopSeam seam = loop ? captureLoopSeam(skel, clip) : LoopSeam{};
+    AnimationMerger::pinFeet(skel, clip);
+    if (loop) restoreLoopSeam(skel, clip, seam);
+}
+
+// One undo macro for the whole batch; returns the stack index after it (-1 = no undo stack).
+int pushUndoBatch(const Ogre::Entity* entity, const QStringList& clips)
+{
+    auto* um = UndoManager::getSingleton();
+    if (!um) return -1;
+    um->stack()->beginMacro(QStringLiteral("Kimodo motion (%1 clip%2)").arg(clips.size()).arg(clips.size() == 1 ? "" : "s"));
+    for (const QString& c : clips) um->push(new RetargetAnimationCommand(entity->getName(), c.toStdString(), true));
+    um->stack()->endMacro();
+    return um->stack()->index();
+}
+
+// Writes the hand shapes `mode` asks for into a SOMA motion; returns what was written ("fist", "open -> grip"),
+// empty when the hands stay relaxed.
+QString shapeHands(Motion* m, const QString& mode)
+{
+    QString why;
+    std::vector<HandShapes::Key> keys = HandShapes::keysFor(m->meta, mode, &why);
+    if (keys.empty()) return why.isEmpty() ? QString() : QStringLiteral("not applied: %1").arg(why);
+    HandShapes::pickActiveHands(*m, &keys);   // the hand the motion actually uses, unless the prompt names them
+    if (HandShapes::apply(m, keys, 0.2, &why) == 0) {
+        // Auto with nothing to shape is the normal case; a shape the user ASKED for that could not be written is
+        // reported, so it does not read as an intentional relaxed hand.
+        const QString md = mode.trimmed().toLower();
+        const bool asked = !md.isEmpty() && md != QLatin1String("auto") && md != QLatin1String("relaxed");
+        return asked ? QStringLiteral("%1 not applied: %2").arg(md, why) : QString();
+    }
+    QStringList seq;
+    for (const HandShapes::Key& k : keys) {
+        QString s = HandShapes::shapeId(k.hands.left);
+        if (k.hands.right != k.hands.left)
+            s = QStringLiteral("%1 L / %2 R").arg(s, HandShapes::shapeId(k.hands.right));
+        if (seq.isEmpty() || seq.last() != s) seq << s;
+    }
+    return seq.join(QStringLiteral(" -> "));
+}
+
+} // namespace
+
 SceneApplyResult applyMotionsToEntity(Ogre::Entity* entity, const std::vector<Motion>& motions,
                                       const SceneApplyOptions& options)
 {
@@ -72,7 +168,9 @@ SceneApplyResult applyMotionsToEntity(Ogre::Entity* entity, const std::vector<Mo
         const std::string clip = Retarget::uniqueAnimationName(skel, variantClipName(base, int(v)).toStdString());
         ApplyOptions ao;
         ao.rootMotion = options.rootMotion;
-        ApplyOutcome out = applyMotionToSkeleton(skel, motions[v], clip, ao);
+        Motion shaped = motions[v];
+        const QString hands = shapeHands(&shaped, options.hands);
+        ApplyOutcome out = applyMotionToSkeleton(skel, shaped, clip, ao);
         if (!out.ok) {
             for (const QString& c : r.clips) skel->removeAnimation(c.toStdString());
             r.clips.clear();
@@ -80,19 +178,14 @@ SceneApplyResult applyMotionsToEntity(Ogre::Entity* entity, const std::vector<Mo
             r.error = motions.size() > 1 ? QStringLiteral("variation %1: %2").arg(v + 1).arg(out.error) : out.error;
             return r;
         }
-        if (options.footPin) AnimationMerger::pinFeet(skel, clip);
+        if (options.footPin) pinFeetKeepingLoop(skel, clip, options.loop);
         r.clips << QString::fromStdString(clip);
+        r.handShapes << hands;
         r.outcomes.push_back(std::move(out));
     }
     entity->refreshAvailableAnimationState();
 
-    if (options.undoable)
-        if (auto* um = UndoManager::getSingleton()) {
-            um->stack()->beginMacro(QStringLiteral("Kimodo motion (%1 clip%2)").arg(r.clips.size()).arg(r.clips.size() == 1 ? "" : "s"));
-            for (const QString& c : r.clips) um->push(new RetargetAnimationCommand(entity->getName(), c.toStdString(), true));
-            um->stack()->endMacro();
-            r.undoIndexAfter = um->stack()->index();
-        }
+    if (options.undoable) r.undoIndexAfter = pushUndoBatch(entity, r.clips);
     SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.kimodo"),
                                   QStringLiteral("applied %1 clip(s) to %2").arg(r.clips.size()).arg(QString::fromStdString(entity->getName())));
     r.ok = true;
@@ -162,9 +255,9 @@ std::vector<Retarget::LocalPose> canonicalLocalPoses(const Retarget::RigDesc& ri
 // rigs' humanoid frames, so a rig facing -Z gets the motion turned, never mirrored.
 bool retargetCanonical(Ogre::Skeleton* skel, const std::string& clip, const CanonicalMotion& m, QString* error)
 {
-    if (m.quats.size() < 2 || m.restDir.size() != 22) { if (error) *error = QStringLiteral("empty or malformed canonical clip"); return false; }
+    if (m.quats.size() < 2 || m.restDir.size() != 22) { if (error) { *error = QStringLiteral("empty or malformed canonical clip"); } return false; }
     for (const auto& f : m.quats)
-        if (f.size() != 22) { if (error) *error = QStringLiteral("canonical clip frames need 22 roles"); return false; }
+        if (f.size() != 22) { if (error) { *error = QStringLiteral("canonical clip frames need 22 roles"); } return false; }
     const Retarget::RigDesc source = canonicalRig(m.restDir);
     std::vector<unsigned short> handles;
     const Retarget::RigDesc target = Retarget::describeSkeleton(skel, &handles);
@@ -191,7 +284,7 @@ bool retargetCanonical(Ogre::Skeleton* skel, const std::string& clip, const Cano
     Retarget::RetargetReport report;
     const std::vector<Retarget::LocalPose> posed =
         Retarget::retargetFrames(source, canonicalLocalPoses(source, m.quats), target, mapped.map, options, &report);
-    if (posed.empty()) { if (error) *error = report.error; return false; }
+    if (posed.empty()) { if (error) { *error = report.error; } return false; }
     std::vector<char> animated(size_t(target.size()), 0);
     for (const auto& p : mapped.map.pairs)
         if (const int t = target.indexOf(p.target); t >= 0) animated[size_t(t)] = 1;

@@ -32,6 +32,7 @@ THE SOFTWARE.
 #include "SelectionSet.h"
 #include "MeshSegmenter.h"
 #include "AutoRig.h"
+#include "ModelingOps.h"
 #include <QCoreApplication>
 #include <QMetaObject>
 #include <QPointer>
@@ -609,6 +610,10 @@ void EditModeController::exitEditMode(bool commitChanges)
     // Knife session is always abandoned on exit — committing implicitly
     // would be surprising mid-cut.
     if (m_knifeSession.active) cancelKnife();
+    if (m_insetSession.active) {
+        if (commitChanges) commitInset();
+        else cancelInset();
+    }
 
     // A morph sculpt session is non-destructive: restore the base BEFORE the
     // normal commit so exiting Edit Mode never bakes the sculpt into the base.
@@ -931,7 +936,8 @@ void EditModeController::clearSeamOnSelection()
         uv->syncWorkingMeshFromEditable(*m_editableMesh);
 }
 
-QString EditModeController::selectByPart(const QString& upAxis, const QString& category)
+QString EditModeController::selectByPart(const QString& upAxis, const QString& category,
+                                        const QString& granularity)
 {
     if (!m_editModeActive || !m_editableMesh || !m_editEntity)
         return tr("Enter Edit Mode on a mesh first.");
@@ -993,6 +999,43 @@ QString EditModeController::selectByPart(const QString& upAxis, const QString& c
         }
     }
 
+    // Generic (#1179): fetch the SAM 2.1 graphs HERE, on the main thread
+    // (ModelDownloader lives there; the nested loop keeps the UI painting),
+    // so the worker below never downloads.
+    QString genericModelPath;
+    const bool generic = cat == MeshSegmenter::Category::Generic;
+    // Created before the download so Cancel also stops a first-use download.
+    m_segmentCancel = std::make_shared<std::atomic_bool>(false);
+    if (generic) {
+        // The download's nested loop can end edit mode or replace the mesh:
+        // keep identities (compared by address only) and re-check after it.
+        const Ogre::Entity* entityAtStart = m_editEntity;
+        const Ogre::Mesh* meshAtStart = m_editEntity ? m_editEntity->getMesh().get() : nullptr;
+        auto cancelToken = m_segmentCancel;
+        m_segmentBusy = true;
+        m_segmentDownloading = !MeshSegmenter::modelPresent(cat);
+        emit segmentProgressChanged();
+        genericModelPath = MeshSegmenter::ensureModelBlocking(cat, [cancelToken]() { return cancelToken->load(); });
+        m_segmentBusy = false;
+        m_segmentDownloading = false;
+        emit segmentProgressChanged();
+        if (cancelToken->load()) {
+            emit segmentFinished(tr("Segmentation cancelled."), false);
+            return tr("Segmentation cancelled.");
+        }
+        if (m_editEntity != entityAtStart || !m_editEntity || m_editEntity->getMesh().get() != meshAtStart) {
+            const QString msg = tr("The mesh changed while the model was downloading; try again.");
+            emit segmentFinished(msg, true);
+            return msg;
+        }
+        if (genericModelPath.isEmpty()) {
+            const QString msg = tr("Generic segmentation is unavailable: %1")
+                                    .arg(MeshSegmenter::genericModelError());
+            emit segmentFinished(msg, true);
+            return msg;
+        }
+    }
+
     // Spin up the worker: ensureModelBlocking() (first-use download) + predict()
     // are Ogre-free and run off the UI thread so the app stays responsive and
     // the progress bar animates. The result is applied back on the main thread.
@@ -1002,11 +1045,11 @@ QString EditModeController::selectByPart(const QString& upAxis, const QString& c
     m_segmentTotal = 0;
     emit segmentProgressChanged();
 
-    m_segmentCancel = std::make_shared<std::atomic_bool>(false);
     auto cancel = m_segmentCancel;
     QPointer<EditModeController> self(this);
 
-    std::thread([self, verts, indices, rigLabels, vertexCount, cancel, upAxisIdx, cat]() {
+    std::thread([self, verts, indices, rigLabels, vertexCount, cancel, upAxisIdx, cat,  // NOSONAR(cpp:S5962): captures only values + a QPointer checked on the main thread
+                 generic, genericModelPath, granularity]() {
         // Progress callback (inference): marshal to the UI thread, honour cancel.
         auto progress = [self, cancel](int done, int total) -> bool {
             if (cancel->load()) return false;
@@ -1028,9 +1071,11 @@ QString EditModeController::selectByPart(const QString& upAxis, const QString& c
         MeshSegmenter::Options opts;
         opts.upAxis = upAxisIdx;
         opts.category = cat;
+        if (generic && !granularity.isEmpty()) opts.granularity = granularity;
         opts.category = MeshSegmenter::resolveCategoryBlocking(
             verts.data(), vertexCount, opts);
-        const QString modelPath = MeshSegmenter::ensureModelBlocking(opts.category);
+        const QString modelPath = generic ? genericModelPath
+                                          : MeshSegmenter::ensureModelBlocking(opts.category);
         if (cancel->load()) {
             QMetaObject::invokeMethod(qApp, [self]() {
                 if (!self) return;
@@ -1047,7 +1092,7 @@ QString EditModeController::selectByPart(const QString& upAxis, const QString& c
             rigLabels.empty() ? nullptr : rigLabels.data(), progress);
 
         // Hand the result back to the main thread to touch Ogre selection.
-        QMetaObject::invokeMethod(qApp, [self, r, cancel]() {
+        QMetaObject::invokeMethod(qApp, [self, r, cancel, verts, indices]() {
             if (!self) return;
             // If the user cancelled, predict() may still return an OK "cancelled"
             // fallback — do NOT mutate the selection; just report cancellation.
@@ -1063,15 +1108,32 @@ QString EditModeController::selectByPart(const QString& upAxis, const QString& c
                 emit self->segmentFinished(tr("Segmentation failed: %1").arg(r.error), true);
                 return;
             }
-            self->finishSegmentOnMain(r.faceLabels, r.usedModel, QString());
+            // Undo/redo rewrites the triangle stream without meshDataChanged,
+            // so compare it with what was segmented before applying labels.
+            if (self->m_editModeActive && self->m_editEntity
+                && !AutoRig::geometryMatches(self->m_editEntity, verts, indices)) {
+                self->m_segmentBusy = false; self->m_segmentDownloading = false;
+                emit self->segmentProgressChanged();
+                emit self->segmentFinished(tr("The mesh changed while it was being segmented; try again."), true);
+                return;
+            }
+            self->finishSegmentOnMain(r.faceLabels, r.usedModel, QString(), r.labelNames);
         }, Qt::QueuedConnection);
     }).detach();
 
     return tr("Segmenting…");
 }
 
+QString EditModeController::segLabelName(int label) const
+{
+    if (m_segLabelNames.empty()) return MeshSegmenter::partName(label);
+    return (label >= 0 && label < int(m_segLabelNames.size())) ? m_segLabelNames[size_t(label)]
+                                                              : QStringLiteral("unknown");
+}
+
 void EditModeController::finishSegmentOnMain(const std::vector<int>& faceLabels,
-                                             bool usedModel, const QString& predictError)
+                                             bool usedModel, const QString& predictError,
+                                             const std::vector<QString>& labelNames)
 {
     m_segmentBusy = false;
     m_segmentDownloading = false;
@@ -1094,6 +1156,7 @@ void EditModeController::finishSegmentOnMain(const std::vector<int>& faceLabels,
     // hide state (they were keyed to the previous label set).
     m_segLabels.assign(faceLabels.begin(),
                        faceLabels.begin() + totalTris);
+    m_segLabelNames = labelNames;
     m_partExcluded.clear();
     m_partHidden.clear();
     m_partDisplayName.clear();
@@ -1107,7 +1170,8 @@ void EditModeController::finishSegmentOnMain(const std::vector<int>& faceLabels,
             if (tri >= 0 && tri < static_cast<int>(faceLabels.size()))
                 wantLabels.insert(faceLabels[tri]);
     } else {
-        const int P = MeshSegmenter::partCount();
+        const int P = labelNames.empty() ? MeshSegmenter::partCount()
+                                         : static_cast<int>(labelNames.size());
         std::vector<int> count(P, 0);
         for (int t = 0; t < totalTris; ++t) {
             const int l = faceLabels[t];
@@ -1156,7 +1220,7 @@ void EditModeController::finishSegmentOnMain(const std::vector<int>& faceLabels,
     const int selectedCount = selectedPolygons;
 
     QStringList names;
-    for (int l : wantLabels) names << MeshSegmenter::partName(l);
+    for (int l : wantLabels) names << segLabelName(l);
     // `predictError` doubles as a source note for the success line: the rig
     // fast-path passes "rig"; an empty string + model = no suffix; else fallback.
     const QString note = (predictError == QLatin1String("rig"))
@@ -1202,6 +1266,7 @@ void EditModeController::clearSegmentationCache()
     if (m_segLabels.empty() && m_partGroups.empty())
         return;
     m_segLabels.clear();
+    m_segLabelNames.clear();
     m_partGroups.clear();
     m_partExcluded.clear();
     m_partHidden.clear();
@@ -1215,7 +1280,7 @@ QVariantList EditModeController::partGroups() const
     for (const PartGroupState& g : m_partGroups) {
         QVariantMap m;
         m[QStringLiteral("label")] = g.label;
-        const QString defName = MeshSegmenter::partName(g.label);
+        const QString defName = segLabelName(g.label);
         m[QStringLiteral("name")] = defName;
         const auto dn = m_partDisplayName.find(g.label);
         m[QStringLiteral("displayName")] = dn != m_partDisplayName.end() ? dn->second : defName;
@@ -1266,7 +1331,7 @@ int EditModeController::selectPartGroup(int label, bool addToSelection)
     // Breadcrumb the part id (a stable enum name), never a user string.
     SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
                                   QStringLiteral("part_group_select %1")
-                                      .arg(MeshSegmenter::partName(label)));
+                                      .arg(segLabelName(label)));
     return selectedPolygons;
 }
 
@@ -1279,7 +1344,7 @@ void EditModeController::setPartGroupHidden(int label, bool hidden)
                                       QStringLiteral("part_group_%1 %2")
                                           .arg(hidden ? QStringLiteral("hide")
                                                       : QStringLiteral("show"))
-                                          .arg(MeshSegmenter::partName(label)));
+                                          .arg(segLabelName(label)));
         emit partGroupsChanged();
     }
 }
@@ -1293,7 +1358,7 @@ void EditModeController::setPartGroupExcluded(int label, bool excluded)
                                       QStringLiteral("part_group_%1 %2")
                                           .arg(excluded ? QStringLiteral("exclude")
                                                         : QStringLiteral("include"))
-                                          .arg(MeshSegmenter::partName(label)));
+                                          .arg(segLabelName(label)));
         emit partGroupsChanged();
     }
 }
@@ -1307,7 +1372,7 @@ void EditModeController::setPartGroupDisplayName(int label, const QString& name)
     // NB: only the part id, NOT the user-provided display name (no content leak).
     SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
                                   QStringLiteral("part_group_rename %1")
-                                      .arg(MeshSegmenter::partName(label)));
+                                      .arg(segLabelName(label)));
     emit partGroupsChanged();
 }
 
@@ -2473,6 +2538,11 @@ void EditModeController::setSoftSelectionEnabled(bool enabled)
             QString("Soft selection %1").arg(enabled ? "enabled" : "disabled"));
         emit softSelectionChanged();
         updateSelectionOverlay();
+        if (enabled) {   // bring the proportional settings in line first so the heat map and the drag agree
+            setProportionalRadius(m_softSelectionRadius);
+            setProportionalFalloff(m_softSelectionFalloff == 0 ? QStringLiteral("linear") : QStringLiteral("smooth"));
+        }
+        setProportionalEnabled(enabled); // ONE switch: soft selection IS proportional editing now
     }
 }
 
@@ -2482,15 +2552,18 @@ void EditModeController::setSoftSelectionRadius(double radius)
         m_softSelectionRadius = radius;
         emit softSelectionChanged();
         updateSelectionOverlay();
+        setProportionalRadius(radius);
     }
 }
 
 void EditModeController::setSoftSelectionFalloff(int falloff)
 {
-    if (falloff >= 0 && falloff <= 1 && m_softSelectionFalloff != falloff) {
+    if (falloff >= 0 && falloff <= 1) {
+        const bool changed = m_softSelectionFalloff != falloff;
         m_softSelectionFalloff = falloff;
-        emit softSelectionChanged();
-        updateSelectionOverlay();
+        if (changed) { emit softSelectionChanged(); updateSelectionOverlay(); }
+        // always re-sync: the proportional falloff may have been set to something else ("sharp") meanwhile
+        setProportionalFalloff(falloff == 0 ? QStringLiteral("linear") : QStringLiteral("smooth"));
     }
 }
 
@@ -4521,6 +4594,338 @@ int EditModeController::subdivideSelection()
     return static_cast<int>(targetFaces.size());
 }
 
+// ---- Modeling ergonomics (epic #821 T3) --------------------------------------
+
+void EditModeController::setSymmetryAxis(int a)
+{
+    a = (a >= 0 && a <= 2) ? a : -1;
+    if (a == m_symmetryAxis) return;
+    m_symmetryAxis = a;
+    SentryReporter::addBreadcrumb("edit_mode", QString("Symmetry axis %1").arg(a));
+    emit modelingSettingsChanged();
+}
+void EditModeController::setProportionalEnabled(bool on)
+{
+    if (on == m_propEnabled) return;
+    m_propEnabled = on;
+    emit modelingSettingsChanged();
+    updateSelectionOverlay();
+    setSoftSelectionEnabled(on);
+}
+void EditModeController::setProportionalRadius(double r)
+{
+    r = std::max(1e-6, r);
+    if (r == m_propRadius) return;
+    m_propRadius = r;
+    emit modelingSettingsChanged();
+    updateSelectionOverlay();
+    setSoftSelectionRadius(r);
+}
+void EditModeController::setProportionalFalloff(const QString& f)
+{
+    ModelingOps::Falloff tmp;
+    if (!ModelingOps::falloffFromId(f, &tmp) || f == m_propFalloff) return;
+    m_propFalloff = f;
+    emit modelingSettingsChanged();
+    if (f == QLatin1String("linear")) setSoftSelectionFalloff(0);
+    else if (f == QLatin1String("smooth")) setSoftSelectionFalloff(1);
+}
+void EditModeController::setProportionalConnectedOnly(bool on)
+{
+    if (on == m_propConnected) return;
+    m_propConnected = on;
+    emit modelingSettingsChanged();
+}
+
+int EditModeController::runModelingEdit(const QString& label,
+                                        const std::function<int(std::vector<EditableSubMesh>&)>& fn)
+{
+    if (!m_editModeActive || !m_editableMesh || !m_editEntity) return 0;
+    if (m_bevelSession.active) cancelBevel();
+    if (m_knifeSession.active) cancelKnife();
+    if (m_insetSession.active) commitInset();
+
+    auto originalSubMeshes = m_editableMesh->subMeshes();
+    const auto preSelectedVerts = m_selectedVertices;
+    const auto preSelectedEdges = m_selectedEdges;
+    const auto preSelectedFaces = m_selectedFaces;
+
+    const int n = fn(m_editableMesh->subMeshes());
+    if (n <= 0) {
+        m_editableMesh->subMeshes() = std::move(originalSubMeshes); // nothing (or a failed op) must not leak
+        return 0;
+    }
+    if (m_normalsMode == 0) m_editableMesh->recalculateNormals();
+    else                    m_editableMesh->recalculateNormalsFlat();
+    m_editableMesh->resizeEntityBuffers(m_editEntity);
+    rewriteEntityAfterTopologyChange(m_editEntity);
+
+    m_selectedVertices.clear();
+    m_selectedEdges.clear();
+    m_selectedFaces.clear();
+    UndoManager::getSingleton()->push(new EditMeshTopologyCommand(
+        std::move(originalSubMeshes), m_editableMesh->subMeshes(),
+        preSelectedVerts, preSelectedEdges, preSelectedFaces,
+        m_selectedVertices, m_selectedEdges, m_selectedFaces, label));
+    validateMesh();
+    SentryReporter::addBreadcrumb("edit_mode", QString("%1 (%2)").arg(label).arg(n));
+    updateSelectionOverlay();
+    refreshNormalVisualizer();
+    emit editSelectionChanged();
+    emit meshDataChanged();
+    return n;
+}
+
+int EditModeController::insetSelection(double thickness, double depth, bool individual)
+{
+    if (m_selectionMode != FaceMode || m_selectedFaces.empty()) return 0;
+    const std::set<int> faces = m_selectedFaces;
+    return runModelingEdit(QStringLiteral("Inset"), [&](std::vector<EditableSubMesh>& subs) {
+        int total = 0, base = 0;
+        for (EditableSubMesh& sm : subs) {
+            std::vector<uint32_t> local;
+            for (int g : faces) if (g >= base && g < base + int(sm.triangles.size())) local.push_back(uint32_t(g - base));
+            base += int(sm.triangles.size());
+            if (local.empty()) continue;
+            const ModelingOps::Result r = ModelingOps::insetFaces(sm, local, float(thickness), float(depth), individual);
+            if (r.ok) total += std::max(1, r.created);
+        }
+        return total;
+    });
+}
+
+bool EditModeController::beginInset(bool individual)
+{
+    if (!m_editModeActive || !m_editableMesh || !m_editEntity) return false;
+    if (m_selectionMode != FaceMode || m_selectedFaces.empty()) return false;
+    if (m_bevelSession.active) cancelBevel();
+    if (m_knifeSession.active) cancelKnife();
+    if (m_insetSession.active) commitInset();
+    InsetSession s;
+    s.active = true;
+    s.individual = individual;
+    s.originalSubMeshes = m_editableMesh->subMeshes();
+    s.origSelectedFaces = m_selectedFaces;
+    s.undoIndex = UndoManager::getSingleton()->stack()->index();
+    const Ogre::AxisAlignedBox box = m_editableMesh->calculateBounds();
+    const float diag = box.isNull() ? 1.0f : std::max(box.getSize().length(), 1e-3f);
+    s.perPixel = diag / 600.0f;
+    s.thickness = std::max(0.0f, float(m_insetThickness));
+    m_insetSession = std::move(s);
+    SentryReporter::addBreadcrumb("edit_mode", "Inset: begin");
+    if (applyInsetPreview() == 0) {   // e.g. the whole closed mesh is selected: there is no boundary to inset
+        cancelInset();
+        return false;
+    }
+    return true;
+}
+
+bool EditModeController::insetSessionStale()
+{
+    if (!m_insetSession.active) return false;
+    if (UndoManager::getSingleton()->stack()->index() == m_insetSession.undoIndex) return false;
+    m_insetSession = {};   // history moved (undo/redo): the snapshot no longer describes the mesh, do not overwrite it
+    return true;
+}
+
+int EditModeController::applyInsetPreview()
+{
+    if (!m_insetSession.active || !m_editableMesh || !m_editEntity) return 0;
+    if (insetSessionStale()) return 0;
+    int insetCount = 0;
+    m_editableMesh->subMeshes() = m_insetSession.originalSubMeshes;
+    int base = 0;
+    for (EditableSubMesh& sm : m_editableMesh->subMeshes()) {
+        std::vector<uint32_t> local;
+        for (int g : m_insetSession.origSelectedFaces)
+            if (g >= base && g < base + int(sm.triangles.size())) local.push_back(uint32_t(g - base));
+        base += int(sm.triangles.size());
+        if (!local.empty() && ModelingOps::insetFaces(sm, local, m_insetSession.thickness, m_insetSession.depth, m_insetSession.individual).ok)
+            ++insetCount;
+    }
+    if (m_normalsMode == 0) m_editableMesh->recalculateNormals();
+    else                    m_editableMesh->recalculateNormalsFlat();
+    m_editableMesh->resizeEntityBuffers(m_editEntity);
+    rewriteEntityAfterTopologyChange(m_editEntity);
+    m_selectedVertices.clear();
+    m_selectedEdges.clear();
+    m_selectedFaces.clear();
+    updateSelectionOverlay();
+    emit meshDataChanged();
+    emit editSelectionChanged();
+    return insetCount;
+}
+
+void EditModeController::updateInset(double thickness, double depth)
+{
+    if (!m_insetSession.active || insetSessionStale()) return;
+    m_insetSession.thickness = std::max(0.0f, float(thickness));
+    m_insetSession.depth = float(depth);
+    applyInsetPreview();
+}
+
+void EditModeController::updateInsetFromMouse(int x, int y)
+{
+    if (!m_insetSession.active) return;
+    if (!m_insetSession.haveOrigin) {
+        m_insetSession.haveOrigin = true;
+        m_insetSession.originX = x;
+        m_insetSession.originY = y;
+        return;
+    }
+    const float t0 = std::max(0.0f, float(m_insetThickness));
+    const float k = m_insetSession.perPixel;
+    updateInset(t0 + float(x - m_insetSession.originX) * k, float(m_insetSession.originY - y) * k);
+}
+
+void EditModeController::commitInset()
+{
+    if (!m_insetSession.active || insetSessionStale()) return;
+    InsetSession s = std::move(m_insetSession);
+    m_insetSession = {};
+    SentryReporter::addBreadcrumb("edit_mode", QString("Inset: commit (thickness=%1, depth=%2)").arg(s.thickness).arg(s.depth));
+    UndoManager::getSingleton()->push(new EditMeshTopologyCommand(
+        std::move(s.originalSubMeshes), m_editableMesh->subMeshes(),
+        std::set<int>{}, std::set<std::pair<int,int>>{}, s.origSelectedFaces,
+        m_selectedVertices, m_selectedEdges, m_selectedFaces, QStringLiteral("Inset")));
+    validateMesh();
+    refreshNormalVisualizer();
+    emit editModeChanged();
+}
+
+void EditModeController::cancelInset()
+{
+    if (!m_insetSession.active) return;
+    SentryReporter::addBreadcrumb("edit_mode", "Inset: cancel");
+    InsetSession s = std::move(m_insetSession);
+    m_insetSession = {};
+    m_editableMesh->subMeshes() = std::move(s.originalSubMeshes);
+    m_selectedVertices.clear();
+    m_selectedEdges.clear();
+    m_selectedFaces.clear();
+    for (int f : s.origSelectedFaces) selectFace(f, true, false);   // rebuilds the vertex + edge selection too
+    m_editableMesh->resizeEntityBuffers(m_editEntity);
+    rewriteEntityAfterTopologyChange(m_editEntity);
+    refreshNormalVisualizer();
+    updateSelectionOverlay();
+    validateMesh();
+    emit meshDataChanged();
+    emit editSelectionChanged();
+    emit editModeChanged();
+}
+
+int EditModeController::bridgeSelectedLoops(int segments)
+{
+    if (m_selectionMode != EdgeMode || m_selectedEdges.empty()) return 0;
+    std::vector<std::pair<uint32_t, uint32_t>> edges;
+    size_t sub = SIZE_MAX;
+    for (const auto& [a, b] : m_selectedEdges) {
+        const auto la = globalToLocal(a), lb = globalToLocal(b);
+        if (la.first != lb.first || (sub != SIZE_MAX && sub != la.first)) return 0; // one submesh only
+        sub = la.first;
+        edges.emplace_back(uint32_t(la.second), uint32_t(lb.second));
+    }
+    const auto loops = ModelingOps::edgeLoops(edges);
+    if (loops.size() != 2) return 0;
+    return runModelingEdit(QStringLiteral("Bridge Edge Loops"), [&](std::vector<EditableSubMesh>& subs) {
+        const ModelingOps::Result r = ModelingOps::bridgeLoops(subs[sub], loops[0], loops[1], segments);
+        return r.ok ? r.created : 0;
+    });
+}
+
+int EditModeController::solidifyMesh(double thickness)
+{
+    return runModelingEdit(QStringLiteral("Solidify"), [&](std::vector<EditableSubMesh>& subs) {
+        int total = 0;
+        for (EditableSubMesh& sm : subs) { const auto r = ModelingOps::solidify(sm, float(thickness)); if (r.ok) total += std::max(1, r.created); }
+        return total;
+    });
+}
+
+int EditModeController::symmetrizeMesh(int axis, bool keepPositive)
+{
+    return runModelingEdit(QStringLiteral("Symmetrize"), [&](std::vector<EditableSubMesh>& subs) {
+        int total = 0;
+        for (EditableSubMesh& sm : subs) {
+            const auto r = ModelingOps::symmetrize(sm, axis, keepPositive);
+            if (!r.ok) return 0;   // a submesh entirely on the discarded side would leave stale geometry beside the mirror: refuse the whole edit
+            total += r.created;
+        }
+        return total;
+    });
+}
+
+int EditModeController::applyProportionalDelta(std::vector<EditableSubMesh>& subs, const Ogre::Vector3& delta) const
+{
+    const std::set<int>& sel = m_selectedVertices;
+    const ModelingOps::Falloff falloff = [&] { ModelingOps::Falloff f = ModelingOps::Falloff::Smooth; ModelingOps::falloffFromId(m_propFalloff, &f); return f; }();
+    const bool prop = m_propEnabled;
+    const int axis = m_symmetryAxis;
+    int moved = 0;
+    for (size_t si = 0; si < subs.size(); ++si) {
+        EditableSubMesh& sm = subs[si];
+        std::vector<uint32_t> local;
+        for (int g : sel) { const auto l = globalToLocal(g); if (l.first == si) local.push_back(uint32_t(l.second)); }
+        if (local.empty()) continue;
+        std::vector<float> w = prop ? ModelingOps::softWeights(sm, local, float(m_propRadius), falloff, m_propConnected)
+                                    : std::vector<float>(sm.vertices.size(), 0.0f);
+        if (!prop) for (uint32_t v : local) w[v] = 1.0f;
+        std::vector<Ogre::Vector3> mv(sm.vertices.size(), Ogre::Vector3::ZERO);
+        for (size_t i = 0; i < w.size(); ++i) mv[i] = delta * w[i];
+        if (axis >= 0) {
+            const std::vector<int> mm = ModelingOps::mirrorMap(sm, axis);
+            Ogre::Vector3 md = delta; md[size_t(axis)] = -md[size_t(axis)];
+            std::vector<uint32_t> ms;
+            for (uint32_t v : local) if (mm[v] >= 0 && uint32_t(mm[v]) != v) ms.push_back(uint32_t(mm[v]));
+            std::vector<float> w2 = prop ? ModelingOps::softWeights(sm, ms, float(m_propRadius), falloff, m_propConnected)
+                                         : std::vector<float>(sm.vertices.size(), 0.0f);
+            if (!prop) for (uint32_t v : ms) w2[v] = 1.0f;
+            for (size_t i = 0; i < w2.size(); ++i) if (w2[i] > w[i]) mv[i] = md * w2[i];
+        }
+        for (size_t i = 0; i < mv.size(); ++i)
+            if (mv[i].squaredLength() > 0) { sm.vertices[i].position += mv[i]; ++moved; }
+    }
+    return moved;
+}
+
+int EditModeController::moveSelectedProportional(double dx, double dy, double dz)
+{
+    if (m_selectedVertices.empty()) return 0;
+    const Ogre::Vector3 delta{float(dx), float(dy), float(dz)};
+    return runModelingEdit(QStringLiteral("Move (proportional)"), [&](std::vector<EditableSubMesh>& subs) {
+        return applyProportionalDelta(subs, delta);
+    });
+}
+
+bool EditModeController::vertexPositionAt(int gi, Ogre::Vector3* out) const
+{
+    if (!m_editableMesh || gi < 0 || gi >= int(m_editableMesh->totalVertexCount())) return false;
+    const auto [si, li] = globalToLocal(gi);
+    if (si >= m_editableMesh->subMeshes().size() || li >= m_editableMesh->subMeshes()[si].vertices.size()) return false;
+    *out = m_editableMesh->subMeshes()[si].vertices[li].position;
+    return true;
+}
+
+int EditModeController::totalVertexCountForEdit() const { return m_editableMesh ? int(m_editableMesh->totalVertexCount()) : 0; }
+
+void EditModeController::setLiveDragActive(bool on)
+{
+    if (m_liveDrag == on) return;
+    m_liveDrag = on;
+    updateSelectionOverlay();
+}
+
+bool EditModeController::adjustFalloffRadius(double factor)
+{
+    if (!m_liveDrag || factor <= 0.0) return false;
+    if (m_propEnabled) setProportionalRadius(m_propRadius * factor);
+    else if (m_softSelectionEnabled) setSoftSelectionRadius(m_softSelectionRadius * factor);
+    else return false;
+    updateSelectionOverlay();
+    return true;
+}
+
+
 int EditModeController::loopCutSelection()
 {
     if (!m_editModeActive || !m_editableMesh || !m_editEntity) return 0;
@@ -5099,8 +5504,8 @@ bool EditModeController::knifeHitTest(const QPoint& screenPos, OgreWidget* widge
         const Ogre::Real nx = static_cast<Ogre::Real>(screenPos.x()) / vw;
         const Ogre::Real ny = static_cast<Ogre::Real>(screenPos.y()) / vh;
         const Ogre::Ray ray = camera->getCameraToViewportRay(nx, ny);
-        Ogre::SceneNode* node = m_editEntity->getParentSceneNode();
-        Ogre::Affine3 worldToLocal = node ? node->_getFullTransform().inverse() : Ogre::Affine3::IDENTITY;
+        Ogre::SceneNode* faceNode = m_editEntity->getParentSceneNode();
+        Ogre::Affine3 worldToLocal = faceNode ? faceNode->_getFullTransform().inverse() : Ogre::Affine3::IDENTITY;
         Ogre::Vector3 localOrigin = worldToLocal * ray.getOrigin();
         Ogre::Vector3 localDir = worldToLocal.linear() * ray.getDirection();
         localDir.normalise();
@@ -5285,16 +5690,20 @@ void EditModeController::translateSelectedVertices(const Ogre::Vector3& delta)
     if (!m_editableMesh || m_selectedVertices.empty())
         return;
 
-    auto weights = getSoftSelectionWeights();
-
-    for (const auto& [gi, weight] : weights) {
-        auto [subIdx, localIdx] = globalToLocal(gi);
-        if (subIdx < m_editableMesh->subMeshes().size() &&
-            localIdx < m_editableMesh->subMeshes()[subIdx].vertices.size())
-        {
-            Ogre::Vector3 pos = m_editableMesh->getVertexPosition(subIdx, localIdx);
-            pos += delta * weight;
-            m_editableMesh->setVertexPosition(subIdx, localIdx, pos);
+    if (m_propEnabled || m_symmetryAxis >= 0) {
+        // The modeling-pack proportional move (geodesic option, falloff ids, mirror) drives the live drag too.
+        applyProportionalDelta(m_editableMesh->subMeshes(), delta);
+    } else {
+        auto weights = getSoftSelectionWeights();
+        for (const auto& [gi, weight] : weights) {
+            auto [subIdx, localIdx] = globalToLocal(gi);
+            if (subIdx < m_editableMesh->subMeshes().size() &&
+                localIdx < m_editableMesh->subMeshes()[subIdx].vertices.size())
+            {
+                Ogre::Vector3 pos = m_editableMesh->getVertexPosition(subIdx, localIdx);
+                pos += delta * weight;
+                m_editableMesh->setVertexPosition(subIdx, localIdx, pos);
+            }
         }
     }
 
@@ -5761,7 +6170,7 @@ void EditModeController::updateSelectionOverlay()
     updateBoundaryEdgeOverlay();
 
     // -- Soft selection radius sphere --
-    if (m_softSelectionEnabled && !m_selectedVertices.empty()) {
+    if ((m_softSelectionEnabled || m_propEnabled) && !m_selectedVertices.empty()) {
         Ogre::Vector3 centroid = getSelectedVerticesCentroid();
 
         // Create sphere entity on first use
@@ -5798,7 +6207,7 @@ void EditModeController::updateSelectionOverlay()
         }
 
         m_softSelSphereNode->setPosition(centroid);
-        float r = static_cast<float>(m_softSelectionRadius);
+        float r = static_cast<float>(m_propEnabled ? m_propRadius : m_softSelectionRadius);
         m_softSelSphereNode->setScale(r, r, r);
         m_softSelSphereNode->setVisible(true);
     } else if (m_softSelSphereNode) {

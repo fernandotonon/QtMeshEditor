@@ -337,7 +337,7 @@ static int runPose(int argc, char* argv[])
         report.insert("poseMaxAxisDisplacementMm", bend);
         std::sort(d.begin(), d.end());
         double sum = 0; int over1 = 0, over5 = 0;
-        for (double v : d) { sum += v; over1 += v > 1.0; over5 += v > 5.0; }
+        for (double v : d) { sum += v; over1 += int(v > 1.0); over5 += int(v > 5.0); }
         report.insert("vertices", int(d.size()));
         report.insert("maxDisplacementMm", d.empty() ? 0.0 : d.back());
         report.insert("meanDisplacementMm", d.empty() ? 0.0 : sum / double(d.size()));
@@ -384,7 +384,7 @@ static int runPose(int argc, char* argv[])
             }
             std::sort(err.begin(), err.end());
             double esum = 0; int e1 = 0, e5 = 0;
-            for (double v : err) { esum += v; e1 += v > 1.0; e5 += v > 5.0; }
+            for (double v : err) { esum += v; e1 += int(v > 1.0); e5 += int(v > 5.0); }
             report.insert("vsRigMaxMm", err.empty() ? 0.0 : err.back());
             report.insert("vsRigMeanMm", err.empty() ? 0.0 : esum / double(err.size()));
             report.insert("vsRigP99Mm", err.empty() ? 0.0 : err[size_t(double(err.size() - 1) * 0.99)]);

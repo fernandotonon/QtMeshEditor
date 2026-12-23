@@ -98,7 +98,7 @@ bool typeFromId(const QString& id, Type* out)
 {
     const QString k = id.trimmed().toLower();
     for (const auto& r : kTypes) {
-        if (k == QLatin1String(r.id)) { if (out) *out = r.type; return true; }
+        if (k == QLatin1String(r.id)) { if (out) { *out = r.type; } return true; }
     }
     if (k == QLatin1String("path") || k == QLatin1String("followpath")
         || k == QLatin1String("follow_path")) {
@@ -137,7 +137,7 @@ bool kindFromId(const QString& id, TargetKind* out)
 {
     const QString k = id.trimmed().toLower();
     for (const auto& r : kKinds) {
-        if (k == QLatin1String(r.id)) { if (out) *out = r.kind; return true; }
+        if (k == QLatin1String(r.id)) { if (out) { *out = r.kind; } return true; }
     }
     return false;
 }
@@ -208,7 +208,7 @@ QString formatTarget(const Target& t)
 
 bool parseTarget(const QString& text, Target* out, QString* error)
 {
-    auto fail = [&](const QString& m) { if (error) *error = m; return false; };
+    auto fail = [&](const QString& m) { if (error) { *error = m; } return false; };
     const QString s = text.trimmed();
     const int colon = s.indexOf(QLatin1Char(':'));
     if (colon <= 0)
@@ -254,7 +254,7 @@ bool parseTarget(const QString& text, Target* out, QString* error)
 
 bool validate(Type type, const Target& target, QString* error)
 {
-    auto fail = [&](const QString& m) { if (error) *error = m; return false; };
+    auto fail = [&](const QString& m) { if (error) { *error = m; } return false; };
     if (!channelsFor(target.kind).contains(target.channel))
         return fail(QStringLiteral("channel '%1' is not valid for a %2 target")
                         .arg(target.channel, kindId(target.kind)));
@@ -579,7 +579,7 @@ bool finiteNumber(const QJsonValue& v, double* out)
 
 bool fromJson(const QJsonObject& o, Generator* out, QString* error)
 {
-    auto fail = [&](const QString& m) { if (error) *error = m; return false; };
+    auto fail = [&](const QString& m) { if (error) { *error = m; } return false; };
     Generator g;
     g.id = o.value(QStringLiteral("id")).toString();
     if (g.id.isEmpty()) return fail(QStringLiteral("generator without an id"));
@@ -681,7 +681,7 @@ bool fromDocument(const QJsonObject& doc, std::vector<Generator>* out, QString* 
 
 bool applyParam(Generator* g, const QString& keyIn, const QString& valueIn, QString* error)
 {
-    auto fail = [&](const QString& m) { if (error) *error = m; return false; };
+    auto fail = [&](const QString& m) { if (error) { *error = m; } return false; };
     const QString key = keyIn.trimmed().toLower().replace(QLatin1Char('-'), QLatin1Char('_'));
     const QString value = valueIn.trimmed();
     auto number = [&](double* dst) -> bool {

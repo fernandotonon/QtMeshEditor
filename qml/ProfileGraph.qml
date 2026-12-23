@@ -5,18 +5,19 @@ import QtQuick
 // midline. Click-and-drag picks the nearest point; double-click resets.
 Item {
     id: root
+    SystemPalette { id: graphColors }
 
     property var values: [0.5]
     signal pointChanged(int index, real v)
     signal resetRequested()
 
-    property color backgroundColor: "#1a1a1a"
-    property color borderColor: "#444"
-    property color midlineColor: "#555"
-    property color curveColor: "#4a9eff"
-    property color endpointColor: "#888"
-    property color handleColor: "#4a9eff"
-    property color handleBorderColor: "#ffffff"
+    property color backgroundColor: graphColors.base
+    property color borderColor: graphColors.mid
+    property color midlineColor: graphColors.midlight
+    property color curveColor: graphColors.accent
+    property color endpointColor: graphColors.placeholderText
+    property color handleColor: graphColors.accent
+    property color handleBorderColor: graphColors.text
 
     implicitWidth: 180
     implicitHeight: 110

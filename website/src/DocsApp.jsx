@@ -3,6 +3,12 @@ import s from './DocsApp.module.css';
 import useQtmeshActionRef from './hooks/useQtmeshActionRef';
 
 const NAV = [
+  { section: 'QtMesh Platform', items: [
+    { id: 'workspaces', label: 'Getting around' },
+    { id: 'workspace-editor', label: 'Editor' },
+    { id: 'workspace-canvas', label: 'Canvas' },
+    { id: 'workspace-studio', label: 'Studio' },
+  ]},
   { section: 'Getting Started', items: [
     { id: 'installation', label: 'Installation' },
     { id: 'file-associations', label: 'Open 3D Files' },
@@ -12,6 +18,7 @@ const NAV = [
   { section: 'CLI Commands', items: [
     { id: 'cmd-info', label: 'info' },
     { id: 'cmd-fix', label: 'fix' },
+    { id: 'cmd-generate3d', label: 'generate3d' },
     { id: 'cmd-convert', label: 'convert' },
     { id: 'cmd-anim', label: 'anim' },
     { id: 'cmd-validate', label: 'validate' },
@@ -19,6 +26,7 @@ const NAV = [
     { id: 'cmd-pose', label: 'pose' },
     { id: 'cmd-turntable', label: 'turntable' },
     { id: 'cmd-isometric', label: 'isometric' },
+    { id: 'cmd-material', label: 'material' },
     { id: 'cmd-vat', label: 'vat' },
     { id: 'cmd-scan', label: 'scan' },
   ]},
@@ -30,6 +38,8 @@ const NAV = [
     { id: 'cmd-decimate', label: 'decimate' },
     { id: 'cmd-atlas', label: 'atlas' },
     { id: 'cmd-optimize', label: 'optimize' },
+    { id: 'cmd-batch-assets', label: 'batch-assets' },
+    { id: 'cmd-agent-bench', label: 'agent-bench' },
     { id: 'cmd-uv', label: 'uv' },
   ]},
   { section: 'Scan Reference', items: [
@@ -111,11 +121,12 @@ function CmdSection({ id, name, synopsis, description, examples, options, childr
 }
 
 export default function DocsApp() {
-  const [active, setActive] = useState('installation');
+  const [active, setActive] = useState('workspaces');
   const [menuOpen, setMenuOpen] = useState(false);
   const { actionRef: qtmeshActionRef, imageTag: qtmeshImageTag } = useQtmeshActionRef();
 
   useEffect(() => {
+    document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -166,7 +177,7 @@ export default function DocsApp() {
         <div className={s.topBar}>
           <div className={s.topBarBrand}>
             <p className={s.topBarKicker}>Documentation</p>
-            <h1 className={s.topBarTitle}>qtmesh CLI Reference</h1>
+            <h1 className={s.topBarTitle}>QtMesh Platform guides & CLI reference</h1>
           </div>
           <nav className={s.topBarActions} aria-label="Documentation links">
             <a href="./index.html" className={s.topBarLinkSecondary}>
@@ -180,11 +191,36 @@ export default function DocsApp() {
 
         <div className={s.mainInner}>
 
+          <section className={s.section} id="workspaces">
+            <h2 className={s.sectionTitle}>Getting around QtMesh Platform 4</h2>
+            <p className={s.para}>Use the workspace switcher in the top toolbar to move between Editor, Canvas, and Studio. You can start in any workspace. The installer and desktop executable still use the QtMeshEditor name.</p>
+            <p className={s.para}><a href="#installation">Install the platform</a> or <a href="./index.html#editor">watch the 34-second tour</a>. You can edit a mesh or plan a storyboard without installing AI models.</p>
+          </section>
+
+          <section className={s.section} id="workspace-editor">
+            <h2 className={s.sectionTitle}>Editor · Inspect a model</h2>
+            <p className={s.para}>Select Editor and drop a GLB or FBX into the viewport. Select an object in the Scene tab at the bottom. In Object mode, use the tools on the right to inspect its properties. Switch to Animation to preview clips and check how the mesh bends.</p>
+            <p className={s.para}>Use History at the bottom to review changes. Drag the panel edges to give the viewport more room. See <a href="#file-associations">opening 3D files</a> for supported desktop file associations.</p>
+          </section>
+
+          <section className={s.section} id="workspace-canvas">
+            <h2 className={s.sectionTitle}>Canvas · Build an animated character</h2>
+            <p className={s.para}>Choose <strong>Templates → Animated character - TRELLIS</strong>. Edit the full-body prompt. On the final <strong>Export model</strong> card, keep <strong>GLB</strong> selected and run the workflow. The graph generates an image, reconstructs a mesh with TRELLIS.2, and rigs it. Kimodo creates walk, run, idle, and jump clips on the same skeleton.</p>
+            <p className={s.para}>Install the image, reconstruction, rigging, and motion models separately before running the template. Open the exported GLB in Editor to check the skin weights and motion. See the <a href="https://github.com/fernandotonon/QtMeshEditor/blob/master/docs/agentic-canvas.md">Canvas guide</a> for individual steps and reusable workflows.</p>
+          </section>
+
+          <section className={s.section} id="workspace-studio">
+            <h2 className={s.sectionTitle}>Studio · Make a first cut</h2>
+            <p className={s.para}>Choose <strong>Studio → New</strong> and save a <Code>.qtstudio</Code> project in a writable folder. For a first shot, install FFmpeg, select a local image, set the duration, and choose <strong>Generate take</strong>. Press Play, select the take you want, and choose <strong>Approve take</strong>.</p>
+            <p className={s.para}>Choose a language and voice, enter narration and subtitles, then select <strong>Export MP4</strong>. For another language, edit the localized text and reuse the approved visuals. Speech requires a local voice provider.</p>
+            <p className={s.para}>Read the <a href="https://github.com/fernandotonon/QtMeshEditor/blob/master/docs/studio/README.md">Studio guide</a> or set up <a href="https://github.com/fernandotonon/QtMeshEditor/blob/master/docs/studio/video.md">local Wan generation, Ogre renders, or Blender Cycles</a>.</p>
+          </section>
+
           {/* ─── Getting Started ─── */}
 
           <section className={s.section} id="installation">
             <h2 className={s.sectionTitle}>Installation</h2>
-            <p className={s.para}>qtmesh is the command-line interface bundled with QtMeshEditor. It supports 40+ 3D formats and runs on Windows, macOS, and Linux.</p>
+            <p className={s.para}>qtmesh is the command-line interface bundled with QtMesh Platform. It supports 40+ 3D formats and runs on Windows, macOS, and Linux.</p>
 
             <h3 className={s.subsection}>Package Managers</h3>
             <CodeBlock>{`# Windows (WinGet)
@@ -222,7 +258,7 @@ cmake --build build --target QtMeshEditor -j4
           <section className={s.section} id="file-associations">
             <h2 className={s.sectionTitle}>Open 3D Files from the OS</h2>
             <p className={s.para}>
-              QtMeshEditor registers as a document handler on macOS, Windows, and Linux. After install,
+              QtMesh Editor registers as a document handler on macOS, Windows, and Linux. After install,
               double-click supported models or use your file manager&apos;s <strong>Open With</strong> menu.
               Launching with a file path loads it in the GUI; if the app is already running, the existing
               window is focused and the new file is imported (single-instance).
@@ -343,6 +379,16 @@ qtmesh turntable character.fbx -o preview.png --frames 12 --size 512`}</CodeBloc
               'qtmesh fix character.fbx --all',
               'qtmesh fix character.fbx --remove-degenerates --merge-materials',
             ]}
+          />
+
+          <CmdSection id="cmd-generate3d" name="generate3d" description="Turn an image into a mesh. Meshy uploads the image and spends account credits. Set MESHY_API_KEY or save a key in AI Model Settings → Settings → Meshy (OS credential store). Then choose Meshy in Object mode → AI: Image → 3D or in Canvas → Generate mesh. Stopping locally may still incur charges."
+            synopsis="qtmesh generate3d <image> --backend meshy -o <output.glb>"
+            options={[
+              ['--backend meshy', 'Use your Meshy account. Local backends remain available separately.'],
+              ['--no-color', 'Request geometry without textures.'],
+              ['-o <output.glb>', 'Save the original GLB.'],
+            ]}
+            examples={['qtmesh generate3d photo.png --backend meshy -o model.glb']}
           />
 
           <CmdSection id="cmd-convert" name="convert" description="Convert a 3D model between formats. Output format is determined by the file extension."
@@ -514,6 +560,26 @@ qtmesh turntable <file> -o frame_%02d.png [--frames N] [--axis y|x|z]`}
             ]}
           />
 
+          <CmdSection id="cmd-material" name="material" description={<>Apply a built-in material preset to a model and re-export it, or render a <strong>stylized shader</strong> preview. The stylized family (<Code>Toon</Code>, <Code>Toon + Outline</Code>, <Code>Outline</Code>, <Code>Rim Light</Code>, <Code>Matcap</Code>, <Code>Hologram</Code>, <Code>X-Ray</Code>, <Code>Gooch</Code>, <Code>Flat Shaded</Code>, <Code>Vertex Color</Code>) runs on real GLSL programs compiled into the editor, so no model format can carry it: write a <Code>.png</Code> to get a rendered preview, and use <Code>--tunable</Code> to adjust colours, band count, outline width and more.</>}
+            synopsis={`qtmesh material <file> --preset <name> [--tunable key=value ...] [-o <output>]
+qtmesh material --list-presets
+qtmesh material --list-tunables <stylized preset>`}
+            options={[
+              ['--preset <name>', 'Preset name from --list-presets (e.g. "Metal (Gold)", "Toon + Outline")'],
+              ['--tunable key=value', 'Stylized presets only, repeatable. Numbers, or #rrggbb for colours (keys from --list-tunables)'],
+              ['--list-presets', 'List every preset name'],
+              ['--list-tunables <preset>', 'List a stylized preset\'s tunables (key, kind, range, current value)'],
+              ['-o <output>', 'Output model; for a stylized preset a .png writes a rendered preview'],
+              ['--width W / --height H', 'Preview PNG size (default 512)'],
+            ]}
+            examples={[
+              'qtmesh material model.fbx --preset "Metal (Gold)" -o gold.fbx',
+              'qtmesh material character.fbx --preset "Toon + Outline" -o toon.png',
+              'qtmesh material character.fbx --preset "Rim Light" --tunable rimColour=#ff8040 --tunable rimPower=4 -o rim.png',
+              'qtmesh material --list-tunables Toon',
+            ]}
+          />
+
           <CmdSection id="cmd-vat" name="vat" description={<>Bake a skeletal animation to a <strong>Vertex Animation Texture</strong> (OpenVAT format). The output is a 16-bit PNG storing per-vertex position+normal samples in time, a JSON sidecar with the playback bounds, a vertex-order-aligned glTF, and an Ogre bind sidecar (<Code>{`<basename>_ogre_bind.bin`}</Code>) so engine importers can realign UV2 to the bake's column order on import. Drop-in shader templates for Godot/Unity/Unreal ship at <a href="https://github.com/fernandotonon/QtMeshEditor/tree/master/tools/vat-shaders" className={s.link}>tools/vat-shaders/</a> and can be copied next to the bake with <Code>--include-shaders</Code>. Live demos: <a href="/#vat-demo" className={s.link}>Godot (web)</a>, <a href="https://github.com/fernandotonon/QtMeshEditor/tree/master/tools/unity-vat-demo" className={s.link}>Unity sample project</a>, <a href="https://github.com/fernandotonon/QtMeshEditor/tree/master/tools/unreal-vat-demo" className={s.link}>Unreal sample project</a>.</>}
             synopsis={`qtmesh vat <file> --anim <name> [--fps N] [-o <dir>] [--include-shaders <list>] [--json]`}
             options={[
@@ -556,6 +622,7 @@ qtmesh turntable <file> -o frame_%02d.png [--frames N] [--axis y|x|z]`}
               ['--max-vertices <n>', 'Override max_vertex_count for this run (0 = no limit)'],
               ['--min-vertices <n>', 'Override min_vertex_count for this run (0 = no limit)'],
               ['--max-acmr <n>', 'Override max_acmr for this run (e.g. 1.5; 0 = no limit)'],
+              ['--fix-mesh <list|all>', 'Also rewrite glTF/GLB mesh buffers (implies --fix): degenerates, weld, vertex-cache, overdraw, vertex-fetch (all = these five, lossless) and simplify (destructive)'],
               ['--require-skeleton / --no-require-skeleton', 'Enable/disable require_skeleton for this run'],
               ['--require-animations / --no-require-animations', 'Enable/disable require_animations for this run'],
               ['--allow-embedded-textures / --disallow-embedded-textures', 'Enable/disable embedded textures for this run'],
@@ -612,7 +679,7 @@ Summary:
           <section className={s.section} id="perf-overview">
             <h2 className={s.sectionTitle}>Performance Concepts</h2>
             <p className={s.para}>
-              QtMeshEditor ships three first-class performance analyses, all accessible from the
+              QtMesh Editor ships three first-class performance analyses, all accessible from the
               CLI, the MCP server, and the Inspector's <Code>Run Validation</Code> checklist.
               They never modify your source files unless you explicitly ask — analysis is
               read-only by default, rewrites are opt-in.
@@ -1008,6 +1075,49 @@ Mesh Optimization
             </p>
           </CmdSection>
 
+          <CmdSection id="cmd-batch-assets" name="batch-assets" description={<>Plan and inspect an <strong>asset-factory batch</strong>: scan a folder of source images, classify each one (character / creature / prop / environment / uncertain), detect duplicates by content hash, and write the resumable <Code>qtmesh-asset-batch-v1</Code> manifest with the per-asset pipeline (generate, simplify, validate, rig, animate, render, visual QA, export). The CLI only <em>plans</em> and reports status. Execution needs the editor scene and AI models, so run it from the GUI or the MCP server with the <Code>batch_assets</Code> tool, which reuses and updates the same manifest (finished stages are skipped on resume).</>}
+            synopsis={`qtmesh batch-assets <source_folder> -o <output_folder> --plan [options]
+qtmesh batch-assets --status <manifest.json> [--json]`}
+            options={[
+              ['-o, --output <dir>', 'Output folder for the manifest and generated assets'],
+              ['--plan', 'Write the manifest with the per-asset pipeline without running it (required on the CLI)'],
+              ['--status <manifest>', 'Summarise a manifest: completed / needs_review / failed counts'],
+              ['--max-triangles N', 'Triangle budget applied to every asset'],
+              ['--animations <list>', 'Animations for characters, comma-separated (e.g. idle,walk,run)'],
+              ['--no-rig', 'Skip rigging and animation stages'],
+              ['--no-visual-qa', 'Skip the vision-model QA stage'],
+              ['--format <fmt>', 'Export format: glb or fbx'],
+              ['--json', 'Machine-readable output'],
+            ]}
+            examples={[
+              'qtmesh batch-assets ./concepts -o ./out --plan --max-triangles 20000',
+              'qtmesh batch-assets ./concepts -o ./out --plan --animations idle,walk,run --format glb --json',
+              'qtmesh batch-assets --status ./out/batch_manifest.json',
+            ]}
+          />
+
+          <CmdSection id="cmd-agent-bench" name="agent-bench" description={<>Benchmark suite for local orchestrator models. Runs the AI agent over a fixed set of tasks (28 cases across scene, materials, rigging, generation, workflows and failure handling) and records completion, steps, invalid tool calls, retries, replans, wall time, model-swap time, verification outcome and whether a confirmation was needed. Cases that need real asset files are reported as <Code>skipped</Code>. Compare two reports to pick a model.</>}
+            synopsis={`qtmesh agent-bench --list [--category C] [--json]
+qtmesh agent-bench --compare report_a.json report_b.json [--json]
+qtmesh agent-bench --run [--model NAME] [--cases id,id | --category C] [--report out.json] [--timeout SEC]`}
+            options={[
+              ['--list', 'List the benchmark cases'],
+              ['--run', 'Run the cases against a local model'],
+              ['--compare <a> <b>', 'Compare two saved reports'],
+              ['--model <name>', 'GGUF model to load (default: last used / first available)'],
+              ['--cases <ids>', 'Run only these case ids (comma-separated)'],
+              ['--category <c>', 'Filter cases by category'],
+              ['--report <file>', 'Write the JSON report to a file'],
+              ['--timeout <sec>', 'Per-case timeout'],
+              ['--json', 'Machine-readable output'],
+            ]}
+            examples={[
+              'qtmesh agent-bench --list --category rig',
+              'qtmesh agent-bench --run --model Qwen3.5-9B-Q4_K_M.gguf --report qwen9b.json',
+              'qtmesh agent-bench --compare qwen4b.json qwen9b.json',
+            ]}
+          />
+
           <CmdSection id="cmd-uv" name="uv" description={<>Automatic UV unwrap via <a href="https://github.com/jpcy/xatlas" className={s.link}>xatlas</a> — the MIT library Blender and Godot use under the hood. Segments the mesh into <em>charts</em> (groups of connected faces with low distortion), parameterizes each chart to 2D, and packs them into a single rectangular atlas. Useful for lightmap baking (write to UV1), texture baking on photogrammetry / sculpted / procedural meshes that ship without UVs, repairing degenerate authored UVs, and atlasing assets so they can share a single texture binding (combine with <a href="#cmd-atlas" className={s.link}>qtmesh atlas</a>). Skin weights and other vertex attributes survive the seam-split remap.</>}
             synopsis={`qtmesh uv <file> --info [--json]
 qtmesh uv <file> --unwrap -o <out>
@@ -1228,6 +1338,21 @@ rules:
   detect_zero_weight_bones: true         # info: Mixamo-style unused bones
   detect_overlapping_uvs_pct: 5.0        # warn at >= 5% overlapping UV0 AABBs
   detect_non_manifold_edges_pct: 1.0     # warn at >= 1% non-manifold edges
+
+  # Mesh-buffer quality — ON by default (0 disables); glTF/GLB read from the file
+  detect_degenerate_tris_pct: 0.1        # zero-area / repeated-corner triangles
+  detect_redundant_verts_pct: 5          # exact duplicate vertices (glTF)
+  detect_acmr_gain_pct: 25               # reordering would cut vertex shading by >= 25%
+  detect_overdraw_gain_pct: 25           # reordering would cut overdraw by >= 25%
+  detect_vertex_fetch_gain_pct: 25       # reordering would cut vertex fetch by >= 25%
+  mesh_quality_min_triangles: 500        # ordering rules skip smaller primitives
+  max_triangles_per_submesh: 0           # per-submesh budget (off by default)
+
+# Mesh fixes run only when asked (--fix-mesh, or here)
+fix:
+  optimize_meshes: false                 # true = every lossless mesh fix
+  mesh_fixes: [weld, vertex-cache]       # or pick them; add simplify for the budget
+  simplify_target_tris: 0                # 0 = max_triangles_per_submesh
 
 # Path-specific rule overrides
 scopes:
@@ -1481,6 +1606,44 @@ redundant_keyframes_scale_tol: 0.001`} />
                 open boundaries in your DCC.</>}
               example={`detect_non_manifold_edges_pct: 1.0    # 1% manifold-violation tolerance`} />
 
+            <h3 className={s.subsection}>Mesh-Buffer Rules</h3>
+            <p className={s.para}>
+              These rules are <strong>on by default</strong> and only warn. For glTF / GLB they read the
+              index and vertex buffers exactly as stored in the file (the buffers an engine uploads), not the
+              editor's import. The three ordering rules compare the file with what meshoptimizer reaches on the
+              same mesh and fire on the <em>gain</em>, because a mesh's shape alone can force overdraw or cache
+              misses. On a sample of real files: a TRELLIS.2 mesh (963k triangles) drew at 2.63x overdraw,
+              1.38x after reordering (-48%); a Sketchfab car (286k triangles) had ACMR 1.16, 0.71 after reordering
+              (-39% vertex shader runs); small props and files this editor exported stayed quiet.
+            </p>
+            <RuleCard name="detect_degenerate_tris_pct" type="number" severity="warning"
+              description={<>Warn when at least this percentage of triangles are degenerate: a repeated corner, or a
+                height below 1e-5 of the longest edge (scale-invariant). Every format; the auto-fix covers glTF/GLB.</>}
+              example={`detect_degenerate_tris_pct: 0.1    # default`} />
+            <RuleCard name="detect_redundant_verts_pct" type="number" severity="warning"
+              description={<>glTF/GLB: warn when at least this percentage of vertices are exact duplicates of another
+                vertex. Every attribute must match, skin weights and morph-target deltas included, so welding never
+                changes the surface.</>}
+              example={`detect_redundant_verts_pct: 5    # default`} />
+            <RuleCard name="detect_acmr_gain_pct" type="number" severity="warning"
+              description={<>glTF/GLB: warn when reordering the triangles for the GPU vertex cache would cut vertex
+                shader runs (ACMR, 32-entry cache) by at least this percentage. Primitives under{' '}
+                <Code>mesh_quality_min_triangles</Code> (500) are ignored. The absolute <Code>max_acmr</Code> ceiling
+                is still available.</>}
+              example={`detect_acmr_gain_pct: 25    # default`} />
+            <RuleCard name="detect_overdraw_gain_pct" type="number" severity="warning"
+              description={<>glTF/GLB: warn when drawing the triangles front to back would cut overdraw by at least this
+                percentage (meshoptimizer's analyzer, primitives up to 1M triangles).</>}
+              example={`detect_overdraw_gain_pct: 25    # default`} />
+            <RuleCard name="detect_vertex_fetch_gain_pct" type="number" severity="warning"
+              description={<>glTF/GLB: warn when reordering the vertex buffer by first use would cut the bytes the GPU
+                fetches by at least this percentage.</>}
+              example={`detect_vertex_fetch_gain_pct: 25    # default`} />
+            <RuleCard name="max_triangles_per_submesh" type="number" severity="warning"
+              description={<>Per-submesh (glTF primitive) triangle budget. Off by default. Fixable with the destructive{' '}
+                <Code>simplify</Code> mesh fix.</>}
+              example={`max_triangles_per_submesh: 20000`} />
+
             <h3 className={s.subsection}>Naming Rules</h3>
             <RuleCard name="file_name_case" type="string" severity="warning"
               description={<>Enforce file naming convention. Supported: <Code>snake_case</Code>, <Code>kebab-case</Code>, <Code>camelCase</Code>, <Code>PascalCase</Code>, <Code>lowercase</Code>. This rule is auto-fixable.</>}
@@ -1593,10 +1756,23 @@ scopes:
                     rewrite would be materially larger than the original.
                   </td>
                 </tr>
+                <tr>
+                  <td>Mesh-buffer rules</td>
+                  <td>
+                    glTF/GLB only, and only when asked: <Code>--fix-mesh all</Code> (or a list such as
+                    <Code> --fix-mesh weld,vertex-cache</Code>), or <Code>fix.optimize_meshes: true</Code>. A plain
+                    <Code> --fix</Code> leaves meshes alone and says so. The fixes rewrite the index and vertex accessors in
+                    place (degenerate removal, welding, vertex-cache / overdraw / fetch order; <Code>simplify</Code> is
+                    destructive and never part of <Code>all</Code>), recompute accessor min/max and repack the buffer; materials,
+                    skins, morph targets, animations and extensions are untouched. Primitives with shared or sparse
+                    buffers, compression, or <Code>FB_ngon_encoding</Code> (whose triangle order encodes polygons) are left
+                    alone with a note. Every fixed file was checked against the Khronos glTF validator and keeps the same set of triangles.
+                  </td>
+                </tr>
               </tbody>
             </table>
             <p className={s.para}>
-              Additional fix capabilities (mesh optimization, format conversion) are planned. Use <Code>qtmesh fix</Code> for per-file mesh optimization.
+              Use <Code>qtmesh fix</Code> for a full re-import / re-export of a single file.
             </p>
           </section>
 
@@ -1655,7 +1831,7 @@ scopes:
           <section className={s.section} id="cloud-privacy">
             <h2 className={s.sectionTitle}>QtMesh Cloud — Privacy &amp; Security</h2>
             <p className={s.para}>
-              QtMeshEditor can upload <strong>asset projects</strong> from the GUI, CLI (<Code>qtmesh cloud upload</Code>),
+              QtMesh Editor can upload <strong>asset projects</strong> from the GUI, CLI (<Code>qtmesh cloud upload</Code>),
               or MCP (<Code>cloud_upload</Code>). This is separate from CI scan-badge ingestion above — both use your
               QtMesh Cloud account, but upload different payloads.
             </p>
@@ -1670,7 +1846,7 @@ scopes:
             <h3 className={s.subsection}>What does not get uploaded</h3>
             <ul className={s.para} style={{ marginTop: '0.6rem', paddingLeft: '1.25rem' }}>
               <li>Your OS username, home directory, or full local paths (paths are sanitised before upload).</li>
-              <li>Access or refresh tokens — these stay in your local QtMeshEditor preferences file on this machine (per-user <Code>QSettings</Code> store), not in upload payloads.</li>
+              <li>Access or refresh tokens — these stay in your local QtMesh Editor preferences file on this machine (per-user <Code>QSettings</Code> store), not in upload payloads.</li>
               <li>Files outside the resolved dependency set unless you explicitly include them via <Code>--include</Code> globs.</li>
               <li>Anything until you confirm an upload (GUI dialog, CLI prompt, or MCP explicit call).</li>
             </ul>
@@ -1893,7 +2069,7 @@ fi`}</CodeBlock>
           </section>
 
           <footer style={{ borderTop: '1px solid var(--stroke)', padding: '2rem 0', marginTop: '3rem', color: 'var(--text-muted)', fontSize: '0.85rem', textAlign: 'center' }}>
-            <a href="./index.html" style={{ color: 'var(--accent-1)', textDecoration: 'none' }}>QtMeshEditor</a>
+            <a href="./index.html" style={{ color: 'var(--accent-1)', textDecoration: 'none' }}>QtMesh Platform</a>
             {' '}&middot;{' '}
             <a href="https://github.com/fernandotonon/QtMeshEditor" target="_blank" rel="noopener" style={{ color: 'var(--accent-1)', textDecoration: 'none' }}>GitHub</a>
             {' '}&middot;{' '}

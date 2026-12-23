@@ -9,11 +9,11 @@
 #  Versions
 ##############################################################
 
-cmake_minimum_required(VERSION 3.24.0)
+cmake_minimum_required(VERSION 3.25.0)
 cmake_policy(SET CMP0005 NEW)
 cmake_policy(SET CMP0048 NEW) # manages project version
 
-project(QtMeshEditor VERSION 3.64.0 LANGUAGES C CXX)
+project(QtMeshEditor VERSION 4.2.0 LANGUAGES C CXX)
 message(STATUS "Building QtMeshEditor version ${PROJECT_VERSION}")
 
 set(QTMESHEDITOR_VERSION_STRING "\"${PROJECT_VERSION}\"")
@@ -106,15 +106,13 @@ endif()
 
 #Find Qt Packages
 find_package(QT NAMES Qt6)
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets Gui QuickWidgets Quick Qml QmlModels QmlMeta Test Network QuickControls2)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Quick Qml QmlModels QmlMeta Network QuickControls2)
 
 message("Found Qt (${QT_VERSION_MAJOR})")
 
 SET (QTLIBLIST
     Qt${QT_VERSION_MAJOR}Gui
     Qt${QT_VERSION_MAJOR}Core
-    Qt${QT_VERSION_MAJOR}Widgets
-    Qt${QT_VERSION_MAJOR}QuickWidgets
     Qt${QT_VERSION_MAJOR}Quick
     Qt${QT_VERSION_MAJOR}Qml
     Qt${QT_VERSION_MAJOR}QmlModels
@@ -137,6 +135,7 @@ ENDFOREACH(qtlib)
 option(BUILD_TESTS "Build the unity tests" OFF)
 
 if(BUILD_TESTS)
+    find_package(Qt6 REQUIRED COMPONENTS Widgets QuickWidgets Test)
     include(FetchContent)
     FetchContent_Declare(
       googletest
@@ -220,16 +219,25 @@ if(ENABLE_LOCAL_LLM)
     set(GGML_FMA OFF CACHE BOOL "" FORCE)
     set(GGML_BMI2 OFF CACHE BOOL "" FORCE)
 
-    # On Windows with MinGW, disable CPU backend to avoid SDK compatibility issues
+    # The CPU backend used to be forced OFF on MinGW ("SDK compatibility"),
+    # which left Windows builds with no ggml backend at all unless built with
+    # CUDA: local LLM inference had nothing to run on, and stable-diffusion.cpp
+    # (which calls ggml_backend_cpu_init) could not link. Re-enabled with the
+    # MinGW 15.1 toolchain; QTMESH_GGML_CPU_MINGW=OFF restores the old setting.
     if(WIN32 AND MINGW)
-        set(GGML_CPU OFF CACHE BOOL "" FORCE)
-        message(STATUS "Disabling CPU backend on MinGW due to SDK compatibility")
+        option(QTMESH_GGML_CPU_MINGW "Build ggml's CPU backend on Windows/MinGW" ON)
+        # Always write it: a build dir configured before this change has
+        # GGML_CPU=OFF cached, and flipping the option back ON must take effect.
+        set(GGML_CPU ${QTMESH_GGML_CPU_MINGW} CACHE BOOL "" FORCE)
+        if(NOT QTMESH_GGML_CPU_MINGW)
+            message(STATUS "Disabling ggml CPU backend on MinGW (QTMESH_GGML_CPU_MINGW=OFF)")
+        endif()
     endif()
 
     FetchContent_Declare(
         llama_cpp
         GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git
-        GIT_TAG b9267
+        GIT_TAG b13000
         GIT_SHALLOW TRUE
     )
 
@@ -286,6 +294,24 @@ if(ENABLE_STABLE_DIFFUSION)
     )
 
     FetchContent_MakeAvailable(stable_diffusion_cpp)
+
+    # sd.cpp (545fac4) shares llama.cpp's ggml and still calls the per-op
+    # precision setters that ggml replaced with ggml_prec_set_acc (llama.cpp
+    # >= ~b12990, needed for Qwen 4). Force-include a header that maps the old
+    # names onto the new call; it is only used when ggml.h no longer declares
+    # them, so an older llama.cpp pin keeps working untouched.
+    # Only meaningful when llama.cpp supplies the shared ggml (ENABLE_LOCAL_LLM);
+    # a stable-diffusion-only build uses sd.cpp's own ggml and needs no shim.
+    set(_qtmesh_has_set_prec 0)
+    if(llama_cpp_SOURCE_DIR AND EXISTS "${llama_cpp_SOURCE_DIR}/ggml/include/ggml.h")
+        file(READ "${llama_cpp_SOURCE_DIR}/ggml/include/ggml.h" _qtmesh_ggml_h)
+        string(FIND "${_qtmesh_ggml_h}" "ggml_mul_mat_set_prec" _qtmesh_has_set_prec)
+    endif()
+    if(_qtmesh_has_set_prec EQUAL -1 AND TARGET stable-diffusion)
+        target_compile_options(stable-diffusion PRIVATE
+            -include "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sd_ggml_compat.h")
+        message(STATUS "stable-diffusion.cpp: ggml precision-setter compat shim enabled")
+    endif()
 
     # Include stable-diffusion.cpp headers
     include_directories(
@@ -362,6 +388,22 @@ endif()
 # adds ~40 MB of static code and a ~1 minute cold build. The C++ is
 # #ifdef ENABLE_USD-guarded (src/UsdBridge.*) so a build without it compiles,
 # links, and answers every USD request with "rebuild with -DENABLE_USD=ON".
+option(ENABLE_MANIFOLD "Enable Manifold mesh booleans (#821 T2)" ON)
+if(ENABLE_MANIFOLD)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Manifold.cmake)
+    add_definitions(-DENABLE_MANIFOLD)
+else()
+    message(STATUS "Manifold booleans disabled (-DENABLE_MANIFOLD=ON to enable)")
+endif()
+
+option(ENABLE_BULLET "Enable Bullet rigid-body / ragdoll simulation (#821 T4)" ON)
+if(ENABLE_BULLET)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Bullet.cmake)
+    add_definitions(-DENABLE_BULLET)
+else()
+    message(STATUS "Bullet physics disabled (-DENABLE_BULLET=ON to enable)")
+endif()
+
 option(ENABLE_USD "Enable USD (.usd/.usda/.usdc/.usdz) import + export" OFF)
 
 if(ENABLE_USD)
@@ -514,6 +556,18 @@ endif()
 message(STATUS "xatlas enabled (auto UV unwrap)")
 
 ##############################################################
+#  MikkTSpace (zlib) — the reference tangent-space generator Blender,
+#  Substance, Unity and glTF viewers share, so a baked tangent-space normal
+#  map decodes correctly there (#821 follow-up). Two stand-alone C files,
+#  vendored UNMODIFIED in src/dependencies/mikktspace/.
+##############################################################
+if(NOT TARGET qtmesh_mikktspace)
+    add_library(qtmesh_mikktspace STATIC ${CMAKE_CURRENT_SOURCE_DIR}/src/dependencies/mikktspace/mikktspace.c)
+    target_include_directories(qtmesh_mikktspace PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/dependencies/mikktspace)
+    set_target_properties(qtmesh_mikktspace PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
+
+##############################################################
 #  QuadriFlow — field-aligned quad remeshing (BSD-3). Built as
 #  the out-of-process helper `qtmesh_quadriflow` (see
 #  cmake/QuadriFlow.cmake). Consumer: QuadRemesh / `qtmesh
@@ -526,6 +580,12 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/QuadriFlow.cmake)
 #  post-processing of the native Kimodo runtime (src/AIMotion).
 ##############################################################
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/KimodoMotionCorrection.cmake)
+
+##############################################################
+#  libwebp — decoder only, for WebP textures embedded in glTF
+#  (EXT_texture_webp). See cmake/WebP.cmake.
+##############################################################
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/WebP.cmake)
 
 ##############################################################
 #  stb — Radiance .hdr decode for HDR environment maps (#467).
@@ -645,7 +705,9 @@ add_custom_target(readMeFile SOURCES README.md)
 ##############################################################
 #  Processing Subdirs
 ##############################################################
-ADD_SUBDIRECTORY(ui_files)
+if(BUILD_TESTS)
+    add_subdirectory(ui_files)
+endif()
 ADD_SUBDIRECTORY(src)
 ADD_SUBDIRECTORY(media)
 ADD_SUBDIRECTORY(profiles)
@@ -703,11 +765,19 @@ ELSEIF(UNIX)
         SET (QTPLATFORMSLIST
                 qminimal
                 qxcb
-                qeglfs
-                qwayland-generic)
+                qeglfs)
         FOREACH(platform ${QTPLATFORMSLIST})
                 INSTALL(FILES ${QT_DIR}/../../../plugins/platforms/lib${platform}.so DESTINATION ${CMAKE_INSTALL_PREFIX}/platforms/)
         ENDFOREACH(platform)
+        # Wayland: the plugin name changed across Qt versions (qwayland-generic up
+        # to 6.9; Qt 6.12 no longer ships that file), so install whichever
+        # libqwayland*.so this Qt provides instead of naming one.
+        file(GLOB QT_WAYLAND_PLATFORM_PLUGINS "${QT_DIR}/../../../plugins/platforms/libqwayland*.so")
+        if(QT_WAYLAND_PLATFORM_PLUGINS)
+                INSTALL(FILES ${QT_WAYLAND_PLATFORM_PLUGINS} DESTINATION ${CMAKE_INSTALL_PREFIX}/platforms/)
+        else()
+                message(WARNING "No Qt Wayland platform plugin found; the package will run on X11/XWayland only")
+        endif()
         # Qt 6: HTTPS requires TLS backend plugins (otherwise QNetworkAccessManager: "TLS initialization failed")
         if(IS_DIRECTORY "${QT_DIR}/../../../plugins/tls")
                 install(DIRECTORY "${QT_DIR}/../../../plugins/tls/" DESTINATION "${CMAKE_INSTALL_PREFIX}/tls")

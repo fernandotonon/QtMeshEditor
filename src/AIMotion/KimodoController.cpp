@@ -1,4 +1,7 @@
+#include "EditorDialogs.h"
 #include "KimodoController.h"
+
+#include "HandShapes.h"
 #include "KimodoNative.h"
 
 #include "KimodoPredictor.h"
@@ -12,10 +15,8 @@
 
 #include <OgreEntity.h>
 
-#include <QApplication>
 #include <QDesktopServices>
 #include <QDir>
-#include <QFileDialog>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QSettings>
@@ -37,13 +38,6 @@ std::unique_ptr<KimodoController>& holder()
 
 QString motionRoot() { return QDir(AppStorage::persistentRoot()).filePath(QStringLiteral("generated_motion")); }
 
-QWidget* dialogParent()
-{
-    QApplication::processEvents();
-    QWidget* p = QApplication::activeWindow();
-    if (p) { p->raise(); p->activateWindow(); }
-    return p;
-}
 
 } // namespace
 
@@ -71,7 +65,31 @@ KimodoController::KimodoController(QObject* parent) : QObject(parent)
     // A saved qtmesh_t2m on a build without ONNX/llama.cpp falls back to Kimodo (the setting itself is kept).
     const bool usable = backends().contains(saved) && (saved != QLatin1String("qtmesh_t2m") || QtMeshT2M::buildSupported());
     m_backend = usable ? saved : QStringLiteral("kimodo");
+    if (const QString hands = QSettings().value(QStringLiteral("ai/kimodoHands"), QStringLiteral("auto")).toString();
+        handModes().contains(hands))
+        m_hands = hands;
+    m_handsEnabled = QSettings().value(QStringLiteral("ai/kimodoHandsEnabled"), true).toBool();
     refreshRuntime();
+}
+
+QStringList KimodoController::handModes() { return HandShapes::modeIds(); }
+
+void KimodoController::setHandsEnabled(bool on)
+{
+    if (on == m_handsEnabled) return;
+    m_handsEnabled = on;
+    QSettings().setValue(QStringLiteral("ai/kimodoHandsEnabled"), on);
+    SentryReporter::addBreadcrumb(QStringLiteral("ui.action"), QStringLiteral("kimodo hands: %1").arg(on ? "on" : "off"));
+    emit handsChanged();
+}
+
+void KimodoController::setHands(const QString& h)
+{
+    if (!handModes().contains(h) || h == m_hands) return;
+    m_hands = h;
+    QSettings().setValue(QStringLiteral("ai/kimodoHands"), h);
+    SentryReporter::addBreadcrumb(QStringLiteral("ui.action"), QStringLiteral("kimodo hands: %1").arg(h));
+    emit handsChanged();
 }
 
 void KimodoController::setBackend(const QString& b)
@@ -225,25 +243,53 @@ bool KimodoController::parsePromptSegments(const QString& prompt, double default
     return true;
 }
 
+namespace {
+
+struct GuiRequest {
+    QString prompt;
+    double duration = 5.0;
+    int variations = 1;
+    int seed = -1;
+    bool rootMotion = false;
+    bool loop = false;
+};
+
+// Panel input -> validated Kimodo options (one segment per prompt line, "@SECONDS" per line).
+bool buildGuiOptions(const GuiRequest& req, KimodoPredictor::Options* o, QString* err)
+{
+    QStringList texts;
+    QList<double> durations;
+    if (!KimodoController::parsePromptSegments(req.prompt, req.duration > 0.0 ? req.duration : 5.0, &texts, &durations, err)) return false;
+    auto duration = durations.cbegin();
+    for (const QString& text : texts) o->segments.push_back({text, *duration++});
+    o->numSamples = qBound(1, req.variations, 16);
+    o->hasSeed = req.seed >= 0;
+    o->seed = qMax(0, req.seed);
+    o->rootMotion = req.rootMotion;
+    o->loop = req.loop;
+    return KimodoPredictor::validateOptions(*o, err);
+}
+
+} // namespace
+
 bool KimodoController::generate(const QString& prompt, double duration, int variations, int seed, bool rootMotion,
-                                bool footPin)
+                                bool footPin, bool loop)
 {
     if (m_busy) return false;
     refreshRuntime();
     Ogre::Entity* entity = targetEntity();
     if (!entity) { setStatus(QStringLiteral("Select a rigged mesh first: generated motion needs a skeleton."), false); return false; }
-    if (m_backend == QLatin1String("qtmesh_t2m")) return generateT2M(entity, prompt, duration, variations, seed, rootMotion, footPin);
+    if (m_backend == QLatin1String("qtmesh_t2m")) {
+        if (!loop) return generateT2M(entity, prompt, duration, variations, seed, rootMotion, footPin);
+        setStatus(QStringLiteral("Loop is a Kimodo option: pick the NVIDIA Kimodo model."), false);
+        return false;
+    }
 
     KimodoPredictor::Options o;
-    QStringList texts;
-    QList<double> durations;
-    QString err;
-    if (!parsePromptSegments(prompt, duration > 0.0 ? duration : 5.0, &texts, &durations, &err)) { setStatus(err, false); return false; }
-    for (int i = 0; i < texts.size(); ++i) o.segments.push_back({texts[i], durations[i]});
-    o.numSamples = qBound(1, variations, 16);
-    o.hasSeed = seed >= 0;
-    o.seed = qMax(0, seed);
-    o.rootMotion = rootMotion;
+    if (QString err; !buildGuiOptions({prompt, duration, variations, seed, rootMotion, loop}, &o, &err)) {
+        setStatus(err, false);
+        return false;
+    }
     if (!KimodoPredictor::mockRequested(o) && !m_runtimeAvailable) { setStatus(m_runtimeDescription, false); return false; }
 
     SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.kimodo"),
@@ -271,7 +317,8 @@ bool KimodoController::generate(const QString& prompt, double duration, int vari
             return !m_cancel.load();
         });
     });
-    connect(m_worker, &QThread::finished, this, [this, self, result, entityName, rootMotion, footPin]() {
+    const QString hands = effectiveHands();   // captured now: a change while the model runs must not reach this clip
+    connect(m_worker, &QThread::finished, this, [this, self, result, entityName, rootMotion, footPin, loop, hands]() {
         if (!self) return;
         m_worker->deleteLater();
         m_worker = nullptr;
@@ -287,7 +334,8 @@ bool KimodoController::generate(const QString& prompt, double duration, int vari
         m_lastMotionDir = result->outputDir;
         Ogre::Entity* target = entityByName(entityName);
         if (!target) { setStatus(QStringLiteral("The rig was removed while Kimodo ran; the motion is saved in %1.").arg(result->outputDir), false); return; }
-        applyFiles(target, result->files, rootMotion, footPin);
+        if (applyFiles(target, result->files, rootMotion, footPin, loop, hands) && !result->loopSummaries.isEmpty())
+            setStatus(m_status + QStringLiteral(" Loop: ") + result->loopSummaries.join(QStringLiteral("; ")) + QLatin1Char('.'), true);
     });
     m_worker->setParent(this);   // owned by the controller until finished() hands it to deleteLater
     m_worker->start();
@@ -373,7 +421,8 @@ void KimodoController::cancel()
     SentryReporter::addBreadcrumb(QStringLiteral("ui.action"), QStringLiteral("Kimodo generation cancelled"));
 }
 
-bool KimodoController::applyFiles(Ogre::Entity* entity, const QStringList& files, bool rootMotion, bool footPin)
+bool KimodoController::applyFiles(Ogre::Entity* entity, const QStringList& files, bool rootMotion, bool footPin, bool loop,
+                                  const QString& hands)
 {
     std::vector<Motion> motions;
     QString err;
@@ -381,15 +430,19 @@ bool KimodoController::applyFiles(Ogre::Entity* entity, const QStringList& files
     SceneApplyOptions so;
     so.rootMotion = rootMotion;
     so.footPin = footPin;
+    so.loop = loop;
+    so.hands = hands.isEmpty() ? effectiveHands() : hands;   // generation passes the choice made when it started
     const SceneApplyResult r = applyMotionsToEntity(entity, motions, so);
     if (!r.ok) { setStatus(r.error, false); return false; }
     if (auto* acc = AnimationControlController::instance()) acc->updateAnimationTree();
     m_lastClips = r.clips;
     const ApplyOutcome& first = r.outcomes.front();
-    setStatus(QStringLiteral("Added %1 to %2: %3 bones driven (%4 fingers), %5 rig bones undriven.")
-                  .arg(r.clips.join(QStringLiteral(", ")), QString::fromStdString(entity->getName()))
-                  .arg(first.mappedBones).arg(first.fingerBones).arg(first.unmappedTarget.size()),
-              true);
+    QString msg = QStringLiteral("Added %1 to %2: %3 bones driven (%4 fingers), %5 rig bones undriven.")
+                      .arg(r.clips.join(QStringLiteral(", ")), QString::fromStdString(entity->getName()))
+                      .arg(first.mappedBones).arg(first.fingerBones).arg(first.unmappedTarget.size());
+    if (!r.handShapes.isEmpty() && !r.handShapes.front().isEmpty())
+        msg += QStringLiteral(" Hands: %1.").arg(r.handShapes.front());
+    setStatus(msg, true);
     emit applied(QString::fromStdString(entity->getName()), r.clips);
     return true;
 }
@@ -406,9 +459,9 @@ bool KimodoController::applyMotionFiles(const QStringList& files, bool rootMotio
 bool KimodoController::applyMotionFile(bool rootMotion, bool footPin)
 {
     const QString start = m_lastMotionDir.isEmpty() ? motionRoot() : m_lastMotionDir;
-    const QStringList files = QFileDialog::getOpenFileNames(dialogParent(), QStringLiteral("Apply saved motion"), start,
-                                                            QStringLiteral("QtMeshEditor motion (*.npz)"), nullptr,
-                                                            QFileDialog::DontUseNativeDialog);
+    const QStringList files = EditorDialogs::select(nullptr, EditorDialogs::Selection::Multiple,
+        QStringLiteral("Apply saved motion"), start,
+                                                            QStringLiteral("QtMeshEditor motion (*.npz)"));
     return !files.isEmpty() && applyMotionFiles(files, rootMotion, footPin);
 }
 

@@ -648,7 +648,7 @@ bool MorphAnimationManager::renameMorphClip(const QString& oldName, const QStrin
     }
     mesh->removeAnimation(on);
     entity->refreshAvailableAnimationState();
-    if (m_activeMorphClip == oldName) m_activeMorphClip = newName.trimmed();
+    if (m_activeMorphClip == oldName) { m_activeMorphClip = newName.trimmed(); }
     emit morphClipsChanged();
     emit morphTargetsChanged();
     return true;

@@ -1,121 +1,99 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Window
-import ThemeManager 1.0
+import QtQuick.Controls.Basic
+import "qrc:/menus"
 
-// Themed ComboBox matching the look of the typeahead dropdowns elsewhere
-// in the inspector (filter row + list with hover highlight). Pulls colors
-// from ThemeManager so it works in any panel.
 ComboBox {
     id: control
-
-    delegate: ItemDelegate {
-        id: itemDelegate
-        width: control.width
-        implicitHeight: 22
-        padding: 0
-        leftPadding: 6
-        rightPadding: 6
-        contentItem: Text {
-            text: {
-                if (control.textRole && model && typeof model === "object")
-                    return model[control.textRole] ?? ""
-                if (typeof modelData === "string")
-                    return modelData
-                if (control.textRole && modelData && typeof modelData === "object")
-                    return modelData[control.textRole] ?? ""
-                return modelData !== undefined ? String(modelData) : ""
-            }
-            color: ThemeManager.textColor
-            font: control.font
-            elide: Text.ElideRight
-            verticalAlignment: Text.AlignVCenter
-        }
-        highlighted: control && control.highlightedIndex === index
-        background: Rectangle {
-            color: itemDelegate.highlighted ? ThemeManager.highlightColor : "transparent"
-        }
-    }
-
-    indicator: Canvas {
-        id: canvas
-        x: control.width - width - control.rightPadding
-        y: control.topPadding + (control.availableHeight - height) / 2
-        width: 9
-        height: 5
-        contextType: "2d"
-
-        Connections {
-            target: control
-            function onPressedChanged() { canvas.requestPaint() }
-        }
-
-        onPaint: {
-            context.reset()
-            context.moveTo(0, 0)
-            context.lineTo(width, 0)
-            context.lineTo(width / 2, height)
-            context.closePath()
-            context.fillStyle = ThemeManager.textColor
-            context.fill()
-        }
-    }
+    SystemPalette { id: colors }
+    implicitHeight: 28
+    leftPadding: 9
+    rightPadding: 26
+    hoverEnabled: true
 
     contentItem: Text {
-        leftPadding: 6
-        rightPadding: control.indicator.width + control.spacing + 4
         text: control.displayText
+        textFormat: Text.PlainText
         font: control.font
-        color: ThemeManager.textColor
+        color: control.enabled ? colors.text : colors.placeholderText
         verticalAlignment: Text.AlignVCenter
-        elide: Text.ElideRight
+        elide: Text.ElideMiddle
+    }
+
+    indicator: Text {
+        x: control.width - width - 9
+        anchors.verticalCenter: parent.verticalCenter
+        text: control.popup.visible ? "▴" : "▾"
+        font.pixelSize: 16
+        color: control.enabled ? colors.accent : colors.placeholderText
     }
 
     background: Rectangle {
         implicitWidth: 120
-        implicitHeight: 22
-        color: ThemeManager.inputColor
-        border.color: ThemeManager.borderColor
-        border.width: control.visualFocus ? 2 : 1
-        radius: 3
+        radius: 5
+        color: control.enabled ? colors.base : colors.window
+        border.color: control.activeFocus || control.hovered || control.popup.visible
+            ? colors.accent : colors.mid
     }
 
-    // Pop directly under the input (no gap) — matches the SceneTreeNode
-    // material typeahead. Default ComboBox.popup leaves ~5px gap on macOS.
-    // Cap height so long lists scroll inside the popup instead of getting
-    // clipped by parent bounds (the curve editor's bake combo hits this
-    // with 10+ items in a small editor area).
+    delegate: ItemDelegate {
+        id: option
+        required property int index
+        readonly property bool selected: control.currentIndex === index
+        width: choices.width
+        implicitHeight: Math.max(32, label.implicitHeight + 12)
+        verticalPadding: 6
+        leftPadding: 10
+        rightPadding: 12
+        hoverEnabled: true
+        highlighted: control.highlightedIndex === index
+        text: control.textAt(index)
+        contentItem: Row {
+            spacing: 6
+            Text {
+                width: 16
+                anchors.verticalCenter: parent.verticalCenter
+                text: option.selected ? "✓" : ""
+                color: colors.accent
+                font.bold: true
+            }
+            Text {
+                id: label
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - 22
+                text: option.text
+                textFormat: Text.PlainText
+                font.pixelSize: Math.max(13, control.font.pixelSize)
+                font.weight: option.selected ? Font.DemiBold : Font.Normal
+                color: colors.text
+                wrapMode: Text.Wrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+            }
+        }
+        background: OptionBackground {
+            focused: option.highlighted || option.hovered
+            selected: option.selected
+        }
+        ToolTip.visible: hovered && label.truncated
+        ToolTip.text: text
+        ToolTip.delay: 400
+    }
+
+    // The separate window also keeps long lists above the native Ogre viewport.
     popup: Popup {
-        // Use a native top-level window for the popup so it escapes
-        // the host QQuickWidget's bounds. Long bake/reduce lists in
-        // the curve editor's narrow strip would otherwise be clipped.
-        // popupType: Popup.Window is Qt 6.8+ — falls back gracefully
-        // when unsupported, but on Qt 6.9 (our build) it's the
-        // canonical fix for QQuickWidget popup clipping.
         popupType: Popup.Window
-        y: control.height
-        width: control.width
-        implicitHeight: Math.min(contentItem.implicitHeight + 2, 240)
-        padding: 1
-
+        y: control.height + 3
+        width: Math.max(control.width, 180)
+        implicitHeight: Math.min(choices.contentHeight + 10, 300)
+        padding: 5
         contentItem: ListView {
+            id: choices
             clip: true
-            implicitHeight: contentHeight
             model: control.delegateModel
-            currentIndex: control ? control.highlightedIndex : 0
-            // Don't auto-scroll to currentIndex: that bound to
-            // control.highlightedIndex keeps snapping the view back
-            // to the top when the user scrolls (highlightedIndex stays
-            // 0 between hovers). Visual highlight is delegate-driven.
-            highlightFollowsCurrentItem: false
-            ScrollIndicator.vertical: ScrollIndicator { }
+            currentIndex: control.highlightedIndex
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar {}
         }
-
-        background: Rectangle {
-            color: ThemeManager.inputColor
-            border.color: ThemeManager.borderColor
-            border.width: 1
-            radius: 3
-        }
+        background: PopupSurface {}
     }
 }

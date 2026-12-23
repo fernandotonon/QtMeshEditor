@@ -103,7 +103,9 @@ ReconstructedMesh MeshTopologyHash::centered(const ReconstructedMesh &mesh, floa
                                                float &czOut)
 {
     ReconstructedMesh out = mesh;
-    cxOut = cyOut = czOut = 0.0f;
+    cxOut = 0.0f;
+    cyOut = 0.0f;
+    czOut = 0.0f;
     int count = 0;
     for (const ReconstructedSubMesh &sub : mesh.subMeshes) {
         for (const ReconstructedVertex &v : sub.vertices) {

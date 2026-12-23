@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QJsonObject>
+#include "MeshSegmenter.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QFile>
@@ -182,6 +183,8 @@ private:
     QJsonObject toolApplyMaterial(const QJsonObject &args);
     QJsonObject toolListMaterialPresets(const QJsonObject &args);
     QJsonObject toolApplyMaterialPreset(const QJsonObject &args);
+    QJsonObject toolListStylizedTunables(const QJsonObject &args);
+    QJsonObject toolSetStylizedTunable(const QJsonObject &args);
     QJsonObject toolSetHdrEnvironment(const QJsonObject &args);
     QJsonObject toolGetHdrEnvironment(const QJsonObject &args);
     QJsonObject toolSetTonemap(const QJsonObject &args);
@@ -265,6 +268,11 @@ private:
     QJsonObject toolToggleSkeletonDebug(const QJsonObject &args);
     QJsonObject toolToggleBoneWeights(const QJsonObject &args);
     QJsonObject toolToggleNormals(const QJsonObject &args);
+    QJsonObject toolSetPreviewState(const QJsonObject &args);
+    QJsonObject toolGetPreviewState(const QJsonObject &args);
+    QJsonObject toolSetViewportPreview(const QJsonObject &args);
+    QJsonObject toolApplyPreviewPreset(const QJsonObject &args);
+    QJsonObject toolClearPreviewState(const QJsonObject &args);
     QJsonObject toolToggleMeshInfo(const QJsonObject &args);
     QJsonObject toolMergeAnimations(const QJsonObject &args);
     QJsonObject toolResampleAnimation(const QJsonObject &args);
@@ -279,6 +287,9 @@ private:
     QJsonObject applyKimodoMotion(const QJsonObject& args, Ogre::Entity* entity, const QStringList& files, const QJsonObject& manifest);
     QJsonObject toolAdjustArmSpace(const QJsonObject &args);    // #854 arm-space
     QJsonObject toolPinFeet(const QJsonObject &args);           // #856 foot-contact pin
+    bool applyGenericSegmentArgs(const QJsonObject& args, bool generic,
+                                 MeshSegmenter::Options& opts, QString& error);
+    MeshSegmenter::ProgressFn segmentProgressPump(const QString& tool);
     QJsonObject toolSegmentMesh(const QJsonObject &args);
     QJsonObject toolSplitMeshBySegments(const QJsonObject &args);
     // Lattice deformer (free-form deformation)
@@ -336,6 +347,7 @@ private:
     // These drive TexturePaintController in the RUNNING editor (main thread,
     // no BlockingQueuedConnection), unlike paint_bake which is file-in/file-out.
     QJsonObject toolPaintAddLayer(const QJsonObject &args);
+    QJsonObject toolPaintImportLayer(const QJsonObject &args);
     QJsonObject toolPaintDeleteLayer(const QJsonObject &args);
     QJsonObject toolPaintReorderLayer(const QJsonObject &args);
     QJsonObject toolPaintMergeDown(const QJsonObject &args);
@@ -375,6 +387,7 @@ private:
     /// `qtmesh vat` CLI subcommand: file, anim, fps, encoding,
     /// target, normals, output_dir, basename.
     QJsonObject toolBakeVat(const QJsonObject &args);
+    QJsonObject toolBakeBoneTexture(const QJsonObject &args);
     QJsonObject toolRetargetAnimation(const QJsonObject &args);   // #523
 
     /// Morph A6: list named morph targets / blend shapes on a mesh
@@ -518,6 +531,86 @@ private:
     /// Args: `plane` ("x"/"y"/"z", default x), `position_only` (bool).
     QJsonObject toolMirrorSkinWeights(const QJsonObject &args);
 
+    // Skel slice J (#564): rig-editing tools, implemented in MCPServerRig.cpp
+    // over the shared RigOps core (the same one `qtmesh rig` uses).
+    QJsonObject toolRigOp(const QString &op, const QJsonObject &args);
+    QJsonObject toolListBones(const QJsonObject &args);
+    QJsonObject toolAddBone(const QJsonObject &args);
+    QJsonObject toolRemoveBone(const QJsonObject &args);
+    QJsonObject toolRenameBone(const QJsonObject &args);
+    QJsonObject toolDuplicateBone(const QJsonObject &args);
+    QJsonObject toolReparentBone(const QJsonObject &args);
+    QJsonObject toolAttachBoneToEntity(const QJsonObject &args);
+    QJsonObject toolCaptureRestPose(const QJsonObject &args);
+    QJsonObject toolResetRestPose(const QJsonObject &args);
+    QJsonObject toolSnapBonesToPose(const QJsonObject &args);
+    QJsonObject toolNormalizeWeights(const QJsonObject &args);
+    QJsonObject toolSmoothWeights(const QJsonObject &args);
+    QJsonObject toolLimitWeights(const QJsonObject &args);
+    QJsonObject toolPaintSkinWeight(const QJsonObject &args);
+    QJsonObject toolSetBoneDisplay(const QJsonObject &args);
+    QJsonObject toolAddBoneGroup(const QJsonObject &args);
+    QJsonObject toolSetBoneLayer(const QJsonObject &args);
+    void appendRigToolDefs(QJsonArray &tools);
+
+    // SceneOps (#623): submesh / entity hierarchy tools (MCPServerSceneOps.cpp).
+    QJsonObject toolListSubmeshes(const QJsonObject &args);
+    QJsonObject toolSetSubmeshVisible(const QJsonObject &args);
+    QJsonObject toolMoveSubmesh(const QJsonObject &args);
+    QJsonObject toolJoinSubmeshes(const QJsonObject &args);
+    // DCC parity (#821): MCPServerDcc.cpp
+    QJsonObject toolBooleanMeshes(const QJsonObject &args);
+    QJsonObject toolBakeMaps(const QJsonObject &args);
+    QJsonObject toolEditMeshOp(const QJsonObject &args);
+    QJsonObject toolSimulatePhysics(const QJsonObject &args);
+    QJsonObject toolCreateLathe(const QJsonObject &args);
+    QJsonObject toolCreateSweep(const QJsonObject &args);
+    QJsonObject toolScatterInstances(const QJsonObject &args);
+    QJsonObject toolCreateCamera(const QJsonObject &args);
+    QJsonObject toolCreateText(const QJsonObject &args);
+    QJsonObject toolCreateCurve(const QJsonObject &args);
+    QJsonObject toolSetCurvePoints(const QJsonObject &args);
+    QJsonObject toolListCurves(const QJsonObject &args);
+    QJsonObject toolEditModeSet(const QJsonObject &args);
+    QJsonObject toolSculptSetBrush(const QJsonObject &args);
+    QJsonObject toolSculptStroke(const QJsonObject &args);
+    QJsonObject toolLookThroughCamera(const QJsonObject &args);
+    QJsonObject toolListCameras(const QJsonObject &args);
+    QJsonObject toolRenderCameraSequence(const QJsonObject &args);
+    void appendDccToolDefs(QJsonArray &tools);
+    QJsonObject toolSplitSubmesh(const QJsonObject &args);
+    QJsonObject toolRemoveSubmesh(const QJsonObject &args);
+    QJsonObject toolMoveEntity(const QJsonObject &args);
+    QJsonObject toolUndoRedo(const QJsonObject &args, bool redo);
+    QJsonObject toolUndo(const QJsonObject &args) { return toolUndoRedo(args, false); }
+    QJsonObject toolRedo(const QJsonObject &args) { return toolUndoRedo(args, true); }
+    void appendSceneOpsToolDefs(QJsonArray &tools);
+
+    // AI agent harness v3 (epic #1000): verification, visual QA, batch factory (MCPServerAgent.cpp).
+    QJsonObject toolVerifyAsset(const QJsonObject &args);
+    QJsonObject toolInspectImage(const QJsonObject &args);
+    QJsonObject toolGenerateReferenceImage(const QJsonObject &args);
+    QJsonObject toolAgentStatus(const QJsonObject &args);
+    QJsonObject toolBatchAssets(const QJsonObject &args);
+    void appendAgentToolDefs(QJsonArray &tools);
+
+    // VertexPaint (#631): shading modes, flat-aware fills, palettes, AO / dirt bakes (MCPServerVertexPaint.cpp).
+    QJsonObject toolSetFaceShadingMode(const QJsonObject &args);
+    QJsonObject toolGetFaceShadingSummary(const QJsonObject &args);
+    QJsonObject toolFillVertexColor(const QJsonObject &args);
+    QJsonObject toolExtractPalette(const QJsonObject &args);
+    QJsonObject toolQuantizeToPalette(const QJsonObject &args);
+    QJsonObject toolBakeAoToVertex(const QJsonObject &args);
+    QJsonObject toolBakeDirtToVertex(const QJsonObject &args);
+    QJsonObject toolResetVertexAlpha(const QJsonObject &args);
+    QJsonObject toolEyedropperSample(const QJsonObject &args);
+    QJsonObject toolSetVertexPaintBrush(const QJsonObject &args);
+    void appendVertexPaintToolDefs(QJsonArray &tools);
+public:
+    static QJsonObject makeErrorResultPublic(const QString &message);
+    static QJsonObject makeSuccessResultPublic(const QString &message);
+private:
+
     /// Pose-lib D-Project: write the first-selected entity's pose
     /// library to a `.poselib` sidecar JSON file. Args: `path`.
     QJsonObject toolSavePoseLibrary(const QJsonObject &args);
@@ -568,7 +661,7 @@ private:
     // Skeleton entity resolution helper (shared by toggle_skeleton_debug / toggle_bone_weights)
     struct SkeletonEntityResult {
         Ogre::Entity* entity = nullptr;
-        class AnimationWidget* animWidget = nullptr;
+        class AnimationOverlays* animWidget = nullptr;
         QJsonObject error; // populated if validation failed
     };
     SkeletonEntityResult resolveSkeletonEntity(const QString &entityName);

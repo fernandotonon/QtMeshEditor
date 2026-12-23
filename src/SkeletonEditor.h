@@ -40,6 +40,8 @@ public:
         QString parentBoneName; ///< empty → attach under skeleton root (first root bone)
         QString baseName = QStringLiteral("Bone");
         QString forcedName;   ///< when redoing undo, recreate with this exact name
+        bool hasLocalPosition = false; ///< headless/MCP: place the bone (parent-local)
+        Ogre::Vector3 localPosition = Ogre::Vector3::ZERO;
     };
 
     struct RemoveOptions {

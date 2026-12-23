@@ -303,7 +303,6 @@ bool bakePrefilter(const HdrEquirect::CubemapFaces& environment,
 
                         const float nDotH = std::max(0.f, dot3(n, h));
                         const float d = distributionGGX(nDotH, roughness);
-                        const float nDotV = std::max(0.f, dot3(n, vDir));
                         const float hDotV = std::max(0.f, dot3(h, vDir));
                         const float pdf = std::max(d * nDotH / std::max(4.f * hDotV, 1e-8f), 1e-8f);
                         const float saSample = 1.f / (static_cast<float>(sampleCount) * pdf + 1e-4f);
@@ -349,7 +348,6 @@ bool bakeBrdfLut(BrdfLut& out, QString& error, int size, int sampleCount)
         const float nDotV = std::max((static_cast<float>(y) + 0.5f) / static_cast<float>(size), kEps);
         for (int x = 0; x < size; ++x) {
             const float roughness = (static_cast<float>(x) + 0.5f) / static_cast<float>(size);
-            const std::array<float, 3> n{0.f, 0.f, 1.f};
             const std::array<float, 3> v{
                 std::sqrt(std::max(0.f, 1.f - nDotV * nDotV)),
                 0.f,

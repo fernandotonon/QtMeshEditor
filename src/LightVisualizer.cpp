@@ -237,7 +237,7 @@ Ogre::TexturePtr uploadIconTexture(Ogre::SceneManager* sceneMgr, const QString& 
         Ogre::PF_BYTE_RGBA,
         Ogre::TU_STATIC);
 
-    QImage rgba = image.convertToFormat(QImage::Format_RGBA8888).mirrored(false, true);
+    QImage rgba = image.convertToFormat(QImage::Format_RGBA8888).flipped(Qt::Vertical);
     Ogre::Image ogreImage;
     ogreImage.loadDynamicImage(rgba.bits(),
                                static_cast<Ogre::uint32>(rgba.width()),

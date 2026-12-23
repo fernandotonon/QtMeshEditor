@@ -649,7 +649,7 @@ void ConstraintManager::syncOwners()
 
 bool ConstraintManager::validate(Constraint* c, QString* error) const
 {
-    auto fail = [&](const QString& m) { if (error) *error = m; return false; };
+    auto fail = [&](const QString& m) { if (error) { *error = m; } return false; };
     if (c->owner.isEmpty()) return fail(QStringLiteral("a constraint needs an owner (node:Name or bone:Entity/Bone)"));
     if (c->owner.isBone()) {
         Ogre::Entity* e = entityByName(c->owner.object);
@@ -1222,12 +1222,12 @@ int ConstraintManager::loadSidecar(const QString& assetPath, const QHash<QString
 {
     QFile f(sidecarPath(assetPath));
     if (!f.exists()) return 0;
-    if (!f.open(QIODevice::ReadOnly)) { if (error) *error = f.errorString(); return -1; }
+    if (!f.open(QIODevice::ReadOnly)) { if (error) { *error = f.errorString(); } return -1; }
     std::vector<Constraint> file;
     const QJsonObject fileDoc = QJsonDocument::fromJson(f.readAll()).object();
     if (!fromDocument(fileDoc, &file, error)) return -1;
     ensureSceneHook();
-    auto ren = [&](Ref r) { if (rename.contains(r.object)) r.object = rename.value(r.object); return r; };
+    auto ren = [&](Ref r) { if (rename.contains(r.object)) { r.object = rename.value(r.object); } return r; };
     // IK handles (#560) are not part of the mesh file: recreate the ones the
     // sidecar lists, remapping their names when they collide.
     const QHash<QString, QString> handleRename =
@@ -1621,7 +1621,7 @@ void ConstraintManager::restoreHandleTracks(const QString& nodeName, const QJson
         }
         // Playing stays playing, also in a clip something else rebuilt; a
         // stopped saved clip never stops a clip that is running.
-        if (t.value(QStringLiteral("enabled")).toBool(false)) nam->setClipEnabled(clip, true);
+        if (t.value(QStringLiteral("enabled")).toBool(false)) { nam->setClipEnabled(clip, true); }
         emit nam->keyframesChanged(clip);
     }
     if (!tracks.isEmpty()) emit nam->clipsChanged();

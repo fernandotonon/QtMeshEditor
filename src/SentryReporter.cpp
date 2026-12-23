@@ -2,7 +2,7 @@
 #include "FeedbackDiagnostics.h"
 #include "AppSettingsKeys.h"
 #include <QSettings>
-#include <QMessageBox>
+#include "EditorDialogs.h"
 #include <QCoreApplication>
 #include <QStandardPaths>
 #include <QDir>
@@ -193,16 +193,10 @@ bool SentryReporter::isFirstLaunch()
 
 void SentryReporter::showConsentDialog()
 {
-    QMessageBox msgBox;
-    msgBox.setWindowTitle(QObject::tr("Crash Reporting"));
-    msgBox.setText(QObject::tr(
-        "QtMeshEditor automatically sends anonymous crash reports "
+    EditorDialogs::startupMessage(QObject::tr("Crash Reporting"), QObject::tr(
+        "QtMesh Editor automatically sends anonymous crash reports "
         "to help improve the application.\n\n"
         "You can disable this at any time in Help > Send Crash Reports."));
-    msgBox.setStandardButtons(QMessageBox::Ok);
-    msgBox.setIcon(QMessageBox::Information);
-
-    msgBox.exec();
     setEnabled(true);
 }
 

@@ -270,7 +270,7 @@ QVariantMap AutoRigController::autoRigSelected(const QString& templateName,
                 self->finishUniRigOnMain(QString::fromStdString(entName), joints, 
                                          templateName, upAxisVal, alsoSkin, labeling);
             }, Qt::QueuedConnection);
-        }).detach();
+        }).detach(); // NOSONAR(cpp:S5962): captures only owned copies + a QPointer checked on the main thread
 
         result["applied"] = true;       // async — real result arrives via rigged()
         result["pending"] = true;

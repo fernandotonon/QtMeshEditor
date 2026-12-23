@@ -132,6 +132,27 @@ struct Limits {
     int maxRepeatedFailures = 2;    // identical failing action N times → stop
 };
 
+/// Counters of one finished task — benchmark metrics (#1007) and diagnostics.
+struct TaskStats {
+    int     steps = 0;              ///< tool calls that ran (incl. retries of one step counted once)
+    int     invalidCalls = 0;       ///< planner calls rejected by argument validation
+    int     retries = 0;            ///< same-step re-runs
+    int     replans = 0;
+    int     confirmations = 0;      ///< destructive-step prompts (human intervention)
+    int     verifications = 0;      ///< verify_asset postcondition checks run
+    int     verifyWarnings = 0;
+    int     verifyFailures = 0;
+    int     visualChecks = 0;       ///< VLM inspections run
+    int     visualSkipped = 0;      ///< wanted a VLM check, none available
+    int     modelSwaps = 0;         ///< orchestrator released for a specialist
+    qint64  modelSwapMs = 0;
+    qint64  wallMs = 0;
+    QString worstVerdict;           ///< "" = no verification ran
+    QStringList executedTools;      ///< tools that succeeded, in order
+    QStringList attemptedTools;     ///< every tool called, success or not (failure-case scoring)
+    QJsonObject toJson() const;
+};
+
 /// Build an observation from an MCP tool result (`{content:[{text}], isError}`).
 /// Pure: parses `Vertices: N` / `Triangles: N` / `Bones: N` / `Created X` /
 /// file paths with a 3D or image extension, and flags "Error:" text.

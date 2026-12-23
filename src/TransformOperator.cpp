@@ -1,6 +1,6 @@
 #include <QtDebug>
 #include <QSettings>
-#include <QApplication>
+#include <QGuiApplication>
 #include <QJsonObject>
 #include <cmath>
 #include <limits>
@@ -8,6 +8,7 @@
 #include "GlobalDefinitions.h"
 
 #include "TransformOperator.h"
+#include "VertexPaintController.h"
 #include "NodeAnimationManager.h"
 #include "LightManager.h"
 #include "LightVisualizer.h"
@@ -32,12 +33,15 @@
 #include "BoneDragRelease.h"
 #include "EditModeController.h"
 #include "SkinWeightController.h"
+#include "SculptController.h"
+#include "CurveObjects.h"
 #include "LatticeController.h"
 #include "AnimGeneratorManager.h"
 #include "AutoRigController.h"
 #include "FaceRigController.h"
 #include "TexturePaintController.h"
 #include "AnimationControlController.h"
+#include "BoneDisplayController.h"
 #include "PropertiesPanelController.h"
 #include "SkeletonDebug.h"
 #include "SkeletonEditor.h"
@@ -125,6 +129,8 @@ TransformOperator::TransformOperator() : QObject(nullptr)
     connect(AnimationControlController::instance(),
             &AnimationControlController::boneListChanged,
             this, &TransformOperator::onSelectionChanged);
+    connect(BoneDisplayController::instance(), &BoneDisplayController::displayChanged,
+            this, &TransformOperator::onSelectionChanged);
 
     // Update gizmo when edit mode selection changes (vertices selected/deselected)
     connect(EditModeController::instance(), &EditModeController::editSelectionChanged,
@@ -164,6 +170,15 @@ TransformOperator::TransformOperator() : QObject(nullptr)
         mPivotMode = static_cast<PivotMode>(pivotVal);
 }
 
+// The operator's nodes live in the shared scene, so code that wipes the root
+// (scene clears, test teardowns calling removeAndDestroyAllChildren) can free
+// them under us. Only trust a cached pointer while the scene still holds it
+// under its name.
+static bool sceneHoldsNode(Ogre::SceneManager* sceneMgr, Ogre::SceneNode* node, const char* name)
+{
+    return sceneMgr && node && sceneMgr->hasSceneNode(name) && sceneMgr->getSceneNode(name) == node;
+}
+
 TransformOperator::~TransformOperator()
 {
     QtInputManager::getInstance().RemoveMouseListener(this);
@@ -179,7 +194,9 @@ TransformOperator::~TransformOperator()
     {
         if (auto sceneMgr = manager->getSceneMgr())
         {
-            if (m_pSelectionBoxNode)
+            const bool boxNodeAlive =
+                sceneHoldsNode(sceneMgr, m_pSelectionBoxNode, SELECTIONBOX_OBJECT_NAME);
+            if (boxNodeAlive)
             {
                 m_pSelectionBoxNode->detachAllObjects();
             }
@@ -188,16 +205,16 @@ TransformOperator::~TransformOperator()
                 sceneMgr->destroyManualObject(m_pSelectionBox);
                 m_pSelectionBox = nullptr;
             }
-            if (m_pSelectionBoxNode)
+            if (boxNodeAlive)
             {
                 sceneMgr->destroySceneNode(m_pSelectionBoxNode);
-                m_pSelectionBoxNode = nullptr;
             }
-            if (m_pTransformNode)
+            m_pSelectionBoxNode = nullptr;
+            if (sceneHoldsNode(sceneMgr, m_pTransformNode, TRANSFORM_OBJECT_NAME))
             {
                 sceneMgr->destroySceneNode(m_pTransformNode);
-                m_pTransformNode = nullptr;
             }
+            m_pTransformNode = nullptr;
             if (m_pVolQuery)
             {
                 sceneMgr->destroyQuery(m_pVolQuery);
@@ -614,7 +631,11 @@ void TransformOperator::updateGizmo()
     bool editModeHasSelection = EditModeController::instance()->isEditModeActive()
         && !EditModeController::instance()->selectedVertices().empty();
     const bool boneSelected = AnimationControlController::instance()->selectedBonePtr() != nullptr
-                              && AnimationControlController::instance()->selectedEntity() != nullptr;
+                              && AnimationControlController::instance()->selectedEntity() != nullptr
+                              && BoneDisplayController::instance()->isBoneShown(
+                                     AnimationControlController::instance()->selectedEntity(),
+                                     QString::fromStdString(AnimationControlController::instance()
+                                                                ->selectedBonePtr()->getName()));
 
     if(SelectionSet::getSingleton()->hasNodes()||SelectionSet::getSingleton()->hasEntities()
        ||SelectionSet::getSingleton()->hasSubEntities()||editModeHasSelection||boneSelected)
@@ -690,7 +711,6 @@ void TransformOperator::updateGizmo()
         m_pScaleGizmo->setVisible(false);
     }
     if(m_pActiveWidget) {
-        m_pActiveWidget->setMouseTracking(mTrackingEnable);
         // Crosshair cursor while any paint mode is on so the user
         // gets clear feedback that clicks will paint, not select.
         // Only override the cursor in TS_SELECT — in Translate/Rotate/
@@ -701,7 +721,8 @@ void TransformOperator::updateGizmo()
                 (EditModeController::instance()->isEditModeActive()
                  && EditModeController::instance()->vertexPaintEnabled())
                 || TexturePaintController::instance()->texturePaintEnabled()
-                || LatticeController::instance()->sessionActive();
+                || LatticeController::instance()->sessionActive()
+                || SculptController::instance()->enabled();
             m_pActiveWidget->setCursor(paintOn ? Qt::CrossCursor : Qt::ArrowCursor);
         } else {
             m_pActiveWidget->setCursor(Qt::ArrowCursor);
@@ -753,6 +774,11 @@ void TransformOperator::tickTransformGizmoScale(const Ogre::Camera* camera)
 
 void TransformOperator::updateGizmoPosition()
 {
+    {
+        auto* manager = Manager::getSingletonPtr();
+        if (!manager || !sceneHoldsNode(manager->getSceneMgr(), m_pTransformNode, TRANSFORM_OBJECT_NAME))
+            return; // our node was destroyed with the rest of the scene
+    }
     Ogre::Vector3 currentPosition = Ogre::Vector3::ZERO;
     Ogre::Vector3 currentOrientation = Ogre::Vector3::ZERO;
     Ogre::Vector3 currentScale = Ogre::Vector3::UNIT_SCALE;
@@ -853,7 +879,6 @@ void TransformOperator::updateGizmoPosition()
         && !EditModeController::instance()->selectedVertices().empty()
         && EditModeController::instance()->editEntity())
     {
-        auto* editCtrl = EditModeController::instance();
         Ogre::Vector3 localCentroid = editCtrl->getSelectedVerticesCentroid();
         Ogre::SceneNode* entityNode = editCtrl->editEntity()->getParentSceneNode();
         if (entityNode) {
@@ -934,14 +959,12 @@ void TransformOperator::onSelectionChanged()
 void TransformOperator::setActiveWidget(OgreWidget* ogreWidget)
 {
     if(m_pActiveWidget) {
-        m_pActiveWidget->setMouseTracking(false);
         disconnect(m_pActiveWidget, &QObject::destroyed, this, nullptr);
     }
 
     m_pActiveWidget = ogreWidget;
 
     if(m_pActiveWidget) {
-        m_pActiveWidget->setMouseTracking(mTrackingEnable);
         connect(m_pActiveWidget, &QObject::destroyed, this, [this]() {
             m_pActiveWidget = nullptr;
         });
@@ -1003,8 +1026,9 @@ Ogre::MovableObject* TransformOperator::performRaySelection(const QPoint& pos, b
     return nullptr;
 }
 
-bool TransformOperator::tryPickBoneAt(const QPoint& pos, SelectionMode mode)
+bool TransformOperator::tryPickBoneAt(const QPoint& pos, SelectionMode mode, bool* refusedSelection)
 {
+    if (refusedSelection) *refusedSelection = false;
     if (!m_pRayQuery || !m_pActiveWidget || mode == DEL_SELECT)
         return false;
 
@@ -1049,6 +1073,17 @@ bool TransformOperator::tryPickBoneAt(const QPoint& pos, SelectionMode mode)
         }
         if (!ent || !ent->getParentSceneNode())
             continue;
+
+        const QString boneQ = QString::fromStdString(boneName);
+        auto* display = BoneDisplayController::instance();
+        if (!display->isBoneShown(ent, boneQ))
+            continue;
+        if (!display->canSelectBone(ent, boneQ)) {
+            SentryReporter::addBreadcrumb(QStringLiteral("scene.skel.display.lock"),
+                QStringLiteral("refused selection of %1").arg(boneQ));
+            if (refusedSelection) *refusedSelection = true;
+            return true;
+        }
 
         // Keep the mesh selection stable when the hit entity is already
         // selected. clear()+append of the same node briefly empties
@@ -1143,6 +1178,57 @@ void TransformOperator::performBoxSelection(const QPoint& first, const QPoint& s
         else
             SelectionSet::getSingleton()->append((*iter)->getParentSceneNode());
 
+    // Bones inside the box are selectable when the skeleton overlay is up.
+    // Locked and hidden bones are skipped, so a box cannot grab a shielded bone.
+    if (mode != DEL_SELECT && PropertiesPanelController::instance()->hasAnySkeletonDebugActive()) {
+        m_pVolQuery->setQueryMask(BONE_QUERY_FLAGS);
+        Ogre::SceneQueryResult boneHits = m_pVolQuery->execute();
+        QString chosenBone;
+        QString chosenEntity;
+        Ogre::Entity* chosen = nullptr;
+        for (Ogre::MovableObject* movable : boneHits.movables) {
+            const Ogre::String boneName = SkeletonDebug::boneNameForMovable(movable);
+            const Ogre::String entityName = SkeletonDebug::entityNameForMovable(movable);
+            if (boneName.empty() || entityName.empty())
+                continue;
+            const QString entityQ = QString::fromStdString(entityName);
+            if (!PropertiesPanelController::instance()->isSkeletonDebugActive(entityQ))
+                continue;
+            Ogre::Entity* ent = nullptr;
+            for (Ogre::Entity* candidate : Manager::getSingleton()->getEntities()) {
+                if (candidate && candidate->getName() == entityName) {
+                    ent = candidate;
+                    break;
+                }
+            }
+            if (!ent)
+                continue;
+            const QString boneQ = QString::fromStdString(boneName);
+            auto* display = BoneDisplayController::instance();
+            if (!display->canSelectBone(ent, boneQ))
+                continue;
+            chosenBone = boneQ;
+            chosenEntity = entityQ;
+            chosen = ent;
+        }
+        if (chosen && !chosenBone.isEmpty()) {
+            bool alreadySelected = false;
+            for (Ogre::Entity* selected : SelectionSet::getSingleton()->getResolvedEntities()) {
+                if (selected == chosen) {
+                    alreadySelected = true;
+                    break;
+                }
+            }
+            if (!alreadySelected) {
+                if (mode == NEW_SELECT)
+                    SelectionSet::getSingleton()->clear();
+                SelectionSet::getSingleton()->append(chosen->getParentSceneNode());
+            }
+            auto* anim = AnimationControlController::instance();
+            anim->bindSkeletonForEntity(chosenEntity);
+            anim->selectBone(chosenBone);
+        }
+    }
 }
 
 void TransformOperator::mousePressEvent(QMouseEvent *e)
@@ -1151,8 +1237,11 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
     // hierarchy context menu (Inspector-styled).
     if (e->button() == Qt::RightButton)
     {
-        if (tryPickBoneAt(e->pos()))
+        bool refusedSelection = false;
+        if (tryPickBoneAt(e->pos(), NEW_SELECT, &refusedSelection))
         {
+            if (refusedSelection)
+                return;
             if (m_pActiveWidget) {
                 const QPoint global = m_pActiveWidget->mapToGlobal(e->pos());
                 if (auto* skelEd = SkeletonEditor::getSingletonPtr())
@@ -1191,6 +1280,13 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
         if (editCtrl->knifeSessionActive())
         {
             editCtrl->addKnifePoint(m_pActiveWidget, e->pos().x(), e->pos().y());
+            return;
+        }
+
+        // Interactive inset: a click commits it (and is consumed).
+        if (editCtrl->insetSessionActive())
+        {
+            editCtrl->commitInset();
             return;
         }
 
@@ -1255,6 +1351,11 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
                     // pick path so the user can still select a
                     // different mesh without first switching off
                     // the wand.
+                    if (texPaint->paintTarget() == TexturePaintController::TargetVertex
+                        && VertexPaintController::instance()->hasWandSelection()) {
+                        VertexPaintController::instance()->clearWandSelection();
+                        return;
+                    }
                     if (texPaint->hasSelectionMask()) {
                         texPaint->clearSelectionMask();
                         SentryReporter::addBreadcrumb("ui.action",
@@ -1311,6 +1412,15 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
         }
 
         if (mTransformState == TS_SELECT) {
+            if (CurveObjects::Gizmo::beginDrag(m_pActiveWidget, e->pos())) {
+                mCurveDragActive = true;
+                return; // a control point of the selected curve owns the click
+            }
+            if (auto* sculpt = SculptController::instance(); sculpt && sculpt->enabled()
+                && sculpt->beginStroke(m_pActiveWidget, e->pos())) {
+                mSculptDragActive = sculpt->strokeActive();
+                return; // armed: the brush owns the click (a miss must not change the selection)
+            }
             if (auto* swc = SkinWeightController::instance();
                 swc && swc->weightPaintEnabled()) {
                 if (swc->beginStroke(m_pActiveWidget, e->pos())) {
@@ -1328,7 +1438,6 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
         // In edit mode, delegate selection to EditModeController
         if (EditModeController::instance()->isEditModeActive() && mTransformState == TS_SELECT)
         {
-            auto* editCtrl = EditModeController::instance();
             if (editCtrl->vertexPaintEnabled()) {
                 if (editCtrl->beginVertexPaintStroke(m_pActiveWidget, e->pos())) {
                     mVertexPaintDragActive = true;
@@ -1355,7 +1464,6 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
             && mTransformState != TS_SELECT && mTransformState != TS_NONE
             && !EditModeController::instance()->selectedVertices().empty())
         {
-            auto* editCtrl = EditModeController::instance();
 
             if (mTransformState == TS_TRANSLATE)
                 SentryReporter::addBreadcrumb("ui.transform", "Edit mode: translate vertices");
@@ -1368,6 +1476,7 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
             mEditModeStartPositions = editCtrl->snapshotVertexPositions();
             mEditModeUndoSnapshot = mEditModeStartPositions; // immutable copy for undo
             mEditModeTransformActive = true;
+            if (mTransformState == TS_TRANSLATE) editCtrl->setLiveDragActive(true);
 
             // Reset snap accumulators
             mSnapTranslationAccum = Ogre::Vector3::ZERO;
@@ -1417,6 +1526,25 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
             // go through the bone path because that's the primary
             // posing workflow.
             Ogre::Bone* bone = AnimationControlController::instance()->selectedBonePtr();
+            Ogre::Entity* lockedEnt = AnimationControlController::instance()->selectedEntity();
+            if (bone && lockedEnt) {
+                if (!BoneDisplayController::instance()->isBoneShown(
+                        lockedEnt, QString::fromStdString(bone->getName())))
+                    return;
+                const BoneDisplay::Channel channel =
+                    mTransformState == TS_TRANSLATE ? BoneDisplay::Channel::Translation
+                    : mTransformState == TS_ROTATE ? BoneDisplay::Channel::Rotation
+                                                   : BoneDisplay::Channel::Scale;
+                if (BoneDisplayController::instance()->isChannelLocked(
+                        lockedEnt, QString::fromStdString(bone->getName()), channel)) {
+                    const char* which = mTransformState == TS_TRANSLATE ? "translation"
+                        : mTransformState == TS_ROTATE ? "rotation" : "scale";
+                    SentryReporter::addBreadcrumb(QStringLiteral("scene.skel.display.lock"),
+                        QStringLiteral("refused %1 on %2")
+                            .arg(QLatin1String(which), QString::fromStdString(bone->getName())));
+                    return;
+                }
+            }
             mBoneDragActive       = true;
             mBoneStartPos         = bone->getPosition();
             mBoneStartOrient      = bone->getOrientation();
@@ -1585,6 +1713,17 @@ void TransformOperator::mouseMoveEvent(QMouseEvent *e)
         lat->updateHover(m_pActiveWidget, e->pos());
     }
 
+    if (mCurveDragActive && (e->buttons() & Qt::LeftButton) && m_pActiveWidget) {
+        CurveObjects::Gizmo::updateDrag(m_pActiveWidget, e->pos());
+        return;
+    }
+    if (mSculptDragActive && (e->buttons() & Qt::LeftButton) && m_pActiveWidget) {
+        SculptController::instance()->updateStroke(m_pActiveWidget, e->pos());
+        return;
+    }
+    if (auto* sculpt = SculptController::instance(); sculpt && sculpt->enabled() && m_pActiveWidget && !mSculptDragActive)
+        sculpt->updateHover(m_pActiveWidget, e->pos());
+
     // Skel Slice D (#558): weight-paint drag / hover readout. Deliberately NOT
     // gated on edit mode — this is an Animation-mode feature.
     if (auto* swc = SkinWeightController::instance(); swc && m_pActiveWidget) {
@@ -1634,6 +1773,13 @@ void TransformOperator::mouseMoveEvent(QMouseEvent *e)
         editCtrl->updateKnifeHover(m_pActiveWidget, e->pos().x(), e->pos().y());
     }
 
+    // Interactive inset follows the mouse (no button needed).
+    if (EditModeController::instance()->insetSessionActive())
+    {
+        EditModeController::instance()->updateInsetFromMouse(e->pos().x(), e->pos().y());
+        return;
+    }
+
     // Bevel gizmo drag: priority path.
     if (mBevelDragActive && EditModeController::instance()->bevelSessionActive())
     {
@@ -1653,7 +1799,6 @@ void TransformOperator::mouseMoveEvent(QMouseEvent *e)
     if (mEditModeTransformActive && EditModeController::instance()->isEditModeActive()
         && !mStartPoint.isZeroLength())
     {
-        auto* editCtrl = EditModeController::instance();
         Ogre::Ray mouseRay = rayFromScreenPoint(e->pos());
         std::pair<bool, Ogre::Real> result = mouseRay.intersects(
             Ogre::Plane(mouseRay.getDirection(), m_pTransformNode->getPosition()));
@@ -2180,6 +2325,16 @@ void TransformOperator::mouseReleaseEvent(QMouseEvent *e)
         }
         return;
     }
+    if (mCurveDragActive && e->button() == Qt::LeftButton) {
+        CurveObjects::Gizmo::endDrag();
+        mCurveDragActive = false;
+        return;
+    }
+    if (mSculptDragActive && e->button() == Qt::LeftButton) {
+        SculptController::instance()->endStroke();
+        mSculptDragActive = false;
+        return;
+    }
     if (mWeightPaintDragActive && e->button() == Qt::LeftButton) {
         if (auto* swc = SkinWeightController::instance()) swc->endStroke();
         mWeightPaintDragActive = false;
@@ -2366,6 +2521,7 @@ void TransformOperator::mouseReleaseEvent(QMouseEvent *e)
         }
 
         mEditModeTransformActive = false;
+        EditModeController::instance()->setLiveDragActive(false);
         mEditModeStartPositions.clear();
         mEditModeUndoSnapshot.clear();
         mStartPoint = Ogre::Vector3::ZERO;

@@ -8,7 +8,11 @@ The MIT License
 -----------------------------------------------------------------------------------
 */
 
+#include "EditorDialogs.h"
 #include "VATBakerController.h"
+#include <QJSEngine>
+
+#include "BoneTextureBaker.h"
 
 #include "GamificationManager.h"
 #include "MorphAnimationManager.h"
@@ -17,12 +21,9 @@ The MIT License
 #include "VATBaker.h"
 #include "VATShaderEmitter.h"
 
-#include <QApplication>
 #include <QDir>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QStandardPaths>
-#include <QWidget>
 
 #include <OgreAnimation.h>
 #include <OgreAnimationState.h>
@@ -99,7 +100,12 @@ VATBakerController* VATBakerController::instance()
 
 VATBakerController* VATBakerController::qmlInstance(QQmlEngine*, QJSEngine*)
 {
-    return instance();
+    // The engine owns whatever a singleton factory returns unless told
+    // otherwise, and deletes it with the engine: the process-wide instance
+    // would then dangle for the next engine / MainWindow (Qt 6.12 crash).
+    auto* obj = instance();
+    QJSEngine::setObjectOwnership(obj, QJSEngine::CppOwnership);
+    return obj;
 }
 
 void VATBakerController::kill()
@@ -139,6 +145,8 @@ void VATBakerController::refreshAnimations()
             modes << VATBaker::modeId(VATBaker::Mode::Rigid);
         if (!vclips.isEmpty()) modes << VATBaker::modeId(VATBaker::Mode::MeshAnim);
         if (!vclips.isEmpty() && hasPoses) modes << VATBaker::modeId(VATBaker::Mode::Morph);
+        // #1166: bone texture needs a skeleton with at least one clip.
+        if (!fresh.isEmpty()) modes << BoneTexture::modeId();
     }
 
     const bool changed = (fresh != m_animations) || (modes != m_modes);
@@ -152,6 +160,13 @@ QStringList VATBakerController::targetIds() const   { return VATBaker::targetIds
 
 QStringList VATBakerController::animationsForMode(const QString& modeId) const
 {
+    if (BoneTexture::isModeId(modeId)) {
+        // Several clips stack into one bone texture: offer "all" first.
+        Ogre::Entity* entity = firstSelectedEntity();
+        const QStringList clips = skeletalClips(entity);
+        if (clips.isEmpty()) return {};
+        return QStringList{ allClipsLabel() } + clips;
+    }
     VATBaker::Mode mode;
     if (!VATBaker::modeFromId(modeId, &mode)) return {};
     Ogre::Entity* entity = firstSelectedEntity();
@@ -167,8 +182,28 @@ QStringList VATBakerController::animationsForMode(const QString& modeId) const
     return {};
 }
 
+QString VATBakerController::allClipsLabel()
+{
+    return QStringLiteral("All clips");
+}
+
+QStringList VATBakerController::encodingsForMode(const QString& modeId) const
+{
+    return BoneTexture::isModeId(modeId) ? BoneTexture::encodingIds() : VATBaker::encodingIds();
+}
+
+QStringList VATBakerController::encodingLabelsForMode(const QString& modeId) const
+{
+    if (BoneTexture::isModeId(modeId))
+        return { QStringLiteral("EXR float32 (exact)"), QStringLiteral("EXR float16 (half size)") };
+    return { QStringLiteral("RGBA8 PNG (smallest)"), QStringLiteral("RGBA16 PNG (default)"),
+             QStringLiteral("EXR float32 (lossless)") };
+}
+
 QString VATBakerController::modeLabel(const QString& modeId) const
 {
+    if (BoneTexture::isModeId(modeId))
+        return QStringLiteral("Bone texture (GPU skinning)");
     VATBaker::Mode mode;
     if (!VATBaker::modeFromId(modeId, &mode)) return modeId;
     switch (mode) {
@@ -229,6 +264,18 @@ bool VATBakerController::bake(const QString& animationName,
         return false;
     }
     Ogre::Entity* entity = entities.first();
+
+    if (BoneTexture::isModeId(modeId)) {
+        // Same contract as the VAT modes: an unknown target is refused.
+        if (!VATBaker::isValidTargetId(target)) {
+            emit bakeFinished(false, QString(),
+                QStringLiteral("unknown VAT target '%1' (accepted: %2)")
+                    .arg(target, VATBaker::targetIds().join(QStringLiteral(", "))));
+            return false;
+        }
+        return bakeBoneTexture(entity, animationName, fps, outputDir, basename,
+                               includeShadersFor, encodingId, target);
+    }
 
     VATBaker::Mode mode = VATBaker::Mode::Skeletal;
     if (!VATBaker::modeFromId(modeId.isEmpty() ? QStringLiteral("skeletal") : modeId, &mode)) {
@@ -380,6 +427,66 @@ bool VATBakerController::bake(const QString& animationName,
     return true;
 }
 
+bool VATBakerController::bakeBoneTexture(Ogre::Entity* entity,
+                                         const QString& animationName,
+                                         double fps,
+                                         const QString& outputDir,
+                                         const QString& basename,
+                                         const QStringList& includeShadersFor,
+                                         const QString& encodingId,
+                                         const QString& target)
+{
+    QString encoding;
+    if (!BoneTexture::normaliseEncoding(encodingId, &encoding)) {
+        emit bakeFinished(false, QString(),
+            QStringLiteral("encoding '%1' is not valid for a bone texture (rgba32f, rgba16f)")
+                .arg(encodingId));
+        return false;
+    }
+    if (!entity->hasSkeleton()) {
+        emit bakeFinished(false, QString(), QStringLiteral("selected entity has no skeleton"));
+        return false;
+    }
+    BoneTexture::BakeRequest req;
+    if (animationName != allClipsLabel()) req.clips << animationName;
+    req.fps = fps;
+    req.encoding = encoding;
+    req.outputDir = outputDir;
+    req.basename = basename;
+    req.shaderEngines = includeShadersFor;
+    const QString t = target.trimmed().toLower();
+    if (!t.isEmpty() && t != QLatin1String("agnostic") && !req.shaderEngines.contains(t, Qt::CaseInsensitive))
+        req.shaderEngines << t;
+
+    SentryReporter::addBreadcrumb("ui.action",
+        QStringLiteral("Bone texture bake requested: clips=%1 fps=%2 encoding=%3")
+            .arg(req.clips.isEmpty() ? QStringLiteral("all") : req.clips.join(QLatin1Char(',')))
+            .arg(fps).arg(encoding));
+    setIsBaking(true);
+    if (!m_lastWarning.isEmpty()) { m_lastWarning.clear(); emit lastWarningChanged(); }
+    m_progressDone = 0;
+    m_progressTotal = 0;
+    emit bakeProgress(0, 0);
+
+    const BoneTexture::BakeReport rep = BoneTexture::bakeToDirectory(entity, req);
+
+    m_progressDone = rep.totalFrames;
+    m_progressTotal = rep.totalFrames;
+    emit bakeProgress(m_progressDone, m_progressTotal);
+    setIsBaking(false);
+    if (!rep.warnings.isEmpty()) {
+        m_lastWarning = rep.warnings.join(QStringLiteral("\n"));
+        emit lastWarningChanged();
+    }
+    if (rep.ok)
+        GamificationManager::noteOperation(
+            QStringLiteral("vat_bake"),
+            {{QStringLiteral("frames_baked"), rep.totalFrames},
+             {QStringLiteral("bones_baked"), rep.boneCount}});
+    emit bakeFinished(rep.ok, rep.files.texturePath, rep.error);
+    return true;
+}
+
 QString VATBakerController::chooseOutputDir(const QString& startDir)
 {
     SentryReporter::addBreadcrumb("ui.action",
@@ -391,26 +498,10 @@ QString VATBakerController::chooseOutputDir(const QString& startDir)
     if (seed.isEmpty())
         seed = QDir::homePath();
 
-    // Mirror the MaterialEditorQML::openFileDialog dance: process pending
-    // events + raise the active window before opening the dialog, and
-    // force the Qt-rendered dialog rather than the native one. Native
-    // file dialogs hosted from inside a QQuickWidget have been observed
-    // to silently no-op on macOS — DontUseNativeDialog reliably opens.
-    QApplication::processEvents();
-    QWidget* parent = QApplication::activeWindow();
-    if (parent) {
-        parent->raise();
-        parent->activateWindow();
-    }
-    QApplication::processEvents();
 
-    const QString chosen = QFileDialog::getExistingDirectory(
-        parent,
+    const QString chosen = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Folder,
         QStringLiteral("Choose OpenVAT output folder"),
-        seed,
-        QFileDialog::ShowDirsOnly
-            | QFileDialog::DontUseNativeDialog
-            | QFileDialog::DontUseCustomDirectoryIcons);
+        seed);
 
     SentryReporter::addBreadcrumb("ui.action",
         chosen.isEmpty()

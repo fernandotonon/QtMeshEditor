@@ -12,13 +12,9 @@ import HdrEnvironment 1.0
 
 Rectangle {
     id: root
+    EditorPalette { id: toolColors }
     color: PropertiesPanelController.panelColor
 
-    readonly property int inspectorTab: EditorModeController.InspectorTab
-    readonly property int sceneTab: EditorModeController.SceneTab
-    readonly property int modeToolsTab: EditorModeController.ModeToolsTab
-    readonly property int historyTab: EditorModeController.HistoryTab
-    property int currentTab: 0
     property bool showAllModeTools: false
     property var bottomToolHost: null
 
@@ -227,9 +223,13 @@ Rectangle {
         // Apply the text being typed now (value only updates on Enter / focus loss): call before reading
         // `value` from an action that the user can trigger while still editing.
         function commit() { iifInput.editingFinished() }
+        // editingFinished assigns `text`, which drops its binding to `value`; keep the two in sync
+        // when `value` is set from outside (e.g. a Random button), or the next commit() restores the
+        // stale text.
+        onValueChanged: iifInput.text = String(value)
         width: 56; height: 22; radius: 3
         color: PropertiesPanelController.inputColor
-        border.color: iifInput.activeFocus ? PropertiesPanelController.highlightColor
+        border.color: iifInput.activeFocus ? toolColors.accent
                                            : PropertiesPanelController.borderColor
         Accessible.role: Accessible.SpinBox
         Accessible.name: accessibleLabel
@@ -342,27 +342,13 @@ Rectangle {
             bottomToolHost.revealBottomTool(toolId)
     }
 
-    function showModeToolsForMode(mode) {
-        return EditorModeController.modeHasModeTools(mode)
-    }
-
-    function defaultTabForMode(mode) {
-        return EditorModeController.defaultInspectorTabForMode(mode)
-    }
-
-    function shouldKeepExplicitTab(tab) {
-        return EditorModeController.shouldKeepExplicitInspectorTab(tab)
-    }
-
     function modeToolMatches(mode) {
         return EditorModeController.modeToolMatchesCurrentMode(
             mode, root.showAllModeTools, EditorModeController.currentMode)
     }
 
     function modeToolSectionVisible(mode, available) {
-        return root.currentTab === root.modeToolsTab
-            && available
-            && root.modeToolMatches(mode)
+        return available && root.modeToolMatches(mode)
     }
 
     function targetAccent(kind) {
@@ -380,40 +366,13 @@ Rectangle {
     Connections {
         target: EditorModeController
         function onModeChanged() {
-            // Don't yank the user away from Scene (1) or History (3) when
-            // they're explicitly browsing those tabs. Only retarget the
-            // Inspector/Mode-Tools pair, which are the mode-aware ones.
-            if (root.shouldKeepExplicitTab(root.currentTab))
-                return
-            root.currentTab = root.defaultTabForMode(EditorModeController.currentMode)
-            // Switching modes resets the Mode-Tools filter back to "Current"
-            // so each mode lands on its own tools by default. A sticky "All"
-            // would silently survive a mode change and contradict the
-            // "current-mode tools" default the filter advertises.
             root.showAllModeTools = false
+            toolsScroll.contentItem.contentY = 0
         }
     }
 
-    // On load, honor the current mode's default tab (e.g. Object mode → Mode
-    // Tools now that it has tools). Without this the panel always started on the
-    // Inspector tab because onModeChanged only fires on a subsequent mode switch.
-    //
-    // DEFERRED via Qt.callLater: assigning currentTab inside Component.onCompleted
-    // runs during QQmlObjectCreator::finalize, and the resulting binding cascade
-    // (section visibility -> CollapsibleSection content Loaders) triggers NESTED
-    // component instantiation mid-finalize. Under Mesa/Xvfb that reliably
-    // SIGSEGV'd the SECOND MainWindow constructed in-process
-    // (MainWindowTest/MCPServerTest, signal 11 — confirmed by the crashHandler
-    // backtrace: finalize -> bound signal -> StoreNameSloppy -> QQuickLoader
-    // qt_metacall -> QQmlIncubator -> create). Deferring moves the tab flip to
-    // the next event-loop turn, after creation has fully settled.
-    Component.onCompleted: {
-        Qt.callLater(function() {
-            root.currentTab = root.defaultTabForMode(EditorModeController.currentMode)
-        })
-    }
-
     ScrollView {
+        id: toolsScroll
         anchors.fill: parent
         clip: true
 
@@ -421,69 +380,10 @@ Rectangle {
             width: root.width
             spacing: 0
 
-            // ---- Top-level Inspector Tabs ----
             Rectangle {
                 width: parent.width
-                height: 38
+                height: 34
                 color: PropertiesPanelController.headerColor
-
-                Row {
-                    anchors.fill: parent
-                    anchors.margins: 5
-                    spacing: 3
-
-                    Repeater {
-                        // Bind label order to the canonical InspectorTabId enum
-                        // values exposed by EditorModeController. Don't rely on
-                        // the Repeater's implicit `index` to map tabs — that
-                        // would silently couple this array's order to the C++
-                        // enum order and break every `sectionVisible` binding
-                        // if anyone reordered either.
-                        model: [
-                            { label: "Inspector",  id: root.inspectorTab  },
-                            { label: "Scene",      id: root.sceneTab      },
-                            { label: "Mode Tools", id: root.modeToolsTab  },
-                            { label: "History",    id: root.historyTab    }
-                        ]
-
-                        Rectangle {
-                            width: Math.max(66, (parent.width - 9) / 4)
-                            height: 28
-                            radius: 4
-                            color: root.currentTab === modelData.id
-                                ? PropertiesPanelController.highlightColor
-                                : tabMouse.containsMouse
-                                  ? Qt.lighter(PropertiesPanelController.panelColor, 1.2)
-                                  : PropertiesPanelController.panelColor
-                            border.color: PropertiesPanelController.borderColor
-                            border.width: 1
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: modelData.label
-                                color: PropertiesPanelController.textColor
-                                font.pixelSize: 10
-                                font.bold: root.currentTab === modelData.id
-                                elide: Text.ElideRight
-                            }
-
-                            MouseArea {
-                                id: tabMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.currentTab = modelData.id
-                            }
-                        }
-                    }
-                }
-            }
-
-            Rectangle {
-                width: parent.width
-                height: visible ? 34 : 0
-                visible: root.currentTab === root.modeToolsTab
-                color: Qt.darker(PropertiesPanelController.headerColor, 1.08)
 
                 RowLayout {
                     anchors.fill: parent
@@ -510,19 +410,16 @@ Rectangle {
                             width: Math.max(54, filterLabel.implicitWidth + 16)
                             height: 22
                             radius: 4
-                            color: root.showAllModeTools === modelData.all
-                                ? PropertiesPanelController.highlightColor
-                                : filterMouse.containsMouse
-                                  ? Qt.lighter(PropertiesPanelController.panelColor, 1.2)
-                                  : PropertiesPanelController.panelColor
-                            border.color: PropertiesPanelController.borderColor
+                            readonly property bool selected: root.showAllModeTools === modelData.all
+                            color: selected || filterMouse.containsMouse ? toolColors.light : toolColors.button
+                            border.color: selected ? toolColors.accent : toolColors.mid
                             border.width: 1
 
                             Text {
                                 id: filterLabel
                                 anchors.centerIn: parent
                                 text: modelData.label
-                                color: PropertiesPanelController.textColor
+                                color: parent.selected ? toolColors.accent : toolColors.text
                                 font.pixelSize: 10
                                 font.bold: root.showAllModeTools === modelData.all
                             }
@@ -609,6 +506,34 @@ Rectangle {
                 }
             }
 
+            // ---- Transform ----
+            CollapsibleSection {
+                objectName: "transformTools"
+                title: PropertiesPanelController.transformTargetLabel
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, PropertiesPanelController.hasSelection)
+
+                Component.onCompleted: content = transformComponent
+            }
+
+            // ---- Snap Settings ----
+            CollapsibleSection {
+                objectName: "snapTools"
+                title: "Snap Settings"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, true)
+                expanded: false
+
+                Component.onCompleted: content = snapSettingsComponent
+            }
+
+            // ---- Primitive Parameters ----
+            CollapsibleSection {
+                objectName: "primitiveTools"
+                title: "Primitive: " + PropertiesPanelController.primitiveType
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, PropertiesPanelController.hasPrimitive)
+
+                Component.onCompleted: content = primitiveComponent
+            }
+
             // ---- Edit Mode Tools ----
             CollapsibleSection {
                 title: "Edit Mode Tools"
@@ -637,9 +562,9 @@ Rectangle {
 
             // ---- AI: Image → 3D (epic #764, Object mode) ----
             CollapsibleSection {
+                objectName: "meshGenSection"
                 title: "AI: Image → 3D"
-                sectionVisible: root.currentTab === root.modeToolsTab
-                    && MeshGenController.available
+                sectionVisible: MeshGenController.available
                     && root.modeToolMatches(EditorModeController.ObjectMode)
                 expanded: false
 
@@ -742,8 +667,7 @@ Rectangle {
             // case where you'd want to author weights before animating.
             CollapsibleSection {
                 title: "Skinning"
-                sectionVisible: root.currentTab === root.modeToolsTab
-                    && root.modeToolMatches(EditorModeController.AnimationMode)
+                sectionVisible: root.modeToolMatches(EditorModeController.AnimationMode)
                     && SkinWeightsController.hasSkinnedSelection
                 // Auto-expand once weight painting is on, so the brush modes
                 // and utilities are visible instead of hidden behind a
@@ -768,8 +692,7 @@ Rectangle {
                 // case, since the Scene tree selects nodes. The controller
                 // resolves the same entity via getResolvedEntities(), so the
                 // gate and the capture target stay consistent.
-                sectionVisible: root.currentTab === root.modeToolsTab
-                    && root.modeToolMatches(EditorModeController.AnimationMode)
+                sectionVisible: root.modeToolMatches(EditorModeController.AnimationMode)
                     && PropertiesPanelController.hasMeshInSelection
                 expanded: false
 
@@ -802,8 +725,7 @@ Rectangle {
             CollapsibleSection {
                 id: riggingSection
                 title: "Rigging"
-                sectionVisible: root.currentTab === root.modeToolsTab
-                    && root.modeToolMatches(EditorModeController.AnimationMode)
+                sectionVisible: root.modeToolMatches(EditorModeController.AnimationMode)
                     && AutoRigController.hasRiggableSelection
                 expanded: false
 
@@ -828,8 +750,7 @@ Rectangle {
             // per-bone transforms, etc.).
             CollapsibleSection {
                 title: "Skeleton"
-                sectionVisible: root.currentTab === root.modeToolsTab
-                    && root.modeToolMatches(EditorModeController.AnimationMode)
+                sectionVisible: root.modeToolMatches(EditorModeController.AnimationMode)
                     && PropertiesPanelController.hasSkeletonSelection
                 expanded: false
 
@@ -869,47 +790,6 @@ Rectangle {
                 onExpandedChanged: updateUvEditEmbedded()
 
                 Component.onCompleted: content = uvEditComponent
-            }
-
-            // "Workspace Panels" group removed (#517 UX — inspector was too
-            // packed). The Dope Sheet + Curve Editor now open by default and
-            // all three docks (incl. Asset Browser) stay toggleable from the
-            // top View menu.
-
-            // ---- Scene Outliner ----
-            CollapsibleSection {
-                title: "Scene"
-                sectionVisible: root.currentTab === root.sceneTab
-                expanded: true
-
-                Component.onCompleted: content = sceneOutlinerComponent
-            }
-
-            // ---- Transform ----
-            CollapsibleSection {
-                title: PropertiesPanelController.transformTargetLabel
-                sectionVisible: root.currentTab === root.inspectorTab
-                    && PropertiesPanelController.hasSelection
-
-                Component.onCompleted: content = transformComponent
-            }
-
-            // ---- Snap Settings ----
-            CollapsibleSection {
-                title: "Snap Settings"
-                sectionVisible: root.currentTab === root.inspectorTab
-                expanded: false
-
-                Component.onCompleted: content = snapSettingsComponent
-            }
-
-            // ---- Primitive Parameters ----
-            CollapsibleSection {
-                title: "Primitive: " + PropertiesPanelController.primitiveType
-                sectionVisible: root.currentTab === root.inspectorTab
-                    && PropertiesPanelController.hasPrimitive
-
-                Component.onCompleted: content = primitiveComponent
             }
 
             // ---- Animations ----
@@ -1034,6 +914,73 @@ Rectangle {
                 Component.onCompleted: content = partOpsSplitComponent
             }
 
+            // ---- DCC-parity tools (epic #821), each in the mode where it belongs ----
+            // Every section is one DccToolSection instance showing a single tool; the
+            // buttons are one MCP tool call each through DccToolsController.
+            CollapsibleSection {
+                title: "Boolean"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, DccToolsController.selectedEntities.length >= 2)
+                expanded: false
+
+                Component.onCompleted: content = dccBooleanComponent
+            }
+
+            CollapsibleSection {
+                title: "Remesh"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, DccToolsController.selectedEntities.length >= 1)
+                expanded: false
+
+                Component.onCompleted: content = dccRemeshComponent
+            }
+
+            CollapsibleSection {
+                title: "Sculpt Brush"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.EditMode, DccToolsController.selectedEntities.length >= 1)
+                expanded: false
+
+                Component.onCompleted: content = dccSculptComponent
+            }
+
+            CollapsibleSection {
+                title: "Curves & Sweep"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, true)
+                expanded: false
+
+                Component.onCompleted: content = dccCurveComponent
+            }
+
+            CollapsibleSection {
+                title: "Modeling"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.EditMode, EditModeController.editModeActive)
+                expanded: true
+
+                Component.onCompleted: content = dccModelingComponent
+            }
+
+            CollapsibleSection {
+                title: "Physics Bake"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.AnimationMode, true)
+                expanded: false
+
+                Component.onCompleted: content = dccPhysicsComponent
+            }
+
+            CollapsibleSection {
+                title: "Camera & Sequence Render"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.AnimationMode, true)
+                expanded: false
+
+                Component.onCompleted: content = dccCameraComponent
+            }
+
+            CollapsibleSection {
+                title: "Bake Maps (high to low)"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.MaterialMode, true)
+                expanded: false
+
+                Component.onCompleted: content = dccBakeComponent
+            }
+
             // ---- Lattice Deform (free-form deformation, Object mode) ----
             // Stays visible while a session is open even if the selection
             // changes, so Apply/Cancel are always reachable.
@@ -1124,166 +1071,6 @@ Rectangle {
                 Component.onCompleted: content = validationComponent
             }
 
-            // ---- Undo History ----
-            CollapsibleSection {
-                title: "Undo History"
-                sectionVisible: root.currentTab === root.historyTab
-                expanded: true
-
-                Component.onCompleted: content = undoHistoryComponent
-            }
-        }
-    }
-
-    // ---- Scene Outliner Content ----
-    Component {
-        id: sceneOutlinerComponent
-
-        Column {
-            id: outlinerColumn
-            width: parent ? parent.width : 200
-
-            property var treeModel: PropertiesPanelController.sceneTreeModel
-            property int nodeCount: treeModel ? treeModel.rowCount() : 0
-            property bool delegatesActive: true
-
-            // Scene header — clear all, reparent to root
-            RowLayout {
-                width: outlinerColumn.width
-                height: 24
-                spacing: 6
-
-                Text {
-                    text: "\u25A1 Scene (Root)"
-                    color: PropertiesPanelController.textColor
-                    font.pixelSize: 11
-                    font.bold: true
-                    leftPadding: 4
-                    Layout.alignment: Qt.AlignVCenter
-                }
-
-                Item { Layout.fillWidth: true; Layout.minimumHeight: 1 }
-
-                Rectangle {
-                    visible: outlinerColumn.nodeCount > 0
-                    implicitWidth: 22
-                    implicitHeight: 22
-                    radius: 3
-                    color: clearSceneMa.containsMouse ? PropertiesPanelController.highlightColor : PropertiesPanelController.headerColor
-                    border.color: PropertiesPanelController.borderColor
-                    border.width: 1
-                    Layout.alignment: Qt.AlignVCenter
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: "\uD83D\uDDD1"
-                        font.pixelSize: 13
-                        color: PropertiesPanelController.textColor
-                    }
-                    MouseArea {
-                        id: clearSceneMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: PropertiesPanelController.clearSceneTreeAllNodes()
-                    }
-                }
-
-                Rectangle {
-                    visible: PropertiesPanelController.selectionName !== "" &&
-                             PropertiesPanelController.canReparentNode(PropertiesPanelController.selectionName, "root")
-                    implicitWidth: toRootText.implicitWidth + 10
-                    implicitHeight: 18
-                    radius: 3
-                    color: toRootMa.containsMouse ? PropertiesPanelController.highlightColor : PropertiesPanelController.headerColor
-                    border.color: PropertiesPanelController.borderColor
-                    border.width: 1
-                    Layout.alignment: Qt.AlignVCenter
-                    Text {
-                        id: toRootText
-                        anchors.centerIn: parent
-                        text: "\u2191 to Root"
-                        color: PropertiesPanelController.textColor
-                        font.pixelSize: 9
-                    }
-                    MouseArea {
-                        id: toRootMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: PropertiesPanelController.reparentNode(PropertiesPanelController.selectionName, "root")
-                    }
-                }
-            }
-
-            Column {
-                width: outlinerColumn.width
-                spacing: 6
-
-                Row {
-                    width: parent.width
-                    height: 26
-                    spacing: 6
-
-                Rectangle {
-                    width: Math.min(parent.width - 8, mergeAnimLabel.implicitWidth + 16)
-                    height: 22
-                    radius: 3
-                    anchors.verticalCenter: parent.verticalCenter
-                    opacity: PropertiesPanelController.mergeAnimationsEnabled ? 1.0 : 0.45
-                    color: mergeAnimMa.containsMouse && PropertiesPanelController.mergeAnimationsEnabled
-                        ? PropertiesPanelController.highlightColor
-                        : PropertiesPanelController.headerColor
-                    border.color: PropertiesPanelController.borderColor
-                    border.width: 1
-
-                    Text {
-                        id: mergeAnimLabel
-                        anchors.centerIn: parent
-                        text: "Merge animations"
-                        color: PropertiesPanelController.textColor
-                        font.pixelSize: 10
-                    }
-                    MouseArea {
-                        id: mergeAnimMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        enabled: PropertiesPanelController.mergeAnimationsEnabled
-                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ForbiddenCursor
-                        onClicked: PropertiesPanelController.triggerMergeAnimations()
-                    }
-                }
-                }  // end of inner Row holding the Merge button
-
-            }
-
-            Repeater {
-                model: outlinerColumn.nodeCount
-
-                Loader {
-                    active: outlinerColumn.delegatesActive
-                    width: outlinerColumn.width
-                    source: "qrc:/PropertiesPanel/SceneTreeNode.qml"
-                    onLoaded: {
-                        item.nodeIndex = outlinerColumn.treeModel.index(index, 0)
-                        item.treeModel = outlinerColumn.treeModel
-                        item.indentLevel = 0
-                        item.width = Qt.binding(function() { return outlinerColumn.width })
-                        if (item.refreshSelected)
-                            item.refreshSelected()
-                    }
-                }
-            }
-
-            Connections {
-                target: outlinerColumn.treeModel
-                function onModelReset() {
-                    outlinerColumn.delegatesActive = false
-                    outlinerColumn.nodeCount = outlinerColumn.treeModel
-                        ? outlinerColumn.treeModel.rowCount() : 0
-                    Qt.callLater(function() { outlinerColumn.delegatesActive = true })
-                }
-            }
         }
     }
 
@@ -1326,7 +1113,14 @@ Rectangle {
                 if (animList.indexOf(animName) < 0)
                     animName = animList.length > 0 ? animList[0] : ""
             }
-            onModeIdChanged: refreshAnimList()
+            onModeIdChanged: {
+                refreshAnimList()
+                // Each mode has its own encodings (#1166: the bone
+                // texture only takes float EXR); keep a valid one.
+                var encs = VATBakerController.encodingsForMode(modeId)
+                if (encs.indexOf(encoding) < 0)
+                    encoding = modeId === "bone-texture" ? "rgba32f" : "rgba16"
+            }
 
             Connections {
                 target: VATBakerController
@@ -1619,11 +1413,12 @@ Rectangle {
                     width: parent.width - animToolsCol.labelWidth - 6
                     height: 22
                     font.pixelSize: 11
-                    model: ["RGBA8 PNG (smallest)", "RGBA16 PNG (default)", "EXR float32 (lossless)"]
-                    currentIndex: Math.max(0, VATBakerController.encodingIds.indexOf(animToolsCol.encoding))
+                    property var encIds: VATBakerController.encodingsForMode(animToolsCol.modeId)
+                    model: VATBakerController.encodingLabelsForMode(animToolsCol.modeId)
+                    currentIndex: Math.max(0, encIds.indexOf(animToolsCol.encoding))
                     onActivated: function(index) {
-                        if (index >= 0 && index < VATBakerController.encodingIds.length)
-                            animToolsCol.encoding = VATBakerController.encodingIds[index]
+                        if (index >= 0 && index < encIds.length)
+                            animToolsCol.encoding = encIds[index]
                     }
                     enabled: !VATBakerController.isBaking
                 }
@@ -1871,7 +1666,7 @@ Rectangle {
             Text {
                 visible: animToolsCol.lastResultText !== ""
                 text: animToolsCol.lastResultText
-                color: animToolsCol.lastOk ? "#60c060" : "#e06060"
+                color: animToolsCol.lastOk ? toolColors.readyText : toolColors.errorText
                 font.pixelSize: 10
                 wrapMode: Text.Wrap
                 width: parent.width - 16
@@ -1881,7 +1676,7 @@ Rectangle {
             Text {
                 visible: VATBakerController.lastWarning !== ""
                 text: "⚠ " + VATBakerController.lastWarning
-                color: "#e0c060"
+                color: toolColors.pendingText
                 font.pixelSize: 10
                 wrapMode: Text.Wrap
                 width: parent.width - 16
@@ -1917,7 +1712,7 @@ Rectangle {
                 color: retargetMa.containsMouse
                     ? PropertiesPanelController.highlightColor
                     : PropertiesPanelController.headerColor
-                border.color: retargetBtn.activeFocus ? PropertiesPanelController.highlightColor
+                border.color: retargetBtn.activeFocus ? toolColors.accent
                                                       : PropertiesPanelController.borderColor
                 activeFocusOnTab: true
                 Accessible.role: Accessible.Button
@@ -2069,80 +1864,9 @@ Rectangle {
             // PropertiesPanelController palette — same look as ThemedComboBox, but
             // inlined because the Themed* wrappers blank this dynamically-loaded
             // panel). Used for the Resolution + Model dropdowns below.
-            component InspectorComboBox: ComboBox {
-                id: cbRoot
+            component InspectorComboBox: ThemedComboBox {
                 height: 26
                 font.pixelSize: 11
-                delegate: ItemDelegate {
-                    id: cbItem
-                    width: cbRoot.width
-                    implicitHeight: 22
-                    padding: 0; leftPadding: 6; rightPadding: 6
-                    contentItem: Text {
-                        text: modelData
-                        color: PropertiesPanelController.textColor
-                        font: cbRoot.font
-                        elide: Text.ElideRight
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    highlighted: cbRoot.highlightedIndex === index
-                    background: Rectangle {
-                        color: cbItem.highlighted ? PropertiesPanelController.highlightColor
-                                                  : "transparent"
-                    }
-                }
-                indicator: Canvas {
-                    id: cbArrow
-                    x: cbRoot.width - width - cbRoot.rightPadding
-                    y: cbRoot.topPadding + (cbRoot.availableHeight - height) / 2
-                    width: 9; height: 5; contextType: "2d"
-                    Connections { target: cbRoot; function onPressedChanged() { cbArrow.requestPaint() } }
-                    onPaint: {
-                        context.reset()
-                        context.moveTo(0, 0); context.lineTo(width, 0); context.lineTo(width / 2, height)
-                        context.closePath()
-                        context.fillStyle = PropertiesPanelController.textColor
-                        context.fill()
-                    }
-                }
-                contentItem: Text {
-                    leftPadding: 6
-                    rightPadding: cbRoot.indicator.width + cbRoot.spacing + 4
-                    text: cbRoot.displayText
-                    font: cbRoot.font
-                    color: PropertiesPanelController.textColor
-                    verticalAlignment: Text.AlignVCenter
-                    elide: Text.ElideRight
-                }
-                background: Rectangle {
-                    implicitWidth: 120; implicitHeight: 26
-                    color: PropertiesPanelController.inputColor
-                    border.color: cbRoot.visualFocus ? PropertiesPanelController.highlightColor
-                                                     : PropertiesPanelController.borderColor
-                    border.width: cbRoot.visualFocus ? 2 : 1
-                    radius: 3
-                }
-                popup: Popup {
-                    popupType: Popup.Window
-                    y: cbRoot.height
-                    width: cbRoot.width
-                    implicitHeight: Math.min(contentItem.implicitHeight + 2, 240)
-                    padding: 1
-                    contentItem: ListView {
-                        clip: true
-                        implicitHeight: contentHeight
-                        model: cbRoot.delegateModel
-                        currentIndex: cbRoot.highlightedIndex
-                        highlightFollowsCurrentItem: false
-                        ScrollIndicator.vertical: ScrollIndicator { }
-                    }
-                    background: Rectangle {
-                        color: PropertiesPanelController.inputColor
-                        border.color: PropertiesPanelController.borderColor
-                        border.width: 1
-                        radius: 3
-                    }
-                }
             }
 
             Text {
@@ -2151,8 +1875,7 @@ Rectangle {
                 opacity: 0.8
                 color: PropertiesPanelController.textColor
                 font.pixelSize: 10
-                text: "Reconstruct a 3D mesh from a single image (TripoSR). "
-                    + "Select an image, then Generate. Background removal (U²-Net) runs first."
+                text: qsTr("Select an image and a generation backend. Cloud backends upload the image.")
             }
 
             // The source image (pick a file, or create / edit one from a prompt): shared with the Character Generator.
@@ -2167,7 +1890,7 @@ Rectangle {
             // resolution comes from the Quality preset).
             Row {
                 spacing: 6
-                visible: !mgBackendCombo.t2Selected
+                visible: !mgBackendCombo.t2Selected && !mgBackendCombo.remote && mgBackendCombo.backendId !== ""
                 Text {
                     text: "Resolution"
                     color: PropertiesPanelController.textColor
@@ -2209,6 +1932,7 @@ Rectangle {
                 }
                 InspectorComboBox {
                     id: mgBackendCombo
+                    objectName: "imageTo3DBackend"
                     width: 190
                     enabled: !MeshGenController.busy
                     // Runtime state read once at instantiation (an install
@@ -2219,8 +1943,13 @@ Rectangle {
                     // these rather than a positional currentIndex — the list
                     // previously hardcoded `currentIndex === 0/2` in 14 places,
                     // so inserting an entry silently rewired all of them.
-                    readonly property var backendIds: ["trellis2", "pixal3d", "triposr", "triposg", "triposplat"]
-                    readonly property string backendId: backendIds[currentIndex]
+                    readonly property var backendIds: (MeshGenController.localAvailable
+                        ? ["trellis2", "pixal3d", "triposr", "triposg", "triposplat"] : [])
+                        .concat(MeshGenController.meshyConfigured ? ["meshy"] : (MeshGenController.localAvailable ? [] : [""]))
+                        .concat(["rodin"])
+                    readonly property string backendId: backendIds[currentIndex] || ""
+                    readonly property bool rodin: backendId === "rodin"
+                    readonly property bool remote: backendId === "meshy" || rodin
                     // Pixal3D rides the SAME trellis-cli runtime as TRELLIS.2,
                     // so every trellis-only control applies to both.
                     readonly property bool t2Selected: backendId === "trellis2"
@@ -2228,12 +1957,15 @@ Rectangle {
                     readonly property bool pxSelected: backendId === "pixal3d"
                     readonly property bool sgSelected: backendId === "triposg"
                     readonly property bool splatSelected: backendId === "triposplat"
-                    model: ["TRELLIS.2 (high quality" + (t2Ready ? ")" : ", needs runtime)"),
+                    model: (MeshGenController.localAvailable ? ["TRELLIS.2 (high quality" + (t2Ready ? ")" : ", needs runtime)"),
                             "Pixal3D" + (t2Ready ? "" : " (needs runtime)"),
                             "TripoSR (fast, textured)",
                             "TripoSG (best geometry)",
-                            "TripoSplat (Gaussians, detailed)"]
-                    currentIndex: t2Ready ? 0 : 2
+                            "TripoSplat (Gaussians, detailed)"] : [])
+                        .concat(MeshGenController.meshyConfigured ? ["Meshy (cloud)"]
+                            : (MeshGenController.localAvailable ? [] : [qsTr("Choose a backend…")]))
+                        .concat([qsTr("Rodin (cloud)")])
+                    currentIndex: !MeshGenController.localAvailable || t2Ready ? 0 : 2
                     // Switching to TripoSG snaps the tier picker to fp32 (its
                     // only geometry tier); the int8 option is meaningless there.
                     // TripoSplat's splat→mesh grid wants 1024 by default
@@ -2253,6 +1985,31 @@ Rectangle {
                     }
                 }
             }
+            Text {
+                visible: mgBackendCombo.remote
+                width: parent.width - 16
+                wrapMode: Text.Wrap
+                color: PropertiesPanelController.textColor
+                objectName: "imageTo3DCloudNotice"
+                text: mgBackendCombo.rodin
+                    ? (MeshGenController.rodinPersonal
+                        ? qsTr("Rodin · Personal key. Uploading to Hyper3D may spend credits, even if you stop locally.")
+                        : qsTr("Rodin · Public trial. Hyper3D applies usage and rate limits. Availability is not guaranteed."))
+                    : qsTr("Uploads the selected image to Meshy and spends account credits. Stopping locally may still incur charges.")
+            }
+            Loader {
+                id: mgCloudOptions
+                objectName: "imageTo3DCloudOptions"
+                visible: mgBackendCombo.remote
+                active: mgBackendCombo.remote
+                width: parent.width - 16
+                                source: "qrc:/AnimationControl/CloudProviderOptions.qml"
+                onLoaded: { item.providerId = Qt.binding(function() { return mgBackendCombo.backendId }); item.editable = Qt.binding(function() { return !MeshGenController.busy }) }
+            }
+            Column {
+                visible: !mgBackendCombo.remote && mgBackendCombo.backendId !== ""
+                width: parent.width
+                spacing: 6
             // TripoSplat: what to expect (it is a long CPU run) and where the
             // raw Gaussians go.
             Text {
@@ -2436,6 +2193,208 @@ Rectangle {
                     property int superValue: superValues[currentIndex]
                 }
             }
+            // Seed: TRELLIS.2 results vary a lot between seeds (the 1024
+            // texture model in particular can make cloth look metallic on
+            // some seeds and not others), so the seed is exposed for re-rolls.
+            Row {
+                spacing: 6
+                visible: mgBackendCombo.t2Selected
+                Text {
+                    text: "Seed"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                InspectorIntField {
+                    id: mgT2Seed
+                    width: 90
+                    from: 0; to: 2147483647; value: 42
+                    enabled: !MeshGenController.busy
+                    accessibleLabel: "TRELLIS.2 seed"
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                InspectorButton {
+                    text: "Random"
+                    width: 70   // InspectorButton sizes from parent.width; a Row has none
+                    clickEnabled: !MeshGenController.busy
+                    anchors.verticalCenter: parent.verticalCenter
+                    onClicked: mgT2Seed.value = Math.floor(Math.random() * 1000000)
+                }
+            }
+            Text {
+                visible: mgBackendCombo.t2Selected
+                text: "  Known TRELLIS.2 issue: the 1024 texture model can make cloth look metallic "
+                    + "or shift colours on some seeds. If it does, try another seed."
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 10
+                wrapMode: Text.WordWrap
+                width: parent.width - 16
+            }
+
+            // ---- Shape guide (TRELLIS.2 / Pixal3D) ------------------------------
+            // A rough blockout (the selected mesh, or a mesh file) steers where
+            // the generation puts its volume, and can be the mesh the textures
+            // are baked onto (keeps your low-poly topology). Ready-made
+            // blockouts (houses, vehicles, ...) are in Add Primitive >
+            // Blockouts. See src/ImageTo3D/ShapeGuide.h.
+            Row {
+                spacing: 6
+                visible: mgBackendCombo.t2Selected
+                Text {
+                    text: "Shape guide"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                InspectorComboBox {
+                    id: mgGuide
+                    width: 190
+                    enabled: !MeshGenController.busy
+                    model: ["None", "Selected mesh in scene", "Mesh file…",
+                            "TripoSG (from the image)"]
+                    currentIndex: 0
+                    property string filePath: ""
+                    readonly property bool isSelected: currentIndex === 1
+                    readonly property bool isFile: currentIndex === 2
+                    readonly property bool isTripoSG: currentIndex === 3
+                    readonly property bool active: currentIndex > 0
+                    readonly property string spec: isSelected ? "selected"
+                                                 : isFile ? filePath
+                                                 : isTripoSG ? "triposg" : ""
+                    // Re-read on every selection change (selectedMeshName() is
+                    // a plain call, not a property).
+                    readonly property string selectedName:
+                        (PropertiesPanelController.selectionName, MeshGenController.selectedMeshName())
+                    onActivated: function(index) {
+                        if (index === 2) {
+                            var f = MeshGenController.pickGuideFile()
+                            if (f.length > 0) filePath = f
+                            else if (filePath.length === 0) currentIndex = 0
+                        } else if (index === 3) {
+                            // Measured: 0.8 keeps TRELLIS.2 on TripoSG's shape
+                            // (ShapeGuide::kTripoSGGuideDefaultStrength).
+                            mgGuideStrength.value = 0.8
+                        }
+                    }
+                }
+            }
+            Text {
+                visible: mgBackendCombo.t2Selected
+                text: "  " + (mgGuide.isSelected
+                              ? ("Uses: " + (mgGuide.selectedName || "(select a mesh)")
+                                 + ", as shown (scale and rotation count). ")
+                              : mgGuide.isFile ? (mgGuide.filePath || "(no file)") + ". "
+                              : mgGuide.isTripoSG ? "TripoSG builds the shape from the same image first "
+                                 + "(grid 384, adds ~30 min on CPU); bake onto it to keep TripoSG's mesh "
+                                 + "with TRELLIS.2's textures. "
+                              : "Ready-made blockouts: Add Primitive > Blockouts. ")
+                      + (mgGuide.active && !mgGuide.isTripoSG ? "The image should show the same kind of object, front-on." : "")
+                color: PropertiesPanelController.textColor
+                opacity: mgGuide.active ? 1.0 : 0.7
+                font.pixelSize: 10
+                wrapMode: Text.WordWrap
+                width: parent.width - 16
+            }
+            Row {
+                spacing: 6
+                visible: mgBackendCombo.t2Selected && mgGuide.active
+                Text {
+                    text: "Guide strength " + mgGuideStrength.value.toFixed(2)
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    width: 120
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Slider {
+                    id: mgGuideStrength
+                    width: 120
+                    from: 0.0; to: 0.9; stepSize: 0.05
+                    value: 0.35
+                    enabled: !MeshGenController.busy
+                    // Groove split at the bake-onto-guide threshold: left of the
+                    // tick the shape follows the image, right of it the shape
+                    // hugs the guide (and baking onto the guide is offered). The
+                    // zone is lit in the highlight colour while that bake is on,
+                    // since there the strength only changes the texture.
+                    background: Item {
+                        x: mgGuideStrength.leftPadding
+                        y: mgGuideStrength.topPadding
+                           + mgGuideStrength.availableHeight / 2 - height / 2
+                        width: mgGuideStrength.availableWidth
+                        height: 14
+                        readonly property real tickX: width
+                            * (mgBakeOnGuide.minStrength - mgGuideStrength.from)
+                            / (mgGuideStrength.to - mgGuideStrength.from)
+                        Rectangle {    // groove
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width; height: 4; radius: 2
+                            color: PropertiesPanelController.textColor
+                            opacity: 0.25
+                        }
+                        Rectangle {    // "follows the guide" zone
+                            anchors.verticalCenter: parent.verticalCenter
+                            // Wider than the groove so it stays visible
+                            // around the value fill drawn on top of it.
+                            x: parent.tickX; width: parent.width - parent.tickX
+                            height: 8; radius: 4
+                            color: mgBakeOnGuide.effective
+                                   ? PropertiesPanelController.highlightColor
+                                   : "#c8962e"
+                            opacity: mgBakeOnGuide.effective ? 0.75 : 0.5
+                        }
+                        Rectangle {    // value fill
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: mgGuideStrength.visualPosition * parent.width
+                            height: 4; radius: 2
+                            color: PropertiesPanelController.highlightColor
+                            opacity: 0.6
+                        }
+                        Rectangle {    // threshold tick
+                            x: parent.tickX - 1; width: 2; height: parent.height
+                            color: PropertiesPanelController.textColor
+                            opacity: 0.8
+                        }
+                    }
+                    ToolTip.visible: hovered
+                    ToolTip.text: "Morphs the generated shape from what the image alone "
+                                + "would give (0) towards the guide (0.9). Below ~0.5 the "
+                                + "guide only nudges the result. Past the tick "
+                                + "(" + mgBakeOnGuide.minStrength.toFixed(1) + "): the shape "
+                                + "follows the guide closely and can be baked onto the guide. "
+                                + "Same seed + image = comparable steps."
+                }
+            }
+            // Baking onto the guide OUTPUTS THE GUIDE MESH, so the strength
+            // no longer changes the result's shape: below ~0.6 the generation
+            // follows the image and its texture lands stretched on a shape it
+            // does not match. Only offered where the generation hugs the guide.
+            InspectorCheck {
+                id: mgBakeOnGuide
+                readonly property real minStrength: MeshGenController.bakeOnGuideMinStrength
+                readonly property bool usable: mgGuideStrength.value >= minStrength - 1e-6
+                // Needs the texture bake: without it the guide mesh would come
+                // back untextured.
+                readonly property bool effective: checked && usable && mgBake.checked
+                visible: mgBackendCombo.t2Selected && mgGuide.active
+                text: "Bake onto the guide (keep its low-poly mesh)"
+                checked: false
+                enabled: !MeshGenController.busy && mgBake.checked && usable
+            }
+            Text {
+                visible: mgBackendCombo.t2Selected && mgGuide.active
+                text: mgBakeOnGuide.usable
+                      ? (mgBakeOnGuide.checked
+                         ? "The result is the guide mesh itself: the strength only changes the texture."
+                         : "The result is the generated shape, morphed towards the guide by the strength.")
+                      : "Bake onto the guide needs strength " + mgBakeOnGuide.minStrength.toFixed(1)
+                        + "+: below that the shape follows the image and its texture would stretch "
+                        + "over the guide."
+                color: PropertiesPanelController.textColor
+                opacity: 0.7
+                font.pixelSize: 10
+                wrapMode: Text.WordWrap
+                width: parent.width - 16
+            }
 
             // Model quality/size tier. TripoSR: fp32 (best/largest) vs int8
             // (smallest), 1:1 with the MeshGenController quality int. TripoSG:
@@ -2544,6 +2503,15 @@ Rectangle {
                 visible: !parent.sgSelected
                 enabled: !MeshGenController.busy
             }
+            // UV layout of the bake: islands that follow the model's parts and
+            // materials (face, hands, clothes) instead of xatlas's scraps.
+            InspectorCheck {
+                id: mgPartUv
+                text: "Part-based UV islands (easier to paint)"
+                checked: true
+                visible: !parent.sgSelected
+                enabled: !MeshGenController.busy && mgBake.checked
+            }
             InspectorCheck {
                 id: mgPbr
                 text: "Generate PBR maps (normal + roughness)"
@@ -2574,15 +2542,31 @@ Rectangle {
                 enabled: !MeshGenController.busy
             }
 
+            }
+
             // Step 2: generate from the selected image. Disabled until one is
             // picked (or while busy). Builds the per-step progress list from
             // the enabled stages before kicking off.
             InspectorButton {
-                text: "Generate 3D"
-                clickEnabled: !MeshGenController.busy
+                objectName: "imageTo3DGenerate"
+                text: mgBackendCombo.rodin ? qsTr("Generate with Rodin…")
+                    : mgBackendCombo.remote ? qsTr("Upload to Meshy and generate") : "Generate 3D"
+                clickEnabled: !MeshGenController.busy && mgBackendCombo.backendId !== ""
                     && ImageSourceController.selectedImagePath.length > 0
                     && (!mgBackendCombo.t2Selected || mgBackendCombo.t2Ready)
+                    && !(mgBackendCombo.remote && mgCloudOptions.item && mgCloudOptions.item.error !== "")
                 onClicked: {
+                    if (mgBackendCombo.remote) {
+                        mgRoot.mgAiPending = false
+                        mgRoot.mgActiveIdx = 0
+                        mgRoot.mgActiveProgress = -1
+                        mgRoot.mgSteps = [{ key: "remote", label: mgBackendCombo.rodin ? "Rodin" : "Meshy" }]
+                        mgWarning.text = ""
+                        mgStatus.text = qsTr("Submitting image…")
+                        MeshGenController.generateSelected(0, false, 0, {backend: mgBackendCombo.backendId,
+                                                         provider_options: mgCloudOptions.item ? mgCloudOptions.item.values : ({})})
+                        return
+                    }
                     // Value-based, not positional: t2 covers BOTH trellis-cli
                     // families (TRELLIS.2 and Pixal3D), which share the sidecar
                     // path and so emit the same progress stages.
@@ -2651,6 +2635,7 @@ Rectangle {
                                          label: "PBR maps from AI texture" })
                     }
                     mgRoot.mgSteps = steps
+                    mgWarning.text = ""
                     mgRoot.mgActiveIdx = 0
                     mgRoot.mgActiveProgress = -1
                     mgRoot.mgAiPending = aiTex   // gate onCompleted's AI kickoff
@@ -2659,6 +2644,7 @@ Rectangle {
                         "smooth": mgSmooth.checked,
                         "refine": mgRefine.checked,
                         "bake_texture": buildBake,
+                        "uv_layout": mgPartUv.checked ? "parts" : "xatlas",
                         "generate_pbr": buildPbr,
                         "upscale_texture": mgUpscale.checked && buildBake,
                         "remove_degenerates": mgCleanDegen.checked,
@@ -2676,6 +2662,13 @@ Rectangle {
                         genOptions["preset"] = mgT2Preset.presetValue
                         genOptions["texture_size"] = mgT2Tex.sizeValue
                         genOptions["texture_supersample"] = mgT2Super.superValue
+                        mgT2Seed.commit()
+                        genOptions["seed"] = mgT2Seed.value
+                        if (mgGuide.active && mgGuide.spec.length > 0) {
+                            genOptions["guide"] = mgGuide.spec
+                            genOptions["guide_strength"] = mgGuideStrength.value
+                            genOptions["bake_onto_guide"] = mgBakeOnGuide.effective
+                        }
                     }
                     genOptions["matting"] = mgBestMatte.checked ? "best" : "fast"
                     MeshGenController.generateSelected(
@@ -2775,6 +2768,43 @@ Rectangle {
                 // there is a selection; Cmd+A selects the whole message.
                 persistentSelection: true
             }
+            // Generation warning (e.g. part UV islands fell back to xatlas).
+            TextEdit {
+                id: mgWarning
+                width: parent.width - 16
+                wrapMode: TextEdit.Wrap
+                visible: text.length > 0
+                color: toolColors.pendingText
+                font.pixelSize: 10
+                text: ""
+                readOnly: true
+                selectByMouse: true
+                activeFocusOnPress: true
+                cursorVisible: false
+                persistentSelection: true
+            }
+
+            // Copy the status + warning to the clipboard. Selecting text in the
+            // Inspector's QQuickWidget is unreliable and Cmd/Ctrl+C can be
+            // taken by the main window's Copy shortcut, so give errors a button.
+            TextEdit { id: mgClipboard; visible: false }
+            InspectorButton {
+                id: mgCopyBtn
+                text: "Copy message"
+                visible: !MeshGenController.busy
+                    && (mgStatus.text.length > 0 || mgWarning.text.length > 0)
+                onClicked: {
+                    var parts = []
+                    if (mgStatus.text.length > 0) parts.push(mgStatus.text)
+                    if (mgWarning.text.length > 0) parts.push(mgWarning.text)
+                    mgClipboard.text = parts.join("\n")
+                    mgClipboard.selectAll()
+                    mgClipboard.copy()
+                    text = "Copied"
+                    mgCopyReset.restart()
+                }
+                Timer { id: mgCopyReset; interval: 1500; onTriggered: mgCopyBtn.text = "Copy message" }
+            }
 
             // Cancel (only while busy)
             InspectorButton {
@@ -2803,8 +2833,21 @@ Rectangle {
                 function onStatusMessage(msg) { mgStatus.text = msg }
                 function onCompleted(result) {
                     mgRoot.mgActiveIdx = mgRoot.mgSteps.length   // all ✓
+                    if (result.rodinTaskId) {
+                        mgStatus.text = qsTr("Imported Rodin task %1 · %2").arg(result.rodinTaskId).arg(result.path)
+                        return
+                    }
+                    if (result.meshyTaskId) {
+                        mgStatus.text = qsTr("Imported Meshy task %1 · %2").arg(result.meshyTaskId).arg(result.path)
+                        return
+                    }
                     mgStatus.text = "Done: " + result.vertexCount + " verts, "
                         + result.triangleCount + " tris"
+                        + (result.guideNote ? " — shape guide: " + result.guideNote : "")
+                    // Non-fatal degradations (e.g. the part UV layout fell back
+                    // to xatlas) stay in their own line: later AI-texture status
+                    // updates replace mgStatus, not this.
+                    mgWarning.text = result.warning ? "Warning: " + result.warning : ""
 
                     // Optional AI texture pass: front from the input photo,
                     // back/sides SD-generated (depth-ControlNet), then PBR from
@@ -2992,6 +3035,17 @@ Rectangle {
                         onActivated: MocapController.bodyBackend = currentIndex
                     }
                 }
+                InspectorCheckBox {
+                    text: "Refine hands (slower, better fingers)"
+                    visible: MocapController.bodyBackend === 1
+                    enabled: MocapController.state === 0 && !MocapController.busy
+                    checked: MocapController.refineHands
+                    onToggled: MocapController.refineHands = checked
+                    ToolTip.visible: hovered
+                    ToolTip.text: "Meta's hand pass: each hand is cropped and run through a dedicated hand decoder, then the "
+                                  + "wrists are fed back into the body. About 2 extra model runs per frame; hands smaller "
+                                  + "than 64 px in the image are skipped."
+                }
                 Text {
                     width: parent.width
                     wrapMode: Text.Wrap
@@ -3100,6 +3154,48 @@ Rectangle {
                     color: PropertiesPanelController.textColor
                     font.pixelSize: 9
                     text: "Lower Hz = smoother (less shake). Raise if motion feels laggy."
+                }
+            }
+
+            // Face weight strength, applied after the per-take calibration.
+            Row {
+                width: parent.width - 16
+                spacing: 6
+                visible: mocapReady && MocapController.faceEnabled
+                Text {
+                    width: 72
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 10
+                    verticalAlignment: Text.AlignVCenter
+                    text: "Expression"
+                }
+                Slider {
+                    id: mocapExprSlider
+                    width: parent.width - 72 - 44
+                    height: 22
+                    from: 0.0
+                    to: 2.0
+                    stepSize: 0.05
+                    enabled: MocapController.state === 0 && !MocapController.busy
+                    value: MocapController.expressionStrength
+                    onMoved: MocapController.expressionStrength = value
+                    ToolTip.visible: hovered
+                    ToolTip.text: "Scales every face channel after calibration (1 = as captured, >1 exaggerates)."
+                    Connections {
+                        target: MocapController
+                        function onSmoothingChanged() {
+                            if (!mocapExprSlider.pressed)
+                                mocapExprSlider.value = MocapController.expressionStrength
+                        }
+                    }
+                }
+                Text {
+                    width: 38
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 10
+                    verticalAlignment: Text.AlignVCenter
+                    horizontalAlignment: Text.AlignRight
+                    text: mocapExprSlider.value.toFixed(2) + "x"
                 }
             }
 
@@ -3498,7 +3594,7 @@ Rectangle {
                     width: parent.width
                     wrapMode: Text.Wrap
                     visible: poseKeysCol.itemCount >= 2 && poseKeysCol.timesError() !== ""
-                    color: "#e57373"
+                    color: toolColors.errorText
                     font.pixelSize: 10
                     text: poseKeysCol.timesError()
                 }
@@ -3845,6 +3941,278 @@ Rectangle {
                 }
 
         }
+            // ---- Skel Slice I (#563): envelope weights -------------------
+            Rectangle {
+                width: parent.width - 16
+                height: 1
+                color: PropertiesPanelController.borderColor
+                opacity: 0.5
+            }
+
+            Text {
+                width: parent.width - 16
+                wrapMode: Text.Wrap
+                opacity: 0.8
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 10
+                text: "Maya-style tubular envelopes: each bone has head/tail "
+                    + "inner radii and an outer falloff. Auto-fit sizes them "
+                    + "from the mesh; Apply bakes into weights. Undoable."
+            }
+
+            Row {
+                spacing: 6
+                Rectangle {
+                    width: envOnLbl.implicitWidth + 18
+                    height: 24
+                    radius: 3
+                    color: EnvelopeController.enabled
+                         ? PropertiesPanelController.highlightColor
+                         : PropertiesPanelController.inputColor
+                    border.width: 1
+                    opacity: EnvelopeController.hasSkinnedSelection ? 1.0 : 0.45
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: "Envelopes"
+                    Accessible.checked: EnvelopeController.enabled
+                    Keys.onSpacePressed: if (EnvelopeController.hasSkinnedSelection) EnvelopeController.enabled = !EnvelopeController.enabled
+                    Keys.onReturnPressed: if (EnvelopeController.hasSkinnedSelection) EnvelopeController.enabled = !EnvelopeController.enabled
+                    border.color: activeFocus ? PropertiesPanelController.textColor : PropertiesPanelController.borderColor
+                    Text {
+                        id: envOnLbl
+                        anchors.centerIn: parent
+                        text: EnvelopeController.enabled ? "Envelopes: ON" : "Envelopes: OFF"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: EnvelopeController.hasSkinnedSelection
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ForbiddenCursor
+                        onClicked: EnvelopeController.enabled = !EnvelopeController.enabled
+                    }
+                }
+                Rectangle {
+                    width: envVizLbl.implicitWidth + 14
+                    height: 24
+                    radius: 3
+                    visible: EnvelopeController.enabled
+                    color: EnvelopeController.showCapsules
+                         ? PropertiesPanelController.highlightColor
+                         : PropertiesPanelController.inputColor
+                    border.width: 1
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: "Capsules"
+                    Accessible.checked: EnvelopeController.showCapsules
+                    Keys.onSpacePressed: EnvelopeController.showCapsules = !EnvelopeController.showCapsules
+                    Keys.onReturnPressed: EnvelopeController.showCapsules = !EnvelopeController.showCapsules
+                    border.color: activeFocus ? PropertiesPanelController.textColor : PropertiesPanelController.borderColor
+                    Text {
+                        id: envVizLbl
+                        anchors.centerIn: parent
+                        text: "Capsules"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: EnvelopeController.showCapsules =
+                                   !EnvelopeController.showCapsules
+                    }
+                }
+            }
+
+            Column {
+                width: parent.width - 16
+                spacing: 4
+                visible: EnvelopeController.enabled && EnvelopeController.hasSkinnedSelection
+
+                Row {
+                    width: parent.width
+                    spacing: 6
+                    Text {
+                        width: 72
+                        height: 26
+                        verticalAlignment: Text.AlignVCenter
+                        text: "Falloff"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    ThemedComboBox {
+                        width: parent.width - 78
+                        height: 26
+                        font.pixelSize: 11
+                        model: EnvelopeController.falloffIds
+                        currentIndex: EnvelopeController.falloffIndex
+                        onActivated: EnvelopeController.setFalloffIndex(currentIndex)
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: 6
+                    visible: EnvelopeController.hasBone
+                    Text {
+                        width: 72
+                        height: 22
+                        verticalAlignment: Text.AlignVCenter
+                        text: "Head r"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    Slider {
+                        id: envHeadSlider
+                        width: parent.width - 72 - 44
+                        height: 22
+                        from: 0.001
+                        to: 1.0
+                        value: EnvelopeController.headRadius
+                        onMoved: EnvelopeController.setHeadRadius(value)
+                        Connections {
+                            target: EnvelopeController
+                            function onEnvelopeChanged() {
+                                if (!envHeadSlider.pressed)
+                                    envHeadSlider.value = EnvelopeController.headRadius
+                            }
+                        }
+                    }
+                    Text {
+                        width: 40
+                        text: EnvelopeController.headRadius.toFixed(3)
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+                Row {
+                    width: parent.width
+                    spacing: 6
+                    visible: EnvelopeController.hasBone
+                    Text {
+                        width: 72
+                        height: 22
+                        verticalAlignment: Text.AlignVCenter
+                        text: "Tail r"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    Slider {
+                        id: envTailSlider
+                        width: parent.width - 72 - 44
+                        height: 22
+                        from: 0.001
+                        to: 1.0
+                        value: EnvelopeController.tailRadius
+                        onMoved: EnvelopeController.setTailRadius(value)
+                        Connections {
+                            target: EnvelopeController
+                            function onEnvelopeChanged() {
+                                if (!envTailSlider.pressed)
+                                    envTailSlider.value = EnvelopeController.tailRadius
+                            }
+                        }
+                    }
+                    Text {
+                        width: 40
+                        text: EnvelopeController.tailRadius.toFixed(3)
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+                Row {
+                    width: parent.width
+                    spacing: 6
+                    visible: EnvelopeController.hasBone
+                    Text {
+                        width: 72
+                        height: 22
+                        verticalAlignment: Text.AlignVCenter
+                        text: "Outer r"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                    }
+                    Slider {
+                        id: envOuterSlider
+                        width: parent.width - 72 - 44
+                        height: 22
+                        from: 0.001
+                        to: 2.0
+                        value: EnvelopeController.outerRadius
+                        onMoved: EnvelopeController.setOuterRadius(value)
+                        Connections {
+                            target: EnvelopeController
+                            function onEnvelopeChanged() {
+                                if (!envOuterSlider.pressed)
+                                    envOuterSlider.value = EnvelopeController.outerRadius
+                            }
+                        }
+                    }
+                    Text {
+                        width: 40
+                        text: EnvelopeController.outerRadius.toFixed(3)
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 10
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+
+                InspectorCheckBox {
+                    text: "Preserve painted weights"
+                    checked: EnvelopeController.preservePaint
+                    onToggled: EnvelopeController.preservePaint = checked
+                }
+
+                Flow {
+                    width: parent.width
+                    spacing: 6
+                    InspectorButton {
+                        text: "Auto-fit"
+                        onClicked: EnvelopeController.autoFitSelected()
+                    }
+                    InspectorButton {
+                        text: "Apply to weights"
+                        onClicked: EnvelopeController.applyToWeights()
+                    }
+                }
+                Flow {
+                    width: parent.width
+                    spacing: 6
+                    InspectorButton {
+                        text: "Reset painted → envelope"
+                        onClicked: EnvelopeController.resetPaintedToEnvelope()
+                    }
+                    InspectorButton {
+                        text: "Clear paint mask"
+                        onClicked: EnvelopeController.clearPaintedMask()
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    visible: EnvelopeController.status !== ""
+                    text: EnvelopeController.status
+                        + (EnvelopeController.paintedVertexCount > 0
+                           ? ("  ·  painted verts: " + EnvelopeController.paintedVertexCount)
+                           : "")
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 9
+                    opacity: 0.7
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    visible: !EnvelopeController.hasBone
+                    text: "Select a bone to edit its radii. Capsules draw for the selected bone."
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 9
+                    opacity: 0.65
+                }
+            }
+
             // ---- Skel Slice D (#558): weight painting -------------------
             Rectangle {
                 width: parent.width - 16
@@ -4400,7 +4768,7 @@ Rectangle {
                 wrapMode: Text.Wrap
                 font.pixelSize: 10
                 text: root.rigStatus
-                color: root.rigStatusError ? "#cc4444" : "#3a8c3a"
+                color: root.rigStatusError ? toolColors.errorText : toolColors.readyText
             }
         }
     }
@@ -4621,7 +4989,7 @@ Rectangle {
                     color: skelBoneSelectorMouse.pressed ? Qt.darker(PropertiesPanelController.inputColor, 1.2)
                          : skelBoneSelectorMouse.containsMouse ? Qt.lighter(PropertiesPanelController.inputColor, 1.1)
                          : PropertiesPanelController.inputColor
-                    border.color: skelBoneSelector.dropdownOpen ? PropertiesPanelController.highlightColor
+                    border.color: skelBoneSelector.dropdownOpen ? toolColors.accent
                                                                 : PropertiesPanelController.borderColor
                     border.width: 1
 
@@ -4782,6 +5150,469 @@ Rectangle {
                             }
                         }
                     }
+                }
+            }
+
+            Rectangle {
+                width: skeletonToolsCol.width - 16
+                height: 1
+                color: PropertiesPanelController.borderColor
+                opacity: 0.5
+            }
+
+            CollapsibleSection {
+                title: "Bone Display"
+                expanded: false
+                width: skeletonToolsCol.width
+                Component.onCompleted: content = boneDisplayForm
+            }
+
+            Component {
+                id: boneDisplayForm
+                Column {
+                    id: boneDisplayFields
+                    width: skeletonToolsCol.width
+                    spacing: 6
+                    padding: 4
+                    // colorToHex writes #rrggbbaa. Qt Quick reads #aarrggbb.
+                    function displayColor(hex) {
+                        if (hex.length === 9 && hex.charAt(0) === "#")
+                            return "#" + hex.substring(7, 9) + hex.substring(1, 7)
+                        return hex
+                    }
+                    function finiteNumber(raw) {
+                        const t = String(raw).trim()
+                        if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(t))
+                            return NaN
+                        const v = Number(t)
+                        return isFinite(v) ? v : NaN
+                    }
+
+            Text {
+                width: parent.width - 16
+                wrapMode: Text.Wrap
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 10
+                opacity: 0.75
+                text: "Shape, colour, groups, and the 32 display layers are saved with the asset."
+            }
+
+            Row {
+                width: skeletonToolsCol.width - 16
+                spacing: 6
+                Text {
+                    text: "Shape"
+                    width: 52
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                ThemedComboBox {
+                    width: parent.width - 58
+                    height: 22
+                    font.pixelSize: 11
+                    model: BoneDisplayController.shapeIds
+                    currentIndex: BoneDisplayController.shapeIndex
+                    enabled: BoneDisplayController.hasBone
+                    onActivated: function(index) { BoneDisplayController.setShapeIndex(index) }
+                }
+            }
+
+            Row {
+                width: skeletonToolsCol.width - 16
+                spacing: 6
+                visible: BoneDisplayController.shapeIds[BoneDisplayController.shapeIndex] === "custom-mesh"
+                Text {
+                    text: "Mesh"
+                    width: 52
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                ThemedComboBox {
+                    width: parent.width - 58
+                    height: 22
+                    font.pixelSize: 11
+                    model: BoneDisplayController.proxyChoices
+                    currentIndex: Math.max(0, BoneDisplayController.customMeshIndex)
+                    enabled: BoneDisplayController.hasBone
+                    onActivated: function(index) { BoneDisplayController.setCustomMeshIndex(index) }
+                }
+            }
+
+            Row {
+                width: skeletonToolsCol.width - 16
+                spacing: 4
+                Text { text: "Scale"; width: 52; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.scaleX.toFixed(2)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.scaleX.toFixed(2)
+                        else BoneDisplayController.setScaleAxis(0, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.scaleY.toFixed(2)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.scaleY.toFixed(2)
+                        else BoneDisplayController.setScaleAxis(1, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.scaleZ.toFixed(2)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.scaleZ.toFixed(2)
+                        else BoneDisplayController.setScaleAxis(2, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+            }
+            Row {
+                width: skeletonToolsCol.width - 16
+                spacing: 4
+                Text { text: "Offset"; width: 52; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.offsetX.toFixed(2)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.offsetX.toFixed(2)
+                        else BoneDisplayController.setOffsetAxis(0, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.offsetY.toFixed(2)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.offsetY.toFixed(2)
+                        else BoneDisplayController.setOffsetAxis(1, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.offsetZ.toFixed(2)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.offsetZ.toFixed(2)
+                        else BoneDisplayController.setOffsetAxis(2, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+            }
+            Row {
+                width: skeletonToolsCol.width - 16
+                spacing: 4
+                Text { text: "Rotate"; width: 52; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.rotationX.toFixed(0)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.rotationX.toFixed(0)
+                        else BoneDisplayController.setRotationAxis(0, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.rotationY.toFixed(0)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.rotationY.toFixed(0)
+                        else BoneDisplayController.setRotationAxis(1, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+                TextField {
+                    width: (parent.width - 60) / 3; height: 22; font.pixelSize: 11
+                    text: BoneDisplayController.rotationZ.toFixed(0)
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    onEditingFinished: {
+                        const v = boneDisplayFields.finiteNumber(text)
+                        if (isNaN(v)) text = BoneDisplayController.rotationZ.toFixed(0)
+                        else BoneDisplayController.setRotationAxis(2, v)
+                    }
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+            }
+
+            Row {
+                width: skeletonToolsCol.width - 16
+                spacing: 6
+                Rectangle {
+                    width: 18; height: 18; radius: 2
+                    color: boneDisplayFields.displayColor(BoneDisplayController.colorHex)
+                    border.color: PropertiesPanelController.borderColor
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                TextField {
+                    width: parent.width - 24
+                    height: 22
+                    font.pixelSize: 11
+                    text: BoneDisplayController.colorHex
+                    color: PropertiesPanelController.textColor
+                    enabled: BoneDisplayController.hasBone
+                    placeholderText: "#rrggbb"
+                    onEditingFinished: BoneDisplayController.setColorHex(text)
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+            }
+            InspectorCheckBox {
+                text: "Use group colour"
+                enabled: BoneDisplayController.hasBone
+                checked: BoneDisplayController.useGroupColor
+                onToggled: BoneDisplayController.setUseGroupColor(checked)
+            }
+            InspectorCheckBox {
+                text: "Visible"
+                enabled: BoneDisplayController.hasBone
+                checked: BoneDisplayController.boneVisible
+                onToggled: BoneDisplayController.setBoneVisible(checked)
+            }
+            InspectorCheckBox {
+                text: "Lock from selection"
+                enabled: BoneDisplayController.hasBone
+                checked: BoneDisplayController.selectionLocked
+                onToggled: BoneDisplayController.setSelectionLocked(checked)
+            }
+            Row {
+                spacing: 8
+                InspectorCheckBox {
+                    text: "Lock T"
+                    enabled: BoneDisplayController.hasBone
+                    checked: BoneDisplayController.lockTranslation
+                    onToggled: BoneDisplayController.setLockTranslation(checked)
+                }
+                InspectorCheckBox {
+                    text: "Lock R"
+                    enabled: BoneDisplayController.hasBone
+                    checked: BoneDisplayController.lockRotation
+                    onToggled: BoneDisplayController.setLockRotation(checked)
+                }
+                InspectorCheckBox {
+                    text: "Lock S"
+                    enabled: BoneDisplayController.hasBone
+                    checked: BoneDisplayController.lockScale
+                    onToggled: BoneDisplayController.setLockScale(checked)
+                }
+            }
+
+            Text {
+                text: "Bone layers"
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+            }
+            Grid {
+                columns: 8
+                spacing: 2
+                Repeater {
+                    model: 32
+                    delegate: Rectangle {
+                        required property int index
+                        width: 18; height: 16; radius: 2
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.CheckBox
+                        Accessible.name: "Bone layer " + index
+                        Accessible.checkable: true
+                        Accessible.checked: BoneDisplayController.boneLayerBits.charAt(index) === "1"
+                        color: BoneDisplayController.boneLayerBits.charAt(index) === "1"
+                               ? PropertiesPanelController.highlightColor
+                               : PropertiesPanelController.inputColor
+                        border.color: activeFocus ? toolColors.accent
+                                                  : PropertiesPanelController.borderColor
+                        Keys.onPressed: function(event) {
+                            if (!BoneDisplayController.hasBone) return
+                            if (event.key !== Qt.Key_Space && event.key !== Qt.Key_Return
+                                    && event.key !== Qt.Key_Enter)
+                                return
+                            BoneDisplayController.setBoneOnLayer(
+                                index, BoneDisplayController.boneLayerBits.charAt(index) !== "1")
+                            event.accepted = true
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            text: index
+                            font.pixelSize: 8
+                            color: PropertiesPanelController.textColor
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: BoneDisplayController.hasBone
+                            onClicked: BoneDisplayController.setBoneOnLayer(
+                                           index, BoneDisplayController.boneLayerBits.charAt(index) !== "1")
+                        }
+                    }
+                }
+            }
+            Text {
+                text: "Visible layers"
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+            }
+            Grid {
+                columns: 8
+                spacing: 2
+                Repeater {
+                    model: 32
+                    delegate: Rectangle {
+                        required property int index
+                        width: 18; height: 16; radius: 2
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.CheckBox
+                        Accessible.name: "Visible layer " + index
+                        Accessible.checkable: true
+                        Accessible.checked: BoneDisplayController.visibleLayerBits.charAt(index) === "1"
+                        color: BoneDisplayController.visibleLayerBits.charAt(index) === "1"
+                               ? PropertiesPanelController.highlightColor
+                               : PropertiesPanelController.inputColor
+                        border.color: activeFocus ? toolColors.accent
+                                                  : PropertiesPanelController.borderColor
+                        Keys.onPressed: function(event) {
+                            if (event.key !== Qt.Key_Space && event.key !== Qt.Key_Return
+                                    && event.key !== Qt.Key_Enter)
+                                return
+                            BoneDisplayController.setLayerVisible(
+                                index, BoneDisplayController.visibleLayerBits.charAt(index) !== "1")
+                            event.accepted = true
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            text: index
+                            font.pixelSize: 8
+                            color: PropertiesPanelController.textColor
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: BoneDisplayController.setLayerVisible(
+                                           index, BoneDisplayController.visibleLayerBits.charAt(index) !== "1")
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: "Groups"
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+            }
+            Row {
+                width: skeletonToolsCol.width - 16
+                spacing: 4
+                TextField {
+                    id: newBoneGroupName
+                    width: parent.width - 52
+                    height: 22
+                    font.pixelSize: 11
+                    placeholderText: "Face Controls"
+                    color: PropertiesPanelController.textColor
+                    background: Rectangle { color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.borderColor; radius: 3 }
+                }
+                Rectangle {
+                    width: 48; height: 22; radius: 3
+                    color: PropertiesPanelController.headerColor
+                    border.color: PropertiesPanelController.borderColor
+                    Text { anchors.centerIn: parent; text: "Add"; color: PropertiesPanelController.textColor; font.pixelSize: 10 }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            if (BoneDisplayController.addGroup(newBoneGroupName.text) === "")
+                                newBoneGroupName.text = ""
+                        }
+                    }
+                }
+            }
+            Text {
+                width: skeletonToolsCol.width - 16
+                wrapMode: Text.Wrap
+                visible: BoneDisplayController.groupError.length > 0
+                text: BoneDisplayController.groupError
+                color: toolColors.errorText
+                font.pixelSize: 10
+            }
+            Repeater {
+                model: BoneDisplayController.groupNames
+                delegate: Row {
+                    required property int index
+                    required property string modelData
+                    width: skeletonToolsCol.width - 16
+                    spacing: 4
+                    TextField {
+                        width: 64
+                        height: 20
+                        font.pixelSize: 9
+                        text: BoneDisplayController.groupColors[index]
+                        color: PropertiesPanelController.textColor
+                        onEditingFinished: BoneDisplayController.setGroupColorHex(modelData, text)
+                        background: Rectangle {
+                            color: PropertiesPanelController.inputColor
+                            border.color: boneDisplayFields.displayColor(BoneDisplayController.groupColors[index])
+                            border.width: 2
+                            radius: 2
+                        }
+                    }
+                    InspectorCheckBox {
+                        text: modelData
+                        width: parent.width - 168
+                        enabled: BoneDisplayController.hasBone
+                        checked: BoneDisplayController.boneGroups.indexOf(modelData) >= 0
+                        onToggled: BoneDisplayController.setGroupMember(modelData, checked)
+                    }
+                    Rectangle {
+                        width: 52; height: 20; radius: 3
+                        color: PropertiesPanelController.headerColor
+                        border.color: PropertiesPanelController.borderColor
+                        Text {
+                            anchors.centerIn: parent
+                            text: BoneDisplayController.isolatedGroup === modelData ? "Show all" : "Isolate"
+                            color: PropertiesPanelController.textColor
+                            font.pixelSize: 9
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: BoneDisplayController.isolateGroup(modelData)
+                        }
+                    }
+                    Rectangle {
+                        width: 20; height: 20; radius: 3
+                        color: PropertiesPanelController.headerColor
+                        border.color: PropertiesPanelController.borderColor
+                        Text { anchors.centerIn: parent; text: "×"; color: PropertiesPanelController.textColor; font.pixelSize: 12 }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: BoneDisplayController.removeGroup(modelData)
+                        }
+                    }
+                }
+            }
+
                 }
             }
 
@@ -5086,7 +5917,7 @@ Rectangle {
                 wrapMode: Text.Wrap
                 font.pixelSize: 10
                 text: root.boneEditStatus
-                color: root.boneEditError ? "#cc4444" : "#3a8c3a"
+                color: root.boneEditError ? toolColors.errorText : toolColors.readyText
             }
         }
     }
@@ -5183,8 +6014,12 @@ Rectangle {
             // Manual category override (#818): the escape hatch for meshes
             // the Auto classifier gets wrong (e.g. a car with detached
             // wheels). Lowercase ids match the CLI --category values.
-            property var sbpCategoryIds: ["auto", "body", "vegetation", "vehicle", "building"]
+            property var sbpCategoryIds: ["auto", "body", "vegetation", "vehicle", "building", "generic"]
             property int sbpCategoryIndex: 0
+            // Generic (#1179): any object, unnamed parts, SAM 2.1 (about a minute).
+            readonly property bool sbpGeneric: sbpCategoryIds[sbpCategoryIndex] === "generic"
+            property var sbpGranularityIds: ["coarse", "medium", "fine"]
+            property int sbpGranularityIndex: 1
 
             Row {
                 spacing: 6; width: parent.width - 16
@@ -5197,11 +6032,37 @@ Rectangle {
                     width: parent.width - 66
                     height: 22
                     font.pixelSize: 11
-                    model: ["Auto (AI)", "Body", "Vegetation", "Vehicle", "Building"]
+                    model: ["Auto (AI)", "Body", "Vegetation", "Vehicle", "Building", "Generic (any object)"]
                     currentIndex: editToolsCol.sbpCategoryIndex
                     onCurrentIndexChanged: editToolsCol.sbpCategoryIndex = currentIndex
                     enabled: !EditModeController.segmentBusy
                 }
+            }
+            Row {
+                visible: editToolsCol.sbpGeneric
+                spacing: 6; width: parent.width - 16
+                Text {
+                    text: "Detail:"
+                    color: PropertiesPanelController.textColor; font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                ThemedComboBox {
+                    width: parent.width - 66
+                    height: 22
+                    font.pixelSize: 11
+                    model: ["Coarse (few big parts)", "Medium", "Fine (small parts)"]
+                    currentIndex: editToolsCol.sbpGranularityIndex
+                    onCurrentIndexChanged: editToolsCol.sbpGranularityIndex = currentIndex
+                    enabled: !EditModeController.segmentBusy
+                }
+            }
+            Text {
+                visible: editToolsCol.sbpGeneric
+                width: parent.width - 16; wrapMode: Text.Wrap
+                font.pixelSize: 9; opacity: 0.75
+                color: PropertiesPanelController.textColor
+                text: "Splits any object into unnamed parts (part_01 = largest) with SAM 2.1. "
+                    + "About a minute; the model (~160 MB) downloads on first use."
             }
 
             Connections {
@@ -5235,7 +6096,8 @@ Rectangle {
                         return
                     editToolsCol.selectByPartStatus = ""
                     EditModeController.selectByPart(
-                        "y", editToolsCol.sbpCategoryIds[editToolsCol.sbpCategoryIndex])
+                        "y", editToolsCol.sbpCategoryIds[editToolsCol.sbpCategoryIndex],
+                        editToolsCol.sbpGranularityIds[editToolsCol.sbpGranularityIndex])
                 }
                 Keys.onPressed: function(event) {
                     if (event.key === Qt.Key_Space || event.key === Qt.Key_Return
@@ -5309,7 +6171,7 @@ Rectangle {
                 visible: editToolsCol.selectByPartStatus.length > 0
                          && !EditModeController.segmentBusy
                 text: editToolsCol.selectByPartStatus
-                color: editToolsCol.selectByPartError ? "#e06c6c"
+                color: editToolsCol.selectByPartError ? toolColors.errorText
                                                        : PropertiesPanelController.textColor
                 font.pixelSize: 9; opacity: 0.85
                 width: parent.width - 16
@@ -5330,7 +6192,7 @@ Rectangle {
                         onClicked: { editToolsCol.softSelOn = !editToolsCol.softSelOn; EditModeController.softSelectionEnabled = editToolsCol.softSelOn }
                     }
                 }
-                Text { text: "Soft Selection"; font.pixelSize: 11; color: PropertiesPanelController.textColor; anchors.verticalCenter: parent.verticalCenter }
+                Text { text: "Soft Selection (proportional editing)"; font.pixelSize: 11; color: PropertiesPanelController.textColor; anchors.verticalCenter: parent.verticalCenter }
             }
 
             // Soft selection radius slider
@@ -5621,7 +6483,7 @@ Rectangle {
                 width: parent.width - 16
                 visible: EditModeController.hasValidationWarnings
                 text: "\u26A0 " + EditModeController.degenerateTriangleCount + " degenerate triangle(s)"
-                color: "#e0a030"; font.pixelSize: 11; font.bold: true
+                color: toolColors.pendingText; font.pixelSize: 11; font.bold: true
                 wrapMode: Text.Wrap
             }
 
@@ -5644,7 +6506,7 @@ Rectangle {
                 width: parent.width - 16
                 visible: EditModeController.editModeActive && !EditModeController.hasValidationWarnings
                 text: "\u2714 No degenerate triangles"
-                color: "#60c060"; font.pixelSize: 10
+                color: toolColors.readyText; font.pixelSize: 10
             }
         }
     }
@@ -6329,6 +7191,13 @@ Rectangle {
                     }
                 }
             }
+            InspectorCheckBox {
+                text: "Auto-isolate channel when painting"
+                checked: TexturePaintController.autoIsolateChannel
+                onToggled: TexturePaintController.autoIsolateChannel = checked
+                ToolTip.visible: hovered
+                ToolTip.text: "Material preview shows only the channel you paint (e.g. roughness) and goes back to what it was when you stop. Turn off to paint against the full material."
+            }
             // Scalar channels are painted grayscale (bright = high); "Bake"
             // collapses the active channel into its real PBR slot under IBL.
             Row {
@@ -6711,7 +7580,7 @@ Rectangle {
                 text: texPaintCol.hasSession
                     ? ("Active texture: " + texPaintCol.sessionRes + "\u00d7" + texPaintCol.sessionRes)
                     : "No texture session \u2014 enable paint or click \"Create / Attach Texture\"."
-                color: texPaintCol.hasSession ? "#60c060" : PropertiesPanelController.textColor
+                color: texPaintCol.hasSession ? toolColors.readyText : PropertiesPanelController.textColor
                 font.pixelSize: 10
                 opacity: texPaintCol.hasSession ? 1.0 : 0.7
                 wrapMode: Text.Wrap
@@ -6810,7 +7679,7 @@ Rectangle {
                             ? Qt.darker(PropertiesPanelController.highlightColor, 1.2)
                             : (layerRowMa.containsMouse ? Qt.lighter(PropertiesPanelController.panelColor, 1.3)
                                                         : PropertiesPanelController.headerColor)
-                        border.color: modelData.active ? PropertiesPanelController.highlightColor
+                        border.color: modelData.active ? toolColors.accent
                                                        : PropertiesPanelController.borderColor
 
                         Row {
@@ -7333,11 +8202,10 @@ Rectangle {
                         width: (parent.width - 8) / 3
                         height: 24
                         radius: 3
-                        color: PropertiesPanelController.pivotMode === modelData.mode
-                            ? PropertiesPanelController.highlightColor
-                            : PropertiesPanelController.inputColor
+                        readonly property bool selected: PropertiesPanelController.pivotMode === modelData.mode
+                        color: selected ? toolColors.light : toolColors.button
                         border.width: 1
-                        border.color: PropertiesPanelController.borderColor
+                        border.color: selected ? toolColors.accent : toolColors.mid
 
                         Text {
                             anchors.centerIn: parent
@@ -8592,19 +9460,19 @@ Rectangle {
                 width: parent.width - 16
                 wrapMode: Text.Wrap
                 font.pixelSize: 10
-                color: "#60c060"
+                color: toolColors.readyText
                 text: ""
 
                 Connections {
                     target: MeshLodController
                     function onGenerationSucceeded(levels) {
-                        lodFeedback.color = "#60c060"
+                        lodFeedback.color = toolColors.readyText
                         lodFeedback.text = levels < 0
                             ? "Auto LOD applied."
                             : levels + " LOD level(s) generated."
                     }
                     function onExportSucceeded(count, directory) {
-                        lodFeedback.color = "#60c060"
+                        lodFeedback.color = toolColors.readyText
                         lodFeedback.text = count + " LOD file(s) saved to " + directory
                     }
                     function onError(msg) {
@@ -8637,15 +9505,23 @@ Rectangle {
 
             // Category id list, index-aligned with partOpsCategoryCombo.
             readonly property var partOpsCategories:
-                ["auto", "body", "vegetation", "vehicle", "building"]
+                ["auto", "body", "vegetation", "vehicle", "building", "generic"]
+            // Generic (#1179): any object, unnamed parts, SAM 2.1 on a worker.
+            readonly property bool partOpsGeneric:
+                partOpsCategories[partOpsCategoryCombo.currentIndex] === "generic"
+            readonly property var partOpsGranularities: ["coarse", "medium", "fine"]
 
             Text {
                 width: parent.width - 16
                 wrapMode: Text.WordWrap
                 color: PropertiesPanelController.textColor
                 font.pixelSize: 11
-                text: "Split the selected mesh into named part submeshes "
-                    + "(head, torso, arms, legs). Undoable."
+                text: partOpsSplitContent.partOpsGeneric
+                    ? "Split the selected mesh (any object) into unnamed part submeshes "
+                      + "(part_01 = largest) with SAM 2.1. About a minute; the model "
+                      + "(~160 MB) downloads on first use. Undoable."
+                    : "Split the selected mesh into named part submeshes "
+                      + "(head, torso, arms, legs). Undoable."
             }
 
             Row {
@@ -8663,6 +9539,27 @@ Rectangle {
                     font.pixelSize: 11
                     model: partOpsSplitContent.partOpsCategories
                     currentIndex: 0
+                    enabled: !PartOpsController.splitBusy
+                }
+            }
+
+            Row {
+                spacing: 6
+                visible: partOpsSplitContent.partOpsGeneric
+                Text {
+                    text: "Detail:"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                ThemedComboBox {
+                    id: partOpsGranularityCombo
+                    width: 140
+                    height: 22
+                    font.pixelSize: 11
+                    model: ["coarse", "medium", "fine"]
+                    currentIndex: 1
+                    enabled: !PartOpsController.splitBusy
                 }
             }
 
@@ -8676,6 +9573,7 @@ Rectangle {
                 id: partOpsAiCheck
                 text: "AI assisted"
                 checked: true
+                visible: !partOpsSplitContent.partOpsGeneric   // generic is AI only
             }
 
             // Thin-shell game assets are single-sided surfaces with no wall
@@ -8693,7 +9591,7 @@ Rectangle {
             // to another section's tree, not this top-level Component).
             Rectangle {
                 id: partOpsSplitBtn
-                property bool clickEnabled: PartOpsController.hasSelection
+                property bool clickEnabled: PartOpsController.hasSelection && !PartOpsController.splitBusy
                 width: Math.min(parent ? parent.width - 16 : 200,
                                 partOpsSplitBtnLabel.implicitWidth + 20)
                 height: 26
@@ -8721,12 +9619,58 @@ Rectangle {
                     onClicked: {
                         partOpsSplitFeedback.color = PropertiesPanelController.textColor
                         partOpsSplitFeedback.text = "Splitting…"
-                        // noModel is the inverse of "AI assisted".
+                        // noModel is the inverse of "AI assisted" (generic is AI only).
                         PartOpsController.splitSelectedIntoParts(
                             "y",
                             partOpsSplitContent.partOpsCategories[partOpsCategoryCombo.currentIndex],
-                            !partOpsAiCheck.checked,
-                            partOpsSolidifyCheck.checked)
+                            !partOpsSplitContent.partOpsGeneric && !partOpsAiCheck.checked,
+                            partOpsSolidifyCheck.checked,
+                            partOpsSplitContent.partOpsGranularities[partOpsGranularityCombo.currentIndex])
+                    }
+                }
+            }
+
+            // Generic split progress (worker thread) + Cancel.
+            Column {
+                width: parent.width - 16
+                spacing: 4
+                visible: PartOpsController.splitBusy
+                Text {
+                    width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 9
+                    color: PropertiesPanelController.textColor
+                    text: PartOpsController.splitDownloading
+                        ? "Downloading the SAM 2.1 model (first use only, ~160 MB)…"
+                        : (PartOpsController.splitTotal > 0
+                            ? ("Segmenting… view " + PartOpsController.splitProgress
+                               + " / " + PartOpsController.splitTotal)
+                            : "Preparing…")
+                }
+                Rectangle {
+                    width: parent.width; height: 6; radius: 3
+                    color: PropertiesPanelController.inputColor
+                    border.color: PropertiesPanelController.borderColor; border.width: 1
+                    Rectangle {
+                        height: parent.height - 2; y: 1; x: 1; radius: 2
+                        color: PropertiesPanelController.highlightColor
+                        readonly property real frac: PartOpsController.splitTotal > 0
+                            ? Math.max(0, Math.min(1, PartOpsController.splitProgress
+                                                      / PartOpsController.splitTotal))
+                            : 0
+                        width: (parent.width - 2) * frac
+                        Behavior on width { NumberAnimation { duration: 120 } }
+                    }
+                }
+                Rectangle {
+                    width: partOpsCancelTxt.implicitWidth + 16; height: 18; radius: 3
+                    color: partOpsCancelMa.containsMouse ? PropertiesPanelController.highlightColor
+                                                         : PropertiesPanelController.headerColor
+                    border.color: PropertiesPanelController.borderColor
+                    Text { id: partOpsCancelTxt; anchors.centerIn: parent; text: "Cancel"
+                           font.pixelSize: 10; color: PropertiesPanelController.textColor }
+                    MouseArea {
+                        id: partOpsCancelMa; anchors.fill: parent; hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: PartOpsController.cancelSplit()
                     }
                 }
             }
@@ -8743,7 +9687,7 @@ Rectangle {
             Connections {
                 target: PartOpsController
                 function onSplitFinished(status, isError) {
-                    partOpsSplitFeedback.color = isError ? "#e06060" : "#60c060"
+                    partOpsSplitFeedback.color = isError ? toolColors.errorText : toolColors.readyText
                     partOpsSplitFeedback.text = status
                 }
                 function onSelectionChanged() {
@@ -8956,7 +9900,7 @@ Rectangle {
                 wrapMode: TextEdit.WordWrap
                 visible: LatticeController.statusText.length > 0
                 text: LatticeController.statusText
-                color: LatticeController.statusIsError ? "#e06060" : PropertiesPanelController.textColor
+                color: LatticeController.statusIsError ? toolColors.errorText : PropertiesPanelController.textColor
                 font.pixelSize: 10
                 opacity: LatticeController.statusIsError ? 1.0 : 0.7
                 // Selectable so a failure message can be COPIED — see mgStatus.
@@ -9122,11 +10066,11 @@ Rectangle {
             Connections {
                 target: PartOpsController
                 function onExplodeFinished(status, isError) {
-                    partOpsEjFeedback.color = isError ? "#e06060" : "#60c060"
+                    partOpsEjFeedback.color = isError ? toolColors.errorText : toolColors.readyText
                     partOpsEjFeedback.text = status
                 }
                 function onJoinFinished(status, isError) {
-                    partOpsEjFeedback.color = isError ? "#e06060" : "#60c060"
+                    partOpsEjFeedback.color = isError ? toolColors.errorText : toolColors.readyText
                     partOpsEjFeedback.text = status
                 }
                 function onSelectionChanged() {
@@ -9194,7 +10138,7 @@ Rectangle {
                     decimateFeedback.text = ""
                 }
                 function onApplied(before, after) {
-                    decimateFeedback.color = "#60c060"
+                    decimateFeedback.color = toolColors.readyText
                     decimateFeedback.text = "Decimated: " + before.toLocaleString() +
                                             " → " + after.toLocaleString() + " triangles"
                 }
@@ -9323,7 +10267,7 @@ Rectangle {
                 width: parent.width - 16
                 wrapMode: Text.Wrap
                 font.pixelSize: 10
-                color: "#60c060"
+                color: toolColors.readyText
                 text: ""
             }
         }
@@ -11339,10 +12283,28 @@ Rectangle {
                 { name: "Plastic (HDR)",        label: "Red",    cat: "HDR",   diff: "#d12e28", spec: "#737373", shin: 32,  alpha: 1.0,  wire: false, unlit: false },
                 { name: "Painted Wood (HDR)",   label: "Wood",   cat: "HDR",   diff: "#945c33", spec: "#1f1a14", shin: 8,   alpha: 1.0,  wire: false, unlit: false },
                 { name: "Skin (HDR-friendly)",  label: "Skin",   cat: "HDR",   diff: "#db9e80", spec: "#2e241e", shin: 12,  alpha: 1.0,  wire: false, unlit: false },
-                { name: "Car Paint (HDR)",      label: "Paint",  cat: "HDR",   diff: "#2e148c", spec: "#e6e6f2", shin: 98,  alpha: 1.0,  wire: false, unlit: false }
+                { name: "Car Paint (HDR)",      label: "Paint",  cat: "HDR",   diff: "#2e148c", spec: "#e6e6f2", shin: 98,  alpha: 1.0,  wire: false, unlit: false },
+                // Stylized GLSL shaders (epic #743) — thumbnails are canvas approximations
+                { name: "Toon",           label: "Toon",     cat: "Stylized", look: "toon",    diff: "#d97340", spec: "#7366a0", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "Toon + Outline", label: "Toon+Line",cat: "Stylized", look: "toonline",diff: "#d97340", spec: "#7366a0", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "Outline",        label: "Outline",  cat: "Stylized", look: "outline", diff: "#ebe6d6", spec: "#0a0a0f", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "Rim Light",      label: "Rim",      cat: "Stylized", look: "rim",     diff: "#8c99bf", spec: "#8cd9ff", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "Matcap",         label: "Matcap",   cat: "Stylized", look: "matcap",  diff: "#e0c7b3", spec: "#2e2429", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "Hologram",       label: "Holo",     cat: "Stylized", look: "holo",    diff: "#33e6ff", spec: "#cdffff", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "X-Ray",          label: "X-Ray",    cat: "Stylized", look: "xray",    diff: "#73ccff", spec: "#e6ffff", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "Gooch",          label: "Gooch",    cat: "Stylized", look: "gooch",   diff: "#999900", spec: "#000e8c", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "Flat Shaded",    label: "Flat",     cat: "Stylized", look: "flat",    diff: "#c7c7cc", spec: "#4d4d57", shin: 0, alpha: 1.0, wire: false, unlit: false },
+                { name: "Vertex Color",   label: "VColor",   cat: "Stylized", look: "vcolor",  diff: "#e64d4d", spec: "#3366e6", shin: 0, alpha: 1.0, wire: false, unlit: false }
             ]
-            property var categories: ["Plastic", "Metal", "Wood", "Glass", "Other", "PBR", "HDR"]
+            property var categories: ["Plastic", "Metal", "Wood", "Glass", "Other", "PBR", "HDR", "Stylized"]
             property string lastApplied: ""
+            // Tunables of the last applied stylized preset (epic #743).
+            property var tunables: []
+            function refreshTunables() {
+                tunables = MaterialPresetLibrary.isStylized(lastApplied)
+                         ? MaterialPresetLibrary.presetTunables(lastApplied) : []
+            }
+            onLastAppliedChanged: refreshTunables()
 
             // Draw one category group
             Repeater {
@@ -11402,7 +12364,93 @@ Rectangle {
                                             var cx = width / 2, cy = height / 2
                                             var r = Math.min(cx, cy) - 1
 
-                                            if (pd.wire) {
+                                            if (pd.look) {
+                                                // Stylized look approximations (epic #743)
+                                                var sw = pd.look
+                                                ctx.save()
+                                                ctx.beginPath()
+                                                ctx.arc(cx, cy, r, 0, Math.PI * 2)
+                                                ctx.clip()
+                                                var lx = cx - r * 0.35, ly = cy - r * 0.40
+                                                if (sw === "toon" || sw === "toonline" || sw === "outline") {
+                                                    var bands = sw === "outline" ? 1 : 3
+                                                    ctx.fillStyle = Qt.darker(pd.diff, 1.0)
+                                                    ctx.fillRect(0, 0, width, height)
+                                                    if (bands > 1) {
+                                                        // concentric light bands off to the light side
+                                                        for (var bi = 0; bi < bands; ++bi) {
+                                                            var br = r * (1.7 - bi * 0.55)
+                                                            ctx.beginPath()
+                                                            ctx.arc(lx - r * 0.1, ly - r * 0.1, br, 0, Math.PI * 2)
+                                                            ctx.fillStyle = Qt.lighter(pd.diff, 0.55 + bi * 0.35)
+                                                            ctx.fill()
+                                                        }
+                                                        ctx.beginPath()
+                                                        ctx.arc(lx + r * 0.05, ly + r * 0.02, r * 0.14, 0, Math.PI * 2)
+                                                        ctx.fillStyle = "#ffffff"
+                                                        ctx.fill()
+                                                    }
+                                                } else if (sw === "rim") {
+                                                    var rg = ctx.createRadialGradient(cx, cy, r * 0.35, cx, cy, r)
+                                                    rg.addColorStop(0, Qt.darker(pd.diff, 1.5))
+                                                    rg.addColorStop(0.7, pd.diff)
+                                                    rg.addColorStop(1, pd.spec)
+                                                    ctx.fillStyle = rg
+                                                    ctx.fillRect(0, 0, width, height)
+                                                } else if (sw === "matcap") {
+                                                    var mg = ctx.createRadialGradient(lx, ly, 1, cx, cy, r * 1.1)
+                                                    mg.addColorStop(0, "#ffffff")
+                                                    mg.addColorStop(0.12, pd.diff)
+                                                    mg.addColorStop(1, pd.spec)
+                                                    ctx.fillStyle = mg
+                                                    ctx.fillRect(0, 0, width, height)
+                                                } else if (sw === "holo" || sw === "xray") {
+                                                    ctx.fillStyle = "#061014"
+                                                    ctx.fillRect(0, 0, width, height)
+                                                    var hg = ctx.createRadialGradient(cx, cy, r * 0.3, cx, cy, r)
+                                                    hg.addColorStop(0, Qt.rgba(0, 0, 0, 0))
+                                                    hg.addColorStop(1, pd.diff)
+                                                    ctx.fillStyle = hg
+                                                    ctx.fillRect(0, 0, width, height)
+                                                    if (sw === "holo") {
+                                                        ctx.fillStyle = Qt.rgba(0, 0, 0, 0.45)
+                                                        for (var yy = 0; yy < height; yy += 4)
+                                                            ctx.fillRect(0, yy, width, 1.5)
+                                                    }
+                                                } else if (sw === "gooch") {
+                                                    var gg = ctx.createLinearGradient(lx, ly, cx + r * 0.6, cy + r * 0.7)
+                                                    gg.addColorStop(0, pd.diff)
+                                                    gg.addColorStop(1, pd.spec)
+                                                    ctx.fillStyle = gg
+                                                    ctx.fillRect(0, 0, width, height)
+                                                } else if (sw === "flat") {
+                                                    // faceted: three flat wedges
+                                                    var tones = [Qt.lighter(pd.diff, 1.15), pd.diff, pd.spec]
+                                                    for (var wi = 0; wi < 3; ++wi) {
+                                                        ctx.beginPath()
+                                                        ctx.moveTo(cx, cy)
+                                                        ctx.arc(cx, cy, r * 1.2, wi * 2.0944 - 1.0, (wi + 1) * 2.0944 - 1.0)
+                                                        ctx.closePath()
+                                                        ctx.fillStyle = tones[wi]
+                                                        ctx.fill()
+                                                    }
+                                                } else if (sw === "vcolor") {
+                                                    var vg = ctx.createLinearGradient(0, 0, width, height)
+                                                    vg.addColorStop(0, pd.diff)
+                                                    vg.addColorStop(0.5, "#4dd966")
+                                                    vg.addColorStop(1, pd.spec)
+                                                    ctx.fillStyle = vg
+                                                    ctx.fillRect(0, 0, width, height)
+                                                }
+                                                ctx.restore()
+                                                if (sw === "toonline" || sw === "outline") {
+                                                    ctx.beginPath()
+                                                    ctx.arc(cx, cy, r - 0.5, 0, Math.PI * 2)
+                                                    ctx.lineWidth = 2
+                                                    ctx.strokeStyle = "#0a0a10"
+                                                    ctx.stroke()
+                                                }
+                                            } else if (pd.wire) {
                                                 // Wireframe sphere
                                                 ctx.save()
                                                 ctx.beginPath()
@@ -11481,8 +12529,13 @@ Rectangle {
                                         onClicked: {
                                             MaterialPresetLibrary.applyPreset(sphereItem.pdata.name)
                                             presetsRoot.lastApplied = sphereItem.pdata.name
+                                            presetsRoot.refreshTunables()
                                         }
                                     }
+                                    ToolTip.visible: sphereArea.containsMouse && !!sphereItem.pdata.look
+                                    ToolTip.text: sphereItem.pdata.look
+                                                ? MaterialPresetLibrary.presetDescription(sphereItem.pdata.name) : ""
+                                    ToolTip.delay: 500
                                 }
 
                                 // Label
@@ -11500,12 +12553,93 @@ Rectangle {
                 }
             }
 
+            // Stylized shader tunables (epic #743): shown for the last applied
+            // stylized preset; edits apply live to every mesh using the preset.
+            Column {
+                width: presetsRoot.width - 16
+                spacing: 4
+                visible: presetsRoot.tunables.length > 0
+
+                Text {
+                    text: presetsRoot.lastApplied + " settings"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 10; font.bold: true
+                }
+
+                Repeater {
+                    model: presetsRoot.tunables
+
+                    Row {
+                        id: tunRow
+                        property var td: modelData
+                        // live readout: the model entry only refreshes on a preset change
+                        property real shown: td.isColour ? 0 : td.value
+                        spacing: 6
+                        width: parent.width
+
+                        Text {
+                            text: tunRow.td.label
+                            color: PropertiesPanelController.textColor
+                            font.pixelSize: 10
+                            width: 92
+                            elide: Text.ElideRight
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Slider {
+                            visible: !tunRow.td.isColour
+                            width: tunRow.td.isColour ? 0 : parent.width - 92 - 44 - 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            from: tunRow.td.min; to: tunRow.td.max
+                            value: tunRow.td.isColour ? 0 : tunRow.td.value
+                            onMoved: {
+                                if (MaterialPresetLibrary.setPresetTunable(
+                                        presetsRoot.lastApplied, tunRow.td.key, value))
+                                    tunRow.shown = value
+                                else
+                                    value = tunRow.shown
+                            }
+                        }
+                        Text {
+                            visible: !tunRow.td.isColour
+                            text: tunRow.td.isColour ? "" : Number(tunRow.shown).toFixed(2)
+                            color: PropertiesPanelController.textColor
+                            font.pixelSize: 10; width: 44
+                            horizontalAlignment: Text.AlignRight
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Rectangle {
+                            visible: tunRow.td.isColour
+                            width: 20; height: 20; radius: 3
+                            color: tunRow.td.isColour ? tunRow.td.value : "transparent"
+                            border.color: PropertiesPanelController.borderColor
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        TextField {
+                            visible: tunRow.td.isColour
+                            width: tunRow.td.isColour ? parent.width - 92 - 20 - 12 : 0
+                            height: 24
+                            font.pixelSize: 11
+                            text: tunRow.td.isColour ? tunRow.td.value : ""
+                            maximumLength: 9
+                            anchors.verticalCenter: parent.verticalCenter
+                            onEditingFinished: {
+                                if (MaterialPresetLibrary.setPresetTunable(
+                                        presetsRoot.lastApplied, tunRow.td.key, text))
+                                    presetsRoot.refreshTunables()
+                                else
+                                    text = tunRow.td.value   // rejected: restore the accepted colour
+                            }
+                        }
+                    }
+                }
+            }
+
             // Feedback
             Text {
                 id: presetFeedback
                 width: presetsRoot.width - 16
                 wrapMode: Text.Wrap; font.pixelSize: 10
-                color: "#60c060"; text: ""
+                color: toolColors.readyText; text: ""
 
                 Connections {
                     target: MaterialPresetLibrary
@@ -11609,7 +12743,7 @@ Rectangle {
                     color: folderBrowseMouse.containsMouse || activeFocus
                         ? Qt.lighter(PropertiesPanelController.inputColor, 1.3)
                         : PropertiesPanelController.inputColor
-                    border.color: activeFocus ? PropertiesPanelController.highlightColor
+                    border.color: activeFocus ? toolColors.accent
                                               : PropertiesPanelController.borderColor
                     border.width: 1
                     Text {
@@ -11638,7 +12772,7 @@ Rectangle {
                 color: browserMouse.containsMouse || activeFocus
                     ? Qt.lighter(PropertiesPanelController.controlBgColor, 1.08)
                     : PropertiesPanelController.controlBgColor
-                border.color: activeFocus ? PropertiesPanelController.highlightColor
+                border.color: activeFocus ? toolColors.accent
                                           : PropertiesPanelController.borderColor
                 border.width: 1
                 Text {
@@ -11723,7 +12857,7 @@ Rectangle {
 
                         Text {
                             text: modelData.severity === "error" ? "\u2718" : "\u26A0"
-                            color: modelData.severity === "error" ? "#e05050" : "#e0a030"
+                            color: modelData.severity === "error" ? "#e05050" : toolColors.pendingText
                             font.pixelSize: 13
                             anchors.verticalCenter: parent.verticalCenter
                         }
@@ -11754,7 +12888,7 @@ Rectangle {
                         assetScanFeedback.text = msg
                     }
                     function onScanFinished(ok, message) {
-                        assetScanFeedback.color = ok ? "#60c060" : "#c06060"
+                        assetScanFeedback.color = ok ? toolColors.readyText : "#c06060"
                         assetScanFeedback.text = message
                     }
                 }
@@ -11811,9 +12945,9 @@ Rectangle {
                                 : modelData.type === "info" ? "\u2139"
                                 : "\u2714"
                             color: modelData.type === "error" ? "#e05050"
-                                 : modelData.type === "warning" ? "#e0a030"
+                                 : modelData.type === "warning" ? toolColors.pendingText
                                  : modelData.type === "info" ? "#5090d0"
-                                 : "#60c060"
+                                 : toolColors.readyText
                             font.pixelSize: 13
                             anchors.verticalCenter: parent.verticalCenter
                         }
@@ -11887,12 +13021,12 @@ Rectangle {
             Text {
                 id: fixFeedback
                 width: parent.width - 16; wrapMode: Text.Wrap
-                font.pixelSize: 10; color: "#60c060"; text: ""
+                font.pixelSize: 10; color: toolColors.readyText; text: ""
 
                 Connections {
                     target: MeshValidator
                     function onFixApplied(msg) {
-                        fixFeedback.color = "#60c060"
+                        fixFeedback.color = toolColors.readyText
                         fixFeedback.text = msg
                     }
                     function onError(msg) {
@@ -11911,23 +13045,111 @@ Rectangle {
         }
     }
 
+    // External panels lay out their controls against the full width of the loader.
+    // Give them the same inset as the inline tool sections, leaving headers full width.
+    component PaddedToolPanel: Column {
+        property alias source: panel.source
+        width: parent ? parent.width : 300
+        padding: 8
+
+        Loader {
+            id: panel
+            width: Math.max(0, parent.width - parent.leftPadding - parent.rightPadding)
+        }
+    }
+
     // ---- Animation Control Content (keyframe editor) ----
     Component {
         id: animControlComponent
 
-        Loader {
-            width: parent ? parent.width : 300
-            source: "qrc:/AnimationControl/AnimationControlPanel.qml"
-        }
+        PaddedToolPanel { source: "qrc:/AnimationControl/AnimationControlPanel.qml" }
     }
 
     // ---- Node Transform Animation Content (#517, own group) ----
     Component {
         id: nodeAnimComponent
 
+        PaddedToolPanel { source: "qrc:/AnimationControl/NodeAnimationPanel.qml" }
+    }
+
+    // ---- DCC-parity tool sections (epic #821): one reusable file, one tool per instance ----
+    Component {
+        id: dccBooleanComponent
+
         Loader {
             width: parent ? parent.width : 300
-            source: "qrc:/AnimationControl/NodeAnimationPanel.qml"
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "boolean"
+        }
+    }
+
+    Component {
+        id: dccRemeshComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "remesh"
+        }
+    }
+
+    Component {
+        id: dccSculptComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "sculpt"
+        }
+    }
+
+    Component {
+        id: dccCurveComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "curve"
+        }
+    }
+
+    Component {
+        id: dccModelingComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "modeling"
+        }
+    }
+
+    Component {
+        id: dccPhysicsComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "physics"
+        }
+    }
+
+    Component {
+        id: dccCameraComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "camera"
+        }
+    }
+
+    Component {
+        id: dccBakeComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "bake"
         }
     }
 
@@ -11935,60 +13157,42 @@ Rectangle {
     Component {
         id: generatorsComponent
 
-        Loader {
-            width: parent ? parent.width : 300
-            source: "qrc:/AnimationControl/GeneratorsPanel.qml"
-        }
+        PaddedToolPanel { source: "qrc:/AnimationControl/GeneratorsPanel.qml" }
     }
 
     // ---- Animation constraints content (#525) ----
     Component {
         id: constraintsComponent
 
-        Loader {
-            width: parent ? parent.width : 300
-            source: "qrc:/AnimationControl/ConstraintsPanel.qml"
-        }
+        PaddedToolPanel { source: "qrc:/AnimationControl/ConstraintsPanel.qml" }
     }
 
     // ---- MetaHuman body correctives content (epic #1095) ----
     Component {
         id: dnaCorrectivesComponent
 
-        Loader {
-            width: parent ? parent.width : 300
-            source: "qrc:/AnimationControl/DnaCorrectivesPanel.qml"
-        }
+        PaddedToolPanel { source: "qrc:/AnimationControl/DnaCorrectivesPanel.qml" }
     }
 
     // ---- Character generator ----
     Component {
         id: characterGeneratorComponent
 
-        Loader {
-            width: parent ? parent.width : 300
-            source: "qrc:/AnimationControl/CharacterGeneratorPanel.qml"
-        }
+        PaddedToolPanel { source: "qrc:/AnimationControl/CharacterGeneratorPanel.qml" }
     }
 
     // ---- Motion graph content (#526) ----
     Component {
         id: motionGraphComponent
 
-        Loader {
-            width: parent ? parent.width : 300
-            source: "qrc:/AnimationControl/MotionGraphPanel.qml"
-        }
+        PaddedToolPanel { source: "qrc:/AnimationControl/MotionGraphPanel.qml" }
     }
 
     // ---- Pose Library Content (#521, own group) ----
     Component {
         id: poseLibraryComponent
 
-        Loader {
-            width: parent ? parent.width : 300
-            source: "qrc:/AnimationControl/PoseLibraryPanel.qml"
-        }
+        PaddedToolPanel { source: "qrc:/AnimationControl/PoseLibraryPanel.qml" }
     }
 
     // ---- Animation Content ----
@@ -12160,7 +13364,7 @@ Rectangle {
                 text: "Experimental: QtMesh T2M is our own model, trained on Kimodo, CMU and CC0 motion. It is much smaller "
                       + "and faster than Kimodo (about 740 MB, seconds per clip), so it is intended for lower-end machines; "
                       + "expect lower quality. One prompt per clip, up to 5 s; root motion is estimated from the feet."
-                color: "#d9a441"; font.pixelSize: 9
+                color: toolColors.pendingText; font.pixelSize: 9
             }
             InspectorButton {
                 visible: t2mBackendRow.isT2M && !KimodoController.t2mReady && !KimodoController.busy
@@ -12195,7 +13399,7 @@ Rectangle {
             Rectangle {
                 width: parent.width - 16; height: 52; radius: 3
                 color: PropertiesPanelController.inputColor
-                border.color: kimodoPromptIn.activeFocus ? PropertiesPanelController.highlightColor
+                border.color: kimodoPromptIn.activeFocus ? toolColors.accent
                                                           : PropertiesPanelController.borderColor
                 TextEdit {
                     id: kimodoPromptIn
@@ -12233,9 +13437,37 @@ Rectangle {
             Row {
                 spacing: 10
                 InspectorCheckBox { id: kimodoRootChk; text: "Root motion"; checked: false }
+                InspectorCheckBox {
+                    id: kimodoLoopChk; text: "Loop"; checked: false; visible: !t2mBackendRow.isT2M
+                    ToolTip.visible: hovered; ToolTip.delay: 500
+                    ToolTip.text: "Make a seamless loop about 'Seconds' long: a cycle is cut from the motion, or the motion is generated again with the same pose pinned at both ends (one prompt)."
+                }
                 InspectorCheckBox { id: kimodoSeedChk; text: "Fixed seed"; checked: false }
                 InspectorIntField { id: kimodoSeed; visible: kimodoSeedChk.checked; from: 0; to: 999999; value: 1
                                      width: 64; accessibleLabel: "Kimodo seed"; anchors.verticalCenter: parent.verticalCenter }
+            }
+            Row {
+                spacing: 6
+                visible: !t2mBackendRow.isT2M
+                InspectorCheckBox {
+                    id: kimodoHandsChk
+                    text: "Hands"
+                    checked: KimodoController.handsEnabled
+                    onToggled: KimodoController.handsEnabled = checked
+                    anchors.verticalCenter: parent.verticalCenter
+                    ToolTip.visible: hovered; ToolTip.delay: 500
+                    ToolTip.text: "Shape the fingers (fist, grip, point, open). Untick for Kimodo's own relaxed hands."
+                }
+                ThemedComboBox {
+                    id: kimodoHandsBox
+                    enabled: KimodoController.handsEnabled
+                    width: 110
+                    model: KimodoController.handModes
+                    currentIndex: Math.max(0, KimodoController.handModes.indexOf(KimodoController.hands))
+                    onActivated: KimodoController.hands = KimodoController.handModes[currentIndex]
+                    ToolTip.visible: hovered; ToolTip.delay: 500
+                    ToolTip.text: "Finger shape (Kimodo itself drives no fingers). auto = from the prompt: punch/fist → fist, grab/hold/carry → grip, point → point, wave/open/clap → open; 'with the right hand' shapes that hand only. relaxed = Kimodo's own hands."
+                }
             }
             Row {
                 spacing: 6
@@ -12247,7 +13479,8 @@ Rectangle {
                         kimodoDuration.commit(); kimodoVariations.commit(); kimodoSeed.commit()
                         KimodoController.generate(kimodoPromptIn.text, kimodoDuration.value, kimodoVariations.value,
                                                   kimodoSeedChk.checked ? kimodoSeed.value : -1,
-                                                  kimodoRootChk.checked, true)   // feet always pinned (foot-contact cleanup)
+                                                  kimodoRootChk.checked, true,   // feet always pinned (foot-contact cleanup)
+                                                  kimodoLoopChk.visible && kimodoLoopChk.checked)
                     }
                 }
                 InspectorButton {
@@ -12268,7 +13501,7 @@ Rectangle {
                 width: parent.width - 16; wrapMode: Text.Wrap
                 text: KimodoController.busy && KimodoController.stage.length > 0
                       ? (t2mBackendRow.isT2M ? "QtMesh T2M: " : "Kimodo: ") + KimodoController.stage + "…" : KimodoController.status
-                color: KimodoController.lastOk ? PropertiesPanelController.textColor : "#e06c6c"
+                color: KimodoController.lastOk ? PropertiesPanelController.textColor : toolColors.errorText
                 font.pixelSize: 10
             }
             Text {
@@ -12399,7 +13632,7 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                 }
 
-                ComboBox {
+                ThemedComboBox {
                     id: speedCombo
                     width: 72; height: 26
                     anchors.verticalCenter: parent.verticalCenter
@@ -12511,7 +13744,7 @@ Rectangle {
                         spacing: 6
                         width: parent.width
 
-                        ComboBox {
+                        ThemedComboBox {
                             id: animAPicker
                             width: (parent.width - 12) / 2
                             height: 24
@@ -12531,7 +13764,7 @@ Rectangle {
                             font.pixelSize: 11
                         }
 
-                        ComboBox {
+                        ThemedComboBox {
                             id: animBPicker
                             width: (parent.width - 12) / 2
                             height: 24
@@ -12579,7 +13812,7 @@ Rectangle {
                         spacing: 6
                         width: parent.width
 
-                        ComboBox {
+                        ThemedComboBox {
                             id: modeCombo
                             width: 100; height: 24
                             model: ["Mix", "Additive", "Override"]
@@ -12751,7 +13984,7 @@ Rectangle {
                                         id: animEdit; visible: false; width: 100
                                         color: PropertiesPanelController.textColor; font.pixelSize: 11
                                         anchors.verticalCenter: parent.verticalCenter; selectByMouse: true
-                                        Rectangle { anchors.fill: parent; anchors.margins: -2; z: -1; color: PropertiesPanelController.inputColor; border.color: PropertiesPanelController.highlightColor; border.width: 1; radius: 2 }
+                                        Rectangle { anchors.fill: parent; anchors.margins: -2; z: -1; color: PropertiesPanelController.inputColor; border.color: toolColors.accent; border.width: 1; radius: 2 }
                                         onEditingFinished: { if (text.length > 0 && text !== modelData.name) PropertiesPanelController.renameAnimation(grp.entity, modelData.name, text); visible = false }
                                         Keys.onEscapePressed: visible = false
                                     }
@@ -12769,7 +14002,7 @@ Rectangle {
                                         Text {
                                             anchors.centerIn: parent; visible: !trashBtn.confirming
                                             text: "🗑"; font.pixelSize: 12
-                                            color: trashMouse.containsMouse ? "#e06c6c"
+                                            color: trashMouse.containsMouse ? toolColors.errorText
                                                  : PropertiesPanelController.textColor
                                         }
                                         MouseArea {
@@ -12783,7 +14016,7 @@ Rectangle {
                                             anchors.centerIn: parent; spacing: 4
                                             visible: trashBtn.confirming
                                             Text {
-                                                text: "✓"; color: "#e06c6c"; font.pixelSize: 13; font.bold: true
+                                                text: "✓"; color: toolColors.errorText; font.pixelSize: 13; font.bold: true
                                                 MouseArea { anchors.fill: parent; anchors.margins: -3
                                                     cursorShape: Qt.PointingHandCursor
                                                     onClicked: {
@@ -13320,7 +14553,7 @@ Rectangle {
                            ? Qt.rgba(PropertiesPanelController.textColor.r,
                                      PropertiesPanelController.textColor.g,
                                      PropertiesPanelController.textColor.b, 0.75)
-                           : "#e06c6c"
+                           : toolColors.errorText
                     Connections {
                         target: LipsyncController
                         function onFinished(ok, message) {
@@ -13959,7 +15192,7 @@ Rectangle {
                             color: Qt.rgba(PropertiesPanelController.highlightColor.r,
                                            PropertiesPanelController.highlightColor.g,
                                            PropertiesPanelController.highlightColor.b, 0.25)
-                            border.color: PropertiesPanelController.highlightColor
+                            border.color: toolColors.accent
                             border.width: 1
                             radius: 2
                         }
@@ -14096,7 +15329,7 @@ Rectangle {
                                 anchors.margins: -2
                                 z: -1
                                 color: PropertiesPanelController.inputColor
-                                border.color: PropertiesPanelController.highlightColor
+                                border.color: toolColors.accent
                                 border.width: 1
                                 radius: 2
                             }
@@ -14197,163 +15430,6 @@ Rectangle {
                     }  // morphRowItem (drag/drop wrapper)
                 }
             }
-        }
-    }
-
-    // ---- Undo History Content ----
-    Component {
-        id: undoHistoryComponent
-
-        Column {
-            width: parent ? parent.width : 200
-            spacing: 0
-
-            property var historyEntries: PropertiesPanelController.undoHistory
-            property int currentIndex: PropertiesPanelController.undoIndex
-
-            // Empty state
-            Text {
-                visible: historyEntries.length === 0
-                text: "No undo history"
-                color: Qt.darker(PropertiesPanelController.textColor, 1.4)
-                font.pixelSize: 11
-                font.italic: true
-                padding: 8
-            }
-
-            // "Clean State" entry (index 0 — before any command)
-            Rectangle {
-                visible: historyEntries.length > 0
-                width: parent.width
-                height: 26
-                color: currentIndex === 0 ? PropertiesPanelController.highlightColor
-                                          : historyCleanMouse.containsMouse ? Qt.lighter(PropertiesPanelController.panelColor, 1.15)
-                                          : "transparent"
-
-                Row {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 8
-                    spacing: 6
-
-                    Text {
-                        text: currentIndex === 0 ? "\u25B6" : ""
-                        color: currentIndex === 0 ? "white" : PropertiesPanelController.textColor
-                        font.pixelSize: 9
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-
-                    Text {
-                        text: "Initial State"
-                        color: currentIndex === 0 ? "white" : Qt.darker(PropertiesPanelController.textColor, 1.2)
-                        font.pixelSize: 11
-                        font.italic: true
-                    }
-                }
-
-                MouseArea {
-                    id: historyCleanMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: PropertiesPanelController.undoToIndex(0)
-                }
-            }
-
-            // Command entries
-            Repeater {
-                model: historyEntries
-
-                Rectangle {
-                    required property var modelData
-                    required property int index
-
-                    width: parent ? parent.width : 200
-                    height: 26
-                    color: {
-                        var isActive = (index < currentIndex)
-                        var isCurrent = (index === currentIndex - 1)
-                        if (isCurrent) return PropertiesPanelController.highlightColor
-                        if (historyEntryMouse.containsMouse) return Qt.lighter(PropertiesPanelController.panelColor, 1.15)
-                        if (!isActive) return Qt.darker(PropertiesPanelController.panelColor, 1.05)
-                        return "transparent"
-                    }
-
-                    Row {
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: parent.left
-                        anchors.leftMargin: 8
-                        spacing: 6
-
-                        Text {
-                            text: (index === currentIndex - 1) ? "\u25B6" : ""
-                            color: (index === currentIndex - 1) ? "white" : PropertiesPanelController.textColor
-                            font.pixelSize: 9
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-
-                        Text {
-                            text: modelData.text || ("Command " + (index + 1))
-                            color: {
-                                var isActive = (index < currentIndex)
-                                var isCurrent = (index === currentIndex - 1)
-                                if (isCurrent) return "white"
-                                if (!isActive) return Qt.darker(PropertiesPanelController.textColor, 1.4)
-                                return PropertiesPanelController.textColor
-                            }
-                            font.pixelSize: 11
-                        }
-                    }
-
-                    MouseArea {
-                        id: historyEntryMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: PropertiesPanelController.undoToIndex(index + 1)
-                    }
-                }
-            }
-
-            // Separator
-            Rectangle {
-                visible: historyEntries.length > 0
-                width: parent.width
-                height: 1
-                color: PropertiesPanelController.borderColor
-            }
-
-            // Clear History button
-            Rectangle {
-                visible: historyEntries.length > 0
-                width: parent.width - 16
-                height: 26
-                anchors.horizontalCenter: parent.horizontalCenter
-                radius: 3
-                color: clearHistoryMouse.pressed ? Qt.darker(PropertiesPanelController.headerColor, 1.2)
-                     : clearHistoryMouse.containsMouse ? Qt.lighter(PropertiesPanelController.headerColor, 1.2)
-                     : PropertiesPanelController.headerColor
-                border.color: PropertiesPanelController.borderColor
-                border.width: 1
-
-                Text {
-                    anchors.centerIn: parent
-                    text: "Clear History"
-                    color: PropertiesPanelController.textColor
-                    font.pixelSize: 11
-                }
-
-                MouseArea {
-                    id: clearHistoryMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: PropertiesPanelController.clearUndoHistory()
-                }
-            }
-
-            // Bottom padding
-            Item { width: 1; height: 8 }
         }
     }
 

@@ -1070,6 +1070,18 @@ TEST_F(CLIPipelineCmdTest, CmdTurntable_RejectsInvalidSequencePattern)
     EXPECT_EQ(CLIPipeline::cmdTurntable(args.argc(), args.argv()), 2);
 }
 
+TEST_F(CLIPipelineCmdTest, CmdTurntable_RejectsStarWidthInSequencePattern)
+{
+    // "%*d" reads TWO int arguments, but snprintf receives one frame index.
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const QByteArray meshArg = writeMinimalObj(tmp.path(), "turntable_star_seq.obj").toUtf8();
+    TestArgv args({"qtmesh", "turntable", meshArg.constData(),
+                   "-o", tmp.filePath("frame_%*d.png").toUtf8().constData(),
+                   "--frames", "2"});
+    EXPECT_EQ(CLIPipeline::cmdTurntable(args.argc(), args.argv()), 2);
+}
+
 TEST_F(CLIPipelineCmdTest, CmdTurntable_MinimalObjSingleFrameWritesOnePng)
 {
     QTemporaryDir tmp;
@@ -2467,6 +2479,27 @@ TEST_F(CLIPipelineCmdTest, CmdPose_CountExportWithPrintfPattern)
     removeObjAndMtl(QDir::tempPath() + "/cli_pose_pattern_00.obj");
     removeObjAndMtl(QDir::tempPath() + "/cli_pose_pattern_01.obj");
     removeObjAndMtl(QDir::tempPath() + "/cli_pose_pattern_02.obj");
+}
+
+TEST_F(CLIPipelineCmdTest, CmdPose_RejectsNonIntegerPrintfPattern)
+{
+    // The -o pattern goes to snprintf with one int: "%s" would read a pointer
+    // that was never passed. It must be refused before anything is written.
+    const QString sourceFile = testDataDir() + "/Twist Dance.fbx";
+    ASSERT_TRUE(QFile::exists(sourceFile)) << "Test data not found: " << sourceFile.toStdString();
+    const QByteArray animName = firstAnimationNameForFile(sourceFile);
+    ASSERT_FALSE(animName.isEmpty()) << "Could not discover animation name";
+    QByteArray sourceBa = sourceFile.toUtf8();
+
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const QByteArray patternBa = tmp.filePath("cli_pose_bad_%s.obj").toUtf8();
+    TestArgv args({"qtmesh", "pose", sourceBa.constData(),
+                   "--animation", animName.constData(),
+                   "--count", "2",
+                   "-o", patternBa.constData()});
+    EXPECT_EQ(CLIPipeline::cmdPose(args.argc(), args.argv()), 1);
+    EXPECT_TRUE(QDir(tmp.path()).entryList(QDir::Files).isEmpty());
 }
 
 TEST_F(CLIPipelineCmdTest, CmdPose_CountExportWithoutPatternAddsFrameSuffix)

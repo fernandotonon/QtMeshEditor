@@ -1,4 +1,5 @@
 #include "AIAssistManager.h"
+#include <QJSEngine>
 
 #include "GamificationManager.h"
 #include "NormalMapGenerator.h"
@@ -79,7 +80,12 @@ AIAssistManager* AIAssistManager::instance()
 
 AIAssistManager* AIAssistManager::qmlInstance(QQmlEngine*, QJSEngine*)
 {
-    return instance();
+    // The engine owns whatever a singleton factory returns unless told
+    // otherwise, and deletes it with the engine: the process-wide instance
+    // would then dangle for the next engine / MainWindow (Qt 6.12 crash).
+    auto* obj = instance();
+    QJSEngine::setObjectOwnership(obj, QJSEngine::CppOwnership);
+    return obj;
 }
 
 bool AIAssistManager::isAvailable() const
@@ -199,9 +205,15 @@ PbrMapSynthResult AIAssistManager::synthesizePbrMaps(const QString& albedoPath,
         && wantHave(opts.generateHeight, heightOut)) {
         out.ok = true;
         out.fromCache = true;
-        if (opts.generateNormal)    out.normalPath = normalOut;
-        if (opts.generateRoughness) out.roughnessPath = roughOut;
-        if (opts.generateHeight)    out.heightPath = heightOut;
+        if (opts.generateNormal) {
+            out.normalPath = normalOut;
+        }
+        if (opts.generateRoughness) {
+            out.roughnessPath = roughOut;
+        }
+        if (opts.generateHeight) {
+            out.heightPath = heightOut;
+        }
         emit synthesisCompleted(out.toVariantMap());
         return out;
     }

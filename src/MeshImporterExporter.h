@@ -62,7 +62,7 @@ public:
     // crashes the GL context when a modal QFileDialog is opened with
     // `parent=nullptr` from inside an active Ogre render loop —
     // passing the MainWindow keeps the modal cycle deterministic.
-    static QString exporter(const Ogre::SceneNode *_sn, QWidget* parent = nullptr);
+    static QString exporter(const Ogre::SceneNode *_sn, QObject* parent = nullptr);
     static int exporter(const Ogre::SceneNode *_sn, const QString &_uri, const QString &_format,
                         bool stripAnimations = false);
     static QString formatFileURI(const QString &_uri, const QString &_format);
@@ -89,6 +89,18 @@ public:
     /// be re-applied. (Chunk 4b: Edit Mode topology ops use this to
     /// preserve bump mapping after subdivide / extrude / etc.)
     static void applyNormalMapsToEntity(const Ogre::Entity* entity);
+    // Overwrites the mesh's VES_TANGENT (float4) values with robust tangents
+    // (MeshGenBaker::computeTangents). Returns how many vertices had a zero
+    // tangent before — what Ogre's buildTangentVectors leaves on vertices
+    // whose faces are all tiny in UV space, rendered as black spots.
+    static int recomputeTangentsRobust(Ogre::Mesh* mesh);
+
+    // True when an image bound to the `metallic` slot is a plain greyscale
+    // METALLIC map (R == G == B everywhere sampled, e.g. an FBX Stingray
+    // import) rather than the packed metallic-roughness map (.r=AO,
+    // .g=roughness, .b=metallic) the slot normally holds. A null image is not
+    // scalar (the packed contract applies). Exposed for tests.
+    static bool metallicMapLooksScalar(const QImage& image);
 
     /// Register a directory for mesh sidecars and Assimp texture lookup.
     static void registerImportResourceDirectory(const QString& absoluteDir);

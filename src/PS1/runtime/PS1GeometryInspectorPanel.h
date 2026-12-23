@@ -3,14 +3,9 @@
 
 #include <QAbstractTableModel>
 #include <QSortFilterProxyModel>
-#include <QWidget>
 
 #include "PS1CapturedAssets.h"
 
-class QLabel;
-class QLineEdit;
-class QToolButton;
-class QTableView;
 
 /**
  * Qt table model exposing `PS1CapturedAssets` rows to the inspector
@@ -47,8 +42,8 @@ public:
 
     explicit PS1GeometryInspectorModel(PS1CapturedAssets *store, QObject *parent = nullptr);
 
-    int rowCount(const QModelIndex &parent = {}) const override;
-    int columnCount(const QModelIndex &parent = {}) const override;
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    int columnCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
     QVariant headerData(int section, Qt::Orientation orientation,
                         int role = Qt::DisplayRole) const override;
@@ -85,11 +80,11 @@ class PS1GeometryInspectorFilter : public QSortFilterProxyModel
 public:
     explicit PS1GeometryInspectorFilter(QObject *parent = nullptr);
 
-    void setShowTextured(bool show);
-    void setShowColored(bool show);
-    void setShowInstanced(bool show);
-    void setHideDiscarded(bool hide);
-    void setSearchText(const QString &text);
+    Q_INVOKABLE void setShowTextured(bool show);
+    Q_INVOKABLE void setShowColored(bool show);
+    Q_INVOKABLE void setShowInstanced(bool show);
+    Q_INVOKABLE void setHideDiscarded(bool hide);
+    Q_INVOKABLE void setSearchText(const QString &text);
 
     bool showTextured() const { return m_showTextured; }
     bool showColored() const { return m_showColored; }
@@ -107,69 +102,4 @@ private:
     QString m_searchText;
 };
 
-/**
- * Geometry Inspector dock body (#426). Holds the table + filter chips
- * + counts header. Sits inside `PS1RipSessionWindow` as a `QDockWidget`.
- *
- * Click semantics:
- * - Single click → emits `highlightRow(rowIndex)` so the session
- *   window can drive the editor `SelectionSet` to the matching
- *   SubEntity.
- * - Right click → context menu with Hide/Show submesh, Promote to
- *   permanent entity, Discard. Each action emits a typed signal so
- *   the session window owns the actual scene mutation.
- *
- * The panel is dumb about scene state: it only reads from
- * `PS1CapturedAssets` and emits intent signals. This keeps the
- * Qt UI testable in isolation from Ogre.
- */
-class PS1GeometryInspectorPanel : public QWidget
-{
-    Q_OBJECT
-
-public:
-    explicit PS1GeometryInspectorPanel(PS1CapturedAssets *store, QWidget *parent = nullptr);
-
-    /** Force a refresh of the counts header. Called from the session
-     *  window after it observes `captureSetChanged()` via the store. */
-    void refreshHeader();
-
-    /** Test/UI accessors. */
-    QTableView *tableView() const { return m_tableView; }
-    PS1GeometryInspectorFilter *filter() const { return m_filter; }
-    PS1GeometryInspectorModel *model() const { return m_model; }
-
-signals:
-    /** Fires on row activation. `rowIndex` is 1-based (matches the
-     *  `#` column). */
-    void highlightRow(int rowIndex);
-    /** Right-click menu actions. */
-    void hideSubmeshRequested(int rowIndex);
-    void showSubmeshRequested(int rowIndex);
-    void promoteRowRequested(int rowIndex);
-    void discardRowRequested(int rowIndex);
-
-private slots:
-    void onActivated(const QModelIndex &index);
-    void onCustomMenu(const QPoint &pos);
-    void onCaptureSetChanged();
-
-private:
-    /** Maps the proxy row at `viewPoint` to the underlying
-     *  CapturedAssetRow's 1-based index. Returns 0 when no row
-     *  is under the point. */
-    int rowIndexAtView(const QPoint &viewPoint) const;
-
-    PS1CapturedAssets *m_store = nullptr;
-    PS1GeometryInspectorModel *m_model = nullptr;
-    PS1GeometryInspectorFilter *m_filter = nullptr;
-    QTableView *m_tableView = nullptr;
-    QLabel *m_countsLabel = nullptr;
-    QLineEdit *m_searchEdit = nullptr;
-    QToolButton *m_chipTextured = nullptr;
-    QToolButton *m_chipColored = nullptr;
-    QToolButton *m_chipInstanced = nullptr;
-    QToolButton *m_chipVisible = nullptr;
-};
-
-#endif // PS1GEOMETRYINSPECTORPANEL_H
+#endif

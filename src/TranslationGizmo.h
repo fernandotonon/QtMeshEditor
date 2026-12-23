@@ -15,8 +15,10 @@ namespace Ogre
 class TranslationGizmo
 {
 public:
-    TranslationGizmo( Ogre::SceneNode* linkNode, const Ogre::String &name = "Axis", Ogre::Real scale = 1.0f, bool leftHandCs = false);
-    ~TranslationGizmo();
+    explicit TranslationGizmo( Ogre::SceneNode* linkNode, const Ogre::String &name = "Axis", Ogre::Real scale = 1.0f, bool leftHandCs = false);
+    virtual ~TranslationGizmo();
+    TranslationGizmo(const TranslationGizmo&) = delete;
+    TranslationGizmo& operator=(const TranslationGizmo&) = delete;
 
     // Accessors
     bool isLeftHandCS(void) const;

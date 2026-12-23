@@ -24,7 +24,7 @@ QString stem(QString w)
     // Light English stemmer: enough to make "rigging" meet "rig" and
     // "materials" meet "material"; deliberately conservative.
     if (w.size() > 5 && w.endsWith(QLatin1String("ation"))) return w.left(w.size() - 5) + QLatin1String("ate");
-    if (w.size() > 4 && w.endsWith(QLatin1String("ing")))   { w.chop(3); if (w.size() > 2 && w[w.size()-1] == w[w.size()-2]) w.chop(1); return w; }
+    if (w.size() > 4 && w.endsWith(QLatin1String("ing")))   { w.chop(3); if (w.size() > 2 && w[w.size()-1] == w[w.size()-2]) { w.chop(1); } return w; }
     if (w.size() > 4 && w.endsWith(QLatin1String("ies")))   return w.left(w.size() - 3) + QLatin1String("y");
     if (w.size() > 3 && w.endsWith(QLatin1String("ed")))    { w.chop(2); return w; }
     if (w.size() > 3 && w.endsWith(QLatin1String("es")) && !w.endsWith(QLatin1String("ses"))) { w.chop(2); return w; }

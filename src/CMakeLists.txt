@@ -2,8 +2,9 @@
 #  adding the files
 ##############################################################
 
+add_subdirectory(Studio EXCLUDE_FROM_ALL)
+
 set(SRC_FILES
-about.cpp
 AppConsoleLog.cpp
 AppLaunchHandler.cpp
 AnimationBlender.cpp
@@ -12,29 +13,36 @@ CurveEditModel.cpp
 CurveResampler.cpp
 main.cpp
 Manager.cpp
-material.cpp
 MaterialEditorQML.cpp
 mainwindow.cpp
+CanvasWorkflow.cpp
+CanvasWorkspace.cpp
+PlatformShell.cpp
+StudioModelLibrary.cpp
+CanvasPlanner.cpp
 MeshTransform.cpp
 OgreWidget.cpp
 QtInputManager.cpp
 SpaceCamera.cpp
 SkeletonDebug.cpp
+BoneDisplay.cpp
+BoneDisplayController.cpp
+EnvelopeWeights.cpp
+EnvelopeController.cpp
 SkeletonTransform.cpp
 SkeletonEditor.cpp
+RigOps.cpp
 MeshImporterExporter.cpp
 MeshDracoEncoder.cpp
 EditorViewport.cpp
-ViewportTitleBar.cpp
 RotationGizmo.cpp
 TranslationGizmo.cpp
 ScaleGizmo.cpp
 BevelGizmo.cpp
 TransformOperator.cpp
-PrimitivesWidget.cpp
 PrimitiveObject.cpp
 ViewportGrid.cpp
-AnimationWidget.cpp
+AnimationOverlays.cpp
 SelectionSet.cpp
 LightManager.cpp
 LightRigLibrary.cpp
@@ -51,9 +59,9 @@ SceneLightingController.cpp
 ShadowController.cpp
 SceneLightsIO.cpp
 SceneLightsCLI.cpp
+AIAgentCLI.cpp
 SelectionBoxObject.cpp
 ObjectItemModel.cpp
-MaterialComboDelegate.cpp
 MaterialHighlighter.cpp
 QMLMaterialHighlighter.cpp
 LLMWorker.cpp
@@ -61,9 +69,10 @@ LLMManager.cpp
 OnnxRuntimeSettings.cpp
 ModelDownloader.cpp
 ModelFetch.cpp
-LLMSettingsWidget.cpp
 MCPServer.cpp
-MCPSettingsDialog.cpp
+MCPServerRig.cpp
+MCPServerSceneOps.cpp
+MCPServerAgent.cpp
 SentryReporter.cpp
 BoneWeightOverlay.cpp
 NormalVisualizer.cpp
@@ -87,7 +96,6 @@ MeshInfoOverlay.cpp
 RTShaderHelper.cpp
 ViewCube/ViewCubeController.cpp
 SDWorker.cpp
-SdCliHelper.cpp
 SDManager.cpp
 UndoManager.cpp
 SubMeshTransform.cpp
@@ -109,8 +117,10 @@ commands/NodeAnimCommands.cpp
 commands/PoseLibraryCommands.cpp
 commands/SkeletonResolver.cpp
 commands/ComputeSkinWeightsCommand.cpp
+commands/EnvelopeDocCommand.cpp
 commands/AutoRigCommand.cpp
 commands/SplitMeshCommand.cpp
+commands/SubMeshCommands.cpp
 commands/ReplaceEntityMeshCommand.cpp
 commands/LatticeCommands.cpp
 commands/ExplodePartsCommand.cpp
@@ -127,11 +137,17 @@ SceneTreeModel.cpp
 ThemeManager.cpp
 BatchExporter.cpp
 MaterialPresetLibrary.cpp
+StylizedShaders.cpp
 PaintChannelPresets.cpp
+MaterialPreviewState.cpp
+MaterialPreviewPresets.cpp
+MaterialPreviewPaintLink.cpp
 SymmetryMirrorMap.cpp
 MeshLodController.cpp
 MeshOptimizerLod.cpp
 ExportOptimizer.cpp
+MeshQuality.cpp
+GltfMeshQuality.cpp
 UvUnwrap.cpp
 UvUnwrapController.cpp
 UvProject.cpp
@@ -187,6 +203,15 @@ CreatureMotionRetarget.cpp
 MotionComposer.cpp
 MotionGenerator.cpp
 MeshSegmenter.cpp
+GenericSeg/TriangleBvh.cpp
+GenericSeg/SegMesh.cpp
+GenericSeg/MeshRaster.cpp
+GenericSeg/ShapeDiameter.cpp
+GenericSeg/Leiden.cpp
+GenericSeg/GraphCut.cpp
+GenericSeg/GenericSegmenter.cpp
+GenericSeg/SamMasks.cpp
+GenericSeg/SamMaskProvider.cpp
 MeshDepthRenderer.cpp
 MultiViewTextureBaker.cpp
 ProjectionPainter.cpp
@@ -208,6 +233,7 @@ TexturePaintBuffer.cpp
 TexturePaintController.cpp
 VertexColorBaker.cpp
 VATBaker.cpp
+BoneTextureBaker.cpp
 VATBakerController.cpp
 VATShaderEmitter.cpp
 IsometricSpritesController.cpp
@@ -247,6 +273,7 @@ CharacterGen/HairImport.cpp
 CharacterGen/EyeTexture.cpp
 CharacterGen/Eyelashes.cpp
 CharacterGen/LidClose.cpp
+CharacterGen/MouthMorphRepair.cpp
 CharacterGen/Clothing.cpp
 CharacterGen/PhotoAppearance.cpp
 CharacterGen/PhotoCharacter.cpp
@@ -257,6 +284,7 @@ CharacterGen/CharacterCLI.cpp
 DNA/DnaScene.cpp
 DNA/DnaCLI.cpp
 BodyFromPhoto/SamBodyPredictor.cpp
+BodyFromPhoto/SamBodyHands.cpp
 BodyFromPhoto/BodyFromPhotoCLI.cpp
 BodyFromPhoto/SamBodyMotion.cpp
 BodyFromPhoto/SamBodyRetarget.cpp
@@ -269,6 +297,8 @@ AIMotion/AIMotionCLI.cpp
 AIMotion/MotionSceneApply.cpp
 AIMotion/KimodoController.cpp
 AIMotion/KimodoMath.cpp
+AIMotion/KimodoLoop.cpp
+AIMotion/HandShapes.cpp
 AIMotion/KimodoTextEncoder.cpp
 AIMotion/KimodoNative.cpp
 AIMotion/QtMeshT2M.cpp
@@ -281,6 +311,7 @@ DNA/DnaCorrectiveManager.cpp
 Mocap/VideoFrameSource.cpp
 Mocap/OneEuroFilter.cpp
 Mocap/FaceCapMapper.cpp
+Mocap/FaceExpressionCalibration.cpp
 Mocap/FaceCapPose.cpp
 Mocap/FaceCapGeom.cpp
 Mocap/FaceCapPredictor.cpp
@@ -297,18 +328,29 @@ commands/RecordMocapClipCommand.cpp
 commands/LipsyncClipCommand.cpp
 ApplyAtlas.cpp
 EmbeddedTextureCache.cpp
+GlbImageEmbed.cpp
+WebPImage.cpp
 NormalMapGenerator.cpp
 ImageTo3D/MarchingCubes.cpp
 ImageTo3D/MeshRefine.cpp
 ImageTo3D/MeshGenCleanup.cpp
 ImageTo3D/MeshGenBaker.cpp
+ImageTo3D/PartUnwrap.cpp
+ImageTo3D/PillowResample.cpp
 ImageTo3D/MeshGenPredictor.cpp
+ImageTo3D/CloudSettings.cpp
+ImageTo3D/CloudProvider.cpp
+ImageTo3D/CloudProviders.cpp
+ImageTo3D/MeshyPredictor.cpp
+ImageTo3D/RodinPredictor.cpp
 ImageTo3D/GameReadyPresets.cpp
 ImageTo3D/TripoSGPredictor.cpp
 ImageTo3D/TripoSplatPredictor.cpp
 ImageTo3D/SplatToMesh.cpp
 ImageTo3D/Trellis2Interchange.cpp
 ImageTo3D/Trellis2Bake.cpp
+ImageTo3D/ShapeGuide.cpp
+ImageTo3D/ShapeGuideScene.cpp
 ImageTo3D/Trellis2Predictor.cpp
 ImageTo3D/MeshGenBuilder.cpp
 ImageTo3D/MeshGenController.cpp
@@ -329,34 +371,38 @@ MeshValidator.cpp
 MeshWeldOps.cpp
 AIChatManager.cpp
 AIAgentManager.cpp
+AIAgentVerifier.cpp
+AIModelLifecycle.cpp
+AIVisualInspection.cpp
+AIAgentWorkflows.cpp
+AssetBatch.cpp
 AIAgentTypes.cpp
 AICapabilityRegistry.cpp
 AIToolRouter.cpp
 AIModelCatalog.cpp
 AppStorage.cpp
 WelcomeScreenController.cpp
-WelcomeDialog.cpp
+QtMeshEcosystem.cpp
+QtMeshId.cpp
 ScanConfig.cpp
 ScanEngine.cpp
+ScanBake.cpp
+SculptController.cpp
 PlatformProfile.cpp
 QtMeshCloudClient.cpp
 CloudCredentialStore.cpp
 CloudUploadPlanner.cpp
-CloudAccountMenuButton.cpp
 DependencyResolver.cpp
 ProjectPackager.cpp
 QtMeshCloudSession.cpp
 GamificationTypes.cpp
 GamificationEventQueue.cpp
 GamificationManager.cpp
-GamificationToast.cpp
-CloudUploadDialog.cpp
 CloudProjectsController.cpp
 CloudDeepLink.cpp
 CloudUploadProgress.cpp
 CloudCLIPipeline.cpp
 FeedbackDiagnostics.cpp
-FeedbackDialog.cpp
 FeedbackPromptController.cpp
 FeedbackReportHelper.cpp
 AssetBrowserController.cpp
@@ -369,10 +415,40 @@ EditModeController.cpp
 EditorModeController.cpp
 HalfEdgeMesh.cpp
 SubMeshOps.cpp
+SceneOps.cpp
 PartOpsMesh.cpp
 PartOpsScene.cpp
 PartOpsController.cpp
 LatticeDeformer.cpp
+VertexShading.cpp
+VertexPaintOps.cpp
+VertexPalette.cpp
+VertexBake.cpp
+MapBaker.cpp
+ModelingOps.cpp
+ProceduralTools.cpp
+PhysicsSim.cpp
+ClothSim.cpp
+Ragdoll.cpp
+PhysicsScene.cpp
+PhysicsCLI.cpp
+ModelingScene.cpp
+ModelingCLI.cpp
+CameraObjects.cpp
+DccToolsController.cpp
+CurveObjects.cpp
+TextMesh.cpp
+TextCLI.cpp
+SequenceCLI.cpp
+MeshBoolean.cpp
+MeshBooleanOps.cpp
+MeshBooleanCLI.cpp
+MCPServerDcc.cpp
+MapBakerCLI.cpp
+VertexPaintController.cpp
+commands/VertexPaintCommands.cpp
+VertexPaintCLI.cpp
+MCPServerVertexPaint.cpp
 LatticeController.cpp
 )
 
@@ -384,13 +460,11 @@ CurveResampler.h
 ConsoleLogSanitize.h
 GlobalDefinitions.h
 Euler.h
-about.h
 AppConsoleLog.h
 AppLaunchHandler.h
 AppSettingsKeys.h
 mainwindow.h
 Manager.h
-material.h
 MaterialEditorQML.h
 MeshTransform.h
 OgreWidget.h
@@ -404,17 +478,16 @@ SkeletonEditor.h
 MeshImporterExporter.h
 MeshDracoEncoder.h
 EditorViewport.h
-ViewportTitleBar.h
+EditorActions.h
 RotationGizmo.h
 TranslationGizmo.h
 ScaleGizmo.h
 BevelGizmo.h
 TransformOperator.h
-PrimitivesWidget.h
 PrimitiveObject.h
 ViewportGrid.h
 ViewportSettingsKeys.h
-AnimationWidget.h
+AnimationOverlays.h
 SelectionSet.h
 LightManager.h
 LightRigLibrary.h
@@ -426,7 +499,6 @@ ShadowController.h
 SceneLightsIO.h
 SelectionBoxObject.h
 ObjectItemModel.h
-MaterialComboDelegate.h
 MaterialHighlighter.h
 QMLMaterialHighlighter.h
 LLMWorker.h
@@ -434,9 +506,7 @@ LLMManager.h
 OnnxRuntimeSettings.h
 ModelDownloader.h
 ModelFetch.h
-LLMSettingsWidget.h
 MCPServer.h
-MCPSettingsDialog.h
 SentryReporter.h
 BoneWeightOverlay.h
 NormalVisualizer.h
@@ -472,10 +542,16 @@ SceneTreeModel.h
 ThemeManager.h
 BatchExporter.h
 MaterialPresetLibrary.h
+StylizedShaders.h
 PaintChannelPresets.h
+MaterialPreviewState.h
+MaterialPreviewPresets.h
+MaterialPreviewPaintLink.h
 MeshLodController.h
 MeshOptimizerLod.h
 ExportOptimizer.h
+MeshQuality.h
+GltfMeshQuality.h
 UvUnwrap.h
 UvUnwrapController.h
 UvProject.h
@@ -488,6 +564,8 @@ QuadRetopo.h
 QuadRetopoController.h
 SkinWeights.h
 SkinWeightsPost.h
+EnvelopeWeights.h
+EnvelopeController.h
 BoneNamingMap.h
 PoseMirror.h
 WeightPaintOps.h
@@ -509,6 +587,15 @@ PhotoDepth.h
 TextureInpaint.h
 MotionGenerator.h
 MeshSegmenter.h
+GenericSeg/TriangleBvh.h
+GenericSeg/SegMesh.h
+GenericSeg/MeshRaster.h
+GenericSeg/ShapeDiameter.h
+GenericSeg/Leiden.h
+GenericSeg/GraphCut.h
+GenericSeg/GenericSegmenter.h
+GenericSeg/SamMasks.h
+GenericSeg/SamMaskProvider.h
 MeshDepthRenderer.h
 MultiViewTextureBaker.h
 ProjectionPainter.h
@@ -533,6 +620,8 @@ TexturePaintController.h
 VertexColorBaker.h
 ApplyAtlas.h
 EmbeddedTextureCache.h
+GlbImageEmbed.h
+WebPImage.h
 NormalMapGenerator.h
 MemoryEstimator.h
 DrawCallAnalyzer.h
@@ -541,22 +630,57 @@ MeshDecimator.h
 MeshDecimatorController.h
 PartOpsController.h
 LatticeDeformer.h
+VertexShading.h
+VertexPaintOps.h
+VertexPalette.h
+VertexBake.h
+MapBaker.h
+ModelingOps.h
+ProceduralTools.h
+PhysicsSim.h
+ClothSim.h
+Ragdoll.h
+PhysicsScene.h
+PhysicsCLI.h
+ModelingScene.h
+ModelingCLI.h
+CameraObjects.h
+DccToolsController.h
+CurveObjects.h
+TextMesh.h
+TextCLI.h
+SequenceCLI.h
+MeshBoolean.h
+MeshBooleanOps.h
+MeshBooleanCLI.h
+MapBakerCLI.h
+VertexPaintController.h
+commands/VertexPaintCommands.h
+VertexPaintCLI.h
 LatticeController.h
 commands/LatticeCommands.h
 MeshValidator.h
 MeshWeldOps.h
 AIChatManager.h
-ClickFocusFilter.h
-NativeMessageBoxGuard.h
 AIAgentManager.h
+AIAgentCLI.h
+AIAgentVerifier.h
+AIModelLifecycle.h
+AIVisualInspection.h
+AIAgentWorkflows.h
+AssetBatch.h
 AIAgentTypes.h
 AICapabilityRegistry.h
 AIToolRouter.h
 AIModelCatalog.h
 WelcomeScreenController.h
-WelcomeDialog.h
+QtMeshEcosystem.h
+QtMeshId.h
+AppBranding.h
 ScanConfig.h
 ScanEngine.h
+ScanBake.h
+SculptController.h
 PlatformProfile.h
 QtMeshCloudClient.h
 CloudCredentialStore.h
@@ -567,15 +691,12 @@ QtMeshCloudSession.h
 GamificationTypes.h
 GamificationEventQueue.h
 GamificationManager.h
-GamificationToast.h
-CloudUploadDialog.h
 CloudProjectsController.h
 CloudDeepLink.h
 CloudUploadProgress.h
 CloudCLIPipeline.h
 FeedbackPrefill.h
 FeedbackDiagnostics.h
-FeedbackDialog.h
 FeedbackPromptController.h
 FeedbackReportHelper.h
 AssetBrowserController.h
@@ -853,26 +974,21 @@ else()
     message(STATUS "OGRE Codec_Assimp not found, using built-in Assimp integration")
 endif()
 
-# Cloud session secrets are stored in QSettings (see CloudCredentialStore.cpp).
-# The platform secret stores are no longer the backend, but the migration path
-# still does a ONE-TIME read of the OS store to carry over a pre-QSettings
-# session — macOS needs the Security framework and Windows needs advapi32 for
-# that read. libsecret is fully dropped (no Linux secret-store read-back).
-
 target_link_libraries(${CMAKE_PROJECT_NAME}
+        qtmesh_studio_view
 ${CODEC_ASSIMP_LINK_LIB}
 ${OGRE_LIBRARIES}
 ${ASSIMP_LIBRARIES}
 Qt::Gui
 Qt::Core
-Qt::Widgets
 Qt::Network
 Qt::Qml
 Qt::Quick
-Qt::QuickWidgets
 Qt::QuickControls2
 meshoptimizer
 xatlas
+qtmesh_mikktspace
+qtmesh_webp
 qtmesh_sodium
 )
 
@@ -883,7 +999,11 @@ if(ENABLE_OPENEXR AND tinyexr_SOURCE_DIR)
     target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
         ${tinyexr_SOURCE_DIR}
         ${tinyexr_SOURCE_DIR}/deps/miniz)
-    if(TARGET tinyexr_miniz)
+    # stable-diffusion.cpp compiles its own miniz into libstable-diffusion
+    # (thirdparty/zip.c). Linking tinyexr's copy as well gave MinGW 115
+    # "multiple definition of mz_*" errors, so tinyexr uses sd's miniz then
+    # (it only calls mz_compress / mz_uncompress).
+    if(TARGET tinyexr_miniz AND NOT TARGET stable-diffusion)
         target_link_libraries(${CMAKE_PROJECT_NAME} tinyexr_miniz)
     endif()
 endif()
@@ -892,11 +1012,11 @@ if(ENABLE_AUTO_UPDATER)
     target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_updater)
 endif()
 
-# One-time legacy secret-store read for migration (see CloudCredentialStore).
-if(APPLE)
-    target_link_libraries(${CMAKE_PROJECT_NAME} "-framework Security")
-elseif(WIN32)
+# Windows registry reads (updater/InstallFlavor).
+if(WIN32)
     target_link_libraries(${CMAKE_PROJECT_NAME} advapi32)
+elseif(APPLE)
+    target_link_libraries(${CMAKE_PROJECT_NAME} "-framework Security" "-framework CoreFoundation")
 endif()
 
 # Debug macro, scoped to OUR target only (never the FetchContent deps — see
@@ -932,6 +1052,12 @@ endif()
 # won't be found at runtime.
 if(ENABLE_ALEMBIC)
     target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_alembic)
+endif()
+if(ENABLE_MANIFOLD)
+    target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_manifold)
+endif()
+if(ENABLE_BULLET)
+    target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_bullet)
 endif()
 if(ENABLE_USD)
     target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_usd)
@@ -1135,6 +1261,35 @@ if(BUILD_TESTS)
 
     # Include legacy widget sources that are only exercised by unit tests.
     list(APPEND TEST_SOURCES
+        about.cpp
+        about.h
+        material.cpp
+        material.h
+        PrimitivesWidget.cpp
+        PrimitivesWidget.h
+        AnimationWidget.cpp
+        AnimationWidget.h
+        MaterialComboDelegate.cpp
+        MaterialComboDelegate.h
+        LLMSettingsWidget.cpp
+        LLMSettingsWidget.h
+        MCPSettingsDialog.cpp
+        MCPSettingsDialog.h
+        WelcomeDialog.cpp
+        WelcomeDialog.h
+        EcosystemWidgets.cpp
+        EcosystemWidgets.h
+        QtMeshIdPanel.cpp
+        QtMeshIdPanel.h
+        CloudAccountMenuButton.cpp
+        GamificationToast.cpp
+        GamificationToast.h
+        CloudUploadDialog.cpp
+        CloudUploadDialog.h
+        FeedbackDialog.cpp
+        FeedbackDialog.h
+        ClickFocusFilter.h
+        NativeMessageBoxGuard.h
         ${CMAKE_CURRENT_SOURCE_DIR}/animationcontrolslider.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/animationcontrolslider.h
     )
@@ -1151,6 +1306,13 @@ if(BUILD_TESTS)
     ${VAT_SHADER_RESOURCE_SRCS}
     ${CMAKE_CURRENT_SOURCE_DIR}/test_main.cpp
     )
+    # Use the production CLI when available. Tests-only builds run the
+    # same CLI dispatcher in a child UnitTests process.
+    if(TARGET ${CMAKE_PROJECT_NAME})
+        add_dependencies(UnitTests ${CMAKE_PROJECT_NAME})
+        set_property(SOURCE CanvasWorkflow_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+            QTMESH_CANVAS_EDITOR_PATH="$<TARGET_FILE:${CMAKE_PROJECT_NAME}>")
+    endif()
     target_compile_definitions(UnitTests PRIVATE BATCH_EXPORTER_TEST_SEAM QTMESH_UNIT_TESTS
         "QTMESH_UT_SOURCE_ROOT=\"${CMAKE_SOURCE_DIR}\"")
     # QuadRemesh tests drive the real QuadriFlow helper (same bin/ dir).
@@ -1171,13 +1333,14 @@ if(BUILD_TESTS)
 
     # Link against Google Test libraries (no gtest_main - we provide our own main)
     target_link_libraries(UnitTests
+        qtmesh_studio_view
     gtest
     gmock
     ${CODEC_ASSIMP_LINK_LIB}
     ${OGRE_LIBRARIES}
     ${ASSIMP_LIBRARIES}
     Qt::Widgets Qt::Core Qt::Gui Qt::Test Qt::Network Qt::Qml Qt::Quick Qt::QuickWidgets Qt::QuickControls2
-    meshoptimizer xatlas qtmesh_sodium qtmesh_updater)
+    meshoptimizer xatlas qtmesh_mikktspace qtmesh_webp qtmesh_sodium qtmesh_updater)
 
     if(stb_SOURCE_DIR)
         target_include_directories(UnitTests PRIVATE ${stb_SOURCE_DIR})
@@ -1186,19 +1349,20 @@ if(BUILD_TESTS)
         target_include_directories(UnitTests PRIVATE
             ${tinyexr_SOURCE_DIR}
             ${tinyexr_SOURCE_DIR}/deps/miniz)
-        if(TARGET tinyexr_miniz)
+        # stable-diffusion.cpp compiles its own miniz into libstable-diffusion
+        # (thirdparty/zip.c). Linking tinyexr's copy as well gave MinGW 115
+        # "multiple definition of mz_*" errors, so tinyexr uses sd's miniz then
+        # (it only calls mz_compress / mz_uncompress).
+        if(TARGET tinyexr_miniz AND NOT TARGET stable-diffusion)
             target_link_libraries(UnitTests tinyexr_miniz)
         endif()
     endif()
 
-    # CloudCredentialStore.cpp (compiled into the tests) does a one-time legacy
-    # secret-store read in migrateLegacySettingsIfNeeded(), which
-    # CloudCredentialStore_test.cpp exercises — so the test binary needs the
-    # same platform link as the app or macOS/Windows test builds fail to link.
-    if(APPLE)
-        target_link_libraries(UnitTests "-framework Security")
-    elseif(WIN32)
+    # Windows registry reads (updater/InstallFlavor), same as the app.
+    if(WIN32)
         target_link_libraries(UnitTests advapi32)
+    elseif(APPLE)
+        target_link_libraries(UnitTests "-framework Security" "-framework CoreFoundation")
     endif()
 
     # Link llama.cpp for tests if enabled (mtmd for the captioner where present)
@@ -1219,6 +1383,12 @@ if(BUILD_TESTS)
         target_link_libraries(UnitTests qtmesh_alembic)
     endif()
 
+    if(ENABLE_MANIFOLD)
+        target_link_libraries(UnitTests qtmesh_manifold)
+    endif()
+    if(ENABLE_BULLET)
+        target_link_libraries(UnitTests qtmesh_bullet)
+    endif()
     if(ENABLE_USD)
         target_link_libraries(UnitTests qtmesh_usd)
     endif()
@@ -1321,12 +1491,6 @@ if(BUILD_TESTS)
 endif()
 
 
-##############################################################
-#  make sure that UI files will be processed first
-##############################################################
-IF(BUILD_QT_MESH_EDITOR)
-    ADD_DEPENDENCIES(${CMAKE_PROJECT_NAME} ui)
-ENDIF()
 ##############################################################
 #  Install libraries
 ##############################################################
@@ -1439,7 +1603,12 @@ else()
             "${OGRE_PLUGIN_DIR}/Plugin_*.dll"
             "${OGRE_PLUGIN_DIR}/Codec_*.dll"
             "${OGRE_PLUGIN_DIR}/RenderSystem_*.dll"
-            "${OGRE_PLUGIN_DIR}/cg.dll")
+            "${OGRE_PLUGIN_DIR}/cg.dll"
+            # Ogre's bundled zlib (Codec_STBI imports it). Its DLL name changed
+            # with zlib 1.3.2 in Ogre 14.6: libzlib.dll -> libz.dll.
+            "${OGRE_PLUGIN_DIR}/libz.dll"
+            "${OGRE_PLUGIN_DIR}/libzlib.dll"
+            "${OGRE_PLUGIN_DIR}/zlib*.dll")
         if(_OGRE_WIN_RUNTIME_DLLS)
             install(FILES ${_OGRE_WIN_RUNTIME_DLLS}
                     DESTINATION ${CMAKE_RUNTIME_OUTPUT_DIRECTORY})

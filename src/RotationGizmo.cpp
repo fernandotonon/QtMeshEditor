@@ -16,7 +16,7 @@ const float RotationGizmo::mSolidThickness = 40.0f;
 // Constructor & destructor
 
 RotationGizmo::RotationGizmo(Ogre::SceneNode* linkNode, const Ogre::String &name, Ogre::Real scale)
-    : m_pXCircle(nullptr), m_pYCircle(nullptr), m_pZCircle(nullptr),mFade(0.4f), mHighlighted(false), mScale(scale)
+    : mScale(scale), mFade(0.4f), mHighlighted(false), m_pXCircle(nullptr), m_pYCircle(nullptr), m_pZCircle(nullptr)
 {
     Ogre::SceneManager* pSceneMgr = linkNode->getCreator();
     //Creating the manual objects

@@ -33,6 +33,24 @@ THE SOFTWARE.
 #include <vector>
 #include <string>
 #include <unordered_set>
+#include <cstdint>
+#include <utility>
+
+/**
+ * @brief Per-face shading model (VertexPaint epic #631, Slice A #632).
+ *
+ * Values mirror the PS1 MAT vocabulary: Smooth = `G` (Gouraud, per-corner
+ * colours interpolate), Flat = `F`/`C` (one solid colour per face), Textured
+ * = `D` (texture + flat tint), TexturedSmooth = `H` (texture + smooth tint).
+ * The numeric values are persisted (project sidecar / mesh bindings) — never
+ * renumber them.
+ */
+enum class FaceShadingMode : uint8_t {
+    Smooth = 0,
+    Flat = 1,
+    Textured = 2,
+    TexturedSmooth = 3,
+};
 
 /**
  * @brief Vertex bone assignment data for skeletal meshes.
@@ -138,6 +156,20 @@ struct EditableSubMesh {
     std::unordered_set<uint64_t> seamEdges;
     /// Pinned UV vertices (local vertex indices).
     std::unordered_set<unsigned int> pinnedVertices;
+
+    /// Per-face shading mode (`FaceShadingMode` as uint8_t), indexed like
+    /// `faces` when that array is non-empty, else like `triangles`. EMPTY =
+    /// no shading metadata (every face Smooth, and exporters infer flat vs
+    /// smooth from the colours like they always did). A face past the end
+    /// of the array is Smooth. Flat-like faces (Flat / Textured) own their
+    /// corner vertices exclusively — see VertexShading.h.
+    std::vector<uint8_t> faceShading;
+
+    /// (duplicate, source) vertex pairs recorded when a flat face split a
+    /// corner away from the vertex its neighbours still use. Lets the
+    /// Smooth transition merge back exactly the vertices it created and
+    /// nothing else (an unwelded import has legitimate identical twins).
+    std::vector<std::pair<unsigned int, unsigned int>> splitOrigin;
 };
 
 /**
@@ -562,6 +594,14 @@ public:
 
     void setVertexColor(size_t subMeshIndex, size_t vertexIndex, const Ogre::ColourValue& color);
     Ogre::ColourValue getVertexColor(size_t subMeshIndex, size_t vertexIndex) const;
+
+    /// Per-face shading (VertexPaint #632). Thin wrappers over VertexShading.h;
+    /// the logic (vertex split / merge) lives there so it stays testable.
+    FaceShadingMode faceShadingMode(size_t subMeshIndex, size_t faceIndex) const;
+    /// Splits / merges corner vertices as needed; returns false when out of range.
+    bool setFaceShadingMode(size_t subMeshIndex, size_t faceIndex, FaceShadingMode mode);
+    /// Resolved single colour of a face (mean of its corners).
+    Ogre::ColourValue faceFlatColour(size_t subMeshIndex, size_t faceIndex) const;
     /// @}
 
     /**
@@ -585,15 +625,25 @@ public:
     bool isFlatNormals() const { return m_flatNormals; }
 
     /**
-     * @brief Count the number of degenerate triangles (area below epsilon).
+     * @brief Whether a triangle is degenerate: two corners share a vertex index, or its height is below `relativeEps` times its
+     * own longest edge (collinear or coincident corners). The test is SCALE-INVARIANT: an absolute area threshold flagged every
+     * small but well-shaped triangle of a model built in metres (a 1 mm triangle has a cross product of 1e-6) and "removing" them
+     * punched holes into teeth, eyes and lips.
      */
-    int countDegenerateTriangles(float epsilon = 1e-6f) const;
+    static bool isDegenerateTriangle(const Ogre::Vector3& v0, const Ogre::Vector3& v1, const Ogre::Vector3& v2,
+                                     float relativeEps = 1e-5f);
 
     /**
-     * @brief Remove degenerate triangles (area below epsilon).
+     * @brief Count the degenerate triangles (see isDegenerateTriangle).
+     */
+    int countDegenerateTriangles(float relativeEps = 1e-5f) const;
+
+    /**
+     * @brief Remove the degenerate triangles (see isDegenerateTriangle). Vertices are left in place, so UVs, skin weights and
+     * morph targets keep addressing the same vertices.
      * @return Number of triangles removed.
      */
-    int removeDegenerateTriangles(float epsilon = 1e-6f);
+    int removeDegenerateTriangles(float relativeEps = 1e-5f);
 
     /**
      * @brief Calculate the axis-aligned bounding box of the entire mesh.
