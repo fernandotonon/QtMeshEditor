@@ -75,6 +75,7 @@
 #include "AppStorage.h"
 #include "ImageTo3D/GameReadyPresets.h"
 #include "ImageTo3D/MeshGenPredictor.h"
+#include "ImageTo3D/CloudProvider.h"
 #include "ImageTo3D/RodinPredictor.h"
 #include "ImageTo3D/ShapeGuide.h"
 #include "ImageTo3D/ShapeGuideScene.h"
@@ -3499,7 +3500,7 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
             return makeErrorResult("Rodin requires image_path and a .glb output, without prompt or game_preset.");
         if (imagePath.isEmpty()) return makeErrorResult("Rodin requires image_path.");
         static const QStringList supported{"backend", "image_path", "output", "confirm_rodin_upload",
-                                          "allow_rodin_charges", "target_tris", "vertex_color", "bake_texture"};
+                                          "allow_rodin_charges", "target_tris", "vertex_color", "bake_texture", "provider_options"};
         for (auto it = args.begin(); it != args.end(); ++it)
             if (!supported.contains(it.key()))
                 return makeErrorResult("Unsupported Rodin option: " + it.key());
@@ -3686,6 +3687,18 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
     const bool remote = useMeshy || useRodin;
     if (useRodin)
         opts.rodinApiKey = rodinKey;
+    if (remote) {
+        // Cloud provider settings (CloudProvider.h): same schema the Inspector and the CLI use; list it with
+        // `qtmesh generate3d --list-provider-options <provider>`.
+        if (args.contains("provider_options") && !args.value("provider_options").isObject())
+            return makeErrorResult("'provider_options' must be an object.");
+        const CloudProvider* cp = CloudProviderRegistry::instance().forBackend(opts.backend);
+        QString optError;
+        opts.providerOptions = cp ? cp->resolve(args.value("provider_options").toObject().toVariantMap(), &optError) : QVariantMap();
+        if (!optError.isEmpty()) return makeErrorResult("Error: " + optError);
+    } else if (args.contains("provider_options")) {
+        return makeErrorResult("'provider_options' applies only to the cloud backends (meshy, rodin).");
+    }
     if (useMeshy && gamePreset)
         return makeErrorResult("'game_preset' applies only to local backends; use 'target_tris' with meshy.");
     if (useMeshy) {
@@ -14488,6 +14501,7 @@ QJsonArray MCPServer::buildToolsList()
         props["remove_degenerates"] = QJsonObject{{"type", "boolean"}, {"description", "Drop zero-area, repeated-index and duplicate triangles from the result. Default true."}};
         props["inpaint_seams"] = QJsonObject{{"type", "boolean"}, {"description", "#1017: after baking, AI-fill the atlas gutter (texels no UV chart covered) with LaMa so filtering and MIPs pull continued texture across seams instead of the dilation pass's smeared border colour. Default FALSE — the model is a ~200 MB first-use download and several CPU-seconds. Requires bake_texture; falls back silently to the dilated bake when the model is unavailable."}};
         props["generate_pbr"] = QJsonObject{{"type", "boolean"}, {"description", "Synthesize normal + roughness maps from the baked diffuse (#404 PBRify) and bind them into the material — the polished-surface look (default true; requires bake_texture; fails soft to diffuse-only if the models are unavailable)."}};
+        props["provider_options"] = QJsonObject{{"type", "object"}, {"description", "Cloud backends only (meshy, rodin): generation settings, e.g. rodin {\"tier\":\"Gen-2.5-Medium\",\"mesh_mode\":\"Quad\",\"polygon_budget\":20000,\"ta_pose\":true} or meshy {\"ai_model\":\"meshy-6-lite\",\"polygon_budget\":30000,\"pbr\":true}. Unknown keys and invalid values are rejected. Rodin: tier, mesh_mode, quality, polygon_budget, material, hd_texture, ta_pose, seed. Meshy: ai_model, geometry_resolution, polygon_budget, topology, texture, pbr, texture_resolution, pose_mode. Omitted = defaults."}};
         props["allow_rodin_charges"] = QJsonObject{{"type", "boolean"}, {"description", "Personal RODIN_API_KEY only. Also set true only after the user explicitly approves potentially spending their own credits for this image. Never pass a key as a tool argument."}};
         props["confirm_rodin_upload"] = QJsonObject{{"type", "boolean"}, {"description", "Set true only after the user approves this image upload to Hyper3D. Alone, this authorizes only the limited public trial. Omit to check the current mode without uploading."}};
         props["backend"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"trellis2", "pixal3d", "triposr", "triposg", "triposplat", "meshy", "rodin"}}, {"description", "Generation backend. DEFAULT: trellis2 when its runtime is installed on this machine, else triposr. rodin = Hyper3D Gen-2.5-Low, requires confirm_rodin_upload=true, image_path and .glb output. Blank RODIN_API_KEY uses a public trial with usage and rate limits. Personal keys take priority and require allow_rodin_charges=true. meshy = opt-in Meshy v2; uploads the image and uses credits from MESHY_API_KEY (required for MCP), returns GLB. triposplat = VAST-AI TripoSplat (MIT): generates up to 262,144 3D Gaussians natively (no Python, CPU; ~13 min at flow_steps 10, ~25 min at the default 20), meshes them on a 1024^3 grid, simplifies to target_tris (default 150000) with a detail normal map and bakes the splat colours; also writes the raw splats as a 3DGS .ply (splat_output, default <output>_splats.ply) — the representation its demos render. Guidance must stay > 1 for it. Includes Meta's DINOv3 image encoder (DINOv3 License). trellis2 = Microsoft TRELLIS.2-4B (MIT) via the same trellis-cli runtime — highest quality, real PBR (base color/metallic/roughness) baked natively by QtMeshEditor WITHOUT NVIDIA nvdiffrast/nvdiffrec; pixal3d = TencentARC Pixal3D (MIT), a TRELLIS.2 fork that swaps the global DINOv3 cross-attention for view-aligned projection conditioning — an alternative to trellis2, same runtime, but needs its own pixal3d_* flow weights and has no res-512 texture flow (use resolution 1024 for textures); triposr = fast local single-pass LRM with color; triposg = 1.5B rectified-flow model — higher-fidelity GEOMETRY, slower, geometry-only."}};

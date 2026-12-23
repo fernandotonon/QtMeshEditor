@@ -95,6 +95,7 @@
 #include "FaceRig/FaceRigLandmarks.h"
 #include "ImageTo3D/GameReadyPresets.h"
 #include "ImageTo3D/MeshGenPredictor.h"
+#include "ImageTo3D/CloudProvider.h"
 #include "ImageTo3D/RodinPredictor.h"
 #include "ImageTo3D/RodinSettings.h"
 #include "ImageTo3D/ShapeGuide.h"
@@ -14152,6 +14153,8 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     MeshGenPredictor::Backend backend = MeshGenPredictor::Backend::TripoSR;
     QString rodinDownload;
     QString unsupportedRodinFlag;
+    QStringList providerPairs;      // --provider-option key=value (cloud providers; schema in CloudProvider.h)
+    QString listProviderOptions;    // --list-provider-options <provider>
     bool confirmRodinUpload = false;
     bool allowRodinCharges = false;
     bool backendSet = false;    // explicit --backend beats the auto default
@@ -14183,8 +14186,19 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         }
         if (arg.startsWith("--") && arg != "--backend" && arg != "--output" && arg != "--no-color"
             && arg != "--no-bake-texture" && arg != "--target-tris" && arg != "--confirm-rodin-upload"
-            && arg != "--allow-rodin-charges" && arg != "--prompt" && arg != "--game-preset")
+            && arg != "--allow-rodin-charges" && arg != "--prompt" && arg != "--game-preset"
+            && arg != "--provider-option" && arg != "--list-provider-options")
             unsupportedRodinFlag = arg;
+        if (arg == "--provider-option") {
+            if (i + 1 >= argc) { err() << "Error: --provider-option requires key=value." << Qt::endl; return 2; }
+            providerPairs << QString::fromLocal8Bit(argv[++i]);
+            continue;
+        }
+        if (arg == "--list-provider-options") {
+            if (i + 1 >= argc) { err() << "Error: --list-provider-options requires a provider (" << CloudProviderRegistry::instance().ids().join('|') << ")." << Qt::endl; return 2; }
+            listProviderOptions = QString::fromLocal8Bit(argv[++i]);
+            continue;
+        }
         if (arg == "--no-color") { vertexColor = false; continue; }
         if (arg == "--no-model") { noModel = true; continue; }
         if (arg == "--remove-bg" || arg == "--rembg") { removeBg = true; continue; }
@@ -14500,6 +14514,21 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
 
     // Shape-guide standalone ops: list the presets / write one as an OBJ the
     // user can edit (in QtMeshEditor or any DCC) and pass back via --guide.
+    if (!listProviderOptions.isEmpty()) {
+        const CloudProvider* cp = CloudProviderRegistry::instance().find(listProviderOptions);
+        if (!cp) { err() << "Error: unknown cloud provider '" << listProviderOptions << "' (" << CloudProviderRegistry::instance().ids().join('|') << ")." << Qt::endl; return 2; }
+        QString text = cp->displayName() + QStringLiteral(" options (use --provider-option key=value):\n");
+        for (const CloudOption& o : cp->options()) {
+            QStringList vals;
+            for (const auto& c : o.choices) vals << c.first;
+            const QString kind = o.type == CloudOption::Type::Toggle ? QStringLiteral("true|false")
+                               : o.type == CloudOption::Type::Integer ? QStringLiteral("%1..%2%3").arg(o.minValue).arg(o.maxValue).arg(o.zeroMeansAuto ? QStringLiteral(" (0 = auto)") : QString())
+                               : vals.join('|');
+            text += QStringLiteral("  %1  [%2]  default %3\n      %4\n").arg(o.id, kind, o.defaultValue.toString(), o.help);
+        }
+        cliWrite(text);
+        return 0;
+    }
     if (listGuides) {
         QString listing;
         for (const ShapeGuide::PresetInfo& p : ShapeGuide::presets())
@@ -14893,6 +14922,21 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     opts.removeDegenerates = removeDegenerates;
     opts.textureSize     = textureSize;
     opts.backend         = backend;
+    if (remote) {
+        const CloudProvider* cp = CloudProviderRegistry::instance().forBackend(backend);
+        QString optError;
+        QVariantMap raw;
+        for (const QString& pair : providerPairs) {
+            const int eq = pair.indexOf('=');
+            if (eq <= 0) { err() << "Error: --provider-option '" << pair << "' must be key=value." << Qt::endl; return 2; }
+            raw.insert(pair.left(eq).trimmed(), pair.mid(eq + 1));
+        }
+        opts.providerOptions = cp ? cp->resolve(raw, &optError) : QVariantMap();
+        if (!optError.isEmpty()) { err() << "Error: " << optError << Qt::endl; return 2; }
+    } else if (!providerPairs.isEmpty()) {
+        err() << "Error: --provider-option applies only to cloud backends (meshy, rodin)." << Qt::endl;
+        return 2;
+    }
     if (useRodin) {
         const auto rodinKey = RodinSettings::desktopKey();
         if (rodinKey.isEmpty() || RodinPredictor::isTrial(rodinKey) == allowRodinCharges) {

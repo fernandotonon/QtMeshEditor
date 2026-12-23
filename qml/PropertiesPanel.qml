@@ -2307,6 +2307,15 @@ Rectangle {
                         : qsTr("Rodin · Public trial. Hyper3D applies usage and rate limits. Availability is not guaranteed."))
                     : qsTr("Uploads the selected image to Meshy and spends account credits. Stopping locally may still incur charges.")
             }
+            Loader {
+                id: mgCloudOptions
+                objectName: "imageTo3DCloudOptions"
+                visible: mgBackendCombo.remote
+                active: mgBackendCombo.remote
+                width: parent.width - 16
+                                source: "qrc:/AnimationControl/CloudProviderOptions.qml"
+                onLoaded: { item.providerId = Qt.binding(function() { return mgBackendCombo.backendId }); item.editable = Qt.binding(function() { return !MeshGenController.busy }) }
+            }
             Column {
                 visible: !mgBackendCombo.remote && mgBackendCombo.backendId !== ""
                 width: parent.width
@@ -2855,6 +2864,7 @@ Rectangle {
                 clickEnabled: !MeshGenController.busy && mgBackendCombo.backendId !== ""
                     && MeshGenController.selectedImagePath.length > 0
                     && (!mgBackendCombo.t2Selected || mgBackendCombo.t2Ready)
+                    && !(mgBackendCombo.remote && mgCloudOptions.item && mgCloudOptions.item.error !== "")
                 onClicked: {
                     if (mgBackendCombo.remote) {
                         mgRoot.mgAiPending = false
@@ -2863,7 +2873,8 @@ Rectangle {
                         mgRoot.mgSteps = [{ key: "remote", label: mgBackendCombo.rodin ? "Rodin" : "Meshy" }]
                         mgWarning.text = ""
                         mgStatus.text = qsTr("Submitting image…")
-                        MeshGenController.generateSelected(0, false, 0, {backend: mgBackendCombo.backendId})
+                        MeshGenController.generateSelected(0, false, 0, {backend: mgBackendCombo.backendId,
+                                                         provider_options: mgCloudOptions.item ? mgCloudOptions.item.values : ({})})
                         return
                     }
                     // Value-based, not positional: t2 covers BOTH trellis-cli

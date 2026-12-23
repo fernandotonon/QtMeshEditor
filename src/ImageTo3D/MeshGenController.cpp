@@ -1,5 +1,6 @@
 #include "EditorDialogs.h"
 #include "MeshGenController.h"
+#include "CloudProvider.h"
 #include "RodinPredictor.h"
 #include "RodinSettings.h"
 #include "MeshySettings.h"
@@ -160,6 +161,29 @@ bool MeshGenController::migrateMeshyKey()
 bool MeshGenController::rodinEnvironment() const { return RodinSettings::environment(); }
 bool MeshGenController::rodinSaved() const { return RodinSettings::saved(); }
 bool MeshGenController::rodinPersonal() const { return RodinSettings::personal(); }
+
+QVariantList MeshGenController::cloudProviders() const
+{
+    return CloudProviderRegistry::instance().describeAll();
+}
+
+QString MeshGenController::cloudOptionsError(const QString& providerId, const QVariantMap& options) const
+{
+    const CloudProvider* p = CloudProviderRegistry::instance().find(providerId);
+    if (!p) return {};
+    QString err;
+    p->resolve(options, &err);
+    return err;
+}
+
+QString MeshGenController::cloudCostHint(const QString& providerId, const QVariantMap& options) const
+{
+    const CloudProvider* p = CloudProviderRegistry::instance().find(providerId);
+    if (!p) return {};
+    QString err;
+    const QVariantMap r = p->resolve(options, &err);
+    return err.isEmpty() ? p->costHint(r) : QString();
+}
 
 bool MeshGenController::saveRodinKey(const QString& key)
 {
@@ -710,6 +734,11 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
             return;
         }
         MeshGenPredictor::Options opts;
+        if (const CloudProvider* cp = CloudProviderRegistry::instance().find(provider)) {
+            QString optError;
+            opts.providerOptions = cp->resolve(options.value("provider_options").toMap(), &optError);
+            if (!optError.isEmpty()) { emit error(optError); return; }
+        }
         m_cancel = false;
         setBusy(true);
         if (rodin) {

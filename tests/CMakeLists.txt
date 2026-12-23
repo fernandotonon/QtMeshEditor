@@ -372,6 +372,8 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/PillowResample.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshGenPredictor.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/CloudSettings.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/CloudProvider.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/CloudProviders.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshyPredictor.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/RodinPredictor.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/GameReadyPresets.cpp
@@ -464,6 +466,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/TextureInpaint.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/TextureInpaint_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshGenControllerSave_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/CloudProvider_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshGenBuilderOrm_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MotionComposer_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MotionGenerator.cpp
