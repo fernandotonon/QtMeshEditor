@@ -1299,6 +1299,10 @@ void MainWindow::initToolBar()
                 auto* c = CharacterController::qmlInstance(engine, nullptr);
                 return c;
             });
+        qmlRegisterSingletonType<ImageSourceController>("PropertiesPanel", 1, 0, "ImageSourceController",
+            [](QQmlEngine* engine, QJSEngine* js) -> QObject* {
+                return ImageSourceController::create(engine, js);
+            });
         qmlRegisterSingletonType<ConstraintManager>("PropertiesPanel", 1, 0, "ConstraintManager",
             [](QQmlEngine* engine, QJSEngine*) -> QObject* {
                 return ConstraintManager::qmlInstance(engine, nullptr);
