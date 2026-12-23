@@ -72,8 +72,8 @@ TEST(CloudProvider, CrossChecksCatchCombinationsTheServiceWouldReject)
     EXPECT_NE(err.indexOf("200,000"), -1);
     meshy().resolve({{"ai_model", "meshy-6-lite"}, {"geometry_resolution", "4k"}}, &err);
     EXPECT_FALSE(err.isEmpty());
-    meshy().resolve({{"ai_model", "meshy-6-lite"}, {"texture_resolution", "4k"}}, &err);
-    EXPECT_NE(err.indexOf("2K only"), -1);
+    meshy().resolve({{"ai_model", "meshy-6-lite"}, {"texture_resolution", "4k"}, {"texture", false}}, &err);
+    EXPECT_TRUE(err.isEmpty());   // mesh-only: the texture resolution is irrelevant
     rodin().resolve({{"polygon_budget", "99999999999"}}, &err);   // no UB on absurd numbers
     EXPECT_FALSE(err.isEmpty());
     rodin().resolve({{"polygon_budget", "1e30"}}, &err);

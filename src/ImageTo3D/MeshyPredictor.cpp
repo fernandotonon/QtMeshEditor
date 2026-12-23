@@ -123,6 +123,10 @@ QString MeshyJob::encode(const QImage& image)
     const QVariantMap resolved = provider ? provider->resolve(opts.providerOptions, &optionError) : QVariantMap();
     if (!provider) return QStringLiteral("Meshy: provider not registered.");
     if (!optionError.isEmpty()) return optionError;
+    // Checked on the EFFECTIVE texture setting (--no-bake-texture / --no-color make the request mesh-only).
+    if (resolved.value("ai_model").toString() == QLatin1String("meshy-6-lite") && resolved.value("texture").toBool()
+        && opts.vertexColor && opts.bakeTexture && resolved.value("texture_resolution").toString() != QLatin1String("2k"))
+        return QStringLiteral("Meshy: Meshy 6 Lite textures are 2K only; pick 2K or another model.");
     body = MeshyPredictor::requestBody(opts, resolved, QString::fromLatin1("data:image/png;base64," + png.toBase64()));
 
     const QString version = QCoreApplication::applicationVersion();

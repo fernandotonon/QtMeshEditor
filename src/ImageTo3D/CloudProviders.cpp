@@ -135,9 +135,6 @@ public:
         const QString model = r.value(QStringLiteral("ai_model")).toString();
         if (r.value(QStringLiteral("geometry_resolution")).toString() != QLatin1String("standard") && model == QLatin1String("meshy-6-lite"))
             return QStringLiteral("Meshy: 2K/4K geometry needs Meshy 7.5 or 7.1, not Meshy 6 Lite.");
-        if (model == QLatin1String("meshy-6-lite") && r.value(QStringLiteral("texture")).toBool()
-            && r.value(QStringLiteral("texture_resolution")).toString() != QLatin1String("2k"))
-            return QStringLiteral("Meshy: Meshy 6 Lite textures are 2K only; pick 2K or another model.");
         if (!r.value(QStringLiteral("texture")).toBool() && (r.value(QStringLiteral("pbr")).toBool()))
             return QStringLiteral("Meshy: PBR maps need the texture to be on.");
         return {};

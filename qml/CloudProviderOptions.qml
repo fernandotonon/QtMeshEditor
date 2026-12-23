@@ -149,7 +149,10 @@ Column {
             text: root.values[opt.id] === 0 && opt.zeroMeansAuto ? "" : String(root.values[opt.id])
             validator: RegularExpressionValidator { regularExpression: /^-?\d{0,9}$/ }
             // Apply while typing, so clicking Generate right after typing never submits the previous value.
-            onTextEdited: if (/^\d{1,9}$/.test(text)) root.setValue(opt.id, parseInt(text))
+            onTextEdited: {
+                if (/^-?\d{1,9}$/.test(text)) root.setValue(opt.id, parseInt(text))
+                else if (text === "") root.setValue(opt.id, opt.zeroMeansAuto ? 0 : opt["default"])
+            }
             onEditingFinished: root.setValue(opt.id, text === "" ? (opt.zeroMeansAuto ? 0 : opt["default"]) : parseInt(text))
         }
     }
