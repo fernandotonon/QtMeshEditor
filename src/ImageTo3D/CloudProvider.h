@@ -58,6 +58,7 @@ class CloudProviderRegistry {
 public:
     static CloudProviderRegistry& instance();
     /// Takes ownership. A second provider with the same id replaces the first (tests register fakes).
+    void unregisterProvider(const QString& id);   // tests / hot-unplug
     void registerProvider(std::unique_ptr<CloudProvider> provider);
     const CloudProvider* find(const QString& id) const;
     const CloudProvider* forBackend(MeshGenPredictor::Backend backend) const;

@@ -14493,7 +14493,8 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     if (!rodinDownload.isEmpty()) {
         if (backend != MeshGenPredictor::Backend::Rodin || !inputPath.isEmpty() || !genPrompt.isEmpty()
             || confirmRodinUpload || allowRodinCharges || !unsupportedRodinFlag.isEmpty() || !gamePreset.isEmpty()
-            || targetTrisSet || !vertexColor || !bake || !RodinPredictor::validateOutput(outputPath).isEmpty()) {
+            || targetTrisSet || !vertexColor || !bake || !providerPairs.isEmpty() || !listProviderOptions.isEmpty()
+            || !RodinPredictor::validateOutput(outputPath).isEmpty()) {
             err() << "Usage: qtmesh generate3d --backend rodin --rodin-download <task-uuid> -o model.glb" << Qt::endl;
             return 2;
         }
@@ -14727,6 +14728,23 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
             return 2;
         }
     }
+    // Validate cloud settings BEFORE any prompt-image generation or model preparation (no wasted work on a bad value).
+    QVariantMap providerOptionsResolved;
+    if (backend == MeshGenPredictor::Backend::Meshy || backend == MeshGenPredictor::Backend::Rodin) {
+        const CloudProvider* cp = CloudProviderRegistry::instance().forBackend(backend);
+        QString optError;
+        QVariantMap raw;
+        for (const QString& pair : providerPairs) {
+            const int eq = pair.indexOf('=');
+            if (eq <= 0) { err() << "Error: --provider-option '" << pair << "' must be key=value." << Qt::endl; return 2; }
+            raw.insert(pair.left(eq).trimmed(), pair.mid(eq + 1));
+        }
+        providerOptionsResolved = cp ? cp->resolve(raw, &optError) : QVariantMap();
+        if (!optError.isEmpty()) { err() << "Error: " << optError << Qt::endl; return 2; }
+    } else if (!providerPairs.isEmpty()) {
+        err() << "Error: --provider-option applies only to cloud backends (meshy, rodin)." << Qt::endl;
+        return 2;
+    }
     // Prompt mode: generate the source image first, then run the normal
     // pipeline on it. With BOTH an input image and --prompt, the image is
     // EDITED by the prompt (FLUX.2 reference conditioning) and the edit
@@ -14922,21 +14940,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     opts.removeDegenerates = removeDegenerates;
     opts.textureSize     = textureSize;
     opts.backend         = backend;
-    if (remote) {
-        const CloudProvider* cp = CloudProviderRegistry::instance().forBackend(backend);
-        QString optError;
-        QVariantMap raw;
-        for (const QString& pair : providerPairs) {
-            const int eq = pair.indexOf('=');
-            if (eq <= 0) { err() << "Error: --provider-option '" << pair << "' must be key=value." << Qt::endl; return 2; }
-            raw.insert(pair.left(eq).trimmed(), pair.mid(eq + 1));
-        }
-        opts.providerOptions = cp ? cp->resolve(raw, &optError) : QVariantMap();
-        if (!optError.isEmpty()) { err() << "Error: " << optError << Qt::endl; return 2; }
-    } else if (!providerPairs.isEmpty()) {
-        err() << "Error: --provider-option applies only to cloud backends (meshy, rodin)." << Qt::endl;
-        return 2;
-    }
+    opts.providerOptions = providerOptionsResolved;
     if (useRodin) {
         const auto rodinKey = RodinSettings::desktopKey();
         if (rodinKey.isEmpty() || RodinPredictor::isTrial(rodinKey) == allowRodinCharges) {

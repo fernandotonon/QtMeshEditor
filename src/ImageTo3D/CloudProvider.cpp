@@ -1,4 +1,5 @@
 #include "CloudProvider.h"
+#include <cmath>
 
 #include <QJsonValue>
 
@@ -21,7 +22,7 @@ QVariant toTyped(const CloudOption& o, const QVariant& v, QString* error)
     case CloudOption::Type::Integer: {
         bool ok = false;
         const double d = v.metaType().id() == QMetaType::QString ? v.toString().trimmed().toDouble(&ok) : v.toDouble(&ok);
-        if (!ok || d != double(qint64(d))) { *error = QStringLiteral("option '%1' must be a whole number").arg(o.id); return {}; }
+        if (!ok || !std::isfinite(d) || std::fabs(d) > 2147483647.0 || d != std::floor(d)) { *error = QStringLiteral("option '%1' must be a whole number").arg(o.id); return {}; }
         const int n = int(d);
         const bool auto0 = o.zeroMeansAuto && n == 0;
         if (!auto0 && (n < o.minValue || n > o.maxValue)) {
@@ -91,6 +92,12 @@ CloudProviderRegistry& CloudProviderRegistry::instance()
         return r;
     }();
     return *reg;
+}
+
+void CloudProviderRegistry::unregisterProvider(const QString& id)
+{
+    for (auto it = m_providers.begin(); it != m_providers.end(); ++it)
+        if ((*it)->id() == id) { m_providers.erase(it); return; }
 }
 
 void CloudProviderRegistry::registerProvider(std::unique_ptr<CloudProvider> provider)

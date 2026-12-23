@@ -3479,6 +3479,18 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
     QString imagePath = args.value("image_path").toString();
     const QString genPrompt = args.value("prompt").toString().trimmed();
     const bool useRodin = args.value("backend").toString().toLower() == "rodin";
+    {   // Validate cloud settings before ANY work (prompt-image generation can take minutes).
+        const QString be = args.value("backend").toString().toLower();
+        if (args.contains("provider_options")) {
+            if (be != QLatin1String("meshy") && be != QLatin1String("rodin"))
+                return makeErrorResult("'provider_options' applies only to the cloud backends (meshy, rodin).");
+            if (!args.value("provider_options").isObject())
+                return makeErrorResult("'provider_options' must be an object.");
+            QString e;
+            CloudProviderRegistry::instance().find(be)->resolve(args.value("provider_options").toObject().toVariantMap(), &e);
+            if (!e.isEmpty()) return makeErrorResult("Error: " + e);
+        }
+    }
     const QByteArray rodinKey = useRodin ? RodinPredictor::resolveKey() : QByteArray();
     const bool personalRodinKey = useRodin && !RodinPredictor::isTrial(rodinKey);
     if (useRodin) {

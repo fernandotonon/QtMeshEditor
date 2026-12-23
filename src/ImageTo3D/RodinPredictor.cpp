@@ -168,6 +168,10 @@ Predictor::Result Job::run(const QImage& image, int pollMs)
     QString optionError;
     const QVariantMap resolved = provider ? provider->resolve(opts.providerOptions, &optionError) : QVariantMap();
     if (!provider || !optionError.isEmpty()) return fail(provider ? optionError : QStringLiteral("provider not registered."));
+    // The legacy --target-tris fallback is the effective budget when neither a budget nor a preset is chosen.
+    if (resolved.value("mesh_mode").toString() == QLatin1String("Quad") && resolved.value("polygon_budget").toInt() == 0
+        && resolved.value("quality").toString() == QLatin1String("auto") && opts.targetTriangles > 200000)
+        return fail("Quad meshes are limited to 200,000 faces; lower the target triangle count.");
     if (!check(0, 100)) return result;
 
     QBuffer png;
