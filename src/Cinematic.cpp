@@ -183,14 +183,19 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
     return {};
 }
 
-QString read(const QString &path, QJsonObject &scene)
+static QString read(const QString &path, QJsonObject &scene, const QString &assetRoot)
 {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) return file.errorString();
     QJsonParseError parse;
     scene = QJsonDocument::fromJson(file.readAll(), &parse).object();
     if (parse.error) return parse.errorString();
-    return validate(scene, path);
+    return validate(scene,QDir(assetRoot).filePath(QFileInfo(path).fileName()));
+}
+
+QString read(const QString &path, QJsonObject &scene)
+{
+    return read(path,scene,QFileInfo(path).absolutePath());
 }
 
 QString save(const QString &path, const QJsonObject &scene)
@@ -764,17 +769,19 @@ QString run(int argc, char **argv)
 {
     QString path;
     QMap<QString, QString> args;
-    const QStringList flags{"--output","--camera","--fps","--start","--end","--resolution","--cancel-file","--passes"};
+    const QStringList flags{"--output","--camera","--fps","--start","--end","--resolution","--cancel-file","--passes","--asset-root"};
     for (int i = 1; i < argc; ++i) {
         QString key = QString::fromLocal8Bit(argv[i]);
-        if (key == "render-scene" || key == "--cli") continue;
+        if (key == "render-scene" || key == "--cli" || key == "--verbose" || key == "--no-telemetry") continue;
         if (key == "-o") key = "--output";
         if (flags.contains(key) && i + 1 < argc) args[key] = QString::fromLocal8Bit(argv[++i]);
         else if (path.isEmpty() && !key.startsWith('-')) path = key;
         else return "Invalid or incomplete argument: " + key;
     }
     QJsonObject scene;
-    QString error = read(path, scene);
+    // An immutable Studio snapshot retains paths relative to its original document.
+    const QDir assets(args.value("--asset-root",QFileInfo(path).absolutePath()));
+    QString error = read(path,scene,assets.absolutePath());
     if (!error.isEmpty()) return error;
     const int rate = scene["fps"].toInt(24);
     const auto cameraId = args.value("--camera", scene["camera"].toString());
@@ -790,8 +797,10 @@ QString run(int argc, char **argv)
     const int fps = args.value("--fps",QString::number(scene["fps"].toInt(24))).toInt();
     bool ok;
     const int start = args.value("--start","0").toInt(&ok);
-    const int end = args.value("--end", QString::number(scene["frames"].toInt(120))).toInt();
-    if (!ok || start < 0 || end <= start || end - start > 10000 || fps < 1 || fps > 240
+    if (fps<1 || fps>240) return "Invalid fps";
+    const int duration=std::max(1,QtMesh::eventFrame(scene["frames"].toInt(120),rate,fps));
+    const int end = args.value("--end",QString::number(duration)).toInt();
+    if (!ok || start < 0 || end <= start || end - start > 10000
         || size.size() != 2 || w < 16 || h < 16 || w > 8192 || h > 8192 || w%2 || h%2)
         return "Invalid frame range, fps or resolution (even dimensions required)";
     if (args.value("--output").isEmpty()) return "Missing --output directory or .mp4";
@@ -805,7 +814,7 @@ QString run(int argc, char **argv)
     const auto look = scene["look"].toObject();
     const auto environment = look["environment"].toString();
     Stage stage;
-    error = stage.load(scene, QFileInfo(path).absoluteDir());
+    error = stage.load(scene,assets);
     if (!error.isEmpty()) return error;
     if (!environment.isEmpty()) {
         auto *hdr = HDREnvironmentManager::getSingleton();
@@ -1041,11 +1050,21 @@ QString run(int argc, char **argv)
     QStringList encode{"-nostdin","-n","-loglevel","error","-framerate",QString::number(fps),
         "-start_number",QString::number(start),"-i",dir.filePath("frame_%06d.png"),
     };
-    const auto pcm = QtMesh::impactAudio(scene,start,end-start,fps);
-    if (!pcm.isEmpty()) {
-        QSaveFile audio(dir.filePath("impacts.pcm"));
-        if (!audio.open(QIODevice::WriteOnly) || audio.write(pcm) != pcm.size() || !audio.commit())
-            return "Cannot write impact track";
+    // Whole-second chunks keep sample offsets aligned and memory bounded for long shots.
+    QSaveFile audio(dir.filePath("impacts.pcm"));
+    for (int first=start;first<end;) {
+        const int count=std::min(end-first,30*fps);
+        const auto pcm=QtMesh::impactAudio(scene,first,count,fps);
+        if (!pcm.isEmpty()) {
+            if (!audio.isOpen() && !audio.open(QIODevice::WriteOnly)) return "Cannot open impact track";
+            if (!audio.seek(qRound64(double(first-start)*48000/fps)*2) || audio.write(pcm)!=pcm.size())
+                return "Cannot write impact track";
+        }
+        first+=count;
+    }
+    if (audio.isOpen()) {
+        if (!audio.resize(qRound64(double(end-start)*48000/fps)*2) || !audio.commit())
+            return "Cannot finalize impact track";
         encode << "-f" << "s16le" << "-ar" << "48000" << "-ac" << "1" << "-i" << audio.fileName() << "-c:a" << "aac";
     }
     encode << "-frames:v" << QString::number(end-start) << "-c:v" << "libx264" << "-pix_fmt" << "yuv420p"

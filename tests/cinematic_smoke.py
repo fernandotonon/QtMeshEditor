@@ -1,4 +1,5 @@
 """Offline integration test. Pass the QtMesh executable and qtmesh-studio-render."""
+import threading
 import hashlib
 import json
 import os
@@ -89,14 +90,28 @@ with TemporaryDirectory() as tmp:
             assert max(labels) <= len(actors)
     print("Conditioning and attachment checks passed", flush=True)
 
+    run(renderer, "--verbose", "render-scene", scene, "--fps", "30",
+        "--resolution", "160x90", "--start", "148", "-o", root / "retimed")
+    assert len(digest(root / "retimed")) == 2
     marker = root / "stop"
     with subprocess.Popen([*cmd, "-o", root / "partial", "--cancel-file", marker],
                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as process:
-        for line in process.stderr:
-            if b"QTMESH_FRAME" in line:
-                marker.touch()
-                break
-        assert b"Cancelled" in process.communicate(timeout=30)[1]
+        # Bound the wait even if the renderer never reports its first frame.
+        def cancel_after_frame():
+            for line in process.stderr:
+                if b"QTMESH_FRAME" in line:
+                    marker.touch()
+                    break
+        reader = threading.Thread(target=cancel_after_frame)
+        reader.start()
+        try:
+            process.wait(timeout=60)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            reader.join()
+        assert b"Cancelled" in process.stderr.read()
         assert process.returncode and 0 < len(digest(root / "partial")) < 120
 
     original = scene.read_text()
@@ -153,6 +168,7 @@ with TemporaryDirectory() as tmp:
     print("Localized exports passed", flush=True)
     doc = json.loads(project.read_text())
     shot = doc["shots"][0]
+    assert json.loads((folder / "take-1.qmscene").read_text()) == shot["takes"][0]["generation"]["scene"]
     approved = shot["selected"]
     assert approved == shot["takes"][0]["id"]
     shot["generation"]["sceneCamera"] = "Wide"

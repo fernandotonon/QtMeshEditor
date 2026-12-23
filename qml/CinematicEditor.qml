@@ -16,6 +16,8 @@ Window {
     readonly property var actor: scene.objects[selected] ?? ({})
     readonly property var camera: scene.cameras.find(c => c.id === scene.camera) ?? ({})
     property bool busy: false
+    property bool pendingPreview: false
+    onBusyChanged: if (!busy && pendingPreview) Qt.callLater(render)
     property bool dirty: false
     property bool discard: false
     title: (dirty ? "* " : "") + qsTr("QtMesh Cinematic") + (file.toString() ? " · " + file : "")
@@ -218,7 +220,7 @@ Window {
             else edit({[track.field]:keys})
         }
         frame.value=to
-        if (!busy) render()
+        render()
     }
     Dialog {
         id: lampEditor
@@ -259,7 +261,7 @@ Window {
                         }
                         root.setLampKeys(root.atFrame(root.lampKeys,{direction:d,color:c}))
                         lampEditor.close()
-                        if (!root.busy) root.render()
+                        root.render()
                     }
                 }
                 Button {
@@ -352,9 +354,14 @@ Window {
     function render() {
         cacheKey=""
         stopPlayback()
-        busy = true; status.text = qsTr("Rendering frame %1…").arg(frame.value)
+        if (busy) { pendingPreview=true; return }
+        pendingPreview=false
+        const requested=frame.value
+        busy = true; status.text = qsTr("Rendering frame %1…").arg(requested)
         DccToolsController.previewScene(file, scene, frame.value, fps.value, function(url,error) {
-            root.busy = false; status.text = error
+            root.busy = false
+            if (root.pendingPreview || requested!==frame.value) return
+            status.text = error
             if (!error) preview.source = url
         })
     }
@@ -917,7 +924,7 @@ Window {
                     Slider {
                         Layout.fillWidth: true; from: 0; to: frame.to; stepSize: 1; value: frame.value
                         onMoved: { root.stopPlayback(); frame.value = Math.round(value) }
-                        onPressedChanged: if (!pressed && !root.busy) root.render()
+                        onPressedChanged: if (!pressed) root.render()
                     }
                     SpinBox { id: frame; objectName:"cinematicFrame"; editable:true; from:0; to: (root.scene.frames ?? 120)-1 }
                     Button {

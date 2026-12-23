@@ -53,4 +53,6 @@ def install(key, destination):
 
 
 if __name__ == "__main__":
+    if "qtmesh_wait_for_job" in sys._xoptions and sys.stdin.readline().strip() != "start":
+        raise SystemExit("Audio installer cancelled before startup")
     install(*sys.argv[1:])

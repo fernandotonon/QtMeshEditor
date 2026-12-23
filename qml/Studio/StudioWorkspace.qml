@@ -105,7 +105,8 @@ Rectangle {
         if (root.blender.action && patch.source !== shot.source)
             patch.generation = Object.assign({}, generation, {blender: Object.assign({}, blender, {action: ""})})
         if (/\.qmscene$/i.test(patch.source))
-            patch.generation = {provider: "qtmesh.cinematic", firstFrame: 0}
+            patch.generation = patch.source === shot.source && root.cinematic ? root.generation :
+                               {provider: "qtmesh.cinematic", firstFrame: 0}
         else if (root.cinematic) patch.generation = {}
         edit(patch)
         review = -1
@@ -258,7 +259,10 @@ Rectangle {
             Notes { id: draft; width: parent.width }
         }
         onApplied: {
-            if (requested === target && draft.text.trim()) root.editLine({subtitle: draft.text.trim()})
+            if (requested === target && draft.text.trim()) {
+                studioModels.recordAction("subtitle.apply")
+                root.editLine({subtitle: draft.text.trim()})
+            }
             close()
         }
         Connections {
@@ -442,14 +446,23 @@ Rectangle {
                 onClicked: openDialog.open()
             }
             ThemedComboBox {
+                id: recentPicker
                 objectName: "studioRecent"
+                Connections {
+                    target: recentPicker.popup
+                    function onAboutToShow() { root.session.recentProjectsChanged() }
+                }
                 Layout.preferredWidth: 94
                 model: root.session.recentProjects
                 textRole: "label"
                 displayText: qsTr("Recent")
                 popup.width: Math.min(480, root.width)
                 enabled: count > 0 && !root.session.busy
-                onActivated: i => root.openProject(model[i].url, false)
+                onActivated: i => {
+                    if (!model[i]) return
+                    studioModels.recordAction("recent.open")
+                    root.openProject(model[i].url, false)
+                }
             }
             ActionButton {
                 objectName: "studioUndo"
@@ -1117,13 +1130,19 @@ Rectangle {
                 ActionButton {
                     visible: root.cinematic
                     text: root.sceneSource ? qsTr("Edit scene…") : qsTr("New scene…")
-                    onClicked: cinematicEditor.editScene(root.sceneSource ? session.url(shot.source) : "")
+                    onClicked: {
+                        studioModels.recordAction("scene.edit")
+                        cinematicEditor.editScene(root.sceneSource ? session.url(shot.source) : "")
+                    }
                 }
                 CheckBox {
                     visible: root.cinematic
                     text: qsTr("Export conditioning passes")
                     checked: root.generation.conditioning ?? false
-                    onClicked: root.generationEdit({conditioning:checked})
+                    onClicked: {
+                        studioModels.recordAction("scene.conditioning")
+                        root.generationEdit({conditioning:checked})
+                    }
                 }
                 Caption {
                     visible: root.cinematic && !!root.generation.conditioning
@@ -1133,7 +1152,10 @@ Rectangle {
                 ActionButton {
                     visible: root.take?.renderer === "qtmesh.cinematic" && (root.take?.generation?.frames ?? "").endsWith(".mp4.frames")
                     text: qsTr("Open take frames…")
-                    onClicked: Qt.openUrlExternally(session.url(root.take.generation.frames))
+                    onClicked: {
+                        studioModels.recordAction("scene.frames")
+                        Qt.openUrlExternally(session.url(root.take.generation.frames))
+                    }
                 }
                 Caption {
                     visible: root.cinematic

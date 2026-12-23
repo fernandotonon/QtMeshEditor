@@ -8852,6 +8852,15 @@ int CLIPipeline::cmdScan(int argc, char* argv[])
     if (!projectRoot.isEmpty())
         ScanConfig::applyProjectConfig(config, projectRoot);
 
+    // When scanning a subtree, explicit config-relative prefixes refer to that same
+    // subtree. Keep the override in its original position so CLI flags still win.
+    if (!scanRoot.isEmpty() && !configPath.isEmpty()) {
+        const auto prefix=QFileInfo(configPath).absoluteDir().relativeFilePath(QDir(scanRoot).absolutePath()) + '/';
+        if (prefix!="./" && !prefix.startsWith("../") && !QDir::isAbsolutePath(prefix))
+            for (auto &scope:config.scopes)
+                if (scope.pathPattern.startsWith(prefix)) scope.pathPattern.remove(0,prefix.size());
+    }
+
     // CLI overrides
     if (fix)     config.fixEnabled = true;
     if (dryRun)  config.dryRun = true;

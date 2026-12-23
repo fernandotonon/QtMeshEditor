@@ -384,6 +384,7 @@ Providers localProviders(const QString &renderer)
                     QString("%1x%2").arg(settings["width"].toInt()).arg(settings["height"].toInt()),
                     "--output", output};
                 if (!camera.isEmpty()) args << "--camera" << camera;
+                if (!options["assetRoot"].toString().isEmpty()) args << "--asset-root" << options["assetRoot"].toString();
                 if (generation["conditioning"].toBool()) args << "--passes" << "all";
                 auto error = exec.run(renderer, args);
                 if (!error.isEmpty() || options["thumbnail"].toString().isEmpty()) return error;
@@ -462,7 +463,7 @@ QString generate(const Request &request, QJsonObject &doc, int index, const Exec
         source = base + ".png";
     }
     const auto output = base + ".mp4", thumbnail = base + "-preview.png";
-    const auto options = QJsonObject{{"source", source}, {"settings", doc["settings"]}, {"seconds", shot["seconds"]}, {"camera", shot["camera"]},
+    auto options = QJsonObject{{"source", source}, {"settings", doc["settings"]}, {"seconds", shot["seconds"]}, {"camera", shot["camera"]},
         {"prompt", shot["prompt"]}, {"negativePrompt", shot["negativePrompt"]}, {"generation", generation},
         {"motion", shot["motion"]}, {"video", video}, {"trim", shot["trim"]}, {"thumbnail", thumbnail}};
     QJsonObject revision;
@@ -471,6 +472,13 @@ QString generate(const Request &request, QJsonObject &doc, int index, const Exec
         if (!document.open(QIODevice::ReadOnly)) return document.errorString();
         revision = QJsonDocument::fromJson(document.readAll()).object();
         if (revision.isEmpty()) return "Invalid scene document";
+        QFile snapshot(base+".qmscene");
+        const auto bytes=QJsonDocument(revision).toJson(QJsonDocument::Compact);
+        if (!snapshot.open(QIODevice::NewOnly|QIODevice::WriteOnly) || snapshot.write(bytes)!=bytes.size() ||
+            !snapshot.flush()) return snapshot.errorString();
+        snapshot.close();
+        options["source"]=snapshot.fileName();
+        options["assetRoot"]=file.absolutePath();
     }
     auto error = providers.execute(provider, input, Media::Clip, options, output, exec);
     if (!error.isEmpty()) return error;

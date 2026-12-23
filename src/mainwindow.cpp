@@ -3720,6 +3720,7 @@ void MainWindow::openLaunchFiles(const QStringList& paths)
 
     for (const QString& path : paths) {
         if (path.endsWith(".qmscene", Qt::CaseInsensitive)) {
+            SentryReporter::addBreadcrumb(QStringLiteral("app.launch.file_open"),QStringLiteral("cinematic scene"));
             DccToolsController::instance()->editScene(QUrl::fromLocalFile(path));
             continue;
         }

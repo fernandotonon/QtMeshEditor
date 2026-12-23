@@ -24,6 +24,7 @@ public:
     Q_INVOKABLE void folder(const QString &id);
     Q_INVOKABLE void installWan();
     Q_INVOKABLE void cancel();
+    Q_INVOKABLE void recordAction(const QString &action);
     QVariantList audioPacks() const;
     Q_INVOKABLE void installAudio(const QString &id);
     Q_INVOKABLE void transcribe(const QUrl &source, const QString &language);

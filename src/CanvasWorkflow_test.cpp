@@ -527,8 +527,8 @@ TEST(CanvasWorkflow, CinematicPassInputsCheckRangeAndProvider) {
 }
 
 TEST(CanvasWorkflow, CinematicConditioningExtractsTypedArtifacts) {
-    if (!qEnvironmentVariableIsSet("QTMESH_CANVAS_TEST_EDITOR"))
-        GTEST_SKIP() << "Set QTMESH_CANVAS_TEST_EDITOR for real Ogre integration";
+    if (editorExecutable()==QCoreApplication::applicationFilePath())
+        GTEST_SKIP() << "Requires the standalone QtMesh renderer";
     QTemporaryDir dir;
     QFile asset(dir.filePath("test.obj"));
     ASSERT_TRUE(asset.open(QIODevice::WriteOnly));
