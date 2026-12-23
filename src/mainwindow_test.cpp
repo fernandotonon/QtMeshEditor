@@ -2042,7 +2042,6 @@ TEST_F(MainWindowTest, CinematicProposalValidationAndPlayback)
     EXPECT_EQ(data["events"].toList().size(),1);
     ASSERT_EQ(data["objects"].toList().size(),2);
     EXPECT_EQ(data["objects"].toList()[1].toMap()["position"].toList().value(0).toInt(),1);
-    if (!qEnvironmentVariableIsSet("QTMESH_CANVAS_TEST_EDITOR")) return;
     auto *play=dialog->findChild<QObject*>("cinematicPlay");
     auto *frame=dialog->findChild<QObject*>("cinematicFrame");
     auto *image=dialog->findChild<QObject*>("cinematicImage");

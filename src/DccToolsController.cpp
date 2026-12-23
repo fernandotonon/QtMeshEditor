@@ -399,8 +399,7 @@ void DccToolsController::previewScene(const QUrl& file, const QJsonObject& doc, 
     worker->setStandardOutputFile(QProcess::nullDevice());
     auto renderer=QCoreApplication::applicationFilePath();
 #ifdef QTMESH_UNIT_TESTS
-    renderer=qEnvironmentVariable("QTMESH_CANVAS_TEST_EDITOR");
-    if (renderer.isEmpty()) { done({},tr("No test renderer selected")); worker->deleteLater(); return; }
+    renderer=qEnvironmentVariable("QTMESH_CANVAS_TEST_EDITOR",renderer);
 #endif
     worker->start(renderer, {"render-scene", snapshot,
         "--fps", QString::number(fps), "--start", QString::number(frame), "--end", QString::number(frame+count),
