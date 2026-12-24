@@ -1095,7 +1095,7 @@ void RTShaderHelper::applyNormalMap(Ogre::MaterialPtr& mat, const std::string& n
 // LCOV_EXCL_STOP
 
 Ogre::MaterialPtr RTShaderHelper::packedCopy(const Ogre::MaterialPtr& source,
-                                             const Ogre::String& name)
+                                             const Ogre::String& name, bool useNormalMap)
 {
     if (!source || !source->getNumTechniques() || !source->getTechnique(0)->getNumPasses())
         return {};
@@ -1111,6 +1111,17 @@ Ogre::MaterialPtr RTShaderHelper::packedCopy(const Ogre::MaterialPtr& source,
     data->setName("metallic");
     data->setTexture(texture);
     Ogre::RTShader::ShaderGenerator::_markNonFFP(data);
+    if (useNormalMap) {
+        const auto normal = resolveNormalMapTextureName(original);
+        if (!normal.empty()) {
+            if (auto tex = Ogre::TextureManager::getSingleton().getByName(normal)) {
+                auto *unit = pass->createTextureUnitState();
+                unit->setName("normal_map");
+                unit->setTexture(tex);
+                Ogre::RTShader::ShaderGenerator::_markNonFFP(unit);
+            }
+        }
+    }
     pass->getUserObjectBindings().setUserAny("qtme.packedCapture",Ogre::Any(true));
     pass->getUserObjectBindings().setUserAny(kPbrWorkflowKey,Ogre::Any(Ogre::String("metallic_roughness")));
     return material;
