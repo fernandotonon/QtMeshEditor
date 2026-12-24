@@ -27,7 +27,7 @@ bool isCliSubcommand(const QString& arg)
         QStringLiteral("decimate"), QStringLiteral("atlas"), QStringLiteral("atlas-apply"),
         QStringLiteral("optimize"), QStringLiteral("bake-vertex-colors"),
         QStringLiteral("paint-bake"), QStringLiteral("paint"),
-        QStringLiteral("vertex-paint"), QStringLiteral("vertex-bake"), QStringLiteral("bake"), QStringLiteral("boolean"), QStringLiteral("modeling"), QStringLiteral("sim"), QStringLiteral("sequence"), QStringLiteral("text"),
+        QStringLiteral("vertex-paint"), QStringLiteral("vertex-bake"), QStringLiteral("bake"), QStringLiteral("mesh-compare"), QStringLiteral("boolean"), QStringLiteral("modeling"), QStringLiteral("sim"), QStringLiteral("sequence"), QStringLiteral("text"),
         QStringLiteral("vat"), QStringLiteral("uv"), QStringLiteral("hdri"), QStringLiteral("light"),
         QStringLiteral("retopo"),
         QStringLiteral("skin"), QStringLiteral("rig"), QStringLiteral("facerig"),

@@ -28,7 +28,7 @@ namespace {
 void usage()
 {
     CLIPipeline::writeCliError(QStringLiteral(
-        "Usage: qtmesh modeling <file> --op <op> [--submesh N] -o <out>\n"
+        "Usage: qtmesh modeling <file> --op <op> [--submesh N|all] -o <out>\n"
         "  --op inset       --faces 0,1,4-6 [--thickness 0.1] [--depth 0] [--individual]\n"
         "  --op bridge      --loop-a 0,1,2,3 --loop-b 4,5,6,7 [--segments 1] [--open]\n"
         "  --op solidify    [--thickness 0.05]   (0 = auto)\n"
@@ -56,7 +56,10 @@ int run(int argc, char* argv[])
         if (a == "modeling" || a == "--cli") continue;
         if (a == "-o" || a == "--output") { val(&out); continue; }
         if (a == "--op" && val(&v)) { spec["op"] = v; continue; }
-        if (a == "--submesh" && val(&v)) { spec["submesh"] = v.toInt(); continue; }
+        if (a == "--submesh" && val(&v)) {
+            if (v == "all") spec["submesh"] = v; else spec["submesh"] = v.toInt();
+            continue;
+        }
         if ((a == "--faces" || a == "--loop-a" || a == "--loop-b" || a == "--vertices") && val(&v)) {
             std::vector<int> list;
             if (!VertexPaintCLI::parseFaceList(v, &list)) { CLIPipeline::writeCliError(QStringLiteral("Error: bad index list '%1'\n").arg(v)); return 2; }

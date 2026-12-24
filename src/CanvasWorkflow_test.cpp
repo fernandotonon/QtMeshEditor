@@ -474,3 +474,29 @@ TEST(CanvasWorkflow, ImageModesKeepOutputsAndDropOnlyIncompatibleInputs) {
     EXPECT_EQ(graph.nodes(), connected);
 }
 #endif
+
+TEST(CanvasWorkflow, FixNormalsAndMeshComparisonRunOnRealMeshes) {
+    QTemporaryDir dir;
+    CanvasWorkflow graph(nullptr, editorExecutable(), true, dir.filePath("cache"));
+    QFile source(dir.filePath("model.obj"));
+    ASSERT_TRUE(source.open(QIODevice::WriteOnly));
+    source.write("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n");
+    source.close();
+    auto root = graph.add("Import mesh", 0, 0);
+    graph.edit(root, source.fileName());
+    auto normals = graph.add("Fix normals", 0, 0), compare = graph.add("Compare meshes", 0, 0);
+    ASSERT_TRUE(graph.link(root, normals));
+    ASSERT_TRUE(graph.link(root, compare));
+    ASSERT_TRUE(graph.link(normals, compare, true));
+    graph.run({}, false);
+    ASSERT_TRUE(waitForWorkflow(graph));
+    for (auto node : graph.nodes())
+        ASSERT_EQ(node.toMap()["status"].toString(), "Ready")
+            << node.toMap()["op"].toString().toStdString() << " " << node.toMap()["status"].toString().toStdString();
+    QFile report(graph.artifact(compare)["path"].toString());
+    ASSERT_TRUE(report.open(QIODevice::ReadOnly));
+    const auto json = QJsonDocument::fromJson(report.readAll()).object();
+    EXPECT_EQ(json["schema"].toString(), "qtmesh-mesh-compare-v1");
+    // Recomputing normals never moves the surface.
+    EXPECT_LT(json["deviation"].toObject()["maxPercent"].toDouble(), 0.01);
+}

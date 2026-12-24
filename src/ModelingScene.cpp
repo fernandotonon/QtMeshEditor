@@ -137,8 +137,21 @@ SceneOps::Plan planOp(Ogre::Entity* entity, const QJsonObject& spec)
         if (spec.contains("weight") && !ModelingOps::normalWeightFromId(spec.value("weight").toString(), &w)) {
             p.error = QStringLiteral("'weight' must be area, angle or area_angle"); return p;
         }
-        r = op == QLatin1String("auto_smooth") ? ModelingOps::autoSmooth(sm, num(spec, "angle", 30.0f), w)
-                                               : ModelingOps::weightedNormals(sm, w);
+        const bool isAuto = op == QLatin1String("auto_smooth");
+        const float angle = num(spec, "angle", 30.0f);
+        auto run = [&](EditableSubMesh& target) {
+            return isAuto ? ModelingOps::autoSmooth(target, angle, w) : ModelingOps::weightedNormals(target, w);
+        };
+        if (spec.value("submesh").toString() == QLatin1String("all")) {
+            // "all" covers every submesh, so a multi-material model is not left half-fixed.
+            r = ModelingOps::Result::success(0);
+            for (auto& each : set.subs) {
+                r = run(each);
+                if (!r.ok) break;
+            }
+        } else {
+            r = run(sm);
+        }
     } else if (op == QLatin1String("sculpt")) {
         r = runSculpt(sm, spec);
     } else { // proportional_move

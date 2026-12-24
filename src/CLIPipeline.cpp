@@ -24,6 +24,7 @@
 #include "AIAgentCLI.h"
 #include "VertexPaintCLI.h"
 #include "MapBakerCLI.h"
+#include "MeshCompare.h"
 #include "MeshBooleanCLI.h"
 #include "ModelingCLI.h"
 #include "SequenceCLI.h"
@@ -924,6 +925,7 @@ void CLIPipeline::printUsage()
         "                                      --simplify-scale-tol S         default 0.0001\n"
         "                                      --simplify-preset P            shorthand for the three tolerances;\n"
         "                                                                     P = conservative | balanced | aggressive\n"
+        "  mesh-compare <a> <b> [-o report.json] [--samples N] [--json]   two-way surface deviation + counts between two meshes\n"
         "  bake-vertex-colors <file> -o <out.png> [--resolution N] [--dilation N] [--json]\n"
         "                                    Bake vertex colors to a UV-space PNG. Walks every UV-mapped\n"
         "                                    triangle, rasterizes barycentric-interpolated vertex colors,\n"
@@ -1800,6 +1802,7 @@ int CLIPipeline::run(int argc, char* argv[])
     else if (cmd == "batch-assets") rc = AIAgentCLI::runBatch(argc, argv);
     else if (cmd == "light") rc = SceneLightsCLI::run(argc, argv);
     else if (cmd == "bake") rc = MapBakerCLI::run(argc, argv);
+    else if (cmd == "mesh-compare") rc = MeshCompareCLI::run(argc, argv);
     else if (cmd == "boolean") rc = MeshBooleanCLI::run(argc, argv);
     else if (cmd == "modeling") rc = ModelingCLI::run(argc, argv);
     else if (cmd == "sequence") rc = SequenceCLI::run(argc, argv);

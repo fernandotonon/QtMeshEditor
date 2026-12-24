@@ -419,6 +419,7 @@ VertexPaintOps.cpp
 VertexPalette.cpp
 VertexBake.cpp
 MapBaker.cpp
+MeshCompare.cpp
 ModelingOps.cpp
 ProceduralTools.cpp
 PhysicsSim.cpp
@@ -629,6 +630,7 @@ VertexPaintOps.h
 VertexPalette.h
 VertexBake.h
 MapBaker.h
+MeshCompare.h
 ModelingOps.h
 ProceduralTools.h
 PhysicsSim.h
