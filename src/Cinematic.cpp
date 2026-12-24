@@ -1029,6 +1029,7 @@ QString run(int argc, char **argv)
     Stage stage;
     error = stage.load(scene,assets);
     if (!error.isEmpty()) return error;
+    Ogre::ColourValue ambient(0,0,0,0);
     if (!environment.isEmpty()) {
         auto *hdr = HDREnvironmentManager::getSingleton();
         if (!hdr->loadEnvironment(environment)) return "Cannot load HDR environment: " + environment;
@@ -1058,7 +1059,6 @@ QString run(int argc, char **argv)
         // Directional lights sort ahead of nearby point lights in Ogre's
         // limited light list. An ambient average leaves the rig its full budget.
         const bool ambientFill=look["ambientFill"].toBool();
-        auto ambient=sm->getAmbientLight();
         for (int i=0; i<6 && fill>0; ++i) {
             const auto rgb = hdr->faceRadiance(i);
             auto compress = [fill](float c) {return fill*c/(1+std::max(0.f,c));};
@@ -1077,7 +1077,6 @@ QString run(int argc, char **argv)
             node->attachObject(light);
             node->setDirection(axes[i/2]*(i%2 ? 1.f : -1.f));
         }
-        if (ambientFill) sm->setAmbientLight(ambient);
         RTShaderHelper::invalidateShadergenScheme();
     }
     QList<Effect> events;
@@ -1128,6 +1127,12 @@ QString run(int argc, char **argv)
     const bool rendered = ModelTurntableRenderer::renderShots(stage.entities, w*factor, h*factor,
         scene["studio"].toBool(true), (end-start)*passes,
         [&](int index, ModelTurntableRenderer::CameraShot *shot) {
+            // renderShots installs the default light rig before this callback.
+            // Add the environment once, after either rig has set its baseline.
+            if (index == 0 && !environment.isEmpty() && look["ambientFill"].toBool()) {
+                auto *sm = Manager::getSingleton()->getSceneMgr();
+                sm->setAmbientLight(sm->getAmbientLight() + ambient);
+            }
             const int i = index/passes;
             const int sample = index%passes-(passes-samples);
             const bool lightPass = sample < -layers;

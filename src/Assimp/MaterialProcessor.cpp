@@ -8,7 +8,7 @@
 
 #include <QBuffer>
 #include <QByteArray>
-#include <QCryptographicHash>
+#include <QUuid>
 #include <QDir>
 #include <QImage>
 #include <QFile>
@@ -39,6 +39,9 @@ static Ogre::Pass* ensureFirstPass(const Ogre::MaterialPtr& mat)
 void MaterialProcessor::loadScene(const aiScene* scene)
 {
     materials.clear();
+    // Painted textures and FBX export bytes are mutable. Share a slot only
+    // within one import, even when two files contain identical source bytes.
+    m_embeddedPrefix = "qtmesh_embedded_" + QUuid::createUuid().toString(QUuid::Id128).toStdString() + "_";
     for(auto i = 0u; i < scene->mNumMaterials; i++) {
         aiMaterial* material = scene->mMaterials[i];
         Ogre::MaterialPtr ogreMaterial = processMaterial(material, scene);
@@ -352,23 +355,14 @@ Ogre::TexturePtr MaterialProcessor::resolveTexture(const std::string& filename,
         return {};
 
     auto& tm = Ogre::TextureManager::getSingleton();
-    // Assimp's *N references are local to a file. RTSS resolves packed PBR
-    // textures by name long after import, so another GLB must never replace
-    // that resource. Identical embedded payloads can still share one image.
-    if (filename.front() == '*') {
-        const auto* embedded = scene->GetEmbeddedTexture(path.C_Str());
-        if (embedded && embedded->pcData && !embedded->mHeight && embedded->mWidth) {
-            const QByteArrayView bytes(reinterpret_cast<const char*>(embedded->pcData),
-                                       embedded->mWidth);
-            const auto digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
-            const auto key = "qtmesh_embedded_" + digest.toHex().toStdString();
-            if (auto existing = tm.getByName(key))
-                return existing;
-            try {
-                return loadTexture(key, path, scene);
-            } catch (const Ogre::Exception&) {
-                return {};
-            }
+    if (filename.front() == '*' && scene->GetEmbeddedTexture(path.C_Str())) {
+        const auto key = m_embeddedPrefix + filename.substr(1);
+        if (auto existing = tm.getByName(key))
+            return existing;
+        try {
+            return loadTexture(key, path, scene);
+        } catch (const Ogre::Exception&) {
+            return {};
         }
     }
     const Ogre::String resourceName(filename);

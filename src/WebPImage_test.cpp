@@ -180,6 +180,21 @@ TEST_F(WebPImportTest, EmbeddedWebPTextureIsDecodedAndBound)
     EXPECT_EQ(fromCache.pixelColor(1, 0), QColor(0, 255, 0, 255));
     EXPECT_EQ(fromCache.pixelColor(3, 0).alpha(), 128);
 
+    // Simulate a paint edit, then reimport the same payload under a new material.
+    const std::vector<uint8_t> painted{1, 2, 3};
+    EmbeddedTextureCache::store(texName, painted);
+    aiString secondName("WebPImportTest_second");
+    scene.mMaterials[0]->AddProperty(&secondName, AI_MATKEY_NAME);
+    processor.loadScene(&scene);
+    auto* second = processor[0]->getTechnique(0)->getPass(0)->getTextureUnitState("diffuse_map");
+    ASSERT_TRUE(second);
+    const auto secondKey = second->getTextureName();
+    EXPECT_NE(secondKey, texName);
+    EXPECT_EQ(EmbeddedTextureCache::retrieve(secondKey), cached);
+    EXPECT_EQ(EmbeddedTextureCache::retrieve(texName), painted);
+    if (secondKey != texName && tm.resourceExists(secondKey))
+        tm.remove(secondKey);
+
     if (tm.resourceExists(texName, Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME))
         tm.remove(texName, Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
     EmbeddedTextureCache::clear();

@@ -264,6 +264,12 @@ with TemporaryDirectory() as tmp:
         run(*cmd, "--start", "72", "--end", "73", "-o", root / "linear-seek")
         same_picture(root / "linear/frame_000072.png", root / "linear-seek/frame_000072.png")
         assert digest(root / "linear")[1] != digest(root / "lit")[2]
+        lit.pop("lights", None)
+        for amount in (0, 2):
+            lit["look"]["fill"] = amount
+            scene.write_text(json.dumps(lit))
+            run(*cmd, "--start", "72", "--end", "73", "-o", root / f"fill-{amount}")
+        assert digest(root / "fill-0") != digest(root / "fill-2")
     scene.write_text(original)
     print("Repeat, seek, cancellation and reference checks passed", flush=True)
 
