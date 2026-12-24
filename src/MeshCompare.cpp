@@ -25,6 +25,16 @@ Vec vertexOf(const MapBaker::Mesh& m, size_t tri, int k) { return m.positions[m.
 double pointTriangleDistance(const Vec& p, const Vec& a, const Vec& b, const Vec& c)
 {
     const Vec ab = b - a, ac = c - a, ap = p - a;
+    if (ab.crossProduct(ac).squaredLength() <= 1e-20f * std::max(1.0f, ab.squaredLength() * ac.squaredLength())) {
+        // Collapsed triangle: it is a segment or a point, and the barycentric formulas below would divide by zero.
+        const auto segment = [&p](const Vec& s, const Vec& e) {
+            const Vec d = e - s;
+            const float len2 = d.squaredLength();
+            const float t = len2 > 0 ? std::clamp((p - s).dotProduct(d) / len2, 0.0f, 1.0f) : 0.0f;
+            return double((p - (s + d * t)).length());
+        };
+        return std::min({segment(a, b), segment(b, c), segment(a, c)});
+    }
     const float d1 = ab.dotProduct(ap), d2 = ac.dotProduct(ap);
     if (d1 <= 0 && d2 <= 0) return double((p - a).length());
     const Vec bp = p - b;
@@ -80,7 +90,8 @@ public:
 
     double nearest(const Vec& p) const
     {
-        // Distance to the grid box: the ring bound below is measured from the clamped cell.
+        // Work from the query point clamped into the grid. Any point x of the grid is at least
+        // sqrt(outside^2 + |q - x|^2) from p, which bounds what the unvisited rings can still offer.
         int cell[3];
         double outside = 0.0;
         for (int i = 0; i < 3; ++i) {
@@ -90,22 +101,26 @@ public:
             else if (rel > hiEdge) outside += double(rel - hiEdge) * double(rel - hiEdge);
             cell[i] = cellIndex(p[size_t(i)], i);
         }
-        outside = std::sqrt(outside);
         double best = std::numeric_limits<double>::max();
         const int maxRing = std::max({m_dim[0], m_dim[1], m_dim[2]});
-        std::vector<uint32_t> seen;
         for (int ring = 0; ring <= maxRing; ++ring) {
-            for (int z = cell[2] - ring; z <= cell[2] + ring; ++z)
-                for (int y = cell[1] - ring; y <= cell[1] + ring; ++y)
-                    for (int x = cell[0] - ring; x <= cell[0] + ring; ++x) {
-                        if (std::max({std::abs(x - cell[0]), std::abs(y - cell[1]), std::abs(z - cell[2])}) != ring) continue;
-                        if (x < 0 || y < 0 || z < 0 || x >= m_dim[0] || y >= m_dim[1] || z >= m_dim[2]) continue;
+            const int lo[3] = {std::max(cell[0] - ring, 0), std::max(cell[1] - ring, 0), std::max(cell[2] - ring, 0)};
+            const int hi[3] = {std::min(cell[0] + ring, m_dim[0] - 1), std::min(cell[1] + ring, m_dim[1] - 1),
+                               std::min(cell[2] + ring, m_dim[2] - 1)};
+            for (int z = lo[2]; z <= hi[2]; ++z)
+                for (int y = lo[1]; y <= hi[1]; ++y) {
+                    const bool shellRow = std::abs(z - cell[2]) == ring || std::abs(y - cell[1]) == ring;
+                    // Interior rows of the shell only own their two end cells.
+                    const int step = shellRow ? 1 : std::max(1, 2 * ring);
+                    for (int x = shellRow ? lo[0] : cell[0] - ring; x <= hi[0]; x += step) {
+                        if (x < lo[0]) continue;
                         for (uint32_t t : m_cells[slot(x, y, z)])
                             best = std::min(best, pointTriangleDistance(p, vertexOf(m_mesh, t, 0), vertexOf(m_mesh, t, 1),
                                                                          vertexOf(m_mesh, t, 2)));
                     }
-            // Anything not visited yet is at least ring*cell - outside away.
-            if (best <= double(ring) * double(m_cell) - outside) break;
+                }
+            const double reach = double(ring) * double(m_cell);
+            if (best <= std::sqrt(outside * outside + reach * reach)) break;
         }
         return best;
     }
@@ -146,9 +161,12 @@ std::vector<Vec> sampleSurface(const MapBaker::Mesh& m, int maxSamples)
     std::vector<double> cumulative(tris);
     double total = 0.0;
     for (size_t t = 0; t < tris; ++t) { total += triangleArea(m, t); cumulative[t] = total; }
-    const size_t vertexBudget = std::min(m.positions.size(), size_t(maxSamples) / 2);
-    const size_t stride = std::max<size_t>(1, m.positions.size() / std::max<size_t>(1, vertexBudget));
-    for (size_t v = 0; v < m.positions.size() && out.size() < size_t(maxSamples) / 2; v += stride) out.push_back(m.positions[v]);
+    // Only vertices a triangle uses lie on the surface; unused buffer entries must not count as deviation.
+    std::vector<uint32_t> used(m.indices.begin(), m.indices.end());
+    std::sort(used.begin(), used.end());
+    used.erase(std::unique(used.begin(), used.end()), used.end());
+    const size_t stride = std::max<size_t>(1, used.size() / std::max<size_t>(1, size_t(maxSamples) / 2));
+    for (size_t v = 0; v < used.size() && out.size() < size_t(maxSamples) / 2; v += stride) out.push_back(m.positions[used[v]]);
     const size_t remaining = size_t(maxSamples) - out.size();
     for (size_t i = 0; i < remaining; ++i) {
         const double pick = total > 0 ? halton(uint32_t(i + 1), 2) * total : 0.0;
@@ -184,7 +202,8 @@ Stats statsOf(const MapBaker::Mesh& mesh)
     Stats s;
     s.vertices = int(mesh.positions.size());
     s.triangles = int(mesh.indices.size() / 3);
-    s.hasUvs = !mesh.uvs.empty();
+    // The importer pads missing UVs with zeros, so a mesh whose UVs are all zero has none.
+    s.hasUvs = std::any_of(mesh.uvs.begin(), mesh.uvs.end(), [](const Ogre::Vector2& uv) { return uv.x != 0.0f || uv.y != 0.0f; });
     s.hasNormals = !mesh.normals.empty();
     s.submeshMaterials = int(std::set<int>(mesh.triMaterial.begin(), mesh.triMaterial.end()).size());
     if (!mesh.positions.empty()) {
@@ -331,7 +350,7 @@ int run(int argc, char* argv[])
     int samples = 50000;
     for (int i = 1; i < argc; ++i) {
         const QString a(argv[i]);
-        if (a == "mesh-compare" || a == "--cli") continue;
+        if (a == "mesh-compare" || a == "--cli" || a == "--no-telemetry" || a == "--verbose") continue;
         if (a == "--json") { json = true; continue; }
         if ((a == "-o" || a == "--output") && i + 1 < argc) { out = argv[++i]; continue; }
         if (a == "--samples" && i + 1 < argc) {

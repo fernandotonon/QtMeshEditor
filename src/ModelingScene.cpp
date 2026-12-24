@@ -103,6 +103,14 @@ SceneOps::Plan planOp(Ogre::Entity* entity, const QJsonObject& spec)
         return p;
     }
 
+    if (entity->getMesh()->getPoseCount() > 0 || entity->getMesh()->hasVertexAnimation()) {
+        p.error = QStringLiteral("'%1' would drop the mesh's blend shapes / vertex animation; remove them first").arg(op);
+        return p;
+    }
+    if (spec.value("submesh").isString() && (spec.value("submesh").toString() != QLatin1String("all") || !normalsOp(op))) {
+        p.error = QStringLiteral("'submesh' must be an index (\"all\" is only valid for weighted_normals and auto_smooth)");
+        return p;
+    }
     SceneOps::SubMeshSet set;
     if (!SceneOps::readSet(entity, set) || set.subs.empty()) { p.error = QStringLiteral("could not read the mesh"); return p; }
     const int sub = spec.value("submesh").toInt(0);

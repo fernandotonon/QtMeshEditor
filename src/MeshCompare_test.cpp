@@ -116,3 +116,35 @@ TEST(MeshCompare, RejectsEmptyAndBrokenInput)
     EXPECT_FALSE(r.ok);
     EXPECT_FALSE(r.error.isEmpty());
 }
+
+TEST(MeshCompare, CollapsedTrianglesAndUnusedVerticesDoNotBreakSelfComparison)
+{
+    Mesh collapsed;
+    collapsed.positions = {{0, 0, 0}, {0, 0, 0}, {1, 0, 0}, {0, 0, 10}};  // last vertex is unused
+    collapsed.indices = {0, 1, 2};
+    EXPECT_NEAR(MeshCompare::nearestDistanceBruteForce(collapsed, {0.5f, 1.0f, 0.0f}), 1.0, 1e-5);
+    const auto r = MeshCompare::compare(collapsed, collapsed);
+    ASSERT_TRUE(r.ok);
+    EXPECT_TRUE(r.identical);
+    EXPECT_EQ(r.a.degenerateTriangles, 1);
+}
+
+TEST(MeshCompare, DistantMeshesStayFastAndExact)
+{
+    // Two fine planes ten units apart: every sample is far outside the other mesh's grid.
+    Mesh a, b;
+    const int n = 60;
+    for (Mesh* m : {&a, &b})
+        for (int y = 0; y <= n; ++y)
+            for (int x = 0; x <= n; ++x) m->positions.push_back({float(x) / n, float(y) / n, m == &b ? 10.0f : 0.0f});
+    for (Mesh* m : {&a, &b})
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x) {
+                const uint32_t i = uint32_t(y * (n + 1) + x);
+                m->indices.insert(m->indices.end(), {i, i + 1, i + n + 1, i + 1, i + n + 2, i + n + 1});
+            }
+    const auto r = MeshCompare::compare(a, b, 20000);
+    ASSERT_TRUE(r.ok);
+    EXPECT_NEAR(r.aToB.mean, 10.0, 1e-3);
+    EXPECT_NEAR(r.bToA.max, 10.0, 1e-3);
+}

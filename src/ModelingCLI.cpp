@@ -39,6 +39,7 @@ void usage()
         "  --op sculpt --mode grab|smooth|inflate|pinch|flatten|crease --point x,y,z [--point ...] [--radius R] [--strength S]\n"
         "              [--falloff F] [--delta x,y,z (grab)] [--mirror-axis x|y|z]\n"
         "  --op voxel_remesh [--resolution 96]   (one closed manifold surface; drops UVs - re-run `qtmesh uv --unwrap`)\n"
+        "  --submesh all applies weighted_normals / auto_smooth to every submesh (other ops take a numeric index).\n"
         "  Face / vertex indices are local to the submesh. The mesh must be static (not skinned), except for proportional_move.\n"));
 }
 
