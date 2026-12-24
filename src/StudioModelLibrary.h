@@ -1,10 +1,13 @@
 #pragma once
 #include <QObject>
+#include <QUrl>
+class QProcess;
 #include <QVariantList>
 
 // Adapter for the application's shared, integrity-checking model downloader.
 class StudioModelLibrary final : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QVariantList audioPacks READ audioPacks NOTIFY changed)
     Q_PROPERTY(bool hasBlender READ hasBlender NOTIFY changed)
     Q_PROPERTY(QVariantList models READ models NOTIFY changed)
     Q_PROPERTY(QString status READ status NOTIFY changed)
@@ -21,9 +24,16 @@ public:
     Q_INVOKABLE void folder(const QString &id);
     Q_INVOKABLE void installWan();
     Q_INVOKABLE void cancel();
+    Q_INVOKABLE void recordAction(const QString &action);
+    QVariantList audioPacks() const;
+    Q_INVOKABLE void installAudio(const QString &id);
+    Q_INVOKABLE void transcribe(const QUrl &source, const QString &language);
 signals:
+    void transcript(const QString &text);
     void changed();
 private:
+    QProcess *audioProcess = nullptr;
+    void runAudio(const QString &program, const QStringList &args, bool installing);
     void next();
     void finish(const QString &text);
     QString active, message;

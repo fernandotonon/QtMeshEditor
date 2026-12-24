@@ -961,6 +961,7 @@ void CLIPipeline::printUsage()
         "  hdri --download-all               Download every downloadable catalog entry.\n"
         "  sim <file> --mode rigid|ragdoll|cloth [--frames N] [--fps F] ... -o <out>   (physics -> baked animation)\n"
         "  text \"<text>\" [--font F] [--size S] [--depth D] -o <out>   3D text from a system font\n"
+        "  render-scene <file.qmscene> --camera NAME --start 0 --end 120 --fps 24 --resolution 1920x1080 [--passes all] -o <dir|movie.mp4>\n"
         "  sequence <file> --camera \"t:px,py,pz>tx,ty,tz;...\" -o <dir>   render a camera path over time\n"
         "  modeling <file> --op inset|bridge|solidify|symmetrize|proportional_move|voxel_remesh|... -o <out>\n"
         "  boolean --op union|difference|intersect <a> <b> -o <out>\n"
@@ -1805,6 +1806,7 @@ int CLIPipeline::run(int argc, char* argv[])
     else if (cmd == "mesh-compare") rc = MeshCompareCLI::run(argc, argv);
     else if (cmd == "boolean") rc = MeshBooleanCLI::run(argc, argv);
     else if (cmd == "modeling") rc = ModelingCLI::run(argc, argv);
+    else if (cmd == "render-scene") rc = SequenceCLI::renderScene(argc, argv);
     else if (cmd == "sequence") rc = SequenceCLI::run(argc, argv);
     else if (cmd == "text") rc = TextCLI::run(argc, argv);
     else if (cmd == "sim") rc = PhysicsCLI::run(argc, argv);
@@ -8853,6 +8855,15 @@ int CLIPipeline::cmdScan(int argc, char* argv[])
 
     if (!projectRoot.isEmpty())
         ScanConfig::applyProjectConfig(config, projectRoot);
+
+    // When scanning a subtree, explicit config-relative prefixes refer to that same
+    // subtree. Keep the override in its original position so CLI flags still win.
+    if (!scanRoot.isEmpty() && !configPath.isEmpty()) {
+        const auto prefix=QFileInfo(configPath).absoluteDir().relativeFilePath(QDir(scanRoot).absolutePath()) + '/';
+        if (prefix!="./" && !prefix.startsWith("../") && !QDir::isAbsolutePath(prefix))
+            for (auto &scope:config.scopes)
+                if (scope.pathPattern.startsWith(prefix)) scope.pathPattern.remove(0,prefix.size());
+    }
 
     // CLI overrides
     if (fix)     config.fixEnabled = true;

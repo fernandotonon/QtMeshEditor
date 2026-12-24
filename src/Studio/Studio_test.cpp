@@ -485,3 +485,64 @@ TEST(StudioProduction, TypedMockGenerationCancellationAndApproval)
     EXPECT_EQ(stored["jobs"].toArray().last().toObject()["status"].toString(), "Failed");
 }
 }
+
+TEST(StudioCinematic, ProviderHonorsCameraRangeAndProgress)
+{
+    using namespace QtMesh;
+    const auto providers = Studio::localProviders("renderer");
+    EXPECT_EQ(providers.select(Media::Scene,Media::Clip),"qtmesh.cinematic");
+    auto exec = Studio::worker([] {return false;}, [](const QString &, double) {});
+    QStringList args;
+    exec.run = [&](const QString &binary,const QStringList &arguments) {
+        EXPECT_EQ(binary,"renderer");
+        args=arguments;
+        return QString();
+    };
+    QJsonObject options{{"source","forge.qmscene"},{"seconds",5},
+        {"settings",QJsonObject{{"fps",24},{"width",1920},{"height",1080}}},
+        {"generation",QJsonObject{{"sceneCamera","Wide"},{"firstFrame",12}}}};
+    EXPECT_TRUE(providers.execute("qtmesh.cinematic", Media::Scene,Media::Clip,options,"take.mp4",exec).isEmpty());
+    EXPECT_EQ(args.value(0),"render-scene");
+    EXPECT_EQ(args.value(args.indexOf("--end")+1),"132");
+    EXPECT_EQ(args.value(args.indexOf("--camera")+1),"Wide");
+    EXPECT_FALSE(args.contains("--passes"));
+    options["generation"]=QJsonObject{{"conditioning",true}};
+    EXPECT_TRUE(providers.execute("qtmesh.cinematic",Media::Scene,Media::Clip,options,"take.mp4",exec).isEmpty());
+    EXPECT_EQ(args.value(args.indexOf("--passes")+1),"all");
+    double fraction = 0;
+    Studio::MediaProgress progress(args,[&](const QString &, double v){fraction=v;});
+    progress.consume("QTMESH_FRA");
+    progress.consume("ME 60 120\n");
+    EXPECT_DOUBLE_EQ(fraction,.5);
+}
+
+#include <QSettings>
+#include <QScopeGuard>
+
+TEST(StudioSession, RecentProjectsArePersistentUniqueAndLimitedToTen)
+{
+    QSettings settings;
+    const auto key = "Studio/recentProjects";
+    const auto before = settings.value(key);
+    auto reset = qScopeGuard([&] {
+        if (before.isValid()) settings.setValue(key, before);
+        else settings.remove(key);
+    });
+    settings.remove(key);
+    QTemporaryDir dir;
+    const auto url = [&](int i) { return QUrl::fromLocalFile(dir.filePath(QString("Cut %1.qtstudio").arg(i))); };
+    {
+        Studio::Session session;
+        for (int i = 0; i < 11; ++i) ASSERT_TRUE(session.open(url(i), true));
+        ASSERT_TRUE(session.open(url(4), false));
+        EXPECT_FALSE(session.open(url(23), false));
+    }
+    Studio::Session reopened;
+    const auto recent = reopened.recentProjects();
+    ASSERT_EQ(recent.size(), 10);
+    EXPECT_EQ(recent.first().toMap()["url"].toUrl(), url(4));
+    EXPECT_EQ(recent.at(1).toMap()["url"].toUrl(), url(10));
+    EXPECT_EQ(recent.last().toMap()["url"].toUrl(), url(1));
+    ASSERT_TRUE(QFile::remove(url(4).toLocalFile()));
+    EXPECT_EQ(reopened.recentProjects().size(), 9);
+}

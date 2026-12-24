@@ -422,6 +422,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/TextMesh.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/TextCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SequenceCLI.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/Cinematic.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBoolean.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBooleanOps.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBooleanCLI.cpp
@@ -925,7 +926,8 @@ ${CMAKE_CURRENT_SOURCE_DIR}/../src/PS1/runtime/MeshReconstructorTexKeys.cpp
     if(QTMESH_DEFINE_DEBUG)
         target_compile_definitions(qtmesh_test_common PRIVATE DEBUG)
     endif()
-    target_link_libraries(qtmesh_test_common PUBLIC qtmesh_studio_view ${TEST_SUPPORT_LIBRARIES})
+    find_package(OpenGL REQUIRED)
+    target_link_libraries(qtmesh_test_common PUBLIC OpenGL::GL qtmesh_studio_view ${TEST_SUPPORT_LIBRARIES})
 
     if(WIN32)
         target_link_libraries(qtmesh_test_common PUBLIC advapi32)

@@ -1,3 +1,4 @@
+#include "DccToolsController.h"
 #include "mainwindow.h"
 #include "EditorActions.h"
 #include "EditorCommands.h"
@@ -30,6 +31,7 @@ void MainWindow::createWorkspaceSwitch() {
     connect(m_studio, &Studio::Session::activateRequested, studioAction, &QAction::trigger);
     m_studio->renderer = QCoreApplication::applicationFilePath();
     auto *context = rootContext();
+    context->setContextProperty("cinematicEditor", DccToolsController::instance());
     context->setContextProperty("studioModels", new StudioModelLibrary(this));
     context->setContextProperty("studioPreviewAvailable", Studio::registerPreview());
     context->setContextProperty("studioSession", m_studio);

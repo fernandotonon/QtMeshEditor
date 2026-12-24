@@ -2,6 +2,24 @@
 
 The optional [Kokoro ONNX runtime](https://github.com/thewh1teagle/kokoro-onnx) runs in a dedicated process. No model or Python environment ships with Studio. Check the [model card](https://huggingface.co/hexgrad/Kokoro-82M), [voices](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md) and runtime dependency licenses before distribution.
 
+## Install through AI Model Settings
+
+In **QtMesh Models**, select **Install** beside each desired Studio audio pack. The installer
+needs Python 3.12 on PATH (also checks Homebrew on macOS). It creates separate virtual
+environments, installs runtime dependencies from PyPI and checks downloaded model files
+against SHA-256 hashes in `scripts/studio_audio_models.json`. Allow extra disk space for
+packages. Once installed, generation and transcription run locally. Remove a pack by closing
+Studio and deleting only its folder under the application data directory in `studio/tools`.
+
+* **Kokoro** runs on CPU. Select a narrator per language and preview before exporting.
+* **Qwen3-TTS** uses the [MLX 4-bit CustomVoice model](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit)
+  on Apple Silicon. Portuguese pronunciation may differ from Brazilian Portuguese.
+  Try short lines and leave room for timing variations between generations.
+* **Whisper Tiny** uses [faster-whisper](https://huggingface.co/Systran/faster-whisper-tiny)
+  on CPU. Attach a recording to the shot in the correct language, choose **Draft subtitle
+  with Whisper**, correct the draft and press **Apply**. This produces one subtitle per
+  shot. Attaching a recording overrides generated speech for that shot and language.
+
 ## Optional manual setup
 
 Use the application data directory under `studio/tools/kokoro`, or set `QTMESH_STUDIO_KOKORO` to an absolute directory before launching the app or CLI. For example, from the repository on macOS with Python 3.12 installed, create an isolated environment and install the worker.

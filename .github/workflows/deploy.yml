@@ -1598,10 +1598,17 @@ jobs:
             # libretro PSX core is installed later via install-ps1-libretro-core.sh
             # (buildbot download). Dropping libretro-beetle-psx here avoids apt
             # stalls that have consumed the whole job timeout on GitHub runners.
-            timeout 600 sudo apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-                libxcb-cursor0 libxcb-xinerama0 libx11-dev xvfb \
-                mesa-utils libgl1-mesa-dri libegl-mesa0 libgbm1 libglx-mesa0 \
+            packages=(
+                libxcb-cursor0 libxcb-xinerama0 libx11-dev xvfb
+                mesa-utils libgl1-mesa-dri libegl-mesa0 libgbm1 libglx-mesa0
                 libsecret-1-dev libsodium-dev libva2 libva-drm2 espeak-ng ffmpeg
+            )
+            # Slow Ubuntu mirrors can consume the entire installation budget.
+            # Fetch separately to keep the existing limit on package configuration.
+            timeout 1800 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=60 \
+                install -y --download-only "${packages[@]}"
+            timeout 600 sudo apt-get install -y --no-download \
+                -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "${packages[@]}"
             # Start Xvfb with GLX support for Ogre GL initialization
             Xvfb :99 -screen 0 1024x768x24 +extension GLX > /dev/null 2>&1 &
             sleep 3

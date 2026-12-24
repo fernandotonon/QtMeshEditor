@@ -23,6 +23,7 @@ The MIT License
 #include <QString>
 #include <QStringList>
 #include <QVariantMap>
+#include <QJSValue>
 
 class MCPServer;
 
@@ -43,12 +44,21 @@ class DccToolsController : public QObject
     Q_PROPERTY(QStringList curveNames READ curveNames NOTIFY statusChanged)
 
 public:
+    Q_INVOKABLE QString checkDirection(const QJsonObject& scene) const;
+    Q_INVOKABLE void proposeDirection(const QUrl& model, const QString& brief, const QJsonObject& context,
+                                      QJSValue callback);
+    Q_INVOKABLE QVariantMap cinematicLights() const;
+    Q_INVOKABLE QStringList sceneClips(const QUrl& file, const QString& asset) const;
+    Q_INVOKABLE void editScene(const QUrl& file);
+    Q_INVOKABLE QVariantMap loadScene(const QUrl& file);
+    Q_INVOKABLE QString storeScene(const QUrl& file, const QJsonObject& doc);
+    Q_INVOKABLE void previewScene(const QUrl& file, const QJsonObject& doc, int frame, int fps, QJSValue callback);
     static DccToolsController* instance();
     static DccToolsController* qmlInstance(QQmlEngine* engine, QJSEngine* scriptEngine);
     static void kill();
 
     /// The in-process tool dispatcher (MainWindow owns it).
-    void setServer(MCPServer* server) { m_server = server; }
+    void setServer(MCPServer* server);
 
     QString status() const { return m_status; }
     bool statusIsError() const { return m_statusIsError; }

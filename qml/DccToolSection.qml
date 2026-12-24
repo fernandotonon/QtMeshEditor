@@ -182,6 +182,7 @@ Column {
     Column {
         visible: dcc.tool === "camera"
         width: dcc.contentWidth; spacing: 4
+        Btn { label: qsTr("Cinematic scene…"); accent: true; onClicked: DccToolsController.editScene("") }
         Hint { text: "Camera objects are scene nodes: animate them with node keyframes, then render the shot as a PNG sequence." }
         Row2 { label: "Name"; Field { id: camName; anchors.fill: parent; text: "Camera1" } }
         Row2 { label: "FOV"; Field { id: camFov; anchors.fill: parent; text: "45"; validator: DoubleValidator { bottom: 5; top: 150 } } }
