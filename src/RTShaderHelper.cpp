@@ -549,6 +549,11 @@ void RTShaderHelper::finalizeShaderGenMaterial(Ogre::MaterialPtr& mat,
     if (!pass)
         return;
 
+    // Capture prepares every material again after loading the environment.
+    // Preserve the packed shader instead of rebuilding a diffuse-only pass.
+    if (pass->getUserObjectBindings().getUserAny("qtme.packedCapture").has_value()
+        && applyPbrIfTagged(mat))
+        return;
     Ogre::String normalTex = normalMapTexName;
     if (normalTex.empty())
         normalTex = resolveNormalMapTextureName(pass);
@@ -1088,6 +1093,28 @@ void RTShaderHelper::applyNormalMap(Ogre::MaterialPtr& mat, const std::string& n
 }
 
 // LCOV_EXCL_STOP
+
+Ogre::MaterialPtr RTShaderHelper::packedCopy(const Ogre::MaterialPtr& source,
+                                             const Ogre::String& name)
+{
+    if (!source || !source->getNumTechniques() || !source->getTechnique(0)->getNumPasses())
+        return {};
+    auto *original=source->getTechnique(0)->getPass(0);
+    const auto mr=textureOnSlot(original,"metallic");
+    if (mr.empty() || mr!=textureOnSlot(original,"roughness")) return {};
+    const auto texture=original->getTextureUnitState("metallic")->_getTexturePtr();
+    if (!texture) return {};
+    auto material=litAlbedoCopy(source,name);
+    if (!material) return {};
+    auto *pass=material->getTechnique(0)->getPass(0);
+    auto *data=pass->createTextureUnitState();
+    data->setName("metallic");
+    data->setTexture(texture);
+    Ogre::RTShader::ShaderGenerator::_markNonFFP(data);
+    pass->getUserObjectBindings().setUserAny("qtme.packedCapture",Ogre::Any(true));
+    pass->getUserObjectBindings().setUserAny(kPbrWorkflowKey,Ogre::Any(Ogre::String("metallic_roughness")));
+    return material;
+}
 
 Ogre::MaterialPtr RTShaderHelper::litAlbedoCopy(const Ogre::MaterialPtr& source,
                                                 const Ogre::String& name)

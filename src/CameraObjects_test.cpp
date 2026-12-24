@@ -440,6 +440,8 @@ TEST(CinematicScene, ActorSurfaceModeIsOptionalAndValidated)
     EXPECT_TRUE(check().isEmpty());
     actor["surfaceMode"]="original";
     EXPECT_TRUE(check().isEmpty());
+    actor["surfaceMode"]="packedPbr";
+    EXPECT_TRUE(check().isEmpty());
     actor["surfaceMode"]="unknown";
     EXPECT_TRUE(check().contains("surface mode"));
 }

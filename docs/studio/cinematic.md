@@ -122,6 +122,20 @@ appear too faint with an environment enabled. The average loses directional
 detail but leaves the available light slots for the scene rig. Older scenes
 retain the six-light setup until you enable this option.
 
+For a glTF or GLB actor, choose **Material → Packed PBR** when its metallic and
+roughness slots reference the same image. This uses the green channel for
+roughness and blue for metalness. Select an HDR environment in **Look…** and
+adjust **PBR reflections**. Try 0.65 for a moonlit exterior. The worker copies
+the base color and packed texture into a private material using Cook–Torrance
+lighting and mesh normals. It deliberately omits tangent-space normal maps
+and other texture layers. Submeshes without a compatible texture pair retain
+their imported material and the worker logs a warning.
+
+To light an exterior, enable **Ambient fill** and place a cool light above
+and behind the roof. Add a warm point light in front of the doorway and
+adjust its range to limit spill onto nearby actors. Check both camera angles
+before raising exposure, especially when a close-up shares the same lights.
+
 If a rigged character shows patches of false color, select the actor and
 choose **Material → Lit base color**. This keeps a single diffuse or albedo
 texture, lighting and mesh normals. It bypasses normal maps, metallic and
@@ -234,7 +248,7 @@ Use the [forge scene](../../examples/cinematic/forge.qmscene) as a starting poin
 | --- | --- |
 | version, frames, fps | Version 1, 1–10000 authored frames, 1–240 frames per second. |
 | objects | Ordered list of unique IDs and asset paths. Optional parent must precede the child. Bone names resolve on the parent skeleton. |
-| surfaceMode | Optional actor setting, `original` (default) or `albedo` for lit base color. |
+| surfaceMode | Optional actor setting, `original` (default), `albedo` for lit base color, or `packedPbr` for a shared metallic-roughness map. |
 | polish | Optional actor highlight strength from 0 to 1 for legacy lit materials. |
 | position, rotation, scale | XYZ triples, Euler degrees composed Y-X-Z, positive scale. Optional keys contain frame and all three triples in increasing order. Smoothstep by default, linear when linear is true. |
 | clip, offset, loop | Clip name, seconds added to scene time, loop or hold. blendClip, blendStart and blendSeconds specify a second clip and crossfade. |

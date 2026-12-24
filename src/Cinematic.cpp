@@ -126,7 +126,7 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
         const auto id = o["id"].toString();
         const auto asset = o["asset"].toString();
         if (id.trimmed().isEmpty() || objects.contains(id)) return "Missing or duplicate object ID: " + id;
-        if (o.contains("surfaceMode") && !QStringList{"original","albedo"}.contains(o["surfaceMode"].toString()))
+        if (o.contains("surfaceMode") && !QStringList{"original","albedo","packedPbr"}.contains(o["surfaceMode"].toString()))
             return id + ": invalid surface mode";
         if (o.contains("polish") && (o["polish"].toDouble(-1)<0 || o["polish"].toDouble()>1))
             return id + ": polish must be between 0 and 1";
@@ -371,12 +371,17 @@ struct Stage {
                 }
                 const float polish=a.spec["polish"].toDouble();
                 const auto mode=a.spec["surfaceMode"].toString("original");
-                if (mode=="albedo") {
+                if (mode=="packedPbr" || mode=="albedo") {
                     for (unsigned j=0;j<mesh->getNumSubEntities();++j) {
                         auto *sub=mesh->getSubEntity(j);
-                        auto material=RTShaderHelper::litAlbedoCopy(sub->getMaterial(),
-                            "StudioSurface/"+mesh->getName()+"/"+std::to_string(j));
+                        const auto name="StudioSurface/"+mesh->getName()+"/"+std::to_string(j);
+                        auto material=mode=="packedPbr"
+                            ? RTShaderHelper::packedCopy(sub->getMaterial(),name)
+                            : RTShaderHelper::litAlbedoCopy(sub->getMaterial(),name);
                         if (material) sub->setMaterial(material);
+                        else if (mode=="packedPbr")
+                            qWarning() << id << "has no compatible packed texture on part" << j
+                                       << "- keeping imported material";
                     }
                 } else if (polish>0) {
                     for (unsigned j=0;j<mesh->getNumSubEntities();++j) {

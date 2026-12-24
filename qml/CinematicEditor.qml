@@ -570,8 +570,8 @@ Window {
                     Label { text: qsTr("Material") }
                     ThemedComboBox {
                         Layout.fillWidth: true
-                        readonly property var modes: ["original","albedo"]
-                        model: [qsTr("Original"),qsTr("Lit base color")]
+                        readonly property var modes: ["original","albedo","packedPbr"]
+                        model: [qsTr("Original"),qsTr("Lit base color"),qsTr("Packed PBR")]
                         currentIndex: modes.indexOf(root.actor.surfaceMode ?? "original")
                         onActivated: i => root.patch({surfaceMode:modes[i]})
                     }

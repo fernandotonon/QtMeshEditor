@@ -164,8 +164,13 @@ public:
                                  const Ogre::LightList* /*ll*/) override
     {
         if (pass) {
-            const float intensity = readEnvIntensity(pass);
-            const Ogre::ColourValue tint = readEnvTint(pass);
+            // Generated passes may lack the source pass bindings. Keep the
+            // values copied from its template unless explicitly overridden.
+            const auto& bindings=pass->getUserObjectBindings();
+            const float intensity = bindings.getUserAny(kPbrEnvIntensityKey).has_value()
+                ? readEnvIntensity(pass) : mEnvIntensity;
+            const Ogre::ColourValue tint = bindings.getUserAny(kPbrEnvTintKey).has_value()
+                ? readEnvTint(pass) : mEnvTint;
             if (intensity != mEnvIntensity || tint != mEnvTint) {
                 mEnvIntensity = intensity;
                 mEnvTint = tint;

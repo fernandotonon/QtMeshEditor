@@ -130,9 +130,6 @@ protected:
 TEST_F(WebPImportTest, EmbeddedWebPTextureIsDecodedAndBound)
 {
     auto& tm = Ogre::TextureManager::getSingleton();
-    const Ogre::String texName = "*0";
-    if (tm.resourceExists(texName, Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME))
-        tm.remove(texName, Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
     EmbeddedTextureCache::clear();
 
     aiScene scene;
@@ -174,6 +171,7 @@ TEST_F(WebPImportTest, EmbeddedWebPTextureIsDecodedAndBound)
     EXPECT_EQ(bound->getHeight(), 2u);
 
     // The FBX exporter re-embeds cached bytes: they must be PNG, not WebP.
+    const auto texName = bound->getName();
     const std::vector<uint8_t> cached = EmbeddedTextureCache::retrieve(texName);
     ASSERT_GE(cached.size(), 8u);
     EXPECT_EQ(std::memcmp(cached.data(), "\x89PNG\r\n\x1a\n", 8), 0);

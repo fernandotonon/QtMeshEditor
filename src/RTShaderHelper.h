@@ -38,6 +38,9 @@ namespace RTShaderHelper {
     /// this helper — those keep their slice E FFP approximations.
     bool applyPbrIfTagged(Ogre::MaterialPtr& mat);
 
+    /// A glTF-style green roughness / blue metalness texture shared by both slots.
+    Ogre::MaterialPtr packedCopy(const Ogre::MaterialPtr& source, const Ogre::String& name);
+
     /// Isolate base color from packed data and use geometry normals on animated meshes.
     Ogre::MaterialPtr litAlbedoCopy(const Ogre::MaterialPtr& source, const Ogre::String& name);
 
