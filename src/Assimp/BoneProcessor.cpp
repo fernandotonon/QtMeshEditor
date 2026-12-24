@@ -38,6 +38,19 @@ void BoneProcessor::processBones(Ogre::SkeletonPtr skel, const aiScene *scene) {
         for(auto j = 0u; j < mesh->mNumBones; j++) {
             aiBone* bone = mesh->mBones[j];
             if(bone->mNode && bone->mNode->mParent && !skeleton->hasBone(bone->mNode->mParent->mName.C_Str())) {
+                // A glTF skin may omit unweighted nodes between joints. If a
+                // skinned ancestor exists, the hierarchy walk will create these
+                // nodes in parent order with their local transforms. Creating
+                // them here would instead leave them as mesh-space roots.
+                const aiNode* parent = bone->mNode->mParent;
+                if (aiBonesMap.count(parent->mName.C_Str()) == 0) {
+                    const aiNode* ancestor = parent;
+                    while (ancestor && !ancestor->mNumMeshes &&
+                           !aiBonesMap.count(ancestor->mName.C_Str()))
+                        ancestor = ancestor->mParent;
+                    if (ancestor && aiBonesMap.count(ancestor->mName.C_Str()))
+                        continue;
+                }
                 createBone(bone->mNode->mParent->mName.C_Str());
                 const Ogre::Matrix4 rootBoneGlobalTransformation =
                     meshWorldInv * nodeWorldTransform(bone->mNode->mParent);

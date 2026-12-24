@@ -11,6 +11,7 @@ The MIT License
 #include "CameraObjects.h"
 #include "Cinematic.h"
 #include "CinematicLook.h"
+#include "BannerWind.h"
 #include "Core/SceneEvents.h"
 #include <QTemporaryDir>
 #include "SequenceCLI.h"
@@ -308,6 +309,7 @@ TEST(CinematicScene, CameraSplineHitsKeysWithContinuousVelocity)
 TEST(CinematicScene, LookRejectsUnsupportedOrUnboundedControls)
 {
     for (const auto &bad : {QJsonObject{{"curve","unknown"}}, QJsonObject{{"fog",-1}},
+                            QJsonObject{{"contrast",1.51}}, QJsonObject{{"bounce",3.1}}, QJsonObject{{"reflections",-1}},
                             QJsonObject{{"shutter",1.01}}, QJsonObject{{"environment","not-local.hdr"}},
                             QJsonObject{{"keyDirection",QJsonArray{0,0,0}}}}) {
         const auto error = Cinematic::validate({{"version",1},{"look",bad}}, {}, false);
@@ -378,4 +380,68 @@ TEST(CinematicScene, RejectsUnorderedOrInvalidLightingKeys)
     EXPECT_TRUE(check({key,key}).contains("ordered"));
     key["direction"]=QJsonArray{0,0,0};
     EXPECT_TRUE(check({key}).contains("above"));
+}
+
+
+TEST(CinematicScene, BannerPinsAndRepeatableSeek)
+{
+    using Cinematic::bannerOffset;
+    EXPECT_EQ(bannerOffset(0,.5f,1,1),0);
+    EXPECT_EQ(bannerOffset(.2f,.95f,1,1),0);
+    EXPECT_EQ(bannerOffset(.23f,.78f,1,1),0);
+    EXPECT_EQ(bannerOffset(.2f,.5f,1,0),0);
+    const float start=bannerOffset(.2f,.5f,0,1);
+    EXPECT_NE(start,bannerOffset(.2f,.5f,.3f,1));
+    EXPECT_EQ(start,bannerOffset(.2f,.5f,0,1));
+}
+
+TEST(CinematicScene, LinearBloomBeforeToneMapping)
+{
+    Cinematic::Look look(QJsonObject{{"curve","Reinhard"},{"bloom",1.0}});
+    auto sample=[&](float peak) {
+        QImage image(96,96,QImage::Format_RGBA32FPx4);
+        image.fill(Qt::black);
+        for (int y=36;y<60;++y)
+            for (int x=36;x<60;++x)
+                reinterpret_cast<float *>(image.scanLine(y))[4*x]=peak;
+        Cinematic::Look::decode(image);
+        return look.finishLinear(image,{},1);
+    };
+    auto low=sample(1), high=sample(2);
+    EXPECT_GT(high.pixelColor(60,48).red(),low.pixelColor(60,48).red());
+    EXPECT_EQ(high.pixelColor(60,48).blue(),0);
+    EXPECT_EQ(high.pixelColor(0,0).red(),0);
+}
+
+TEST(CinematicScene, ContrastPivotsAtMiddleGrey)
+{
+    QImage frame(3,1,QImage::Format_RGBA32FPx4);
+    auto *data=reinterpret_cast<float *>(frame.bits());
+    for (int x=0;x<3;++x) {
+        std::fill_n(data+4*x,3,x==0 ? .04f : x==1 ? .18f : .48f);
+        data[4*x+3]=1;
+    }
+    const auto neutral=Cinematic::Look(QJsonObject{}).finishLinear(frame,{},1);
+    const auto graded=Cinematic::Look(QJsonObject{{"contrast",1.3}}).finishLinear(frame,{},1);
+    EXPECT_LT(graded.pixelColor(0,0).red(),neutral.pixelColor(0,0).red());
+    EXPECT_EQ(graded.pixelColor(1,0),neutral.pixelColor(1,0));
+    EXPECT_GT(graded.pixelColor(2,0).red(),neutral.pixelColor(2,0).red());
+}
+
+TEST(CinematicScene, ActorSurfaceModeIsOptionalAndValidated)
+{
+    QJsonObject actor{{"id","actor"},{"asset","actor.glb"}};
+    auto check=[&]() {
+        return Cinematic::validate({{"version",1},{"objects",QJsonArray{actor}},
+            {"camera","Wide"},{"cameras",QJsonArray{QJsonObject{{"id","Wide"},{"path","0:0,2,5>0,1,0"}}}}}, {}, false);
+    };
+    EXPECT_TRUE(check().isEmpty());
+    actor["surfaceMode"]="albedo";
+    EXPECT_TRUE(check().isEmpty());
+    actor["surfaceMode"]="original";
+    EXPECT_TRUE(check().isEmpty());
+    actor["surfaceMode"]="packedPbr";
+    EXPECT_TRUE(check().isEmpty());
+    actor["surfaceMode"]="unknown";
+    EXPECT_TRUE(check().contains("surface mode"));
 }

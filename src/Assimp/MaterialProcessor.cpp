@@ -8,6 +8,7 @@
 
 #include <QBuffer>
 #include <QByteArray>
+#include <QUuid>
 #include <QDir>
 #include <QImage>
 #include <QFile>
@@ -38,6 +39,9 @@ static Ogre::Pass* ensureFirstPass(const Ogre::MaterialPtr& mat)
 void MaterialProcessor::loadScene(const aiScene* scene)
 {
     materials.clear();
+    // Painted textures and FBX export bytes are mutable. Share a slot only
+    // within one import, even when two files contain identical source bytes.
+    m_embeddedPrefix = "qtmesh_embedded_" + QUuid::createUuid().toString(QUuid::Id128).toStdString() + "_";
     for(auto i = 0u; i < scene->mNumMaterials; i++) {
         aiMaterial* material = scene->mMaterials[i];
         Ogre::MaterialPtr ogreMaterial = processMaterial(material, scene);
@@ -350,8 +354,18 @@ Ogre::TexturePtr MaterialProcessor::resolveTexture(const std::string& filename,
     if (filename.empty())
         return {};
 
-    const Ogre::String resourceName(filename);
     auto& tm = Ogre::TextureManager::getSingleton();
+    if (filename.front() == '*' && scene->GetEmbeddedTexture(path.C_Str())) {
+        const auto key = m_embeddedPrefix + filename.substr(1);
+        if (auto existing = tm.getByName(key))
+            return existing;
+        try {
+            return loadTexture(key, path, scene);
+        } catch (const Ogre::Exception&) {
+            return {};
+        }
+    }
+    const Ogre::String resourceName(filename);
 
     // When importing from a known directory (cloud cache / local folder),
     // purge any stale TextureManager entry so we reload from disk instead

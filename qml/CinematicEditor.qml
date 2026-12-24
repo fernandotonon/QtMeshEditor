@@ -86,6 +86,14 @@ Window {
                             fill:0.55, exposure:0.18, warmth:0.52, saturation:1.13, bloom:0.85, fog:0.016,
                             aperture:1.3, occlusion:0.84, shadows:0.42}
                     }
+                    Button {
+                        text: qsTr("Cinematic")
+                        onClicked: looks.draft = {environment:"sunset_outdoor.hdr", curve:"ACES",
+                            hdr:true, linearLight:true, ambientFill:true, contrast:1.08,
+                            reflections:0.45, bounce:0.65, fill:0.24,
+                            exposure:0.12, warmth:0.1, saturation:1.02, bloom:0.64, fog:0.009,
+                            aperture:1.4, occlusion:0.8, shadows:0.62}
+                    }
                 }
                 RowLayout {
                     Label { text: qsTr("HDR environment") }
@@ -97,7 +105,27 @@ Window {
                         currentIndex: files.indexOf(looks.draft.environment ?? "")
                         onActivated: i => looks.change({environment:files[i]})
                     }
-                    CheckBox { text: qsTr("Float HDR"); checked: looks.draft.hdr ?? false; onClicked: looks.change({hdr:checked}) }
+                    CheckBox {
+                        text: qsTr("Ambient fill")
+                        enabled: !!looks.draft.environment
+                        checked: looks.draft.ambientFill ?? false
+                        onClicked: looks.change({ambientFill:checked})
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Reserve the light budget for scene lights and fire")
+                    }
+                }
+                RowLayout {
+                    CheckBox {
+                        text: qsTr("Float HDR")
+                        checked: looks.draft.hdr ?? false
+                        onClicked: looks.change({hdr:checked, linearLight:checked && !!looks.draft.linearLight,
+                                                 contrast:checked ? looks.draft.contrast : 1, bounce:checked ? looks.draft.bounce : 0})
+                    }
+                    CheckBox {
+                        text: qsTr("Linear light")
+                        checked: looks.draft.linearLight ?? false
+                        onClicked: looks.change({linearLight:checked, hdr:checked || !!looks.draft.hdr, contrast:checked ? looks.draft.contrast : 1, bounce:checked ? looks.draft.bounce : 0})
+                    }
                     Label { text: qsTr("Tone curve") }
                     ThemedComboBox {
                         model: ["Off","ACES","AgX","Reinhard"]
@@ -108,9 +136,12 @@ Window {
                 Repeater {
                     model: [
                         ["fill",qsTr("Environment fill"),0,2,0.5],
+                        ["reflections",qsTr("PBR reflections"),0,2,1],
+                        ["bounce",qsTr("Light bounce"),0,3,0],
                         ["shadows",qsTr("Soft shadows"),0,1,0],
                         ["occlusion",qsTr("Ambient occlusion"),0,1,0],
                         ["exposure",qsTr("Exposure (EV)"),-3,3,0],
+                        ["contrast",qsTr("Contrast"),0.5,1.5,1],
                         ["saturation",qsTr("Saturation"),0,2,1],
                         ["warmth",qsTr("Warmth"),-1,1,0],
                         ["bloom",qsTr("Bloom"),0,3,0],
@@ -121,7 +152,8 @@ Window {
                     delegate: RowLayout {
                         required property var modelData
                         Layout.fillWidth: true
-                        enabled: modelData[0] !== "fill" || !!looks.draft.environment
+                        enabled: ["contrast","bounce"].includes(modelData[0]) ? !!looks.draft.linearLight :
+                                 !["fill","reflections"].includes(modelData[0]) || !!looks.draft.environment
                         Label { text: modelData[1]; Layout.preferredWidth: 170 }
                         Slider {
                             id: amount
@@ -535,6 +567,38 @@ Window {
                 }
                 GridLayout {
                     columns: 2; enabled: !!root.actor.id
+                    Label { text: qsTr("Material") }
+                    ThemedComboBox {
+                        Layout.fillWidth: true
+                        readonly property var modes: ["original","albedo","packedPbr"]
+                        model: [qsTr("Original"),qsTr("Lit base color"),qsTr("Packed PBR")]
+                        currentIndex: modes.indexOf(root.actor.surfaceMode ?? "original")
+                        onActivated: i => root.patch({surfaceMode:modes[i]})
+                    }
+                    Label { text: qsTr("Surface polish") }
+                    Slider {
+                        Layout.fillWidth: true
+                        from: 0; to: 1; stepSize: 0.01
+                        enabled: (root.actor.surfaceMode ?? "original") === "original"
+                        value: root.actor.polish ?? 0
+                        ToolTip.visible: hovered || pressed
+                        ToolTip.text: qsTr("Legacy material highlights · 0 keeps the original · %1%").arg(Math.round(value*100))
+                        onPressedChanged: if (!pressed && enabled && value !== (root.actor.polish ?? 0))
+                            root.patch({polish:value})
+                        onMoved: if (!pressed) root.patch({polish:value})
+                    }
+                    Label { text: qsTr("Banner wind") }
+                    Slider {
+                        Layout.fillWidth: true
+                        from: 0; to: 2; stepSize: 0.05
+                        enabled: !root.actor.clip
+                        value: root.actor.bannerWind ?? 0
+                        ToolTip.visible: hovered || pressed
+                        ToolTip.text: qsTr("Static upright banners · pins top and center pole · %1%").arg(Math.round(value*100))
+                        onPressedChanged: if (!pressed && enabled && value !== (root.actor.bannerWind ?? 0))
+                            root.patch({bannerWind:value})
+                        onMoved: if (!pressed) root.patch({bannerWind:value})
+                    }
                     Label { text: qsTr("Clip") }
                     ComboBox {
                         Layout.fillWidth: true
@@ -542,8 +606,8 @@ Window {
                         model: [""].concat(DccToolsController.sceneClips(root.file,root.actor.asset ?? ""))
                         currentIndex: model.indexOf(root.actor.clip ?? "")
                         editText: root.actor.clip ?? ""
-                        onActivated: root.patch({clip:currentText})
-                        onAccepted: root.patch({clip:editText})
+                        onActivated: root.patch({clip:currentText, bannerWind:0})
+                        onAccepted: root.patch({clip:editText, bannerWind:0})
                     }
                     Label { text: qsTr("Blend to") }
                     TextField { Layout.fillWidth: true; text: root.actor.blendClip ?? ""; placeholderText: qsTr("Second clip"); onEditingFinished: root.patch({blendClip:text}) }
@@ -827,7 +891,7 @@ Window {
                     }
                     ComboBox {
                         id: preset
-                        model: ["impact","sparks","smoke","fire","dust","embers","magic","trail"]
+                        model: ["impact","sparks","smoke","fire","dust","embers","emberField","magic","trail"]
                         currentIndex: model.indexOf(effects.hit?.type ?? "impact")
                     }
                     ComboBox {

@@ -130,9 +130,6 @@ protected:
 TEST_F(WebPImportTest, EmbeddedWebPTextureIsDecodedAndBound)
 {
     auto& tm = Ogre::TextureManager::getSingleton();
-    const Ogre::String texName = "*0";
-    if (tm.resourceExists(texName, Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME))
-        tm.remove(texName, Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
     EmbeddedTextureCache::clear();
 
     aiScene scene;
@@ -174,6 +171,7 @@ TEST_F(WebPImportTest, EmbeddedWebPTextureIsDecodedAndBound)
     EXPECT_EQ(bound->getHeight(), 2u);
 
     // The FBX exporter re-embeds cached bytes: they must be PNG, not WebP.
+    const auto texName = bound->getName();
     const std::vector<uint8_t> cached = EmbeddedTextureCache::retrieve(texName);
     ASSERT_GE(cached.size(), 8u);
     EXPECT_EQ(std::memcmp(cached.data(), "\x89PNG\r\n\x1a\n", 8), 0);
@@ -181,6 +179,21 @@ TEST_F(WebPImportTest, EmbeddedWebPTextureIsDecodedAndBound)
     ASSERT_FALSE(fromCache.isNull());
     EXPECT_EQ(fromCache.pixelColor(1, 0), QColor(0, 255, 0, 255));
     EXPECT_EQ(fromCache.pixelColor(3, 0).alpha(), 128);
+
+    // Simulate a paint edit, then reimport the same payload under a new material.
+    const std::vector<uint8_t> painted{1, 2, 3};
+    EmbeddedTextureCache::store(texName, painted);
+    aiString secondName("WebPImportTest_second");
+    scene.mMaterials[0]->AddProperty(&secondName, AI_MATKEY_NAME);
+    processor.loadScene(&scene);
+    auto* second = processor[0]->getTechnique(0)->getPass(0)->getTextureUnitState("diffuse_map");
+    ASSERT_TRUE(second);
+    const auto secondKey = second->getTextureName();
+    EXPECT_NE(secondKey, texName);
+    EXPECT_EQ(EmbeddedTextureCache::retrieve(secondKey), cached);
+    EXPECT_EQ(EmbeddedTextureCache::retrieve(texName), painted);
+    if (secondKey != texName && tm.resourceExists(secondKey))
+        tm.remove(secondKey);
 
     if (tm.resourceExists(texName, Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME))
         tm.remove(texName, Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);

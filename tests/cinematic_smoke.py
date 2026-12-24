@@ -56,9 +56,108 @@ def movie(path, localized=False):
                "-c", "copy", "-f", "hash", "-")
 
 
+def packed_pbr_check(root):
+    # An opaque, front-facing glTF swatch with a shared roughness/metalness map.
+    import base64
+    import struct
+
+    def uri(kind, data):
+        return f"data:{kind};base64," + base64.b64encode(data).decode()
+
+    def swatch(color):
+        png = run("ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                  f"color={color}:s=16x16", "-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "-")
+        return {"uri": uri("image/png", png)}
+
+    vertices = [(-1,-1), (1,-1), (1,1), (-1,-1), (1,1), (-1,1)]
+    data = b"".join(struct.pack("<8f", x, y, 0, 0, 0, 1, (x+1)/2, (y+1)/2) for x, y in vertices)
+    model = {
+        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+        "buffers": [{"uri": uri("application/octet-stream", data), "byteLength": len(data)}],
+        "bufferViews": [{"buffer": 0, "byteLength": len(data), "byteStride": 32}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 6, "type": kind,
+                       "byteOffset": offset} for kind, offset in (("VEC3", 0), ("VEC3", 12), ("VEC2", 24))],
+        "images": [swatch("0x984325"), swatch("0xffa022")],
+        "textures": [{"source": 0}, {"source": 1}],
+        "materials": [{"name": "Copper", "pbrMetallicRoughness": {
+            "baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 1}}}],
+        "meshes": [{"primitives": [{"material": 0, "attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}}]}],
+    }
+    model["accessors"][0].update(min=[-1, -1, 0], max=[1, 1, 0])
+    (root / "sample.gltf").write_text(json.dumps(model))
+    scene = {"version": 1, "camera": "Still", "cameras": [{"id": "Still", "path": "0:0,0,3>0,0,0"}],
+             "objects": [{"id": "sample", "asset": "sample.gltf", "surfaceMode": "packedPbr"}],
+             "look": {"environment": "studio_neutral.hdr", "linearLight": True, "curve": "Reinhard"}}
+    colors = []
+    for strength in (0, 1):
+        scene["look"]["reflections"] = strength
+        path = root / "sample.qmscene"
+        path.write_text(json.dumps(scene))
+        out = root / f"sample-{strength}"
+        run(renderer, "render-scene", path, "--resolution", "128x128", "--end", "1", "-o", out)
+        rgb = run("ffmpeg", "-v", "error", "-i", out / "frame_000000.png", "-vf", "crop=2:2",
+                  "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
+        colors.append(tuple(rgb[:3]))
+    assert colors[1][0] > colors[0][0] and colors[1][0] > colors[1][2], colors
+
+    # Different GLBs commonly use *1 for different packed maps. A second
+    # model outside the camera must not change the first model's shading.
+    model["materials"][0]["name"] = "Other"
+    model["images"][1] = swatch("0xff12ff")
+    (root / "other.gltf").write_text(json.dumps(model))
+    scene["objects"].append({"id": "other", "asset": "other.gltf",
+                             "position": [30, 0, 0], "surfaceMode": "packedPbr"})
+    for order in ("first", "last"):
+        path.write_text(json.dumps(scene))
+        out = root / order
+        run(renderer, "render-scene", path, "--resolution", "128x128", "--end", "1", "-o", out)
+        assert digest(out) == digest(root / "sample-1"), order
+        scene["objects"].reverse()
+
+
+def banner_check(root):
+    # An upright subdivided strip viewed obliquely, without a camera or object track.
+    obj = root / "banner.obj"
+    lines = [f"v {x} {y} 0" for y in (0, .5, 1) for x in (-.25, 0, .25)]
+    for n in (1, 2, 4, 5):
+        lines.extend((f"f {n} {n+1} {n+4}", f"f {n} {n+4} {n+3}"))
+    obj.write_text("\n".join(lines) + "\n")
+    banner = {"asset": obj.name, "id": "flag", "color": [1, .5, .1], "emission": .4}
+    scene = {"version": 1, "frames": 24, "fps": 24, "camera": "Still",
+             "cameras": [{"id": "Still", "path": "0:1,.5,1.5>0,.5,0", "fov": 40}],
+             "objects": [banner]}
+    path = root / "wind.qmscene"
+    cmd = [renderer, "render-scene", path, "--resolution", "320x180"]
+    path.write_text(json.dumps(scene))
+    run(*cmd, "--end", "2", "-o", root / "still")
+    same_picture(root / "still/frame_000000.png", root / "still/frame_000001.png")
+    # A field persists beyond the 1.5-second local plume and seeks deterministically.
+    field = {"type": "emberField", "frame": 0, "position": [0, .5, 0],
+             "fieldSize": [2, 2, 2], "count": 128, "seed": 23}
+    path.write_text(json.dumps(dict(scene, frames=48, events=[field])))
+    run(*cmd, "--start", "40", "--end", "42", "-o", root / "field")
+    run(*cmd, "--start", "41", "--end", "42", "-o", root / "field-seek")
+    same_picture(root / "field/frame_000041.png", root / "field-seek/frame_000041.png")
+    assert len(set(digest(root / "field") + digest(root / "still")[:1])) == 3
+    field["fieldSize"][0] = 0
+    path.write_text(json.dumps(dict(scene, events=[field])))
+    run(*cmd, "--end", "1", "-o", root / "invalid-field", failure=b"ember field size")
+    banner["bannerWind"] = 1.5
+    path.write_text(json.dumps(scene))
+    run(*cmd, "--end", "7", "-o", root / "wind")
+    frames = digest(root / "wind")
+    assert len(frames) == 7 and frames[0] != frames[6]
+    run(*cmd, "--start", "6", "--end", "7", "-o", root / "wind-seek")
+    same_picture(root / "wind/frame_000006.png", root / "wind-seek/frame_000006.png")
+    banner["bannerWind"] = 10
+    path.write_text(json.dumps(scene))
+    run(*cmd, "--end", "1", "-o", root / "wind-invalid", failure=b"banner wind")
+
+
 with TemporaryDirectory() as tmp:
     root = Path(tmp) / "forge demo"
     shutil.copytree(fixture, root)
+    banner_check(root)
     scene = root / "forge.qmscene"
     cmd = [renderer, "render-scene", scene, "--resolution", "320x180", "--camera", "Wide"]
     for name in ("a", "b"):
@@ -155,6 +254,22 @@ with TemporaryDirectory() as tmp:
     scene.write_text(json.dumps(lit))
     run(*cmd, "--start", "70", "--end", "71", "-o", root / "sharp")
     assert digest(root / "sharp")[0] != digest(root / "lit")[0]
+    if os.getenv("QTMESH_TEST_LINEAR_LIGHT") == "1":
+        packed_pbr_check(root)
+        lit["look"].update(linearLight=True, bounce=1.2, reflections=.55, shutter=.4,
+                           ambientFill=True, contrast=1.1)
+        next(obj for obj in lit["objects"] if obj["id"] == "hammer")["polish"] = .45
+        scene.write_text(json.dumps(lit))
+        run(*cmd, "--start", "71", "--end", "73", "-o", root / "linear")
+        run(*cmd, "--start", "72", "--end", "73", "-o", root / "linear-seek")
+        same_picture(root / "linear/frame_000072.png", root / "linear-seek/frame_000072.png")
+        assert digest(root / "linear")[1] != digest(root / "lit")[2]
+        lit.pop("lights", None)
+        for amount in (0, 2):
+            lit["look"]["fill"] = amount
+            scene.write_text(json.dumps(lit))
+            run(*cmd, "--start", "72", "--end", "73", "-o", root / f"fill-{amount}")
+        assert digest(root / "fill-0") != digest(root / "fill-2")
     scene.write_text(original)
     print("Repeat, seek, cancellation and reference checks passed", flush=True)
 

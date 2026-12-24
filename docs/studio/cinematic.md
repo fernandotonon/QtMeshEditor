@@ -115,6 +115,60 @@ IBL path where supported. Six directional lights sampled from the cubemap also l
 legacy diffuse materials. Set fill to zero to remove those extra lights. The environment
 lights the scene without replacing the sky or background mesh.
 
+The **Cinematic** preset enables **Ambient fill**. This averages the six
+compressed HDR face colors into the scene ambient light instead of creating
+six directional lights. Use it when point lights such as a forge or a brazier
+appear too faint with an environment enabled. The average loses directional
+detail but leaves the available light slots for the scene rig. Older scenes
+retain the six-light setup until you enable this option.
+
+For a glTF or GLB actor, choose **Material → Packed PBR** when its metallic and
+roughness slots reference the same image. This uses the green channel for
+roughness and blue for metalness. Select an HDR environment in **Look…** and
+adjust **PBR reflections**. Try 0.65 for a moonlit exterior. The worker copies
+the base color and packed texture into a private material using Cook–Torrance
+lighting and mesh normals. It deliberately omits tangent-space normal maps
+and other texture layers. Submeshes without a compatible texture pair retain
+their imported material and the worker logs a warning.
+
+To light an exterior, enable **Ambient fill** and place a cool light above
+and behind the roof. Add a warm point light in front of the doorway and
+adjust its range to limit spill onto nearby actors. Check both camera angles
+before raising exposure, especially when a close-up shares the same lights.
+
+If a rigged character shows patches of false color, select the actor and
+choose **Material → Lit base color**. This keeps a single diffuse or albedo
+texture, lighting and mesh normals. It bypasses normal maps, metallic and
+roughness maps, other texture layers and surface polish for that actor.
+It affects the whole material, including any armor sharing the skin texture.
+Materials without a named diffuse or albedo texture are left alone. Choose
+**Original** to restore the imported shading. Neither mode rewrites the GLB.
+
+For metal props using older lit materials, select the actor and raise **Surface
+polish**. Start at 40% for an anvil. Directional and point lights need a nonzero
+specular color to produce highlights. The worker rebuilds the shader on a private
+material copy. A value of zero preserves the original response. Unlit and
+metallic-roughness materials retain their authored shading. The slider controls
+the whole actor, including any skin or leather using legacy materials.
+
+**Contrast** adjusts linear luminance around 18% grey after bloom and before
+exposure and tone mapping. Larger values deepen shadows and brighten highlights.
+Try 1.05 first and check the shadows on faces.
+
+Choose **Look… → Cinematic** to enable floating-point capture and linear-light
+processing. The worker decodes the display-referred material output before sampling,
+combines shutter samples, filters shadows with a 5×5 kernel, composites volumes,
+and gathers one screen-space light bounce. It applies focus blur and two scales
+of highlight bloom before the final tone curve. Output is SDR. This mode requires
+a floating-point render target. Disable **Linear light** for the older finish.
+
+**Light bounce** gathers color from nearby visible pixels using depth and a
+reconstructed surface normal. Start at 0.5 and check the entire camera move.
+Reduce it if edges shimmer or colors bleed through thin objects. Off-screen and
+occluded surfaces cannot contribute. **PBR reflections** scales environment
+lighting on supported tagged materials. It requires an HDR environment and does
+not reflect moving actors or change a mesh's original textures.
+
 **Soft shadows** adds one extra depth view per animated directional light. With no
 animated lights, the renderer uses one virtual key controlled by **Shadow key angle**.
 Each map is centered on the subject. Shadow attenuation is weighted by lamp intensity
@@ -131,12 +185,33 @@ the original output.
 | Field | Range or values |
 | --- | --- |
 | hdr, volumes | Optional booleans for floating-point capture and bounded fire/smoke volumes. Both default off. |
+| ambientFill | Boolean, default false. Average environment fill without extra directional lights. |
+| contrast | 0.5–1.5, default 1. Values other than 1 activate linear light. |
+| linearLight | Boolean, default false. Requests a float target even if hdr is omitted. |
+| bounce | Screen-space bounce strength 0–3, default 0. Positive values require linear light and activate it automatically. |
+| reflections | HDR environment intensity 0–2. Omit to keep material settings. |
 | environment, fill | Bundled HDR filename, e.g. `sunset_outdoor.hdr`. Fill 0–2, default 0.5 when enabled. |
 | curve, exposure | Off, ACES, AgX or Reinhard. Exposure −3 to +3 EV. |
 | saturation, warmth | Saturation 0–2, default 1. Warmth −1 to +1. |
 | shadows, occlusion | Each 0–1. Optional keyDirection is a nonzero XYZ vector toward the virtual light. |
 | bloom, fog | Bloom 0–3. Fog density 0–0.3 per scene unit. |
 | aperture, focus, shutter | Focus blur 0–4, focus distance 0–10000, shutter fraction 0–1. |
+
+### Moving banners
+
+Select a static actor and adjust **Banner wind**. Try 100% and preview a few
+frames apart. The scene stores `"bannerWind": 1` on that actor, with 0 for rigid
+and 2 for maximum strength. Use an upright mesh with local Y up, width along X,
+depth along Z and subdivisions across the fabric. Rotate the actor to orient it
+in the scene. The upper crossbar, center pole and base stay pinned by a smooth
+position mask. Interleaved float normals follow the folds. Each frame starts
+from the original positions, so a direct seek matches a continuous render.
+The worker clones the mesh for the moving actor. Other instances and source
+assets stay unchanged.
+
+The mask assumes a centered pole. Separate unrelated geometry before importing.
+This is procedural wind for static banners. It does not classify fabric, simulate
+collisions or deform a skinned or morph-animated actor.
 
 ## Worker and provider
 
@@ -173,6 +248,8 @@ Use the [forge scene](../../examples/cinematic/forge.qmscene) as a starting poin
 | --- | --- |
 | version, frames, fps | Version 1, 1–10000 authored frames, 1–240 frames per second. |
 | objects | Ordered list of unique IDs and asset paths. Optional parent must precede the child. Bone names resolve on the parent skeleton. |
+| surfaceMode | Optional actor setting, `original` (default), `albedo` for lit base color, or `packedPbr` for a shared metallic-roughness map. |
+| polish | Optional actor highlight strength from 0 to 1 for legacy lit materials. |
 | position, rotation, scale | XYZ triples, Euler degrees composed Y-X-Z, positive scale. Optional keys contain frame and all three triples in increasing order. Smoothstep by default, linear when linear is true. |
 | clip, offset, loop | Clip name, seconds added to scene time, loop or hold. blendClip, blendStart and blendSeconds specify a second clip and crossfade. |
 | camera, cameras, cuts | Active ID, list of cameras, optional ordered frame/camera pairs. Camera path is a semicolon-separated list of time:px,py,pz>tx,ty,tz in seconds. Vertical fov in degrees. Set linear or spline for interpolation, track to an object ID and orbit in degrees/second. |
@@ -181,6 +258,15 @@ Use the [forge scene](../../examples/cinematic/forge.qmscene) as a starting poin
 | collider | Optional object flag for spark bounces against the upper surface of its world-axis-aligned mesh bounds. |
 | quality | standard or fine. Fine uses 2× each dimension with downsampling up to 2048 per output dimension. Larger outputs fall back to standard. |
 | events | Frame, type, XYZ position, optional integer seed and emitter object ID. Impact sound defaults on. Sparks, impact, smoke, fire, embers, dust, magic and trail use lowercase names. A trail requires an emitter. Use an attached prop as a bone emitter. |
+
+For drifting embers throughout a shot, choose `emberField` in the Effects row,
+enter the center in world coordinates (for example `0,3.5,0`) and click **Set FX**.
+The field starts at the selected frame and runs through the end of the scene.
+Use `embers` for a short local plume. In the scene JSON you can customize the
+width, height and depth in scene units with `"fieldSize": [10,7,5.5]` and
+the particle population with `"count": 164` (defaults shown). Each field
+supports 1–2048 particles, up to 4096 across the scene. Use the same seed to
+repeat the drift when rendering a frame range.
 
 ## Boundaries and verification
 
@@ -215,3 +301,8 @@ simple test geometry and no speech generation. It is not an aggregate GPU memory
 On a separate 320 × 180 repeat test, a few spark edges varied by a pixel. The smoke test
 allows small RGB differences on at most twelve channels per image, and verifies identical
 compressed video streams for languages sharing a master.
+
+For the optional linear-light regression check, set `QTMESH_TEST_LINEAR_LIGHT=1`
+when running `tests/cinematic_smoke.py` on a float-capable renderer. It compares
+a direct seek with a shutter-sampled frame in a continuous render. The static
+banner, moving banner, seek and out-of-range wind tests run on the default path.

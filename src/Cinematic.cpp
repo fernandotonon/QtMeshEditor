@@ -1,4 +1,9 @@
 #include "Cinematic.h"
+#include "BannerWind.h"
+#include <OgreMesh.h>
+#include <OgreSubMesh.h>
+#include <OgreHardwareVertexBuffer.h>
+#include <cstring>
 #include "CinematicLook.h"
 #include "HDR/HdrBundledLibrary.h"
 #include "HDR/HDREnvironmentManager.h"
@@ -54,7 +59,7 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
     const QMap<QString,QPair<double,double>> ranges{
         {"exposure",{-3,3}}, {"warmth",{-1,1}}, {"saturation",{0,2}}, {"bloom",{0,3}},
         {"shadows",{0,1}}, {"occlusion",{0,1}}, {"fog",{0,.3}}, {"aperture",{0,4}},
-        {"focus",{0,10000}}, {"shutter",{0,1}}, {"fill",{0,2}}};
+        {"contrast",{.5,1.5}}, {"bounce",{0,3}}, {"reflections",{0,2}}, {"focus",{0,10000}}, {"shutter",{0,1}}, {"fill",{0,2}}};
     for (auto it=ranges.cbegin();it!=ranges.cend();++it) {
         const auto value=look[it.key()];
         if (!value.isUndefined() && (!value.isDouble() || value.toDouble()<it->first ||
@@ -72,7 +77,7 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
         }
         if (value.size()!=3 || length<1e-8) return "Invalid key direction";
     }
-    for (const auto *key : {"hdr","volumes"})
+    for (const auto *key : {"hdr","volumes","linearLight","ambientFill"})
         if (look.contains(key) && !look[key].isBool()) return "Expected a boolean look switch";
     const auto lamps=scene["lightTracks"].toArray();
     if ((scene.contains("lightTracks") && !scene["lightTracks"].isArray()) || lamps.size()>4)
@@ -105,13 +110,26 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
     if (scene.contains("lights") && !scene["lights"].isObject()) return "Invalid light document";
     if (scene["fps"].toInt(24) < 1 || scene["fps"].toInt(24) > 240) return "Invalid scene rate";
     if (scene["frames"].toInt(120) < 1 || scene["frames"].toInt(120) > 10000) return "Invalid frame count";
-    const QSet<QString> effects{"impact","sparks","embers","magic","fire","dust","smoke","trail"};
+    const QSet<QString> effects{"impact","sparks","embers","emberField","magic","fire","dust","smoke","trail"};
     if (scene["events"].toArray().size() > 256) return "Too many effects";
+    int fieldParticles = 0;
     for (const auto v : scene["events"].toArray()) {
         const auto e = v.toObject();
         const int frame = e["frame"].toInt(-1);
         if (!effects.contains(e["type"].toString()) || frame < 0 || frame > 1000000 || e["position"].toArray().size() != 3)
             return "Invalid effect event";
+        if (e["type"] == "emberField") {
+            const int count = e.contains("count") ? e["count"].toInt(-1) : 164;
+            if (count < 1 || count > 2048 || (fieldParticles += count) > 4096)
+                return "Invalid ember field count";
+            if (e.contains("fieldSize")) {
+                const auto size = e["fieldSize"].toArray();
+                if (size.size() != 3) return "Invalid ember field size";
+                for (auto axis : size)
+                    if (axis.toDouble() < .01 || axis.toDouble() > 10000)
+                        return "Invalid ember field size";
+            }
+        }
         for (auto component : e["position"].toArray())
             if (!component.isDouble() || std::abs(component.toDouble()) > 1e7) return "Invalid effect position";
     }
@@ -121,6 +139,12 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
         const auto id = o["id"].toString();
         const auto asset = o["asset"].toString();
         if (id.trimmed().isEmpty() || objects.contains(id)) return "Missing or duplicate object ID: " + id;
+        if (o.contains("surfaceMode") && !QStringList{"original","albedo","packedPbr"}.contains(o["surfaceMode"].toString()))
+            return id + ": invalid surface mode";
+        if (o.contains("polish") && (o["polish"].toDouble(-1)<0 || o["polish"].toDouble()>1))
+            return id + ": polish must be between 0 and 1";
+        if (o.contains("bannerWind") && (o["bannerWind"].toDouble(-1)<0 || o["bannerWind"].toDouble()>2))
+            return id + ": banner wind must be between 0 and 2";
         if (asset.isEmpty() || (checkFiles && !QFileInfo(QFileInfo(path).dir(), asset).isFile()))
             return id + ": missing asset " + asset;
         if (o.contains("parent") && !objects.contains(o["parent"].toString()))
@@ -236,7 +260,61 @@ Ogre::Vector3 sample(const QJsonObject &o, const QString &field, double frame, f
     return vector(left[field]);
 }
 
+// Only touch private copies of the actor's buffers. Other instances can be rigid.
+struct BannerBuffer {
+    Ogre::HardwareVertexBufferSharedPtr buffer;
+    std::vector<unsigned char> rest, scratch;
+    size_t start, offset;
+    int normalOffset=-1;
+    Ogre::Vector3 center;
+    float height;
+
+    bool bind(Ogre::VertexData *data, const Ogre::AxisAlignedBox &bounds)
+    {
+        const auto *pos = data->vertexDeclaration->findElementBySemantic(Ogre::VES_POSITION);
+        if (!pos || pos->getType()!=Ogre::VET_FLOAT3 || !data->vertexCount) return false;
+        buffer = data->vertexBufferBinding->getBuffer(pos->getSource());
+        offset = pos->getOffset();
+        const auto *normal=data->vertexDeclaration->findElementBySemantic(Ogre::VES_NORMAL);
+        if (normal && normal->getSource()==pos->getSource() && normal->getType()==Ogre::VET_FLOAT3)
+            normalOffset=int(normal->getOffset());
+        start = data->vertexStart*buffer->getVertexSize();
+        rest.resize(data->vertexCount*buffer->getVertexSize());
+        buffer->readData(start,rest.size(),rest.data());
+        scratch = rest;
+        center = bounds.getCenter();
+        height = bounds.getSize().y;
+        return height>1e-6f;
+    }
+
+    void pose(float time, float strength)
+    {
+        for (size_t i=offset;i<rest.size();i+=buffer->getVertexSize()) {
+            float xyz[3];
+            std::memcpy(xyz,rest.data()+i,sizeof xyz);
+            const float x=(xyz[0]-center.x)/height, y=.5f+(xyz[1]-center.y)/height;
+            const float displacement=bannerOffset(x,y,time,strength);
+            xyz[2]+=height*displacement;
+            // Inverse transpose of the height-field shear keeps moving folds lit.
+            if (normalOffset>=0) {
+                const size_t at=i-offset+normalOffset;
+                float n[3];
+                std::memcpy(n,rest.data()+at,sizeof n);
+                constexpr float step=.001f;
+                n[0]-=n[2]*(bannerOffset(x+step,y,time,strength)-displacement)/step;
+                n[1]-=n[2]*(bannerOffset(x,y+step,time,strength)-displacement)/step;
+                const float length=std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+                if (length>0) for (float &c:n) c/=length;
+                std::memcpy(scratch.data()+at,n,sizeof n);
+            }
+            std::memcpy(scratch.data()+i,xyz,sizeof xyz);
+        }
+        buffer->writeData(start,scratch.size(),scratch.data());
+    }
+};
+
 struct Actor {
+    std::vector<BannerBuffer> banners;
     QJsonObject spec;
     Ogre::SceneNode *root = nullptr;
     QList<Ogre::Entity*> meshes;
@@ -268,6 +346,27 @@ struct Stage {
                 while (node->getParentSceneNode() && node->getParentSceneNode() != world)
                     node = node->getParentSceneNode();
                 roots.insert(node);
+                if (a.spec["bannerWind"].toDouble()>0) {
+                    if (mesh->hasSkeleton() || mesh->getMesh()->hasVertexAnimation() || !clip.isEmpty())
+                        return id + ": banner wind requires a static mesh";
+                    auto copy = mesh->getMesh()->clone("Wind/"+mesh->getName());
+                    auto bind = [&](Ogre::VertexData *data) {
+                        return !data || a.banners.emplace_back().bind(data,copy->getBounds());
+                    };
+                    if (!bind(copy->sharedVertexData)) return id + ": unsupported banner vertices";
+                    for (unsigned j=0;j<copy->getNumSubMeshes();++j)
+                        if (!bind(copy->getSubMesh(j)->vertexData)) return id + ": unsupported banner vertices";
+                    const auto bounds=copy->getBounds();
+                    const Ogre::Vector3 pad(0,0,.1f*bounds.getSize().y);
+                    copy->_setBounds(Ogre::AxisAlignedBox(bounds.getMinimum()-pad,bounds.getMaximum()+pad));
+                    auto *parent = mesh->getParentSceneNode();
+                    auto *moving = parent->getCreator()->createEntity(copy);
+                    for (unsigned j=0;j<mesh->getNumSubEntities();++j)
+                        moving->getSubEntity(j)->setMaterial(mesh->getSubEntity(j)->getMaterial());
+                    parent->detachObject(mesh);
+                    parent->attachObject(moving);
+                    mesh = moving;
+                }
                 if (a.spec["color"].toArray().size() == 3) {
                     const auto rgb = vector(a.spec["color"]);
                     for (unsigned j=0; j<mesh->getNumSubEntities(); ++j) {
@@ -281,6 +380,28 @@ struct Stage {
                         const float glow = std::clamp(a.spec["emission"].toDouble(),0.,1.);
                         mat->setSelfIllumination(rgb.x*glow,rgb.y*glow,rgb.z*glow);
                         sub->setMaterial(mat);
+                    }
+                }
+                const float polish=a.spec["polish"].toDouble();
+                const auto mode=a.spec["surfaceMode"].toString("original");
+                if (mode=="packedPbr" || mode=="albedo") {
+                    for (unsigned j=0;j<mesh->getNumSubEntities();++j) {
+                        auto *sub=mesh->getSubEntity(j);
+                        const auto name="StudioSurface/"+mesh->getName()+"/"+std::to_string(j);
+                        auto material=mode=="packedPbr"
+                            ? RTShaderHelper::packedCopy(sub->getMaterial(),name)
+                            : RTShaderHelper::litAlbedoCopy(sub->getMaterial(),name);
+                        if (material) sub->setMaterial(material);
+                        else if (mode=="packedPbr")
+                            qWarning() << id << "has no compatible packed texture on part" << j
+                                       << "- keeping imported material";
+                    }
+                } else if (polish>0) {
+                    for (unsigned j=0;j<mesh->getNumSubEntities();++j) {
+                        auto *sub=mesh->getSubEntity(j);
+                        auto material=RTShaderHelper::polishedCopy(sub->getMaterial(),
+                            "StudioGloss/"+mesh->getName()+"/"+std::to_string(j),polish);
+                        if (material) sub->setMaterial(material);
                     }
                 }
                 a.meshes.append(mesh);
@@ -335,6 +456,7 @@ struct Stage {
     void pose(double t, int rate)
     {
         for (auto &a : actors) {
+            for (auto &banner : a.banners) banner.pose(t,a.spec["bannerWind"].toDouble());
             const double local = t-a.spec["blendStart"].toDouble();
             const float weight = a.blends.isEmpty() ? 0 : std::clamp(local/std::max(.001,a.spec["blendSeconds"].toDouble(.3)),0.,1.);
             for (auto *clip : a.clips) {
@@ -417,7 +539,7 @@ struct Effect {
     {
         const double t = double(index-frame)/fps;
         const bool burst = type=="impact" || type=="sparks";
-        const bool active = t >= 0 && t < (burst ? .7 : 1.5);
+        const bool active = t >= 0 && (type=="emberField" || t < (burst ? .7 : 1.5));
         sparks->setVisible(active);
         if (light) light->setVisible(active && (type=="fire" || t < .25));
         if (!active) return;
@@ -471,7 +593,31 @@ struct Effect {
                 previous=next;
             }
         };
-        if (burst) {
+        if (type == "emberField") {
+            const V size = event.contains("fieldSize") ? vector(event["fieldSize"]) : V(10,7,5.5f);
+            const int count = event["count"].toInt(164);
+            const V localEye = eye-node->_getDerivedPosition();
+            // Wrap in world space and fade near the seams. No simulation history on seeks.
+            auto wrap = [](double x) { return float(x-std::floor(x))-.5f; };
+            for (int i=0; i<count; ++i) {
+                const float speed=.28f+.9f*unit();
+                const float phase=Ogre::Math::TWO_PI*unit();
+                const float radius=.0025f+.0085f*unit();
+                const float x=wrap(unit()+(.35*speed*t+.23*std::sin(1.4*t+phase))/size.x);
+                const float y=wrap(unit()+speed*t/size.y);
+                const float z=wrap(unit()+.08*std::cos(t+phase)/size.z);
+                const V p(x*size.x,y*size.y,z*size.z);
+                normal=localEye-p;
+                const float distance=normal.normalise();
+                if (distance<.25f) continue;
+                const float edge=.5f-std::max({std::abs(x),std::abs(y),std::abs(z)});
+                const float fade=std::min({1.f,edge*20.f,(distance-.25f)*2.f});
+                const V drift(.4f+.32f*std::cos(3*t+phase),1,0);
+                const V axis=drift-normal*normal.dotProduct(drift);
+                plume(p,axis*radius*4,radius*3,V(1,.22f,.025f),fade*.19f);
+                plume(p,axis*radius*2,radius,V(1,.74f,.4f),fade);
+            }
+        } else if (burst) {
             const float age=float(t);
             const float flash=std::exp(-30*age);
             plume(V::ZERO,up*.21f,.21f,V(1,.5f,.14f),flash);
@@ -672,7 +818,8 @@ void compositeVolumes(QImage &image, const std::vector<float> &depth, const View
     const int w=image.width(), h=image.height();
     const float pixel=2*std::tan(Ogre::Degree(eye.fovYDegrees*.5f).valueRadians())/h;
     const auto inverse=eye.orientation.Inverse();
-    image=image.convertToFormat(QImage::Format_RGBA8888);
+    const bool linear=image.format()==QImage::Format_RGBA32FPx4;
+    if (!linear) image=image.convertToFormat(QImage::Format_RGBA8888);
     struct Plume { V center; float age,phase; bool fire; };
     std::vector<Plume> plumes;
     for (const auto &e:effects) {
@@ -715,11 +862,69 @@ void compositeVolumes(QImage &image, const std::vector<float> &depth, const View
                 }
                 const float opacity=fade*(1-std::exp(-density*(p.fire ? 7.f : 1.5f)));
                 const V tint=p.fire ? V(255,65+149*opacity,17+59*opacity) : V(121,120,132);
+                if (linear) {
+                    auto *rgb=reinterpret_cast<float *>(row)+4*x;
+                    for (int c=0;c<3;++c) {
+                        const float value=tint[c]/255.f;
+                        const float target=p.fire ? std::max(rgb[c],3.f*value*value) : value*value;
+                        rgb[c]+=opacity*(target-rgb[c]);
+                    }
+                    continue;
+                }
                 auto *rgb=row+4*x;
                 for (int c=0;c<3;++c) {
                     const float target=p.fire ? std::max(float(rgb[c]),tint[c]) : tint[c];
                     rgb[c]=uchar(rgb[c]+opacity*(target-rgb[c]));
                 }
+            }
+        }
+    }
+}
+
+// Single screen-space diffuse bounce. Gather only from the original lit
+// frame, rejecting remote surfaces and samples behind the receiver plane.
+void bounceLight(QImage &frame, const std::vector<float> &z, const View &eye, float strength)
+{
+    using V=Ogre::Vector3;
+    const int w=frame.width(), h=frame.height();
+    if (strength<=0 || z.size()!=size_t(w)*h) return;
+    const float pixel=2*std::tan(Ogre::Degree(eye.fovYDegrees*.5f).valueRadians())/h;
+    const QImage source=frame;
+    const auto *input=reinterpret_cast<const float *>(source.constBits());
+    const auto stride=source.bytesPerLine()/sizeof(float);
+    auto point=[&](int x,int y) {
+        return V((x+.5f-w*.5f)*pixel,(h*.5f-y-.5f)*pixel,-1)*z[y*w+x];
+    };
+    std::array<QPoint,24> taps;
+    for (int i=0;i<24;++i) {
+        const float r=std::max(2.f,h*.125f*std::pow((i+1)/24.f,1.6f));
+        taps[i]=QPoint(qRound(r*std::cos(2.4*i)),qRound(r*std::sin(2.4*i)));
+    }
+    for (int y=1;y<h-1;++y) {
+        auto *row=reinterpret_cast<float *>(frame.scanLine(y));
+        for (int x=1;x<w-1;++x) {
+            const auto p=point(x,y);
+            if (-p.z>=eye.farClip*.999f) continue;
+            auto tangent=[&](int dx,int dy) {
+                const auto a=p-point(x-dx,y-dy), b=point(x+dx,y+dy)-p;
+                return std::abs(a.z)<std::abs(b.z) ? a : b;
+            };
+            const auto n=tangent(0,1).crossProduct(tangent(1,0)).normalisedCopy();
+            V light=V::ZERO;
+            const float radius=-p.z*pixel*h*.24f;
+            for (auto tap:taps) {
+                const int u=x+tap.x(), v=y+tap.y();
+                if (u<0 || u>=w || v<0 || v>=h) continue;
+                const auto delta=point(u,v)-p;
+                const float cosine=n.dotProduct(delta);
+                if (cosine<=0 || delta.squaredLength()>=radius*radius) continue;
+                const float distance=delta.length();
+                const auto *rgb=input+stride*v+4*u;
+                light+=V(rgb[0],rgb[1],rgb[2])*(cosine/distance*(1-distance/radius));
+            }
+            for (int c=0;c<3;++c) {
+                float &value=row[4*x+c];
+                value+=strength*std::min(1.f,std::sqrt(value)+.08f)*light[c]/24.f;
             }
         }
     }
@@ -742,24 +947,32 @@ struct ShadowMap {
         const auto basis = inverse*eye.orientation;
         const auto dx = basis*Ogre::Vector3(pixel,0,0);
         const float radius = std::max(1.f,h/540.f);
-        frame = frame.convertToFormat(QImage::Format_RGBA8888);
+        const bool linear=frame.format()==QImage::Format_RGBA32FPx4;
+        if (!linear) frame = frame.convertToFormat(QImage::Format_RGBA8888);
         for (int y=0;y<h;++y) {
-            auto *p = frame.scanLine(y);
+            auto *row = frame.scanLine(y);
             const auto start = basis*Ogre::Vector3((.5f-w*.5f)*pixel,(h*.5f-y-.5f)*pixel,-1);
-            for (int x=0;x<w;++x,p+=4) {
+            for (int x=0;x<w;++x) {
                 const auto point = center+(start+dx*float(x))*z[y*w+x];
                 if (point.z>=-light.nearClip) continue;
                 const float u = w*.5f-point.x*focal/point.z;
                 const float v = h*.5f+point.y*focal/point.z;
                 const float edge = std::min({u,v,w-u,h-v});
-                if (edge<radius+1) continue;
+                const int extent=linear ? 2 : 1;
+                if (edge<radius*extent+1) continue;
                 const float bias = -point.z*(radius*1.65f/focal+.00045f);
                 int blocked = 0;
-                for (int j=-1;j<=1;++j)
-                    for (int k=-1;k<=1;++k)
+                for (int j=-extent;j<=extent;++j)
+                    for (int k=-extent;k<=extent;++k)
                         if (depth[int(v+j*radius)*w+int(u+k*radius)] < -point.z-bias) ++blocked;
-                const float attenuation=1-strength*(blocked/9.f)*std::min(1.f,edge/(h*.08f));
-                for (int c=0;c<3;++c) p[c]=uchar(p[c]*attenuation);
+                const float attenuation=1-strength*(blocked/(linear ? 25.f : 9.f))*std::min(1.f,edge/(h*.08f));
+                if (linear) {
+                    auto *rgb=reinterpret_cast<float *>(row)+4*x;
+                    for (int c=0;c<3;++c) rgb[c]*=attenuation;
+                } else {
+                    auto *p=row+4*x;
+                    for (int c=0;c<3;++c) p[c]=uchar(p[c]*attenuation);
+                }
             }
         }
     }
@@ -816,6 +1029,7 @@ QString run(int argc, char **argv)
     Stage stage;
     error = stage.load(scene,assets);
     if (!error.isEmpty()) return error;
+    Ogre::ColourValue ambient(0,0,0,0);
     if (!environment.isEmpty()) {
         auto *hdr = HDREnvironmentManager::getSingleton();
         if (!hdr->loadEnvironment(environment)) return "Cannot load HDR environment: " + environment;
@@ -827,19 +1041,37 @@ QString run(int argc, char **argv)
             QThread::msleep(10);
         }
         if (!hdr->isIblReady()) return "HDR lighting precomputation failed or timed out";
+        if (look.contains("reflections")) {
+            const float energy=look["reflections"].toDouble();
+            for (auto *entity : stage.entities)
+                for (unsigned j=0;j<entity->getNumSubEntities();++j) {
+                    const auto material=entity->getSubEntity(j)->getMaterial();
+                    if (material && material->getNumTechniques() && material->getTechnique(0)->getNumPasses())
+                        RTShaderHelper::setPbrEnvIntensity(material->getTechnique(0)->getPass(0),energy);
+                }
+        }
         RTShaderHelper::refreshAllPbrMaterialsForHdr();
         // Legacy materials do not implement IBL. Approximate the environment
         // with six directional lobes, kept separate from the authored rig.
         const float fill = look["fill"].toDouble(.5);
         auto *sm = Manager::getSingleton()->getSceneMgr();
         const Ogre::Vector3 axes[]{Ogre::Vector3::UNIT_X,Ogre::Vector3::UNIT_Y,Ogre::Vector3::UNIT_Z};
+        // Directional lights sort ahead of nearby point lights in Ogre's
+        // limited light list. An ambient average leaves the rig its full budget.
+        const bool ambientFill=look["ambientFill"].toBool();
         for (int i=0; i<6 && fill>0; ++i) {
             const auto rgb = hdr->faceRadiance(i);
+            auto compress = [fill](float c) {return fill*c/(1+std::max(0.f,c));};
+            if (ambientFill) {
+                ambient.r+=compress(rgb.r)/6;
+                ambient.g+=compress(rgb.g)/6;
+                ambient.b+=compress(rgb.b)/6;
+                continue;
+            }
             auto *light = sm->createLight();
             light->setType(Ogre::Light::LT_DIRECTIONAL);
             light->setCastShadows(false);
             light->setSpecularColour(0,0,0);
-            auto compress = [fill](float c) {return fill*c/(1+std::max(0.f,c));};
             light->setDiffuseColour(compress(rgb.r),compress(rgb.g),compress(rgb.b));
             auto *node = sm->getRootSceneNode()->createChildSceneNode();
             node->attachObject(light);
@@ -859,7 +1091,9 @@ QString run(int argc, char **argv)
         std::fprintf(stderr, "Fine quality limited to 2048 per dimension. Using standard sampling.\n");
         factor = 1;
     }
+    const float bounce=look["bounce"].toDouble();
     const Look grade(look);
+    const bool linearRequested=look["linearLight"].toBool() || bounce>0 || grade.contrast!=1;
     Look finish=grade;
     finish.exposure=0;
     finish.curve="Off";
@@ -879,6 +1113,7 @@ QString run(int argc, char **argv)
         sm->getRootSceneNode()->createChildSceneNode()->attachObject(light);
         animated.append(light);
     }
+    if (look["ambientFill"].toBool()) RTShaderHelper::invalidateShadergenScheme();
     const int shadowCount=grade.shadows>0 ? std::max(1,int(lamps.size())) : 0;
     const int passes = samples + layers + shadowCount;
     Conditioning conditioning;
@@ -892,6 +1127,12 @@ QString run(int argc, char **argv)
     const bool rendered = ModelTurntableRenderer::renderShots(stage.entities, w*factor, h*factor,
         scene["studio"].toBool(true), (end-start)*passes,
         [&](int index, ModelTurntableRenderer::CameraShot *shot) {
+            // renderShots installs the default light rig before this callback.
+            // Add the environment once, after either rig has set its baseline.
+            if (index == 0 && !environment.isEmpty() && look["ambientFill"].toBool()) {
+                auto *sm = Manager::getSingleton()->getSceneMgr();
+                sm->setAmbientLight(sm->getAmbientLight() + ambient);
+            }
             const int i = index/passes;
             const int sample = index%passes-(passes-samples);
             const bool lightPass = sample < -layers;
@@ -992,7 +1233,14 @@ QString run(int argc, char **argv)
                 error="Cannot write conditioning passes"; return false;
             }
             const bool floating=frame.format()==QImage::Format_RGBA32FPx4;
-            QImage result = factor == 1 ? frame : frame.scaled(w,h,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+            const bool linear=floating && linearRequested;
+            if (linearRequested && !floating) {
+                error="Linear light requires a floating-point render target";
+                return false;
+            }
+            QImage source=frame;
+            if (linear) Look::decode(source);
+            QImage result = factor == 1 ? std::move(source) : source.scaled(w,h,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
             if (samples>1) {
                 if (sample==0) accumulated = result;
                 else {
@@ -1003,9 +1251,9 @@ QString run(int argc, char **argv)
                 if (sample != samples-1) return true;
                 result = accumulated;
             }
-            if (floating) result=grade.resolve(result);
+            if (floating && !linear) result=grade.resolve(result);
             std::vector<float> z;
-            if (grade.needsDepth() || look["volumes"].toBool()) {
+            if (bounce>0 || grade.needsDepth() || look["volumes"].toBool()) {
                 z = readDepth(w,h,factor,eye);
                 if (z.empty() && !warned) {
                     std::fprintf(stderr,"Depth unavailable. Skipping depth effects.\n");
@@ -1026,7 +1274,11 @@ QString run(int argc, char **argv)
                 }
             }
             if (look["volumes"].toBool()) compositeVolumes(result,z,eye,events,start+i,fps);
-            (floating ? finish : grade).apply(result,z,focus);
+            if (linear) {
+                bounceLight(result,z,eye,bounce);
+                result=grade.finishLinear(std::move(result),z,focus);
+            }
+            else (floating ? finish : grade).apply(result,z,focus);
             QSaveFile file(dir.filePath(QString("frame_%1.png").arg(i+start, 6, 10, QChar('0'))));
             if (!file.open(QIODevice::WriteOnly) || !result.save(&file, "PNG") || !file.commit()) {
                 error = "Cannot write frame: " + file.fileName();
@@ -1039,7 +1291,7 @@ QString run(int argc, char **argv)
                 std::fflush(stdout);
             }
             return true;
-        }, scene.contains("lights"),look["hdr"].toBool());
+        }, scene.contains("lights"),look["hdr"].toBool() || linearRequested);
     if (!rendered) return error.isEmpty() ? QString("Render failed") : error;
     if (!movie) return {};
     QTemporaryDir staging(QFileInfo(out).absolutePath() + "/.qtmesh-XXXXXX");
