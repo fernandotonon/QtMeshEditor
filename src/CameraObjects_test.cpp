@@ -9,6 +9,10 @@ The MIT License
 */
 #include <gtest/gtest.h>
 #include "CameraObjects.h"
+#include "Cinematic.h"
+#include "CinematicLook.h"
+#include "Core/SceneEvents.h"
+#include <QTemporaryDir>
 #include "SequenceCLI.h"
 
 #include <Ogre.h>
@@ -242,4 +246,136 @@ TEST_F(CameraObjectsSceneTest, RenderSequenceRefusesBadRequests)
     so = SequenceOptions{};
     so.width = 64; so.height = 48;
     EXPECT_FALSE(renderSequence({entity}, [](float, Shot*) { return false; }, so, &frames, &err)); // the camera callback can abort
+}
+
+
+TEST(CinematicScene, RoundTripAndRelinkWithoutOverwritingOnFailure)
+{
+    QTemporaryDir tmp;
+    const auto path = tmp.filePath("shot.qmscene");
+    QFile asset(tmp.filePath("stage.obj"));
+    ASSERT_TRUE(asset.open(QIODevice::WriteOnly));
+    asset.close();
+    QJsonObject scene{{"version",1}, {"camera","Wide"},
+        {"cameras", QJsonArray{QJsonObject{{"id","Wide"},{"path","0:0,2,4>0,0,0"}}}},
+        {"objects",QJsonArray{QJsonObject{{"id","hero"},{"asset","stage.obj"}},
+                             QJsonObject{{"id","prop"},{"asset","stage.obj"},{"parent","hero"},{"bone","Hand"}}}}};
+    scene["look"] = QJsonObject{{"curve","ACES"},{"environment","sunset_outdoor.hdr"},
+                                {"shadows",0.45},{"shutter",0.5},{"fog",0.015}};
+    ASSERT_TRUE(Cinematic::save(path,scene).isEmpty());
+    auto invalid = scene;
+    invalid["version"] = 2;
+    EXPECT_FALSE(Cinematic::save(path,invalid).isEmpty());
+    QJsonObject loaded;
+    EXPECT_TRUE(Cinematic::read(path,loaded).isEmpty());
+    EXPECT_EQ(scene,loaded);
+    ASSERT_TRUE(asset.remove());
+    EXPECT_TRUE(Cinematic::read(path,loaded).contains("stage.obj"));
+    EXPECT_EQ(scene,loaded);
+}
+
+TEST(CinematicScene, ClockAndImpactOrder)
+{
+    EXPECT_DOUBLE_EQ(Cinematic::clipTime(3,.5,2,true),1.5);
+    EXPECT_DOUBLE_EQ(Cinematic::clipTime(3,.5,2,false),2);
+    EXPECT_DOUBLE_EQ(Cinematic::clipTime(.25,-1,2,true),0);
+    QJsonObject scene{{"fps",24},{"events",QJsonArray{
+        QJsonObject{{"frame",96},{"type","impact"}},QJsonObject{{"frame",72},{"type","impact"}}}}};
+    EXPECT_EQ(QtMesh::orderedEvents(scene).first().toObject()["frame"].toInt(),72);
+    EXPECT_EQ(QtMesh::eventFrame(72,24,30),90);
+    auto audio = QtMesh::impactAudio(scene,0,120,24);
+    EXPECT_EQ(audio.size(),480000);
+    EXPECT_EQ(audio.left(288000),QByteArray(288000,0));
+    EXPECT_NE(qFromLittleEndian<qint16>(audio.constData()+288000),0);
+    EXPECT_EQ(QtMesh::impactAudio(scene,72,24,24),audio.mid(288000,96000));
+}
+
+TEST(CinematicScene, CameraSplineHitsKeysWithContinuousVelocity)
+{
+    CameraObjects::Path path;
+    QString error;
+    ASSERT_TRUE(CameraObjects::parsePath("0:0,0,3>0,0,0;1:1,2,3>1,0,0;3:3,0,3>3,0,0", &path, &error));
+    path.interp = CameraObjects::Interp::Spline;
+    Ogre::Vector3 a,b,c,target;
+    CameraObjects::evaluate(path, .999f, &a, &target);
+    CameraObjects::evaluate(path, 1.f, &b, &target);
+    EXPECT_NEAR(b.y,2,.00001);
+    EXPECT_NEAR(target.x,1,.00001);
+    CameraObjects::evaluate(path, 1.001f, &c, &target);
+    EXPECT_LT(((c-b)-(b-a)).length(),.00002f);
+}
+
+TEST(CinematicScene, LookRejectsUnsupportedOrUnboundedControls)
+{
+    for (const auto &bad : {QJsonObject{{"curve","unknown"}}, QJsonObject{{"fog",-1}},
+                            QJsonObject{{"shutter",1.01}}, QJsonObject{{"environment","not-local.hdr"}},
+                            QJsonObject{{"keyDirection",QJsonArray{0,0,0}}}}) {
+        const auto error = Cinematic::validate({{"version",1},{"look",bad}}, {}, false);
+        EXPECT_TRUE(error.contains("Invalid") || error.contains("Unknown")) << error.toStdString();
+    }
+}
+
+TEST(CinematicScene, NeutralLookIsExactAndFogRespectsEyeDistance)
+{
+    QImage frame(32,16,QImage::Format_RGBA8888);
+    frame.fill(QColor(12,12,12));
+    auto original=frame;
+    std::vector<float> depth(32*16, .2f);
+    depth.back()=32;
+    Cinematic::Look(QJsonObject{}).apply(frame,depth,1);
+    EXPECT_TRUE(frame==original);
+    Cinematic::Look(QJsonObject{{"fog",.1}}).apply(frame,depth,1);
+    EXPECT_GT(frame.pixelColor(31,15).blue(),frame.pixelColor(0,0).blue()+100);
+    auto untouched=original;
+    Cinematic::Look(QJsonObject{{"fog",.1}}).apply(untouched,{},1);
+    EXPECT_TRUE(untouched==original);
+}
+
+TEST(CinematicScene, BloomSpreadsHighlightsAndPreservesAlpha)
+{
+    QImage image(96,96,QImage::Format_RGBA8888);
+    image.fill(Qt::black);
+    for (int y=40;y<56;++y)
+        for (int x=40;x<56;++x) image.setPixelColor(x,y,Qt::white);
+    Cinematic::Look(QJsonObject{{"bloom",1.0}}).apply(image,{},1);
+    EXPECT_GT(image.pixelColor(56,48).red(),0);
+    EXPECT_EQ(image.pixelColor(0,0).red(),0);
+    EXPECT_EQ(image.pixelColor(56,48).alpha(),255);
+}
+
+TEST(CinematicScene, FloatingPointHighlightsSurviveNegativeExposure)
+{
+    QImage hdr(2,1,QImage::Format_RGBA32FPx4);
+    auto *pixels=reinterpret_cast<float *>(hdr.bits());
+    std::fill_n(pixels,4,1.f);
+    std::fill_n(pixels+4,4,1.6f);
+    const auto mapped=Cinematic::Look(QJsonObject{{"curve","Reinhard"},{"exposure",-2}}).resolve(hdr);
+    EXPECT_GT(mapped.pixelColor(1,0).red(),mapped.pixelColor(0,0).red()+30);
+    EXPECT_LT(mapped.pixelColor(1,0).red(),255);
+}
+
+TEST(CinematicScene, FocusBlurRejectsDistantPixels)
+{
+    QImage frame(96,192,QImage::Format_RGBA8888);
+    frame.fill(Qt::red);
+    std::vector<float> depth(96*192,1);
+    for (int y=0;y<192;++y)
+        for (int x=48;x<96;++x) {
+            frame.setPixelColor(x,y,Qt::blue);
+            depth[y*96+x]=30;
+        }
+    Cinematic::Look(QJsonObject{{"aperture",3}}).apply(frame,depth,5);
+    EXPECT_EQ(frame.pixelColor(47,50),QColor(Qt::red));
+    EXPECT_EQ(frame.pixelColor(48,50),QColor(Qt::blue));
+}
+
+TEST(CinematicScene, RejectsUnorderedOrInvalidLightingKeys)
+{
+    auto key=QJsonObject{{"frame",2},{"direction",QJsonArray{1,1,0}},{"color",QJsonArray{2,1,.5}}};
+    auto check=[](const QJsonArray &keys) {
+        return Cinematic::validate({{"version",1},{"lightTracks",QJsonArray{QJsonObject{{"keys",keys}}}}},{},false);
+    };
+    EXPECT_TRUE(check({key,key}).contains("ordered"));
+    key["direction"]=QJsonArray{0,0,0};
+    EXPECT_TRUE(check({key}).contains("above"));
 }

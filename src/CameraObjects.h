@@ -52,7 +52,7 @@ struct Key {
     Ogre::Vector3 position;
     Ogre::Vector3 target;
 };
-enum class Interp { Linear, Smooth }; ///< Smooth = ease in/out between keys (zero velocity at each key)
+enum class Interp { Linear, Smooth, Spline }; ///< Smooth = ease in/out between keys (zero velocity at each key)
 
 struct Path {
     std::vector<Key> keys;

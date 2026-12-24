@@ -5,6 +5,7 @@ import MaterialEditorQML 1.0
 
 Dialog {
     id: aiSettingsDialog
+    readonly property var audioLibrary: typeof studioModels !== "undefined" ? studioModels : null
     objectName: "aiModelSettings"
     title: "AI Model Settings"
     onClosed: {
@@ -461,6 +462,48 @@ Dialog {
                             SettingsButton {
                                 text: "Open Folder"
                                 onClicked: Qt.openUrlExternally(AIModelCatalog.modelsRootUrl())
+                            }
+                        }
+
+                        ColumnLayout {
+                            visible: !!aiSettingsDialog.audioLibrary
+                            Layout.fillWidth: true
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("Studio audio · Install separately with Python 3.12. Sizes exclude Python packages.")
+                                color: aiSettingsDialog.textColor
+                                wrapMode: Text.Wrap
+                            }
+                            Repeater {
+                                model: aiSettingsDialog.audioLibrary?.audioPacks ?? []
+                                delegate: RowLayout {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    Label {
+                                        Layout.fillWidth: true
+                                        color: aiSettingsDialog.textColor
+                                        text: modelData.title
+                                        wrapMode: Text.Wrap
+                                    }
+                                    SettingsButton {
+                                        text: modelData.installed ? qsTr("Installed") : modelData.supported ? qsTr("Install") : qsTr("Unavailable")
+                                        enabled: modelData.supported && !modelData.installed && !aiSettingsDialog.audioLibrary.downloading
+                                        onClicked: aiSettingsDialog.audioLibrary.installAudio(modelData.id)
+                                    }
+                                }
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: aiSettingsDialog.audioLibrary?.status ?? ""
+                                visible: !!text
+                                textFormat: Text.PlainText
+                                wrapMode: Text.WrapAnywhere
+                                color: aiSettingsDialog.textColor
+                            }
+                            SettingsButton {
+                                visible: aiSettingsDialog.audioLibrary?.downloading ?? false
+                                text: qsTr("Cancel Studio task")
+                                onClicked: aiSettingsDialog.audioLibrary.cancel()
                             }
                         }
 

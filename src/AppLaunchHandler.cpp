@@ -15,6 +15,11 @@
 
 namespace {
 
+bool isStudioDocument(const QString& path)
+{
+    return Studio::isProjectPath(path) || path.endsWith(".qmscene", Qt::CaseInsensitive);
+}
+
 bool isCliSubcommand(const QString& arg)
 {
     static const QStringList kSubcommands = {
@@ -27,7 +32,7 @@ bool isCliSubcommand(const QString& arg)
         QStringLiteral("decimate"), QStringLiteral("atlas"), QStringLiteral("atlas-apply"),
         QStringLiteral("optimize"), QStringLiteral("bake-vertex-colors"),
         QStringLiteral("paint-bake"), QStringLiteral("paint"),
-        QStringLiteral("vertex-paint"), QStringLiteral("vertex-bake"), QStringLiteral("bake"), QStringLiteral("boolean"), QStringLiteral("modeling"), QStringLiteral("sim"), QStringLiteral("sequence"), QStringLiteral("text"),
+        QStringLiteral("vertex-paint"), QStringLiteral("vertex-bake"), QStringLiteral("bake"), QStringLiteral("boolean"), QStringLiteral("modeling"), QStringLiteral("sim"), QStringLiteral("sequence"), QStringLiteral("render-scene"), QStringLiteral("text"),
         QStringLiteral("vat"), QStringLiteral("uv"), QStringLiteral("hdri"), QStringLiteral("light"),
         QStringLiteral("retopo"),
         QStringLiteral("skin"), QStringLiteral("rig"), QStringLiteral("facerig"),
@@ -150,7 +155,7 @@ QStringList AppLaunchHandler::collectGuiLaunchPaths(const QStringList& arguments
         }
 
         const QFileInfo info(arg);
-        if (!isImportableMeshPath(arg) && !Studio::isProjectPath(arg))
+        if (!isImportableMeshPath(arg) && !isStudioDocument(arg))
             continue;
         if (!info.exists() || !info.isFile() || !info.isReadable())
             continue;
@@ -223,7 +228,7 @@ void AppLaunchHandler::handleIncomingPaths(const QStringList& paths)
             emit cloudProjectOpenRequested(cloud.ownerSlug, cloud.projectSlug);
             continue;
         }
-        if (!isImportableMeshPath(path) && !Studio::isProjectPath(path))
+        if (!isImportableMeshPath(path) && !isStudioDocument(path))
             continue;
         const QFileInfo info(path);
         if (!info.exists() || !info.isFile())
@@ -252,7 +257,7 @@ bool AppLaunchHandler::eventFilter(QObject* watched, QEvent* event)
             }
         }
         const QString path = openEvent->file();
-        if (!path.isEmpty() && (isImportableMeshPath(path) || Studio::isProjectPath(path))) {
+        if (!path.isEmpty() && (isImportableMeshPath(path) || isStudioDocument(path))) {
             SentryReporter::addBreadcrumb(QStringLiteral("app.launch.file_open"),
                 QStringLiteral("macOS FileOpen: %1").arg(QFileInfo(path).fileName()));
             handleIncomingPaths({QFileInfo(path).absoluteFilePath()});

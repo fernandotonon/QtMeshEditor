@@ -42,9 +42,50 @@ bool kokoroInstalled()
         && QFileInfo(kokoro().filePath("voices-v1.0.bin")).size() == 28214398;
 }
 
+} // namespace
+
+QString audioDirectory(const QString &id)
+{
+    if (id == "kokoro") return kokoro().absolutePath();
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/studio/tools/" + id;
+}
+
+QString audioPython(const QString &id)
+{
+#ifdef Q_OS_WIN
+    return audioDirectory(id) + "/venv/Scripts/python.exe";
+#else
+    return audioDirectory(id) + "/venv/bin/python";
+#endif
+}
+
+bool audioInstalled(const QString &id)
+{
+    if (id == "kokoro") return kokoroInstalled();
+    const auto root = audioDirectory(id);
+    if (!QFileInfo(audioPython(id)).isExecutable() || !QFileInfo(root + "/studio_audio.py").isFile()) return false;
+    if (id == "whisper")
+        return QFileInfo(root + "/model/model.bin").size() == 75538270
+            && QFileInfo(root + "/model/tokenizer.json").size() == 2203239
+            && QFileInfo(root + "/model/vocabulary.txt").size() == 459861;
+#if defined(Q_OS_MACOS) && defined(Q_PROCESSOR_ARM_64)
+    if (id == "qwen3-tts")
+        return QFileInfo(root + "/model/model.safetensors").size() == 1006772520
+            && QFileInfo(root + "/model/speech_tokenizer/model.safetensors").size() == 682293092;
+#endif
+    return false;
+}
+
+namespace {
 QList<Voice> installedVoices()
 {
     QList<Voice> result;
+    if (audioInstalled("qwen3-tts")) {
+        for (const auto &language : languages.keys())
+            for (const QString &name : QStringList{"Ryan", "Aiden", "Vivian", "Serena", "Uncle_Fu",
+                                                  "Eric", "Dylan", "Ono_Anna", "Sohee"})
+                result.append({"qwen3-tts", language, name, "Qwen3 · " + name, name});
+    }
     if (kokoroInstalled()) {
         const QMap<QString, QStringList> presets{
             {"en-US", {"af_heart", "af_bella", "af_nicole", "am_fenrir", "am_michael", "am_onyx",
@@ -92,7 +133,13 @@ QList<Voice> installedVoices()
 
 const QList<Voice> &catalog()
 {
-    static const auto result = installedVoices();
+    static thread_local QList<Voice> result;
+    static thread_local int installed = -1;
+    const int current = int(kokoroInstalled()) + 2 * int(audioInstalled("qwen3-tts"));
+    if (installed != current) {
+        result = installedVoices();
+        installed = current;
+    }
     return result;
 }
 
@@ -112,6 +159,14 @@ QString speak(const QString &provider, const QJsonObject &options, const QString
     if (!script.open(QIODevice::WriteOnly | QIODevice::NewOnly) || script.write(text) != text.size() ||
         !script.flush()) return script.errorString();
     script.close();
+    if (provider == "qwen3-tts") {
+        const auto raw = speed == 100 ? output : output + ".raw.wav";
+        const auto error = exec.run(audioPython(provider), {"-I", audioDirectory(provider) + "/studio_audio.py",
+                                    "speak", language, entry->argument, script.fileName(), raw});
+        if (!error.isEmpty() || speed == 100) return error;
+        return exec.run("ffmpeg", {"-nostdin", "-v", "error", "-i", raw, "-af",
+                                   "atempo=" + QString::number(speed / 100.), output});
+    }
     if (provider == "kokoro-82m") {
         if (!kokoroInstalled()) return "Kokoro files missing. Restore the local voice pack or choose another narrator.";
         return exec.run(python(), {"-I", kokoro().filePath("studio_kokoro.py"), entry->argument,
@@ -173,13 +228,15 @@ QString synthesize(const QJsonObject &settings, const QString &text, const QStri
 void registerSpeech(Providers &providers)
 {
     auto add = [&](const QString &id, const QString &title, const QString &tool, const QString &license) {
-        providers.add({id, title, Media::Text, Media::Speech, {tool}, "CPU", license,
+        providers.add({id, title, Media::Text, Media::Speech, {tool}, id == "qwen3-tts" ? "Apple Silicon (MLX)" : "CPU", license,
                        {{"languages", QJsonArray::fromStringList(languages.keys())}, {"speedDefault", 100},
                         {"speedMin", 70}, {"speedMax", 140}}},
                       [id](const QJsonObject &options, const QString &file, const Execution &exec) {
                           return speak(id, options, file, exec);
                       });
     };
+    if (audioInstalled("qwen3-tts"))
+        add("qwen3-tts", "Qwen3-TTS 0.6B CustomVoice Q4", audioPython("qwen3-tts"), "Apache-2.0 model, external runtime");
     if (kokoroInstalled()) add("kokoro-82m", "Kokoro 82M v1.0", python(), "Apache-2.0 model, external runtime");
     add("espeak-ng", "eSpeak NG", "espeak-ng", "GPL-3.0-or-later");
 #ifdef Q_OS_MACOS

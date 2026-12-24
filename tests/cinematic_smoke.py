@@ -1,0 +1,182 @@
+"""Offline integration test. Pass the QtMesh executable and qtmesh-studio-render."""
+import threading
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+os.environ["QTMESH_NO_TELEMETRY"] = "1"
+renderer, studio = map(lambda path: Path(path).resolve(), sys.argv[1:])
+fixture = Path(__file__).resolve().parents[1] / "examples" / "cinematic"
+
+
+def run(*cmd, failure=None):
+    result = subprocess.run(cmd, capture_output=True, timeout=180)
+    if failure:
+        assert result.returncode and failure in result.stderr + result.stdout, result
+    else:
+        assert result.returncode == 0, result.stderr[-800:]
+    return result.stdout
+
+
+def digest(directory):
+    return [hashlib.sha256(p.read_bytes()).digest()
+            for p in sorted(directory.glob("frame_*.png"))]
+
+
+def same_picture(left, right):
+    # Fine AA and additive particles can differ by a subpixel at raster edges.
+    if left.read_bytes() == right.read_bytes():
+        return
+    def pixels(path):
+        return run("ffmpeg", "-v", "error", "-i", path, "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
+    a, b = pixels(left), pixels(right)
+    assert len(a) == len(b) == 320 * 180 * 3
+    diff = [abs(x - y) for x, y in zip(a, b)]
+    assert sum(diff) < 500 and sum(x > 3 for x in diff) <= 12, (left, right, sum(diff))
+
+
+def movie(path, localized=False):
+    streams = json.loads(run("ffprobe", "-v", "error", "-show_streams",
+                             "-of", "json", path))["streams"]
+    video = streams[0]
+    assert (video["codec_name"], video["width"], video["height"],
+            video["nb_frames"]) == ("h264", 1920, 1080, "120")
+    assert float(video["duration"]) == 5
+    if localized:
+        assert {s["codec_type"] for s in streams} == {"video", "audio", "subtitle"}
+        audio = run("ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0",
+                    "-ac", "1", "-ar", "48000", "-f", "s16le", "-")
+        assert not any(audio[:280000]) and any(audio[288000:300000])
+    return run("ffmpeg", "-v", "error", "-i", path, "-map", "0:v:0",
+               "-c", "copy", "-f", "hash", "-")
+
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp) / "forge demo"
+    shutil.copytree(fixture, root)
+    scene = root / "forge.qmscene"
+    cmd = [renderer, "render-scene", scene, "--resolution", "320x180", "--camera", "Wide"]
+    for name in ("a", "b"):
+        run(*cmd, "--output", root / name)
+    frames = digest(root / "a")
+    assert len(frames) == len(digest(root / "b")) == 120
+    for frame in (root / "a").glob("frame_*.png"):
+        same_picture(frame, root / "b" / frame.name)
+    assert frames[0] != frames[45] != frames[72]
+    run(*cmd, "--start", "72", "--end", "73", "-o", root / "seek")
+    same_picture(root / "a/frame_000072.png", root / "seek/frame_000072.png")
+
+    run(*cmd, "--start", "72", "--end", "73", "--passes", "all", "-o", root / "passes")
+    same_picture(root / "seek/frame_000072.png", root / "passes/frame_000072.png")
+    pose = json.loads((root / "passes/pose_000072.json").read_text())
+    assert pose["frame"] == 72 and pose["camera"] == "Wide" and pose["fps"] == 24
+    actors = {a["id"]: a for a in pose["objects"]}
+    hand = next(b for b in actors["smith"]["bones"] if b["name"] == "Hand")
+    assert hand["position"] == actors["hammer"]["position"]
+    for name in ("depth", "normal", "mask"):
+        png = root / f"passes/{name}_000072.png"
+        data = run("ffmpeg", "-v", "error", "-i", png, "-pix_fmt",
+                   "rgb24" if name == "normal" else "gray16le", "-f", "rawvideo", "-")
+        assert len(data) == 320 * 180 * (3 if name == "normal" else 2)
+        assert len(set(data)) > 2
+        if name == "mask":
+            labels = {int.from_bytes(data[i:i+2],"little") for i in range(0,len(data),2)}
+            assert {actors[k]["label"] for k in ("hammer","smith","anvil")} <= labels
+            assert max(labels) <= len(actors)
+    print("Conditioning and attachment checks passed", flush=True)
+
+    run(renderer, "--verbose", "render-scene", scene, "--fps", "30",
+        "--resolution", "160x90", "--start", "148", "-o", root / "retimed")
+    assert len(digest(root / "retimed")) == 2
+    marker = root / "stop"
+    with subprocess.Popen([*cmd, "-o", root / "partial", "--cancel-file", marker],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as process:
+        # Bound the wait even if the renderer never reports its first frame.
+        def cancel_after_frame():
+            for line in process.stderr:
+                if b"QTMESH_FRAME" in line:
+                    marker.touch()
+                    break
+        reader = threading.Thread(target=cancel_after_frame)
+        reader.start()
+        try:
+            process.wait(timeout=60)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            reader.join()
+        assert b"Cancelled" in process.stderr.read()
+        assert process.returncode and 0 < len(digest(root / "partial")) < 120
+
+    original = scene.read_text()
+    for name, invalid, message in [("hammer.obj", "lost.obj", b"lost.obj"),
+                                   ("Hand", "Unknown", b"unknown bone")]:
+        scene.write_text(original.replace(name, invalid))
+        run(*cmd, "-o", root / "invalid", failure=message)
+    variant = json.loads(original)
+    variant["events"] += [
+        {"frame": 64, "type": preset, "position": [.65, 0, 0], "emitter": "hammer", "seed": 6}
+        for preset in ("trail", "fire", "magic", "embers", "dust", "smoke", "sparks")]
+    variant["cuts"] = [{"frame": 68, "camera": "Wide"}]
+    variant["cameras"][1]["orbit"] = 8
+    scene.write_text(json.dumps(variant))
+    for first, label in ((64, "effects"), (85, "direct")):
+        run(*cmd[:-2], "--start", str(first), "--end", "86", "-o", root / label)
+    same_picture(root / "effects/frame_000085.png", root / "direct/frame_000085.png")
+    assert digest(root / "direct") != frames[85:86]
+    variant["look"] = {"hdr": True, "volumes": True, "shadows": .45, "curve": "Reinhard"}
+    variant["objects"][2]["collider"] = True
+    variant["lightTracks"] = [
+        {"keys": [{"frame": 0, "direction": [1,1,1], "color": [1,.5,.1]},
+                  {"frame": 96, "direction": [-1,1,1], "color": [.1,.5,1]}]},
+        {"keys": [{"frame": 0, "direction": [-.4,1,-.5], "color": [.2,.1,.3]}]}
+    ]
+    scene.write_text(json.dumps(variant))
+    run(*cmd[:-2], "--start", "84", "--end", "86", "-o", root / "volume")
+    run(*cmd[:-2], "--start", "85", "--end", "86", "-o", root / "volume-seek")
+    same_picture(root / "volume/frame_000085.png", root / "volume-seek/frame_000085.png")
+    assert digest(root / "volume-seek") != digest(root / "direct")
+    lit = json.loads(original)
+    lit["look"] = {"environment": "studio_neutral.hdr", "curve": "ACES", "shadows": .45,
+                   "occlusion": .7, "aperture": 1.3, "fog": .025, "shutter": .4, "bloom": .8}
+    scene.write_text(json.dumps(lit))
+    run(*cmd, "--start", "70", "--end", "74", "-o", root / "lit")
+    run(*cmd, "--start", "72", "--end", "73", "-o", root / "lit-seek")
+    assert len(digest(root / "lit")) == 4
+    assert digest(root / "lit")[2] != frames[72]
+    same_picture(root / "lit/frame_000072.png", root / "lit-seek/frame_000072.png")
+    lit["look"]["shutter"] = 0
+    scene.write_text(json.dumps(lit))
+    run(*cmd, "--start", "70", "--end", "71", "-o", root / "sharp")
+    assert digest(root / "sharp")[0] != digest(root / "lit")[0]
+    scene.write_text(original)
+    print("Repeat, seek, cancellation and reference checks passed", flush=True)
+
+    project = root / "forge.qtstudio"
+    produce = [studio, project, "--renderer", renderer]
+    run(*produce, "--approve-missing")
+    folder = next((root / "forge.qtstudio.media").glob("*/master.mp4")).parent
+    master = movie(folder / "master.mp4")
+    for language in ("en-US", "pt-BR"):
+        assert movie(folder / (language + ".mp4"), True) == master
+    print("Localized exports passed", flush=True)
+    doc = json.loads(project.read_text())
+    shot = doc["shots"][0]
+    assert json.loads((folder / "take-1.qmscene").read_text()) == shot["takes"][0]["generation"]["scene"]
+    approved = shot["selected"]
+    assert approved == shot["takes"][0]["id"]
+    shot["generation"]["sceneCamera"] = "Wide"
+    project.write_text(json.dumps(doc))
+    run(*produce, "--shot", "1")
+    updated = json.loads(project.read_text())["shots"][0]
+    assert updated["selected"] == approved and len(updated["takes"]) == 2
+    assert updated["takes"][0] == shot["takes"][0]
+    assert updated["takes"][1]["generation"]["sceneCamera"] == "Wide"
+    assert updated["takes"][1]["generation"]["scene"] == json.loads(original)
+    print("Regeneration preserved the approved take")

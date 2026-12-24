@@ -27,7 +27,7 @@ QString reference(const QString &document, const QString &file);
 QString resolve(const QString &document, const QString &reference);
 QString executable(const QString &name);
 
-enum class Media { Image, Model, Clip, Text, Speech, Movie };
+enum class Media { Image, Model, Clip, Text, Speech, Movie, Scene };
 struct Provider {
     QString id, title;
     Media input, output;

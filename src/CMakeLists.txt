@@ -434,6 +434,7 @@ CurveObjects.cpp
 TextMesh.cpp
 TextCLI.cpp
 SequenceCLI.cpp
+Cinematic.cpp
 MeshBoolean.cpp
 MeshBooleanOps.cpp
 MeshBooleanCLI.cpp
@@ -967,8 +968,9 @@ else()
     message(STATUS "OGRE Codec_Assimp not found, using built-in Assimp integration")
 endif()
 
+find_package(OpenGL REQUIRED)
 target_link_libraries(${CMAKE_PROJECT_NAME}
-        qtmesh_studio_view
+        OpenGL::GL qtmesh_studio_view
 ${CODEC_ASSIMP_LINK_LIB}
 ${OGRE_LIBRARIES}
 ${ASSIMP_LIBRARIES}
@@ -1326,7 +1328,7 @@ if(BUILD_TESTS)
 
     # Link against Google Test libraries (no gtest_main - we provide our own main)
     target_link_libraries(UnitTests
-        qtmesh_studio_view
+        OpenGL::GL qtmesh_studio_view
     gtest
     gmock
     ${CODEC_ASSIMP_LINK_LIB}

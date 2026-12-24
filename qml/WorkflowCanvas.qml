@@ -44,6 +44,7 @@ Rectangle {
     readonly property var pendingOperation: pendingSource ? operationFor(pendingSource.op) : null
     property bool showMore: false
     property var current: workflow.nodes.find(n => n.id === selected)
+    property bool sceneSelected: !!current && current.op === "Import scene"
     property bool audioSelected: !!current && current.op === "Import audio"
     property bool imageSelected: !!current && current.op === "Import image"
     readonly property real cardWidth: 248
@@ -126,7 +127,7 @@ Rectangle {
         selection = [id];
         query.clear();
         fit();
-        if (name === "Import mesh" || name === "Import audio")
+        if (name === "Import scene" || name === "Import mesh" || name === "Import audio")
             browse(id);
     }
 

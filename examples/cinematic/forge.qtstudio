@@ -1,0 +1,14 @@
+{
+    "version":1, "id":"forge", "title":"The first strike",
+    "story":"A smith brings the hammer down on a cold anvil.",
+    "settings":{"width":1920,"height":1080,"fps":24},
+    "languages":["en-US","pt-BR"],
+    "tracks":{"speech":false,"subtitles":true,"effectsVolume":80},
+    "characters":[],"locations":[],"episodes":[],"scenes":[],"assets":[],"jobs":[],"exports":[],
+    "shots":[{
+        "id":"strike","description":"A shower of sparks","source":"forge.qmscene","seconds":5,
+        "motion":"Fit","trim":0,"characterIds":[],"selected":"","takes":[],
+        "generation":{"provider":"qtmesh.cinematic","sceneCamera":"CloseUp","firstFrame":0},
+        "lines":{"en-US":{"subtitle":"The first strike."},"pt-BR":{"subtitle":"O primeiro golpe."}}
+    }]
+}

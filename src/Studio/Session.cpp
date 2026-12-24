@@ -4,6 +4,8 @@
 #include "Project.h"
 #include <QDesktopServices>
 #include <QFileInfo>
+#include <QSettings>
+#include <QDir>
 
 namespace Studio {
 Session::Session(QObject *parent) : QObject(parent) {}
@@ -14,6 +16,24 @@ void Session::notify(QString text, double value)
     fraction = value;
     message = text;
     emit progress();
+}
+
+namespace {
+constexpr auto recentKey = "Studio/recentProjects";
+}
+
+QVariantList Session::recentProjects() const
+{
+    QVariantList result;
+    const auto files = QSettings().value(recentKey).toStringList();
+    for (const auto &file : files) {
+        const QFileInfo info(file);
+        if (!info.isFile()) continue;
+        result.append(QVariantMap{{"label", info.fileName() + "  ·  " + QDir::toNativeSeparators(info.absolutePath())},
+                                  {"url", QUrl::fromLocalFile(file)}});
+        if (result.size() == 10) break;
+    }
+    return result;
 }
 
 bool Session::open(const QUrl &url, bool create)
@@ -39,6 +59,15 @@ bool Session::open(const QUrl &url, bool create)
     }
     lock = std::move(guard);
     path = name;
+    const auto absolute = QFileInfo(name).absoluteFilePath();
+    QStringList recent{absolute};
+    for (const auto &item : recentProjects()) {
+        const auto old = item.toMap()["url"].toUrl().toLocalFile();
+        if (!recent.contains(old)) recent.append(old);
+        if (recent.size() == 10) break;
+    }
+    QSettings().setValue(recentKey, recent);
+    emit recentProjectsChanged();
     draftBase = {};
     proposal = {};
     document = next;

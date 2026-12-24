@@ -1,5 +1,7 @@
 # QtMesh Studio
 
+[Stage and render an animated 3D scene with QtMesh Cinematic](cinematic.md)
+
 Studio creates a narrated video from a storyboard. It shares the application with Editor and Canvas. Use the main toolbar to select **Studio → New**. You can also pass an existing project path directly to the QtMeshEditor executable. Use a new filename ending in `.qtstudio` in a writable folder.
 
 Choose [local video models and 3D camera options](video.md) for Wan text-to-video, image-to-video or an Ogre turntable. FFmpeg is still the default. If Blender is installed, choose **Blender Cycles** to render an animated scene or model directly into a take.
@@ -9,6 +11,12 @@ Choose [local video models and 3D camera options](video.md) for Wan text-to-vide
 Enter a brief under Project and optionally add character biographies. Open **Local writer** on the left. Select a GGUF language model from the configured AI models directory, choose the shot count, and draft a storyboard in the current language. The writer reuses the local Canvas planner process. Select **Append shots** only after review. Appending preserves existing cards, including the starting blank card. Delete that card if unused. New shots contain editable descriptions, durations, visual prompts and narration. Choose your renderer and generate takes separately.
 
 To translate a storyboard of up to 12 shots, choose the source under Language, pick a different target in Local writer and select **Propose translation**. Check dialogue, lengths and names. Applying updates target text and preserves the chosen video. Undo reverts the whole edit. Audio recordings are separate files and cannot be translated by this action. Large briefs or an invalid JSON response can require a shorter request. No cloud endpoint is used.
+
+## Reopen a project
+
+Choose **Recent** beside **Open** in the Studio header. It remembers up to ten projects
+you successfully created or opened on this machine. Reopening a project moves it to the
+top. Missing files are skipped. This list is separate from Editor’s recent models.
 
 ## Your first cut
 
