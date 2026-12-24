@@ -185,7 +185,9 @@ with TemporaryDirectory() as tmp:
     run(*cmd, "--start", "70", "--end", "71", "-o", root / "sharp")
     assert digest(root / "sharp")[0] != digest(root / "lit")[0]
     if os.getenv("QTMESH_TEST_LINEAR_LIGHT") == "1":
-        lit["look"].update(linearLight=True, bounce=1.2, reflections=.55, shutter=.4)
+        lit["look"].update(linearLight=True, bounce=1.2, reflections=.55, shutter=.4,
+                           ambientFill=True, contrast=1.1)
+        next(obj for obj in lit["objects"] if obj["id"] == "hammer")["polish"] = .45
         scene.write_text(json.dumps(lit))
         run(*cmd, "--start", "71", "--end", "73", "-o", root / "linear")
         run(*cmd, "--start", "72", "--end", "73", "-o", root / "linear-seek")

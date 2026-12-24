@@ -59,7 +59,7 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
     const QMap<QString,QPair<double,double>> ranges{
         {"exposure",{-3,3}}, {"warmth",{-1,1}}, {"saturation",{0,2}}, {"bloom",{0,3}},
         {"shadows",{0,1}}, {"occlusion",{0,1}}, {"fog",{0,.3}}, {"aperture",{0,4}},
-        {"bounce",{0,3}}, {"reflections",{0,2}}, {"focus",{0,10000}}, {"shutter",{0,1}}, {"fill",{0,2}}};
+        {"contrast",{.5,1.5}}, {"bounce",{0,3}}, {"reflections",{0,2}}, {"focus",{0,10000}}, {"shutter",{0,1}}, {"fill",{0,2}}};
     for (auto it=ranges.cbegin();it!=ranges.cend();++it) {
         const auto value=look[it.key()];
         if (!value.isUndefined() && (!value.isDouble() || value.toDouble()<it->first ||
@@ -77,7 +77,7 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
         }
         if (value.size()!=3 || length<1e-8) return "Invalid key direction";
     }
-    for (const auto *key : {"hdr","volumes","linearLight"})
+    for (const auto *key : {"hdr","volumes","linearLight","ambientFill"})
         if (look.contains(key) && !look[key].isBool()) return "Expected a boolean look switch";
     const auto lamps=scene["lightTracks"].toArray();
     if ((scene.contains("lightTracks") && !scene["lightTracks"].isArray()) || lamps.size()>4)
@@ -126,6 +126,10 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
         const auto id = o["id"].toString();
         const auto asset = o["asset"].toString();
         if (id.trimmed().isEmpty() || objects.contains(id)) return "Missing or duplicate object ID: " + id;
+        if (o.contains("surfaceMode") && !QStringList{"original","albedo"}.contains(o["surfaceMode"].toString()))
+            return id + ": invalid surface mode";
+        if (o.contains("polish") && (o["polish"].toDouble(-1)<0 || o["polish"].toDouble()>1))
+            return id + ": polish must be between 0 and 1";
         if (o.contains("bannerWind") && (o["bannerWind"].toDouble(-1)<0 || o["bannerWind"].toDouble()>2))
             return id + ": banner wind must be between 0 and 2";
         if (asset.isEmpty() || (checkFiles && !QFileInfo(QFileInfo(path).dir(), asset).isFile()))
@@ -363,6 +367,23 @@ struct Stage {
                         const float glow = std::clamp(a.spec["emission"].toDouble(),0.,1.);
                         mat->setSelfIllumination(rgb.x*glow,rgb.y*glow,rgb.z*glow);
                         sub->setMaterial(mat);
+                    }
+                }
+                const float polish=a.spec["polish"].toDouble();
+                const auto mode=a.spec["surfaceMode"].toString("original");
+                if (mode=="albedo") {
+                    for (unsigned j=0;j<mesh->getNumSubEntities();++j) {
+                        auto *sub=mesh->getSubEntity(j);
+                        auto material=RTShaderHelper::litAlbedoCopy(sub->getMaterial(),
+                            "StudioSurface/"+mesh->getName()+"/"+std::to_string(j));
+                        if (material) sub->setMaterial(material);
+                    }
+                } else if (polish>0) {
+                    for (unsigned j=0;j<mesh->getNumSubEntities();++j) {
+                        auto *sub=mesh->getSubEntity(j);
+                        auto material=RTShaderHelper::polishedCopy(sub->getMaterial(),
+                            "StudioGloss/"+mesh->getName()+"/"+std::to_string(j),polish);
+                        if (material) sub->setMaterial(material);
                     }
                 }
                 a.meshes.append(mesh);
@@ -992,18 +1013,29 @@ QString run(int argc, char **argv)
         const float fill = look["fill"].toDouble(.5);
         auto *sm = Manager::getSingleton()->getSceneMgr();
         const Ogre::Vector3 axes[]{Ogre::Vector3::UNIT_X,Ogre::Vector3::UNIT_Y,Ogre::Vector3::UNIT_Z};
+        // Directional lights sort ahead of nearby point lights in Ogre's
+        // limited light list. An ambient average leaves the rig its full budget.
+        const bool ambientFill=look["ambientFill"].toBool();
+        auto ambient=sm->getAmbientLight();
         for (int i=0; i<6 && fill>0; ++i) {
             const auto rgb = hdr->faceRadiance(i);
+            auto compress = [fill](float c) {return fill*c/(1+std::max(0.f,c));};
+            if (ambientFill) {
+                ambient.r+=compress(rgb.r)/6;
+                ambient.g+=compress(rgb.g)/6;
+                ambient.b+=compress(rgb.b)/6;
+                continue;
+            }
             auto *light = sm->createLight();
             light->setType(Ogre::Light::LT_DIRECTIONAL);
             light->setCastShadows(false);
             light->setSpecularColour(0,0,0);
-            auto compress = [fill](float c) {return fill*c/(1+std::max(0.f,c));};
             light->setDiffuseColour(compress(rgb.r),compress(rgb.g),compress(rgb.b));
             auto *node = sm->getRootSceneNode()->createChildSceneNode();
             node->attachObject(light);
             node->setDirection(axes[i/2]*(i%2 ? 1.f : -1.f));
         }
+        if (ambientFill) sm->setAmbientLight(ambient);
         RTShaderHelper::invalidateShadergenScheme();
     }
     QList<Effect> events;
@@ -1019,8 +1051,8 @@ QString run(int argc, char **argv)
         factor = 1;
     }
     const float bounce=look["bounce"].toDouble();
-    const bool linearRequested=look["linearLight"].toBool() || bounce>0;
     const Look grade(look);
+    const bool linearRequested=look["linearLight"].toBool() || bounce>0 || grade.contrast!=1;
     Look finish=grade;
     finish.exposure=0;
     finish.curve="Off";
@@ -1040,6 +1072,7 @@ QString run(int argc, char **argv)
         sm->getRootSceneNode()->createChildSceneNode()->attachObject(light);
         animated.append(light);
     }
+    if (look["ambientFill"].toBool()) RTShaderHelper::invalidateShadergenScheme();
     const int shadowCount=grade.shadows>0 ? std::max(1,int(lamps.size())) : 0;
     const int passes = samples + layers + shadowCount;
     Conditioning conditioning;

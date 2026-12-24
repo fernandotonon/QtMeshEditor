@@ -9,10 +9,11 @@ namespace Cinematic {
 // All depth samples are positive eye-space distances, in scene units.
 // Never retain an earlier frame. A frame seek must give the same result.
 struct Look {
-    float exposure, saturation, warmth, bloom, fog, aperture, occlusion, shadows;
+    float exposure, contrast, saturation, warmth, bloom, fog, aperture, occlusion, shadows;
     QString curve;
     explicit Look(const QJsonObject &o)
-        : exposure(o["exposure"].toDouble()), saturation(o["saturation"].toDouble(1)),
+        : exposure(o["exposure"].toDouble()), contrast(o["contrast"].toDouble(1)),
+          saturation(o["saturation"].toDouble(1)),
           warmth(o["warmth"].toDouble()), bloom(o["bloom"].toDouble()), fog(o["fog"].toDouble()),
           aperture(o["aperture"].toDouble()), occlusion(o["occlusion"].toDouble()),
           shadows(o["shadows"].toDouble()), curve(o["curve"].toString("Off")) {}
@@ -187,6 +188,18 @@ struct Look {
                     auto *g=reinterpret_cast<const float *>(glow.constScanLine(y));
                     for (int x=0;x<w;++x,p+=4,g+=4)
                         for (int c=0;c<3;++c) p[c]+=bloom*.16f*g[c];
+                }
+            }
+        }
+        // Pivot at middle grey and preserve chromaticity by scaling all
+        // channels together, after bloom and before exposure and tone mapping.
+        if (contrast!=1) {
+            for (int y=0;y<h;++y) {
+                auto *p=reinterpret_cast<float *>(image.scanLine(y));
+                for (int x=0;x<w;++x,p+=4) {
+                    const float luma=.213f*p[0]+.715f*p[1]+.072f*p[2];
+                    const float gain=std::pow(std::max(luma,.0001f)/.18f,contrast-1);
+                    for (int c=0;c<3;++c) p[c]*=gain;
                 }
             }
         }

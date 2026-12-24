@@ -271,3 +271,36 @@ TEST_F(BoneProcessorTest, AnimationOnlyHierarchyCreatesAnimatedBonesAndLeafChild
     EXPECT_FALSE(mockSkeleton->hasBone("Armature"));
     EXPECT_EQ(mockSkeleton->getBone("HandTip")->getParent(), mockSkeleton->getBone("Hips"));
 }
+
+TEST_F(BoneProcessorTest, UnweightedJointBetweenSkinBonesKeepsParentAndLocalBind)
+{
+    auto* root = mockScene.mRootNode = new aiNode("Armature");
+    auto addChild = [](aiNode* parent, const char* name, float x) {
+        auto* child = new aiNode(name);
+        child->mTransformation.a4 = x;
+        parent->addChildren(1, &child);
+        return child;
+    };
+    auto* hand = addChild(root, "joint_49", 2);
+    auto* pivot = addChild(hand, "joint_50", 3);
+    auto* finger = addChild(pivot, "joint_51", 4);
+    auto* mesh = new aiMesh();
+    mockScene.mNumMeshes = 1;
+    mockScene.mMeshes = new aiMesh*[1]{mesh};
+    mesh->mNumBones = 2;
+    mesh->mBones = new aiBone*[2]{new aiBone(), new aiBone()};
+    mesh->mBones[0]->mNode = finger;
+    mesh->mBones[0]->mName = finger->mName;
+    mesh->mBones[0]->mOffsetMatrix.a4 = -9;
+    mesh->mBones[1]->mNode = hand;
+    mesh->mBones[1]->mName = hand->mName;
+    mesh->mBones[1]->mOffsetMatrix.a4 = -2;
+
+    processor.processBones(mockSkeleton, &mockScene);
+    auto* middle = mockSkeleton->getBone("joint_50");
+    auto* end = mockSkeleton->getBone("joint_51");
+    EXPECT_EQ(middle->getParent(), mockSkeleton->getBone("joint_49"));
+    EXPECT_EQ(end->getParent(), middle);
+    EXPECT_FLOAT_EQ(middle->getPosition().x, 3);
+    EXPECT_FLOAT_EQ(end->getPosition().x, 4);
+}

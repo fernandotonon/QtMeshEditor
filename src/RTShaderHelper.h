@@ -38,6 +38,12 @@ namespace RTShaderHelper {
     /// this helper — those keep their slice E FFP approximations.
     bool applyPbrIfTagged(Ogre::MaterialPtr& mat);
 
+    /// Isolate base color from packed data and use geometry normals on animated meshes.
+    Ogre::MaterialPtr litAlbedoCopy(const Ogre::MaterialPtr& source, const Ogre::String& name);
+
+    /// Clone a lit legacy material with stronger highlights. Empty for PBR or unlit passes.
+    Ogre::MaterialPtr polishedCopy(const Ogre::MaterialPtr& source, const Ogre::String& name, float polish);
+
     /// Wire FFP-friendly colour operations on the slice E canonical PBR
     /// slots (albedo, ao, emissive, metallic, roughness) and mark the
     /// non-albedo slots non-FFP. This is what happens implicitly when

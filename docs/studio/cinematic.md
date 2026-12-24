@@ -115,6 +115,32 @@ IBL path where supported. Six directional lights sampled from the cubemap also l
 legacy diffuse materials. Set fill to zero to remove those extra lights. The environment
 lights the scene without replacing the sky or background mesh.
 
+The **Cinematic** preset enables **Ambient fill**. This averages the six
+compressed HDR face colors into the scene ambient light instead of creating
+six directional lights. Use it when point lights such as a forge or a brazier
+appear too faint with an environment enabled. The average loses directional
+detail but leaves the available light slots for the scene rig. Older scenes
+retain the six-light setup until you enable this option.
+
+If a rigged character shows patches of false color, select the actor and
+choose **Material → Lit base color**. This keeps a single diffuse or albedo
+texture, lighting and mesh normals. It bypasses normal maps, metallic and
+roughness maps, other texture layers and surface polish for that actor.
+It affects the whole material, including any armor sharing the skin texture.
+Materials without a named diffuse or albedo texture are left alone. Choose
+**Original** to restore the imported shading. Neither mode rewrites the GLB.
+
+For metal props using older lit materials, select the actor and raise **Surface
+polish**. Start at 40% for an anvil. Directional and point lights need a nonzero
+specular color to produce highlights. The worker rebuilds the shader on a private
+material copy. A value of zero preserves the original response. Unlit and
+metallic-roughness materials retain their authored shading. The slider controls
+the whole actor, including any skin or leather using legacy materials.
+
+**Contrast** adjusts linear luminance around 18% grey after bloom and before
+exposure and tone mapping. Larger values deepen shadows and brighten highlights.
+Try 1.05 first and check the shadows on faces.
+
 Choose **Look… → Cinematic** to enable floating-point capture and linear-light
 processing. The worker decodes the display-referred material output before sampling,
 combines shutter samples, filters shadows with a 5×5 kernel, composites volumes,
@@ -145,6 +171,8 @@ the original output.
 | Field | Range or values |
 | --- | --- |
 | hdr, volumes | Optional booleans for floating-point capture and bounded fire/smoke volumes. Both default off. |
+| ambientFill | Boolean, default false. Average environment fill without extra directional lights. |
+| contrast | 0.5–1.5, default 1. Values other than 1 activate linear light. |
 | linearLight | Boolean, default false. Requests a float target even if hdr is omitted. |
 | bounce | Screen-space bounce strength 0–3, default 0. Positive values require linear light and activate it automatically. |
 | reflections | HDR environment intensity 0–2. Omit to keep material settings. |
@@ -206,6 +234,8 @@ Use the [forge scene](../../examples/cinematic/forge.qmscene) as a starting poin
 | --- | --- |
 | version, frames, fps | Version 1, 1–10000 authored frames, 1–240 frames per second. |
 | objects | Ordered list of unique IDs and asset paths. Optional parent must precede the child. Bone names resolve on the parent skeleton. |
+| surfaceMode | Optional actor setting, `original` (default) or `albedo` for lit base color. |
+| polish | Optional actor highlight strength from 0 to 1 for legacy lit materials. |
 | position, rotation, scale | XYZ triples, Euler degrees composed Y-X-Z, positive scale. Optional keys contain frame and all three triples in increasing order. Smoothstep by default, linear when linear is true. |
 | clip, offset, loop | Clip name, seconds added to scene time, loop or hold. blendClip, blendStart and blendSeconds specify a second clip and crossfade. |
 | camera, cameras, cuts | Active ID, list of cameras, optional ordered frame/camera pairs. Camera path is a semicolon-separated list of time:px,py,pz>tx,ty,tz in seconds. Vertical fov in degrees. Set linear or spline for interpolation, track to an object ID and orbit in degrees/second. |
