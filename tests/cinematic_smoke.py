@@ -144,6 +144,28 @@ def packed_pbr_check(root):
     assert digest(root / "packedPbr") != digest(root / "packedPbrNormal")
 
 
+def ray_check(root):
+    # The emissive quad is behind the camera. Screen-space reflections and
+    # an emissive sprite over the original image cannot pass this test.
+    (root / "mirror.obj").write_text("v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nf 1 2 3\nf 1 3 4\n")
+    mirror = {"id": "mirror", "asset": "mirror.obj", "color": [0, 0, 0],
+              "rayReflection": 1, "rayRoughness": 0}
+    source = {"id": "lamp", "asset": "mirror.obj", "position": [0, 0, 5],
+              "color": [1, 0, 0], "emission": 1}
+    path = root / "trace.qmscene"
+    scene = {"version": 1, "camera": "Still", "frames": 1,
+             "cameras": [{"id": "Still", "path": "0:0,0,3>0,0,0"}],
+             "objects": [mirror, source], "lights": {"version": 1, "lights": [], "ambient": [0, 0, 0]}}
+    for mode in ("raster", "reflections", "path"):
+        scene["look"] = dict(tracing=mode, raySamples=1, rayBounces=1, hdr=True, linearLight=True)
+        path.write_text(json.dumps(scene))
+        out = root / mode
+        run(renderer, "render-scene", path, "--resolution", "128x128", "-o", out)
+        pixel = run("ffmpeg", "-v", "error", "-i", out / "frame_000000.png", "-vf", "crop=2:2",
+                    "-pix_fmt", "rgb24", "-f", "rawvideo", "-")[:3]
+        assert (pixel[0] > 150 and pixel[1] < 30) == (mode != "raster"), (mode, pixel)
+
+
 def banner_check(root):
     # An upright subdivided strip viewed obliquely, without a camera or object track.
     obj = root / "banner.obj"
@@ -171,6 +193,17 @@ def banner_check(root):
     field["fieldSize"][0] = 0
     path.write_text(json.dumps(dict(scene, events=[field])))
     run(*cmd, "--end", "1", "-o", root / "invalid-field", failure=b"ember field size")
+    # Translate a cage over a stationary mesh, then return to its rest pose.
+    grid = dict(schema="qtmesh-lattice-v1", resolution=[2, 2, 2], origin=[-1, 0, -1], size=[2, 1, 2],
+                points=[v for z in (-1, 1) for y in (0, 1) for x in (-1, 1) for v in (x+.2, y, z)])
+    banner["lattice"] = dict(grid=grid, keys=[dict(frame=f, strength=w) for f, w in [(0, 0), (2, 1), (4, 0)]])
+    path.write_text(json.dumps(scene))
+    run(*cmd, "--end", "5", "-o", root / "lattice")
+    same_picture(root / "lattice/frame_000000.png", root / "lattice/frame_000004.png")
+    assert digest(root / "lattice")[0] != digest(root / "lattice")[2]
+    run(*cmd, "--start", "1", "--end", "2", "-o", root / "lattice-seek")
+    same_picture(root / "lattice/frame_000001.png", root / "lattice-seek/frame_000001.png")
+    del banner["lattice"]
     banner["bannerWind"] = 1.5
     path.write_text(json.dumps(scene))
     run(*cmd, "--end", "7", "-o", root / "wind")
@@ -284,6 +317,7 @@ with TemporaryDirectory() as tmp:
     run(*cmd, "--start", "70", "--end", "71", "-o", root / "sharp")
     assert digest(root / "sharp")[0] != digest(root / "lit")[0]
     if os.getenv("QTMESH_TEST_LINEAR_LIGHT") == "1":
+        ray_check(root)
         packed_pbr_check(root)
         lit["look"].update(linearLight=True, bounce=1.2, reflections=.55, shutter=.4,
                            ambientFill=True, contrast=1.1)

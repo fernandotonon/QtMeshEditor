@@ -50,6 +50,7 @@ public:
     Q_INVOKABLE QVariantMap cinematicLights() const;
     Q_INVOKABLE QStringList sceneClips(const QUrl& file, const QString& asset) const;
     Q_INVOKABLE void editScene(const QUrl& file);
+    Q_INVOKABLE QVariantMap loadLatticeGrid(const QUrl& file) const;
     Q_INVOKABLE QVariantMap loadScene(const QUrl& file);
     Q_INVOKABLE QString storeScene(const QUrl& file, const QJsonObject& doc);
     Q_INVOKABLE void previewScene(const QUrl& file, const QJsonObject& doc, int frame, int fps, QJSValue callback);

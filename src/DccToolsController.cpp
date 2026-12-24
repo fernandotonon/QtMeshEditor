@@ -8,6 +8,8 @@ The MIT License
 -----------------------------------------------------------------------------------
 */
 #include "DccToolsController.h"
+#include "LatticeDeformer.h"
+#include <QFile>
 
 #include "Cinematic.h"
 #include "CameraObjects.h"
@@ -319,7 +321,7 @@ QJsonObject resolveObjects(const QJsonObject& doc, const QDir& base, bool relati
     QJsonArray objects;
     for (auto entry : doc["objects"].toArray()) {
         auto o = entry.toObject();
-        for (auto key : {"asset", "heightMap"}) {
+        for (auto key : {"asset", "heightMap", "latticeMask"}) {
             auto asset = o[key].toString();
             if (QUrl(asset).isLocalFile()) asset = QUrl(asset).toLocalFile();
             if (!asset.isEmpty())
@@ -330,6 +332,19 @@ QJsonObject resolveObjects(const QJsonObject& doc, const QDir& base, bool relati
     result["objects"] = objects;
     return result;
 }
+}
+
+QVariantMap DccToolsController::loadLatticeGrid(const QUrl& file) const
+{
+    QFile source(file.toLocalFile());
+    if (!file.isLocalFile() || !source.open(QIODevice::ReadOnly) || source.size()>1024*1024)
+        return {{"error",tr("Choose a readable local lattice file up to 1 MB.")}};
+    const auto document=QJsonDocument::fromJson(source.read(1024*1024));
+    Lattice::Grid grid;
+    QString error;
+    if (!Lattice::Grid::fromJson(document.object(),grid,&error))
+        return {{"error",error}};
+    return {{"grid",grid.toJson()}};
 }
 
 QVariantMap DccToolsController::loadScene(const QUrl& file)

@@ -1,5 +1,7 @@
 #include "Cinematic.h"
 #include "BannerWind.h"
+#include "CinematicLattice.h"
+#include "CinematicTrace.h"
 #include "AnimGenerators.h"
 #include <OgreMesh.h>
 #include <OgreSubMesh.h>
@@ -57,6 +59,12 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
     if (scene["version"].toInt() != 1) return "Unsupported qmscene version";
     if (scene.contains("look") && !scene["look"].isObject()) return "Expected scene look settings";
     const auto look = scene["look"].toObject();
+    if (!QStringList{"raster","reflections","path"}.contains(look["tracing"].toString("raster"))
+        || (look.contains("tracing") && !look["tracing"].isString())) return "Invalid tracing mode";
+    for (auto key : {"raySamples","rayBounces"}) {
+        int limit=QString(key)=="raySamples" ? 256 : 8;
+        if (look.contains(key) && (look[key].toInt()<1 || look[key].toInt()>limit)) return "Invalid ray budget";
+    }
     const QMap<QString,QPair<double,double>> ranges{
         {"exposure",{-3,3}}, {"warmth",{-1,1}}, {"saturation",{0,2}}, {"bloom",{0,3}},
         {"shadows",{0,1}}, {"occlusion",{0,1}}, {"fog",{0,.3}}, {"aperture",{0,4}},
@@ -146,6 +154,14 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
             return id + ": reflections must be between 0 and 2";
         if (o.contains("polish") && (o["polish"].toDouble(-1)<0 || o["polish"].toDouble()>1))
             return id + ": polish must be between 0 and 1";
+        for (auto key : {"rayReflection","rayRoughness"})
+            if (o.contains(key) && (o[key].toDouble(-1)<0 || o[key].toDouble()>1)) return id + ": invalid ray material";
+        if (o.contains("rayEmission") && (o["rayEmission"].toDouble(-1)<0 || o["rayEmission"].toDouble()>64))
+            return id + ": invalid ray emission";
+        if (auto error=validateLattice(o); !error.isEmpty()) return id + ": " + error;
+        const auto mask=o["latticeMask"].toString();
+        if (checkFiles && !mask.isEmpty() && !QFileInfo(QFileInfo(path).dir(),mask).isFile())
+            return id + ": missing asset " + mask;
         const auto heightMap = o["heightMap"].toString();
         if (o.contains("displacement") && std::abs(o["displacement"].toDouble(2)) > .1)
             return id + ": displacement must be within 10% of mesh height";
@@ -429,6 +445,7 @@ void poseHead(Ogre::Entity *mesh, const HeadTurn &turn, float breath)
 struct Actor {
     QList<Ogre::Entity*> headRigs;
     std::vector<BannerBuffer> banners;
+    std::vector<LatticeBuffer> lattices;
     QJsonObject spec;
     Ogre::SceneNode *root = nullptr;
     QList<Ogre::Entity*> meshes;
@@ -451,6 +468,11 @@ struct Stage {
             const auto clip = a.spec["clip"].toString();
             QString error;
             const float displacement = a.spec["displacement"].toDouble();
+            QImage latticeMask;
+            if (!a.spec["latticeMask"].toString().isEmpty() && a.spec.contains("lattice")) {
+                latticeMask=QImage(dir.absoluteFilePath(a.spec["latticeMask"].toString())).convertToFormat(QImage::Format_Grayscale8);
+                if (latticeMask.isNull()) return id + ": cannot decode lattice mask";
+            }
             QImage heightMap;
             if (displacement != 0) {
                 heightMap = QImage(dir.absoluteFilePath(a.spec["heightMap"].toString())).convertToFormat(QImage::Format_Grayscale8);
@@ -468,7 +490,8 @@ struct Stage {
                     node = node->getParentSceneNode();
                 roots.insert(node);
                 const bool wind = a.spec["bannerWind"].toDouble()>0;
-                if (wind || displacement != 0) {
+                const auto lattice=a.spec["lattice"].toObject();
+                if (wind || displacement != 0 || !lattice.isEmpty()) {
                     if (wind && (mesh->hasSkeleton() || mesh->getMesh()->hasVertexAnimation() || !clip.isEmpty()))
                         return id + ": banner wind requires a static mesh";
                     if (mesh->getMesh()->hasVertexAnimation())
@@ -476,15 +499,17 @@ struct Stage {
                     auto copy = mesh->getMesh()->clone("Deformed/"+mesh->getName());
                     const auto bounds = copy->getBounds();
                     const float amount = displacement*bounds.getSize().y;
+                    float extra=0;
                     auto bind = [&](Ogre::VertexData *data) {
                         if (!data) return true;
                         if (displacement != 0 && !displaceVertices(data,heightMap,amount)) return false;
+                        if (!lattice.isEmpty() && !a.lattices.emplace_back().bind(data,bounds,lattice,latticeMask,extra)) return false;
                         return !wind || a.banners.emplace_back().bind(data,bounds);
                     };
                     if (!bind(copy->sharedVertexData)) return id + ": unsupported deformation vertices";
                     for (unsigned j=0;j<copy->getNumSubMeshes();++j)
                         if (!bind(copy->getSubMesh(j)->vertexData)) return id + ": unsupported deformation vertices";
-                    Ogre::Vector3 pad = Ogre::Vector3::UNIT_SCALE*std::abs(amount);
+                    Ogre::Vector3 pad = Ogre::Vector3::UNIT_SCALE*(std::abs(amount)+extra);
                     if (wind) pad.z+=.1f*bounds.getSize().y;
                     copy->_setBounds(Ogre::AxisAlignedBox(bounds.getMinimum()-pad,bounds.getMaximum()+pad));
                     copy->_setBoundingSphereRadius(copy->getBoundingSphereRadius()+pad.length());
@@ -500,7 +525,7 @@ struct Stage {
                 // and skeletons. Keep the prepared entity visible at every
                 // distance. Generated levels already share its vertex data.
                 if (mesh->getMesh()->hasManualLodLevel() &&
-                    (wind || displacement != 0 || !a.spec["headTurns"].toArray().isEmpty()))
+                    (wind || displacement != 0 || !lattice.isEmpty() || !a.spec["headTurns"].toArray().isEmpty()))
                     mesh->setMeshLodBias(1.f, 0, 0);
                 if (a.spec["color"].toArray().size() == 3) {
                     const auto rgb = vector(a.spec["color"]);
@@ -600,6 +625,12 @@ struct Stage {
     void pose(double t, int rate)
     {
         for (auto &a : actors) {
+            if (!a.lattices.empty()) {
+                const float weight=latticeWeight(a.spec["lattice"].toObject(),t,rate);
+                for (auto &buffer:a.lattices) buffer.pose(weight);
+                for (auto *mesh:a.meshes)
+                    if (mesh->hasSkeleton() && mesh->getAllAnimationStates()) mesh->getAllAnimationStates()->_notifyDirty();
+            }
             for (auto &banner : a.banners) banner.pose(t,a.spec["bannerWind"].toDouble());
             const double local = t-a.spec["blendStart"].toDouble();
             const float weight = a.blends.isEmpty() ? 0 : std::clamp(local/std::max(.001,a.spec["blendSeconds"].toDouble(.3)),0.,1.);
@@ -1248,7 +1279,12 @@ QString run(int argc, char **argv)
     }
     const float bounce=look["bounce"].toDouble();
     const Look grade(look);
-    const bool linearRequested=look["linearLight"].toBool() || bounce>0 || grade.contrast!=1;
+    const auto tracing=look["tracing"].toString("raster");
+    const bool trace=tracing!="raster";
+    TraceScene rays;
+    if (tracing=="path" && !environment.isEmpty())
+        rays.setEnvironment(HDREnvironmentManager::getSingleton()->cubemap(),look["fill"].toDouble(.5));
+    const bool linearRequested=trace || look["linearLight"].toBool() || bounce>0 || grade.contrast!=1;
     Look finish=grade;
     finish.exposure=0;
     finish.curve="Off";
@@ -1269,7 +1305,7 @@ QString run(int argc, char **argv)
         animated.append(light);
     }
     if (look["ambientFill"].toBool()) RTShaderHelper::invalidateShadergenScheme();
-    const int shadowCount=grade.shadows>0 ? std::max(1,int(lamps.size())) : 0;
+    const int shadowCount=tracing!="path" && grade.shadows>0 ? std::max(1,int(lamps.size())) : 0;
     const int passes = samples + layers + shadowCount;
     Conditioning conditioning;
     std::vector<ShadowMap> maps(shadowCount);
@@ -1396,6 +1432,17 @@ QString run(int argc, char **argv)
             QImage source=frame;
             if (linear) Look::decode(source);
             QImage result = factor == 1 ? std::move(source) : source.scaled(w,h,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+            if (trace) {
+                if (!rays.snapshot(stage.actors,Manager::getSingleton()->getSceneMgr())) {
+                    error="Ray tracing requires triangle meshes with readable positions and materials";
+                    return false;
+                }
+                if (!rays.render(result,eye,tracing=="path",look["raySamples"].toInt(4),
+                                 look["rayBounces"].toInt(2),cancelled)) {
+                    error="Cancelled";
+                    return false;
+                }
+            }
             if (samples>1) {
                 if (sample==0) accumulated = result;
                 else {
@@ -1430,7 +1477,7 @@ QString run(int argc, char **argv)
             }
             if (look["volumes"].toBool()) compositeVolumes(result,z,eye,events,start+i,fps);
             if (linear) {
-                bounceLight(result,z,eye,bounce);
+                if (tracing!="path") bounceLight(result,z,eye,bounce);
                 result=grade.finishLinear(std::move(result),z,focus);
             }
             else (floating ? finish : grade).apply(result,z,focus);

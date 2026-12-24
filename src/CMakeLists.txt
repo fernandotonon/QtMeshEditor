@@ -626,6 +626,8 @@ MeshDecimator.h
 MeshDecimatorController.h
 PartOpsController.h
 LatticeDeformer.h
+CinematicLattice.h
+CinematicTrace.h
 VertexShading.h
 VertexPaintOps.h
 VertexPalette.h

@@ -115,14 +115,52 @@ Window {
                     }
                 }
                 RowLayout {
+                    Label { text: qsTr("Renderer") }
+                    ThemedComboBox {
+                        id: renderMode
+                        objectName: "cinematicTraceMode"
+                        Layout.fillWidth: true
+                        readonly property var modes: ["raster","reflections","path"]
+                        model: [qsTr("Ogre"),qsTr("Ogre + ray reflections"),qsTr("CPU path tracing · experimental")]
+                        currentIndex: modes.indexOf(looks.draft.tracing ?? "raster")
+                        onActivated: i => looks.change(i===0 ? {tracing:"raster"} :
+                            {tracing:modes[i],hdr:true,linearLight:true})
+                    }
+                }
+                RowLayout {
+                    visible: renderMode.currentIndex>0
+                    Label { text: qsTr("Samples") }
+                    SpinBox {
+                        from: 1; to: 256; editable: true
+                        value: looks.draft.raySamples ?? 4
+                        onValueModified: looks.change({raySamples:value})
+                    }
+                    Label { text: qsTr("Bounces") }
+                    SpinBox {
+                        from: 1; to: 8; editable: true
+                        value: looks.draft.rayBounces ?? 2
+                        onValueModified: looks.change({rayBounces:value})
+                    }
+                }
+                Label {
+                    visible: renderMode.currentIndex>0
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: renderMode.currentIndex===1 ?
+                          qsTr("Set Ray reflection on each reflective actor. Start with one bounce.") :
+                          qsTr("CPU rendering can be slow. Particle sprites and transparent materials are not traced.")
+                }
+                RowLayout {
                     CheckBox {
                         text: qsTr("Float HDR")
+                        enabled: renderMode.currentIndex===0
                         checked: looks.draft.hdr ?? false
                         onClicked: looks.change({hdr:checked, linearLight:checked && !!looks.draft.linearLight,
                                                  contrast:checked ? looks.draft.contrast : 1, bounce:checked ? looks.draft.bounce : 0})
                     }
                     CheckBox {
                         text: qsTr("Linear light")
+                        enabled: renderMode.currentIndex===0
                         checked: looks.draft.linearLight ?? false
                         onClicked: looks.change({linearLight:checked, hdr:checked || !!looks.draft.hdr, contrast:checked ? looks.draft.contrast : 1, bounce:checked ? looks.draft.bounce : 0})
                     }
@@ -248,12 +286,130 @@ Window {
                 pathPad.setKeys(list.sort((a,b)=>a.time-b.time))
             }
             else if (track.field==="keys") patch({keys:keys})
+            else if (track.field==="latticeKeys") patch({lattice:Object.assign({},actor.lattice,{keys:keys})})
             else if (track.field==="headTurns") patch({headTurns:keys})
             else if (track.field==="lightTracks") setLampKeys(keys)
             else edit({[track.field]:keys})
         }
         frame.value=to
         render()
+    }
+    Dialogs.FileDialog {
+        id: cageFile
+        title: qsTr("Import an Editor lattice")
+        nameFilters: [qsTr("Lattice files (*.json *.lattice)"),qsTr("All files (*)")]
+        onAccepted: {
+            const result=DccToolsController.loadLatticeGrid(selectedFile)
+            cage.message=result.error ?? ""
+            if (result.grid) cage.grid=result.grid
+        }
+    }
+    Dialogs.FileDialog {
+        id: latticePicker
+        title: qsTr("Choose a grayscale lattice mask")
+        nameFilters: [qsTr("Weight maps (*.png *.jpg *.jpeg *.bmp)")]
+        onAccepted: cage.maskPath=selectedFile.toString()
+    }
+    Dialog {
+        id: cage
+        title: qsTr("Animated lattice · frame %1").arg(frame.value)
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(root.width-28,500)
+        standardButtons: Dialog.Cancel
+        property string maskPath: ""
+        property var grid: null
+        property string message: ""
+        readonly property var keys: root.actor.lattice?.keys ?? []
+        onOpened: {
+            const l=root.actor.lattice ?? {}
+            const key=keys.find(k=>k.frame===frame.value)
+            influence.value=key?.strength ?? l.strength ?? 0.7
+            speed.value=l.frequency ?? 0.24
+            phase.value=l.phase ?? 0
+            maskPath=root.actor.latticeMask ?? ""
+            grid=l.grid ?? null
+            message=""
+        }
+        function applyKeys(list) {
+            const settings=Object.assign({},root.actor.lattice ?? {},{
+                strength:influence.value,frequency:speed.value,phase:phase.value,keys:list
+            })
+            if (grid) settings.grid=grid
+            else delete settings.grid
+            root.patch({lattice:settings,latticeMask:maskPath})
+            close()
+            root.render()
+        }
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: cage.grid ? qsTr("Custom cage · mesh space") :
+                      qsTr("Chest expansion · use a black mask over rigid armor and white over flexible areas.")
+            }
+            RowLayout {
+                Button { text: qsTr("Import cage…"); onClicked: cageFile.open() }
+                Button {
+                    enabled: !!cage.grid
+                    text: qsTr("Use chest preset")
+                    onClicked: { cage.grid=null; cage.message="" }
+                }
+            }
+            Label { visible: !!cage.message; text: cage.message; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+            GridLayout {
+                columns: 3
+                Layout.fillWidth: true
+                Label { text: qsTr("Strength") }
+                Slider { id: influence; Layout.fillWidth: true; from: 0; to: 1; stepSize: .01 }
+                Label { text: Math.round(influence.value*100)+"%" }
+                Label { text: qsTr("Breaths / sec") }
+                Slider { id: speed; Layout.fillWidth: true; from: 0; to: 5; stepSize: .01 }
+                Label { text: speed.value.toFixed(2) }
+                Label { text: qsTr("Phase") }
+                Slider { id: phase; Layout.fillWidth: true; from: 0; to: 360; stepSize: 1 }
+                Label { text: Math.round(phase.value)+"°" }
+            }
+            RowLayout {
+                Button { text: qsTr("Mask…"); onClicked: latticePicker.open() }
+                Label {
+                    Layout.fillWidth: true
+                    elide: Text.ElideMiddle
+                    text: cage.maskPath.split("/").pop() || qsTr("No mask")
+                }
+                Button { text: qsTr("Clear"); enabled: !!cage.maskPath; onClicked: cage.maskPath="" }
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: cage.keys.length ? qsTr("Keyframes override breathing. Remove all keys to resume the cycle.") :
+                                        qsTr("Apply for a breathing cycle, or set two strength keys to animate manually.")
+            }
+            RowLayout {
+                Button { text: qsTr("Apply"); onClicked: cage.applyKeys(cage.keys) }
+                Button {
+                    text: qsTr("Key strength")
+                    onClicked: cage.applyKeys(root.atFrame(cage.keys,{strength:influence.value}))
+                }
+                Button {
+                    text: qsTr("Delete key")
+                    enabled: cage.keys.some(k=>k.frame===frame.value)
+                    onClicked: cage.applyKeys(root.atFrame(cage.keys,null))
+                }
+            }
+            Button {
+                text: qsTr("Remove lattice")
+                enabled: !!root.actor.lattice
+                onClicked: {
+                    const item=Object.assign({},root.actor)
+                    delete item.lattice
+                    delete item.latticeMask
+                    root.edit({objects:root.scene.objects.map((o,i)=>i===root.selected ? item : o)})
+                    cage.close()
+                    root.render()
+                }
+            }
+        }
     }
     Dialog {
         id: headEditor
@@ -652,6 +808,54 @@ Window {
                             root.patch({reflections:value})
                         onMoved: if (!pressed) root.patch({reflections:value})
                     }
+                    Label {
+                        visible: rayControl0.visible
+                        text: qsTr("Ray reflection")
+                    }
+                    Slider {
+                        id: rayControl0
+                        visible: (root.scene.look?.tracing ?? "raster")!=="raster"
+                        Layout.fillWidth: true
+                        from: 0; to: 1; stepSize: .01
+                        value: root.actor.rayReflection ?? 0
+                        ToolTip.visible: hovered || pressed
+                        ToolTip.text: value.toFixed(2)
+                        onMoved: if (!pressed) root.patch({rayReflection:value})
+                        onPressedChanged: if (!pressed && enabled && value !== (root.actor.rayReflection ?? 0))
+                            root.patch({rayReflection:value})
+                    }
+                    Label {
+                        visible: rayControl1.visible
+                        text: qsTr("Ray roughness")
+                    }
+                    Slider {
+                        id: rayControl1
+                        visible: (root.scene.look?.tracing ?? "raster")!=="raster"
+                        Layout.fillWidth: true
+                        from: 0; to: 1; stepSize: .01
+                        value: root.actor.rayRoughness ?? .15
+                        ToolTip.visible: hovered || pressed
+                        ToolTip.text: value.toFixed(2)
+                        onMoved: if (!pressed) root.patch({rayRoughness:value})
+                        onPressedChanged: if (!pressed && enabled && value !== (root.actor.rayRoughness ?? .15))
+                            root.patch({rayRoughness:value})
+                    }
+                    Label {
+                        visible: rayControl2.visible
+                        text: qsTr("Ray emission")
+                    }
+                    Slider {
+                        id: rayControl2
+                        visible: (root.scene.look?.tracing ?? "raster")!=="raster"
+                        Layout.fillWidth: true
+                        from: 0; to: 64; stepSize: .1
+                        value: root.actor.rayEmission ?? 1
+                        ToolTip.visible: hovered || pressed
+                        ToolTip.text: value.toFixed(2)
+                        onMoved: if (!pressed) root.patch({rayEmission:value})
+                        onPressedChanged: if (!pressed && enabled && value !== (root.actor.rayEmission ?? 1))
+                            root.patch({rayEmission:value})
+                    }
                     Label { text: qsTr("Surface polish") }
                     Slider {
                         Layout.fillWidth: true
@@ -690,11 +894,18 @@ Window {
                             root.patch({displacement:value})
                         onMoved: if (!pressed) root.patch({displacement:value})
                     }
+                    Label { text: qsTr("Deformation") }
+                    Button {
+                        objectName: "cinematicLattice"
+                        text: root.actor.lattice ? qsTr("Edit lattice…") : qsTr("Animate lattice…")
+                        enabled: !(root.actor.bannerWind>0) && !root.playing
+                        onClicked: cage.open()
+                    }
                     Label { text: qsTr("Banner wind") }
                     Slider {
                         Layout.fillWidth: true
                         from: 0; to: 2; stepSize: 0.05
-                        enabled: !root.actor.clip
+                        enabled: !root.actor.clip && !root.actor.lattice
                         value: root.actor.bannerWind ?? 0
                         ToolTip.visible: hovered || pressed
                         ToolTip.text: qsTr("Static upright banners · pins top and center pole · %1%").arg(Math.round(value*100))
@@ -1046,6 +1257,7 @@ Window {
                     Repeater {
                         model: [
                             {name:root.actor.id ?? qsTr("Transform"),field:"keys",keys:root.actor.keys ?? [],tint:"#57c78d"},
+                            {name:qsTr("Lattice"),field:"latticeKeys",keys:root.actor.lattice?.keys ?? [],tint:"#6adadb"},
                             {name:qsTr("Head turn"),field:"headTurns",keys:root.actor.headTurns ?? [],tint:"#d5a6ff"},
                             {name:qsTr("Camera"),field:"path",keys:pathPad.valid ? pathPad.keys.map(k=>({frame:Math.round(k.time*fps.value)})) : [],tint:"#76e3ef"},
                             {name:qsTr("Cuts"),field:"cuts",keys:root.scene.cuts ?? [],tint:"#58b6ff"},
