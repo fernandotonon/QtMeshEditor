@@ -259,6 +259,15 @@ Use the [forge scene](../../examples/cinematic/forge.qmscene) as a starting poin
 | quality | standard or fine. Fine uses 2× each dimension with downsampling up to 2048 per output dimension. Larger outputs fall back to standard. |
 | events | Frame, type, XYZ position, optional integer seed and emitter object ID. Impact sound defaults on. Sparks, impact, smoke, fire, embers, dust, magic and trail use lowercase names. A trail requires an emitter. Use an attached prop as a bone emitter. |
 
+For drifting embers throughout a shot, choose `emberField` in the Effects row,
+enter the center in world coordinates (for example `0,3.5,0`) and click **Set FX**.
+The field starts at the selected frame and runs through the end of the scene.
+Use `embers` for a short local plume. In the scene JSON you can customize the
+width, height and depth in scene units with `"fieldSize": [10,7,5.5]` and
+the particle population with `"count": 164` (defaults shown). Each field
+supports 1–2048 particles, up to 4096 across the scene. Use the same seed to
+repeat the drift when rendering a frame range.
+
 ## Boundaries and verification
 
 The scene worker reuses CameraObjects, SceneLightsIO and ModelTurntableRenderer. It streams

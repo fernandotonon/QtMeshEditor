@@ -891,7 +891,7 @@ Window {
                     }
                     ComboBox {
                         id: preset
-                        model: ["impact","sparks","smoke","fire","dust","embers","magic","trail"]
+                        model: ["impact","sparks","smoke","fire","dust","embers","emberField","magic","trail"]
                         currentIndex: model.indexOf(effects.hit?.type ?? "impact")
                     }
                     ComboBox {

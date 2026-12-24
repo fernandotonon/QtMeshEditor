@@ -131,6 +131,17 @@ def banner_check(root):
     path.write_text(json.dumps(scene))
     run(*cmd, "--end", "2", "-o", root / "still")
     same_picture(root / "still/frame_000000.png", root / "still/frame_000001.png")
+    # A field persists beyond the 1.5-second local plume and seeks deterministically.
+    field = {"type": "emberField", "frame": 0, "position": [0, .5, 0],
+             "fieldSize": [2, 2, 2], "count": 128, "seed": 23}
+    path.write_text(json.dumps(dict(scene, frames=48, events=[field])))
+    run(*cmd, "--start", "40", "--end", "42", "-o", root / "field")
+    run(*cmd, "--start", "41", "--end", "42", "-o", root / "field-seek")
+    same_picture(root / "field/frame_000041.png", root / "field-seek/frame_000041.png")
+    assert len(set(digest(root / "field") + digest(root / "still")[:1])) == 3
+    field["fieldSize"][0] = 0
+    path.write_text(json.dumps(dict(scene, events=[field])))
+    run(*cmd, "--end", "1", "-o", root / "invalid-field", failure=b"ember field size")
     banner["bannerWind"] = 1.5
     path.write_text(json.dumps(scene))
     run(*cmd, "--end", "7", "-o", root / "wind")

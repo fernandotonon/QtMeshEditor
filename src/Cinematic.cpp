@@ -110,13 +110,26 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
     if (scene.contains("lights") && !scene["lights"].isObject()) return "Invalid light document";
     if (scene["fps"].toInt(24) < 1 || scene["fps"].toInt(24) > 240) return "Invalid scene rate";
     if (scene["frames"].toInt(120) < 1 || scene["frames"].toInt(120) > 10000) return "Invalid frame count";
-    const QSet<QString> effects{"impact","sparks","embers","magic","fire","dust","smoke","trail"};
+    const QSet<QString> effects{"impact","sparks","embers","emberField","magic","fire","dust","smoke","trail"};
     if (scene["events"].toArray().size() > 256) return "Too many effects";
+    int fieldParticles = 0;
     for (const auto v : scene["events"].toArray()) {
         const auto e = v.toObject();
         const int frame = e["frame"].toInt(-1);
         if (!effects.contains(e["type"].toString()) || frame < 0 || frame > 1000000 || e["position"].toArray().size() != 3)
             return "Invalid effect event";
+        if (e["type"] == "emberField") {
+            const int count = e.contains("count") ? e["count"].toInt(-1) : 164;
+            if (count < 1 || count > 2048 || (fieldParticles += count) > 4096)
+                return "Invalid ember field count";
+            if (e.contains("fieldSize")) {
+                const auto size = e["fieldSize"].toArray();
+                if (size.size() != 3) return "Invalid ember field size";
+                for (auto axis : size)
+                    if (axis.toDouble() < .01 || axis.toDouble() > 10000)
+                        return "Invalid ember field size";
+            }
+        }
         for (auto component : e["position"].toArray())
             if (!component.isDouble() || std::abs(component.toDouble()) > 1e7) return "Invalid effect position";
     }
@@ -526,7 +539,7 @@ struct Effect {
     {
         const double t = double(index-frame)/fps;
         const bool burst = type=="impact" || type=="sparks";
-        const bool active = t >= 0 && t < (burst ? .7 : 1.5);
+        const bool active = t >= 0 && (type=="emberField" || t < (burst ? .7 : 1.5));
         sparks->setVisible(active);
         if (light) light->setVisible(active && (type=="fire" || t < .25));
         if (!active) return;
@@ -580,7 +593,31 @@ struct Effect {
                 previous=next;
             }
         };
-        if (burst) {
+        if (type == "emberField") {
+            const V size = event.contains("fieldSize") ? vector(event["fieldSize"]) : V(10,7,5.5f);
+            const int count = event["count"].toInt(164);
+            const V localEye = eye-node->_getDerivedPosition();
+            // Wrap in world space and fade near the seams. No simulation history on seeks.
+            auto wrap = [](double x) { return float(x-std::floor(x))-.5f; };
+            for (int i=0; i<count; ++i) {
+                const float speed=.28f+.9f*unit();
+                const float phase=Ogre::Math::TWO_PI*unit();
+                const float radius=.0025f+.0085f*unit();
+                const float x=wrap(unit()+(.35*speed*t+.23*std::sin(1.4*t+phase))/size.x);
+                const float y=wrap(unit()+speed*t/size.y);
+                const float z=wrap(unit()+.08*std::cos(t+phase)/size.z);
+                const V p(x*size.x,y*size.y,z*size.z);
+                normal=localEye-p;
+                const float distance=normal.normalise();
+                if (distance<.25f) continue;
+                const float edge=.5f-std::max({std::abs(x),std::abs(y),std::abs(z)});
+                const float fade=std::min({1.f,edge*20.f,(distance-.25f)*2.f});
+                const V drift(.4f+.32f*std::cos(3*t+phase),1,0);
+                const V axis=drift-normal*normal.dotProduct(drift);
+                plume(p,axis*radius*4,radius*3,V(1,.22f,.025f),fade*.19f);
+                plume(p,axis*radius*2,radius,V(1,.74f,.4f),fade);
+            }
+        } else if (burst) {
             const float age=float(t);
             const float flash=std::exp(-30*age);
             plume(V::ZERO,up*.21f,.21f,V(1,.5f,.14f),flash);
