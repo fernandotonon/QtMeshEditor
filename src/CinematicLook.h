@@ -53,12 +53,13 @@ struct Look {
 
     // Resolve the floating point target before converting to display bytes.
     // Legacy Ogre materials already output display-referred values.
-    QImage resolve(const QImage &input) const
+    QImage resolve(const QImage &input, bool decoded=false) const
     {
         QImage output(input.size(), QImage::Format_RGBA8888);
         const auto op=curve=="AgX" ? HdrTonemap::Operator::AgX :
                       curve=="ACES" ? HdrTonemap::Operator::ACES : HdrTonemap::Operator::Reinhard;
-        auto linear=[](float v) {
+        auto linear=[decoded](float v) {
+            if (decoded) return std::max(0.f,v);
             v=std::isfinite(v) ? std::clamp(v,0.f,64.f) : 0;
             return v<.04045f ? v/12.92f : std::pow((v+.055f)/1.055f,2.4f);
         };
@@ -93,6 +94,105 @@ struct Look {
         return output;
     }
 
+    template<class T>
+    QImage defocus(const QImage &image,const std::vector<float> &z,float focus) const
+    {
+        const int w=image.width(), h=image.height();
+        QImage soft=image.copy();
+        for (int y=0;y<h;++y) {
+            auto *dst=reinterpret_cast<T *>(soft.scanLine(y));
+            for (int x=0;x<w;++x,dst+=4) {
+                const float center=z[y*w+x];
+                const float radius=std::clamp((std::abs(1-focus/center)-.06f)*aperture,0.f,1.f)*h/95.f;
+                if (radius<1) continue;
+                float sum[3]={float(dst[0]),float(dst[1]),float(dst[2])};
+                int count=1;
+                static const auto disk=[] {
+                    std::array<QPointF,24> offsets;
+                    for (int i=0;i<24;++i)
+                        offsets[i]=QPointF(std::cos(i*2.4),std::sin(i*2.4))*std::sqrt((i+.5)/24);
+                    return offsets;
+                }();
+                for (auto d:disk) {
+                    const int sx=std::clamp(x+qRound(d.x()*radius),0,w-1);
+                    const int sy=std::clamp(y+qRound(d.y()*radius),0,h-1);
+                    if (std::abs(z[sy*w+sx]-center)>.08f*center) continue;
+                    auto *src=reinterpret_cast<const T *>(image.constScanLine(sy))+4*sx;
+                    for (int c=0;c<3;++c) sum[c]+=src[c];
+                    ++count;
+                }
+                for (int c=0;c<3;++c) dst[c]=T(sum[c]/count);
+            }
+        }
+        return soft;
+    }
+
+    static void decode(QImage &frame)
+    {
+        // The GL material path writes display-referred RGB, even to float targets.
+        static const auto lut=[] {
+            std::array<float,16385> values;
+            for (size_t i=0;i<values.size();++i) {
+                const float v=i/4096.f;
+                values[i]=v<.04045f ? v/12.92f : std::pow((v+.055f)/1.055f,2.4f);
+            }
+            return values;
+        }();
+        for (int y=0;y<frame.height();++y) {
+            auto *p=reinterpret_cast<float *>(frame.scanLine(y));
+            for (int x=0;x<frame.width();++x,p+=4) {
+                for (int c=0;c<3;++c) {
+                    const float v=std::isfinite(p[c]) ? std::clamp(p[c],0.f,64.f) : 0.f;
+                    p[c]=v<=4 ? lut[qRound(v*4096)] : std::pow((v+.055f)/1.055f,2.4f);
+                }
+                p[3]=1;
+            }
+        }
+    }
+
+    QImage finishLinear(QImage image, const std::vector<float> &z, float focus) const
+    {
+        const int w=image.width(), h=image.height();
+        const bool depth=z.size()==size_t(w)*h;
+        const float tint[]={1+.11f*warmth,1,1-.13f*warmth};
+        const float mist[]={.122f,.184f,.323f};
+        for (int y=0;y<h;++y) {
+            auto *p=reinterpret_cast<float *>(image.scanLine(y));
+            for (int x=0;x<w;++x,p+=4) {
+                const float haze=depth && fog ? 1-std::exp(-fog*z[y*w+x]) : 0;
+                const float light=depth && occlusion ? contact(z.data(),w,h,x,y) : 1;
+                const float luma=.213f*p[0]+.715f*p[1]+.072f*p[2];
+                for (int c=0;c<3;++c) {
+                    const float v=std::max(0.f,luma+(p[c]-luma)*saturation)*light*tint[c];
+                    p[c]=v+(mist[c]-v)*haze;
+                }
+            }
+        }
+        if (aperture && depth) image=defocus<float>(image,z,focus);
+        if (bloom) {
+            QImage highlights=image.copy();
+            for (int y=0;y<h;++y) {
+                auto *p=reinterpret_cast<float *>(highlights.scanLine(y));
+                for (int x=0;x<w;++x,p+=4) {
+                    const float peak=std::max({p[0],p[1],p[2]});
+                    const float gain=std::max(0.f,peak-.55f)/std::max(peak,.55f);
+                    for (int c=0;c<3;++c) p[c]*=gain;
+                }
+            }
+            for (int scale : {std::max(3,h/100),std::max(6,h/28)}) {
+                const auto glow=highlights.scaled(std::max(1,w/scale),std::max(1,h/scale),
+                    Qt::IgnoreAspectRatio,Qt::SmoothTransformation).scaled(image.size(),Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+                for (int y=0;y<h;++y) {
+                    auto *p=reinterpret_cast<float *>(image.scanLine(y));
+                    auto *g=reinterpret_cast<const float *>(glow.constScanLine(y));
+                    for (int x=0;x<w;++x,p+=4,g+=4)
+                        for (int c=0;c<3;++c) p[c]+=bloom*.16f*g[c];
+                }
+            }
+        }
+        return resolve(image,true);
+    }
+
     void apply(QImage &image, const std::vector<float> &z, float focus) const
     {
         const bool depth = z.size()==size_t(image.width())*image.height();
@@ -103,31 +203,7 @@ struct Look {
         QImage soft, glow;
         if (aperture && depth) {
             // Reject taps across silhouettes to avoid smearing foreground colors onto distant geometry.
-            soft=image.copy();
-            for (int y=0;y<h;++y) {
-                auto *dst=soft.scanLine(y);
-                for (int x=0;x<w;++x,dst+=4) {
-                    const float center=z[y*w+x];
-                    const float radius=std::clamp((std::abs(1-focus/center)-.06f)*aperture,0.f,1.f)*h/95.f;
-                    if (radius<1) continue;
-                    int sum[3]={dst[0],dst[1],dst[2]}, count=1;
-                    static const auto disk=[] {
-                        std::array<QPointF,24> offsets;
-                        for (int i=0;i<24;++i)
-                            offsets[i]=QPointF(std::cos(i*2.4),std::sin(i*2.4))*std::sqrt((i+.5)/24);
-                        return offsets;
-                    }();
-                    for (auto d:disk) {
-                        const int sx=std::clamp(x+qRound(d.x()*radius),0,w-1);
-                        const int sy=std::clamp(y+qRound(d.y()*radius),0,h-1);
-                        if (std::abs(z[sy*w+sx]-center)>.08f*center) continue;
-                        auto *src=image.constScanLine(sy)+4*sx;
-                        for (int c=0;c<3;++c) sum[c]+=src[c];
-                        ++count;
-                    }
-                    for (int c=0;c<3;++c) dst[c]=uchar(sum[c]/count);
-                }
-            }
+            soft=defocus<uchar>(image,z,focus);
         }
         if (bloom) {
             glow = image.scaled(std::max(1,w/3),std::max(1,h/3),Qt::IgnoreAspectRatio,Qt::SmoothTransformation)

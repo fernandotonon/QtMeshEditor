@@ -56,9 +56,38 @@ def movie(path, localized=False):
                "-c", "copy", "-f", "hash", "-")
 
 
+def banner_check(root):
+    # An upright subdivided strip viewed obliquely, without a camera or object track.
+    obj = root / "banner.obj"
+    lines = [f"v {x} {y} 0" for y in (0, .5, 1) for x in (-.25, 0, .25)]
+    for n in (1, 2, 4, 5):
+        lines.extend((f"f {n} {n+1} {n+4}", f"f {n} {n+4} {n+3}"))
+    obj.write_text("\n".join(lines) + "\n")
+    banner = {"asset": obj.name, "id": "flag", "color": [1, .5, .1], "emission": .4}
+    scene = {"version": 1, "frames": 24, "fps": 24, "camera": "Still",
+             "cameras": [{"id": "Still", "path": "0:1,.5,1.5>0,.5,0", "fov": 40}],
+             "objects": [banner]}
+    path = root / "wind.qmscene"
+    cmd = [renderer, "render-scene", path, "--resolution", "320x180"]
+    path.write_text(json.dumps(scene))
+    run(*cmd, "--end", "2", "-o", root / "still")
+    same_picture(root / "still/frame_000000.png", root / "still/frame_000001.png")
+    banner["bannerWind"] = 1.5
+    path.write_text(json.dumps(scene))
+    run(*cmd, "--end", "7", "-o", root / "wind")
+    frames = digest(root / "wind")
+    assert len(frames) == 7 and frames[0] != frames[6]
+    run(*cmd, "--start", "6", "--end", "7", "-o", root / "wind-seek")
+    same_picture(root / "wind/frame_000006.png", root / "wind-seek/frame_000006.png")
+    banner["bannerWind"] = 10
+    path.write_text(json.dumps(scene))
+    run(*cmd, "--end", "1", "-o", root / "wind-invalid", failure=b"banner wind")
+
+
 with TemporaryDirectory() as tmp:
     root = Path(tmp) / "forge demo"
     shutil.copytree(fixture, root)
+    banner_check(root)
     scene = root / "forge.qmscene"
     cmd = [renderer, "render-scene", scene, "--resolution", "320x180", "--camera", "Wide"]
     for name in ("a", "b"):
@@ -155,6 +184,13 @@ with TemporaryDirectory() as tmp:
     scene.write_text(json.dumps(lit))
     run(*cmd, "--start", "70", "--end", "71", "-o", root / "sharp")
     assert digest(root / "sharp")[0] != digest(root / "lit")[0]
+    if os.getenv("QTMESH_TEST_LINEAR_LIGHT") == "1":
+        lit["look"].update(linearLight=True, bounce=1.2, reflections=.55, shutter=.4)
+        scene.write_text(json.dumps(lit))
+        run(*cmd, "--start", "71", "--end", "73", "-o", root / "linear")
+        run(*cmd, "--start", "72", "--end", "73", "-o", root / "linear-seek")
+        same_picture(root / "linear/frame_000072.png", root / "linear-seek/frame_000072.png")
+        assert digest(root / "linear")[1] != digest(root / "lit")[2]
     scene.write_text(original)
     print("Repeat, seek, cancellation and reference checks passed", flush=True)
 

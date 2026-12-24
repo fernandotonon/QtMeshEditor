@@ -115,6 +115,20 @@ IBL path where supported. Six directional lights sampled from the cubemap also l
 legacy diffuse materials. Set fill to zero to remove those extra lights. The environment
 lights the scene without replacing the sky or background mesh.
 
+Choose **Look… → Cinematic** to enable floating-point capture and linear-light
+processing. The worker decodes the display-referred material output before sampling,
+combines shutter samples, filters shadows with a 5×5 kernel, composites volumes,
+and gathers one screen-space light bounce. It applies focus blur and two scales
+of highlight bloom before the final tone curve. Output is SDR. This mode requires
+a floating-point render target. Disable **Linear light** for the older finish.
+
+**Light bounce** gathers color from nearby visible pixels using depth and a
+reconstructed surface normal. Start at 0.5 and check the entire camera move.
+Reduce it if edges shimmer or colors bleed through thin objects. Off-screen and
+occluded surfaces cannot contribute. **PBR reflections** scales environment
+lighting on supported tagged materials. It requires an HDR environment and does
+not reflect moving actors or change a mesh's original textures.
+
 **Soft shadows** adds one extra depth view per animated directional light. With no
 animated lights, the renderer uses one virtual key controlled by **Shadow key angle**.
 Each map is centered on the subject. Shadow attenuation is weighted by lamp intensity
@@ -131,12 +145,31 @@ the original output.
 | Field | Range or values |
 | --- | --- |
 | hdr, volumes | Optional booleans for floating-point capture and bounded fire/smoke volumes. Both default off. |
+| linearLight | Boolean, default false. Requests a float target even if hdr is omitted. |
+| bounce | Screen-space bounce strength 0–3, default 0. Positive values require linear light and activate it automatically. |
+| reflections | HDR environment intensity 0–2. Omit to keep material settings. |
 | environment, fill | Bundled HDR filename, e.g. `sunset_outdoor.hdr`. Fill 0–2, default 0.5 when enabled. |
 | curve, exposure | Off, ACES, AgX or Reinhard. Exposure −3 to +3 EV. |
 | saturation, warmth | Saturation 0–2, default 1. Warmth −1 to +1. |
 | shadows, occlusion | Each 0–1. Optional keyDirection is a nonzero XYZ vector toward the virtual light. |
 | bloom, fog | Bloom 0–3. Fog density 0–0.3 per scene unit. |
 | aperture, focus, shutter | Focus blur 0–4, focus distance 0–10000, shutter fraction 0–1. |
+
+### Moving banners
+
+Select a static actor and adjust **Banner wind**. Try 100% and preview a few
+frames apart. The scene stores `"bannerWind": 1` on that actor, with 0 for rigid
+and 2 for maximum strength. Use an upright mesh with local Y up, width along X,
+depth along Z and subdivisions across the fabric. Rotate the actor to orient it
+in the scene. The upper crossbar, center pole and base stay pinned by a smooth
+position mask. Interleaved float normals follow the folds. Each frame starts
+from the original positions, so a direct seek matches a continuous render.
+The worker clones the mesh for the moving actor. Other instances and source
+assets stay unchanged.
+
+The mask assumes a centered pole. Separate unrelated geometry before importing.
+This is procedural wind for static banners. It does not classify fabric, simulate
+collisions or deform a skinned or morph-animated actor.
 
 ## Worker and provider
 
@@ -215,3 +248,8 @@ simple test geometry and no speech generation. It is not an aggregate GPU memory
 On a separate 320 × 180 repeat test, a few spark edges varied by a pixel. The smoke test
 allows small RGB differences on at most twelve channels per image, and verifies identical
 compressed video streams for languages sharing a master.
+
+For the optional linear-light regression check, set `QTMESH_TEST_LINEAR_LIGHT=1`
+when running `tests/cinematic_smoke.py` on a float-capable renderer. It compares
+a direct seek with a shutter-sampled frame in a continuous render. The static
+banner, moving banner, seek and out-of-range wind tests run on the default path.
