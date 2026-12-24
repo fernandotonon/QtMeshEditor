@@ -86,6 +86,13 @@ const QList<Operation> registry = {
      "optimize",
      {{"value", QVariantMap{{"type", "number"}, {"minimum", 0.0}, {"maximum", 1.0}, {"default", 0.5}}}}},
     {"Repair mesh", "Processing", Type::Mesh, Type::Mesh, "fix", {}, {"--all"}},
+    {"Fix normals",
+     "Processing",
+     Type::Mesh,
+     Type::Mesh,
+     "modeling",
+     {},
+     {"--op", "weighted_normals", "--submesh", "all"}},
     {"Unwrap UV", "Processing", Type::Mesh, Type::Mesh, "uv", {}, {"--unwrap"}},
     {"Retopology", "Processing", Type::Mesh, Type::Mesh, "retopo", {}},
     {"Segment mesh", "Processing", Type::Mesh, Type::Mesh, "segment", {}, {"--split-parts"}},
@@ -193,6 +200,7 @@ const QList<Operation> registry = {
     {"Export PlayStation TMD", "Export", Type::Mesh, Type::File, "convert", {}, {}, "tmd"},
     {"Collect animations", "Animation", Type::Mesh, Type::Mesh, "anim", {}, {}, "glb", Type::Mesh},
     {"Compare statistics", "Quality", Type::File, Type::File, "compare", {}, {}, "json", Type::File},
+    {"Compare meshes", "Quality", Type::Mesh, Type::File, "mesh-compare", {}, {"--json"}, "json", Type::Mesh},
     {"Import audio", "Source", {}, Type::File, {}, fileParameter},
     {"Lip sync", "Animation", Type::Mesh, Type::Mesh, "lipsync", {}, {}, "glb", Type::File},
     {"Export FBX", "Export", Type::Mesh, Type::File, "convert", {}, {}, "fbx"},
@@ -211,7 +219,7 @@ const QList<Card> library = {
     {"Start", "Image", {{"Import image", "From file"}, {"Generate image", "Generate"}, {"Edit image", "Edit"}}},
     {"Start", "Import model", {{"Import mesh", {}}}},
     {"Start", "Generate model", {{"Generate mesh", {}}}},
-    {"Mesh", "Repair mesh", {{"Repair mesh", {}}}},
+    {"Mesh", "Repair mesh", {{"Repair mesh", {}}, {"Fix normals", "Fix normals"}}},
     {"Mesh", "Simplify mesh", {{"Optimize", {}}}},
     {"Mesh", "Retopology", {{"Retopology", {}}}},
     {"Mesh", "Segment mesh", {{"Segment mesh", {}}}},
@@ -1199,6 +1207,8 @@ void CanvasWorkflow::advance() {
         op.suffix == "json" && !bundle && op.command != "canvas-pbr" && op.command != "compare";
     if (report)
         args = {op.command, QFileInfo(input).absoluteFilePath()};
+    if (op.command == "mesh-compare")
+        args << secondary;
     args.append(op.flags);
     if (op.command == "memory")
         args << "--budget" << value;
