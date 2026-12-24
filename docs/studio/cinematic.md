@@ -131,6 +131,13 @@ lighting and mesh normals. It deliberately omits tangent-space normal maps
 and other texture layers. Submeshes without a compatible texture pair retain
 their imported material and the worker logs a warning.
 
+Choose **Packed PBR + normals** to retain an imported tangent-space normal
+map alongside the packed texture. This adds shading detail without changing
+the silhouette. Use **Packed PBR** if a rig has unreliable tangents. In either
+packed mode, adjust the actor’s **Reflections** slider to catch highlights
+on metal without brightening other actors. Double-click to inherit the scene
+value. An HDR environment is required for these reflections.
+
 To light an exterior, enable **Ambient fill** and place a cool light above
 and behind the roof. Add a warm point light in front of the doorway and
 adjust its range to limit spill onto nearby actors. Check both camera angles
@@ -197,6 +204,51 @@ the original output.
 | bloom, fog | Bloom 0–3. Fog density 0–0.3 per scene unit. |
 | aperture, focus, shutter | Focus blur 0–4, focus distance 0–10000, shutter fraction 0–1. |
 
+### Head turns and breathing
+
+Select a rigged actor, move the playhead and choose **Key head turn…**.
+Set yaw, pitch, roll and spine twist in degrees. Add a second key where
+the character finishes turning. Drag a diamond on **Head turn** to retime
+the movement. **Delete turn** removes the key at the current frame.
+
+The worker samples the animation clip before applying the rotations.
+It requires a bone named `Head`, shares the turn with `Neck` when present,
+and uses `Spine1` and `Spine2` for twist and optional breathing. The breathing
+slider sets a shot-wide sine amplitude in degrees (0–5) at 0.24 Hz while
+the track has keys. This moves the spine without expanding the rib cage.
+Angles use the rig axes. The track does not automatically follow a target.
+
+Example actor fields for a one-second glance at 24 fps
+
+```json
+{
+  "headTurns": [
+    {"frame": 0, "yaw": -17, "pitch": -13, "roll": -4, "twist": -5},
+    {"frame": 24, "yaw": 15, "pitch": 4, "roll": -4, "twist": 5}
+  ],
+  "breathing": 1.5
+}
+```
+
+Keys must be in ascending frame order. Missing angles default to zero.
+The first and last values hold outside the keyed interval.
+
+### Height displacement
+
+Select an actor, choose **Height map…** and load a grayscale PNG aligned
+with the first UV set. Adjust **Displacement** and preview the silhouette.
+Black keeps a vertex fixed. White moves it along its normal by the slider
+value as a percentage of local mesh height. Negative values move inward.
+Use **Clear** to remove the map. For example, add `"heightMap": "armor.png"`
+and `"displacement": 0.018` to a scene object for 1.8% outward displacement.
+
+Studio samples the nearest texel at each existing vertex, clamping UVs to
+the image edges. It deforms a private mesh copy before skeletal animation.
+Use matching heights across UV seams and enough vertices for the detail.
+This pass preserves authored shading normals and does not subdivide faces.
+Large offsets can stretch textures or separate hard edges. Morph animation
+is unsupported. Keep the height image with the scene when moving projects.
+
 ### Moving banners
 
 Select a static actor and adjust **Banner wind**. Try 100% and preview a few
@@ -248,7 +300,8 @@ Use the [forge scene](../../examples/cinematic/forge.qmscene) as a starting poin
 | --- | --- |
 | version, frames, fps | Version 1, 1–10000 authored frames, 1–240 frames per second. |
 | objects | Ordered list of unique IDs and asset paths. Optional parent must precede the child. Bone names resolve on the parent skeleton. |
-| surfaceMode | Optional actor setting, `original` (default), `albedo` for lit base color, or `packedPbr` for a shared metallic-roughness map. |
+| surfaceMode | Optional actor setting, `original` (default), `albedo` for lit base color, `packedPbr` for a shared metallic-roughness map, or `packedPbrNormal` to include the normal map. |
+| reflections | Optional actor HDR intensity from 0 to 2 for compatible packed materials. Defaults to the scene setting. |
 | polish | Optional actor highlight strength from 0 to 1 for legacy lit materials. |
 | position, rotation, scale | XYZ triples, Euler degrees composed Y-X-Z, positive scale. Optional keys contain frame and all three triples in increasing order. Smoothstep by default, linear when linear is true. |
 | clip, offset, loop | Clip name, seconds added to scene time, loop or hold. blendClip, blendStart and blendSeconds specify a second clip and crossfade. |

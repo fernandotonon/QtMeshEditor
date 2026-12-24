@@ -100,6 +100,13 @@ def packed_pbr_check(root):
         colors.append(tuple(rgb[:3]))
     assert colors[1][0] > colors[0][0] and colors[1][0] > colors[1][2], colors
 
+    # Actor reflections override the scene without changing the environment.
+    scene["objects"][0]["reflections"] = 0
+    path.write_text(json.dumps(scene))
+    run(renderer, "render-scene", path, "--resolution", "128x128", "--end", "1", "-o", root / "override")
+    assert digest(root / "override") == digest(root / "sample-0")
+    del scene["objects"][0]["reflections"]
+
     # Different GLBs commonly use *1 for different packed maps. A second
     # model outside the camera must not change the first model's shading.
     model["materials"][0]["name"] = "Other"
@@ -113,6 +120,28 @@ def packed_pbr_check(root):
         run(renderer, "render-scene", path, "--resolution", "128x128", "--end", "1", "-o", out)
         assert digest(out) == digest(root / "sample-1"), order
         scene["objects"].reverse()
+
+    # A white map pushes the plane toward the camera, increasing its silhouette.
+    # Black and disabled maps must preserve the original image.
+    for color, amount in (("white", 0), ("black", .1), ("white", .1)):
+        (root / "height.png").write_bytes(base64.b64decode(swatch(color)["uri"].split(",")[1]))
+        scene["objects"][0].update(heightMap="height.png", displacement=amount)
+        path.write_text(json.dumps(scene))
+        out = root / f"height-{color}-{amount}"
+        run(renderer, "render-scene", path, "--resolution", "128x128", "--end", "1", "-o", out)
+        assert (digest(out) != digest(root / "sample-1")) == (color == "white" and amount != 0)
+
+    # A tilted tangent-space normal changes shading only in the opt-in mode.
+    model["images"].append(swatch("0xf080bf"))
+    model["textures"].append({"source": 2})
+    model["materials"][0]["normalTexture"] = {"index": 2}
+    (root / "other.gltf").write_text(json.dumps(model))
+    scene["objects"] = [{"asset": "other.gltf", "id": "detail"}]
+    for mode in ("packedPbr", "packedPbrNormal"):
+        scene["objects"][0]["surfaceMode"] = mode
+        path.write_text(json.dumps(scene))
+        run(renderer, "render-scene", path, "--resolution", "128x128", "--end", "1", "-o", root / mode)
+    assert digest(root / "packedPbr") != digest(root / "packedPbrNormal")
 
 
 def banner_check(root):

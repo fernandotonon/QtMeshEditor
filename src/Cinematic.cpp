@@ -1,5 +1,6 @@
 #include "Cinematic.h"
 #include "BannerWind.h"
+#include "AnimGenerators.h"
 #include <OgreMesh.h>
 #include <OgreSubMesh.h>
 #include <OgreHardwareVertexBuffer.h>
@@ -139,10 +140,19 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
         const auto id = o["id"].toString();
         const auto asset = o["asset"].toString();
         if (id.trimmed().isEmpty() || objects.contains(id)) return "Missing or duplicate object ID: " + id;
-        if (o.contains("surfaceMode") && !QStringList{"original","albedo","packedPbr"}.contains(o["surfaceMode"].toString()))
+        if (o.contains("surfaceMode") && !QStringList{"original","albedo","packedPbr","packedPbrNormal"}.contains(o["surfaceMode"].toString()))
             return id + ": invalid surface mode";
+        if (o.contains("reflections") && (o["reflections"].toDouble(-1)<0 || o["reflections"].toDouble()>2))
+            return id + ": reflections must be between 0 and 2";
         if (o.contains("polish") && (o["polish"].toDouble(-1)<0 || o["polish"].toDouble()>1))
             return id + ": polish must be between 0 and 1";
+        const auto heightMap = o["heightMap"].toString();
+        if (o.contains("displacement") && std::abs(o["displacement"].toDouble(2)) > .1)
+            return id + ": displacement must be within 10% of mesh height";
+        if (o["displacement"].toDouble()!=0 && heightMap.isEmpty())
+            return id + ": displacement requires a height map";
+        if (checkFiles && !heightMap.isEmpty() && !QFileInfo(QFileInfo(path).dir(),heightMap).isFile())
+            return id + ": missing asset " + heightMap;
         if (o.contains("bannerWind") && (o["bannerWind"].toDouble(-1)<0 || o["bannerWind"].toDouble()>2))
             return id + ": banner wind must be between 0 and 2";
         if (asset.isEmpty() || (checkFiles && !QFileInfo(QFileInfo(path).dir(), asset).isFile()))
@@ -171,6 +181,19 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
                         || (QString(name) == "scale" && value.toDouble() <= 0))
                         return id + ": invalid key value";
             }
+            previous = frame;
+        }
+        if (o.contains("headTurns") && !o["headTurns"].isArray()) return id + ": invalid head turns";
+        if (o.contains("breathing") && (o["breathing"].toDouble(-1)<0 || o["breathing"].toDouble()>5))
+            return id + ": invalid breathing amplitude";
+        previous = -1;
+        for (const auto entry : o["headTurns"].toArray()) {
+            const auto k = entry.toObject();
+            const int frame = k["frame"].toInt(-1);
+            if (frame<=previous || frame>1000000) return id + ": head turns must be ordered";
+            for (auto field : {"yaw","pitch","roll","twist"})
+                if (k.contains(field) && std::abs(k[field].toDouble(181))>180)
+                    return id + ": invalid head angle";
             previous = frame;
         }
         objects.insert(id);
@@ -260,6 +283,48 @@ Ogre::Vector3 sample(const QJsonObject &o, const QString &field, double frame, f
     return vector(left[field]);
 }
 
+// Apply once in bind space. Skinning, shadows and depth passes then use the
+// same geometry. Read each stream before writing (UVs can be interleaved).
+bool displaceVertices(Ogre::VertexData *data, const QImage &map, float amount)
+{
+    const auto *decl = data->vertexDeclaration;
+    const auto *pos = decl->findElementBySemantic(Ogre::VES_POSITION);
+    const auto *normal = decl->findElementBySemantic(Ogre::VES_NORMAL);
+    const auto *uv = decl->findElementBySemantic(Ogre::VES_TEXTURE_COORDINATES);
+    if (!pos || !normal || !uv || pos->getType()!=Ogre::VET_FLOAT3 ||
+        normal->getType()!=Ogre::VET_FLOAT3 || uv->getType()!=Ogre::VET_FLOAT2)
+        return false;
+    auto buffer = [&](const auto *e) { return data->vertexBufferBinding->getBuffer(e->getSource()); };
+    auto read = [&](const auto *e) {
+        auto b = buffer(e);
+        std::vector<unsigned char> bytes(data->vertexCount*b->getVertexSize());
+        b->readData(data->vertexStart*b->getVertexSize(),bytes.size(),bytes.data());
+        return bytes;
+    };
+    auto positions = read(pos);
+    const auto normals = read(normal);
+    const auto coords = read(uv);
+    auto offset = [&](const auto *e, size_t i) { return i*buffer(e)->getVertexSize()+e->getOffset(); };
+    auto pixel = [](float u, int size) {
+        return int(std::clamp(u,0.f,1.f)*(size-1)+.5f);
+    };
+    for (size_t i=0;i<data->vertexCount;++i) {
+        float p[3], n[3], st[2];
+        auto *dst = positions.data()+offset(pos,i);
+        std::memcpy(p,dst,sizeof p);
+        std::memcpy(n,normals.data()+offset(normal,i),sizeof n);
+        std::memcpy(st,coords.data()+offset(uv,i),sizeof st);
+        if (!std::isfinite(st[0]) || !std::isfinite(st[1])) return false;
+        const float height = map.constScanLine(pixel(st[1],map.height()))[pixel(st[0],map.width())]/255.f;
+        const auto delta = Ogre::Vector3(n).normalisedCopy()*(amount*height);
+        for (int k=0;k<3;++k) p[k]+=delta[k];
+        std::memcpy(dst,p,sizeof p);
+    }
+    auto b = buffer(pos);
+    b->writeData(data->vertexStart*b->getVertexSize(),positions.size(),positions.data(),false);
+    return true;
+}
+
 // Only touch private copies of the actor's buffers. Other instances can be rigid.
 struct BannerBuffer {
     Ogre::HardwareVertexBufferSharedPtr buffer;
@@ -313,7 +378,56 @@ struct BannerBuffer {
     }
 };
 
+struct HeadTurn {
+    float yaw, pitch, roll, twist;
+};
+
+HeadTurn headTurnAt(const QJsonArray &keys, double frame)
+{
+    auto left = keys.first().toObject();
+    auto right = left;
+    for (const auto key : keys) {
+        right = key.toObject();
+        if (right["frame"].toInt() >= frame) break;
+        left = right;
+    }
+    const int begin = left["frame"].toInt(), end = right["frame"].toInt();
+    const double u = end == begin ? 0 : (frame-begin)/(end-begin);
+    auto angle = [&](const char *field) {
+        const double start = left[field].toDouble();
+        return float(start + (right[field].toDouble()-start)*u*u*(3-2*u));
+    };
+    return {angle("yaw"),angle("pitch"),angle("roll"),angle("twist")};
+}
+
+// Sample the base animation afresh on every shutter subframe, as in
+// ConstraintManager. Apply rig-space offsets from the head down so parent
+// turns carry their children, independent of the bones' local rest axes.
+void poseHead(Ogre::Entity *mesh, const HeadTurn &turn, float breath)
+{
+    auto *skeleton = mesh->getSkeleton();
+    auto *states = mesh->getAllAnimationStates();
+    skeleton->setAnimationState(*states);
+    mesh->setSkipAnimationStateUpdate(true);
+    auto rotate = [&](const char *name, float yaw, float pitch, float roll) {
+        if (!skeleton->hasBone(name)) return;
+        auto *bone = skeleton->getBone(name);
+        const auto basis = bone->_getDerivedOrientation();
+        const auto delta = Ogre::Quaternion(Ogre::Degree(yaw), Ogre::Vector3::UNIT_Y)
+                         * Ogre::Quaternion(Ogre::Degree(pitch), Ogre::Vector3::UNIT_X)
+                         * Ogre::Quaternion(Ogre::Degree(roll), Ogre::Vector3::UNIT_Z);
+        bone->rotate(basis.Inverse()*delta*basis);
+    };
+    const float neck = skeleton->hasBone("Neck") ? .48f : 0.f;
+    rotate("Head",turn.yaw*(1-neck),turn.pitch*(1-neck),turn.roll*(1-neck));
+    rotate("Neck",turn.yaw*neck,turn.pitch*neck,turn.roll*neck);
+    rotate("Spine2",turn.twist*.5f,breath*.35f,turn.roll*.35f);
+    rotate("Spine1",turn.twist*.5f,breath*.65f,0);
+    states->_notifyDirty();
+}
+
 struct Actor {
+    QList<Ogre::Entity*> headRigs;
     std::vector<BannerBuffer> banners;
     QJsonObject spec;
     Ogre::SceneNode *root = nullptr;
@@ -324,6 +438,7 @@ struct Actor {
 };
 
 struct Stage {
+    QMap<Ogre::String,float> reflectionOverrides;
     QList<Actor> actors;
     QList<Ogre::Entity*> entities;
     QString load(const QJsonObject &scene, const QDir &dir)
@@ -335,6 +450,12 @@ struct Stage {
             const auto id = a.spec["id"].toString();
             const auto clip = a.spec["clip"].toString();
             QString error;
+            const float displacement = a.spec["displacement"].toDouble();
+            QImage heightMap;
+            if (displacement != 0) {
+                heightMap = QImage(dir.absoluteFilePath(a.spec["heightMap"].toString())).convertToFormat(QImage::Format_Grayscale8);
+                if (heightMap.isNull()) return id + ": cannot decode height map";
+            }
             auto meshes = MapBakerCLI::loadNewEntities(dir.absoluteFilePath(a.spec["asset"].toString()), &error);
             if (meshes.empty()) return id + ": " + error;
             auto *world = Manager::getSingleton()->getSceneMgr()->getRootSceneNode();
@@ -346,19 +467,27 @@ struct Stage {
                 while (node->getParentSceneNode() && node->getParentSceneNode() != world)
                     node = node->getParentSceneNode();
                 roots.insert(node);
-                if (a.spec["bannerWind"].toDouble()>0) {
-                    if (mesh->hasSkeleton() || mesh->getMesh()->hasVertexAnimation() || !clip.isEmpty())
+                const bool wind = a.spec["bannerWind"].toDouble()>0;
+                if (wind || displacement != 0) {
+                    if (wind && (mesh->hasSkeleton() || mesh->getMesh()->hasVertexAnimation() || !clip.isEmpty()))
                         return id + ": banner wind requires a static mesh";
-                    auto copy = mesh->getMesh()->clone("Wind/"+mesh->getName());
+                    if (mesh->getMesh()->hasVertexAnimation())
+                        return id + ": displacement does not support morph animation";
+                    auto copy = mesh->getMesh()->clone("Deformed/"+mesh->getName());
+                    const auto bounds = copy->getBounds();
+                    const float amount = displacement*bounds.getSize().y;
                     auto bind = [&](Ogre::VertexData *data) {
-                        return !data || a.banners.emplace_back().bind(data,copy->getBounds());
+                        if (!data) return true;
+                        if (displacement != 0 && !displaceVertices(data,heightMap,amount)) return false;
+                        return !wind || a.banners.emplace_back().bind(data,bounds);
                     };
-                    if (!bind(copy->sharedVertexData)) return id + ": unsupported banner vertices";
+                    if (!bind(copy->sharedVertexData)) return id + ": unsupported deformation vertices";
                     for (unsigned j=0;j<copy->getNumSubMeshes();++j)
-                        if (!bind(copy->getSubMesh(j)->vertexData)) return id + ": unsupported banner vertices";
-                    const auto bounds=copy->getBounds();
-                    const Ogre::Vector3 pad(0,0,.1f*bounds.getSize().y);
+                        if (!bind(copy->getSubMesh(j)->vertexData)) return id + ": unsupported deformation vertices";
+                    Ogre::Vector3 pad = Ogre::Vector3::UNIT_SCALE*std::abs(amount);
+                    if (wind) pad.z+=.1f*bounds.getSize().y;
                     copy->_setBounds(Ogre::AxisAlignedBox(bounds.getMinimum()-pad,bounds.getMaximum()+pad));
+                    copy->_setBoundingSphereRadius(copy->getBoundingSphereRadius()+pad.length());
                     auto *parent = mesh->getParentSceneNode();
                     auto *moving = parent->getCreator()->createEntity(copy);
                     for (unsigned j=0;j<mesh->getNumSubEntities();++j)
@@ -384,15 +513,19 @@ struct Stage {
                 }
                 const float polish=a.spec["polish"].toDouble();
                 const auto mode=a.spec["surfaceMode"].toString("original");
-                if (mode=="packedPbr" || mode=="albedo") {
+                const bool packed=mode=="packedPbr" || mode=="packedPbrNormal";
+                if (packed || mode=="albedo") {
                     for (unsigned j=0;j<mesh->getNumSubEntities();++j) {
                         auto *sub=mesh->getSubEntity(j);
                         const auto name="StudioSurface/"+mesh->getName()+"/"+std::to_string(j);
-                        auto material=mode=="packedPbr"
-                            ? RTShaderHelper::packedCopy(sub->getMaterial(),name)
+                        auto material=packed
+                            ? RTShaderHelper::packedCopy(sub->getMaterial(),name,mode=="packedPbrNormal")
                             : RTShaderHelper::litAlbedoCopy(sub->getMaterial(),name);
-                        if (material) sub->setMaterial(material);
-                        else if (mode=="packedPbr")
+                        if (material) {
+                            sub->setMaterial(material);
+                            if (packed && a.spec.contains("reflections"))
+                                reflectionOverrides.insert(material->getName(),a.spec["reflections"].toDouble());
+                        } else if (packed)
                             qWarning() << id << "has no compatible packed texture on part" << j
                                        << "- keeping imported material";
                     }
@@ -406,6 +539,9 @@ struct Stage {
                 }
                 a.meshes.append(mesh);
                 entities.append(mesh);
+                if (!a.spec["headTurns"].toArray().isEmpty() && mesh->hasSkeleton()
+                    && mesh->getSkeleton()->hasBone("Head") && mesh->getAllAnimationStates())
+                    a.headRigs.append(mesh);
                 if (!clip.isEmpty() && mesh->hasAnimationState(clip.toStdString())) {
                     auto *state = mesh->getAnimationState(clip.toStdString());
                     state->setEnabled(true);
@@ -423,6 +559,8 @@ struct Stage {
                     }
                 }
             }
+            if (!a.spec["headTurns"].toArray().isEmpty() && a.headRigs.isEmpty())
+                return id + ": head turns require a Head bone";
             if (!clip.isEmpty() && a.clips.isEmpty()) return id + ": unknown clip " + clip;
             for (auto *node : roots) {
                 world->removeChild(node);
@@ -485,6 +623,15 @@ struct Stage {
             a.root->setOrientation(q);
             a.root->setScale(scale);
             a.root->_update(true, false);
+            if (!a.headRigs.isEmpty()) {
+                const auto turn = headTurnAt(a.spec["headTurns"].toArray(),t*rate);
+                AnimGen::Generator wave;
+                wave.duration = 0;
+                wave.frequency = .24;
+                wave.amplitude = a.spec["breathing"].toDouble();
+                const float breath = AnimGen::evaluateScalar(wave,t,t+1);
+                for (auto *mesh : a.headRigs) poseHead(mesh,turn,breath);
+            }
             for (auto *mesh : a.meshes)
                 if (mesh->hasSkeleton()) mesh->_updateAnimation();
         }
@@ -1041,13 +1188,15 @@ QString run(int argc, char **argv)
             QThread::msleep(10);
         }
         if (!hdr->isIblReady()) return "HDR lighting precomputation failed or timed out";
-        if (look.contains("reflections")) {
+        if (look.contains("reflections") || !stage.reflectionOverrides.isEmpty()) {
             const float energy=look["reflections"].toDouble();
             for (auto *entity : stage.entities)
                 for (unsigned j=0;j<entity->getNumSubEntities();++j) {
                     const auto material=entity->getSubEntity(j)->getMaterial();
-                    if (material && material->getNumTechniques() && material->getTechnique(0)->getNumPasses())
-                        RTShaderHelper::setPbrEnvIntensity(material->getTechnique(0)->getPass(0),energy);
+                    if (material && material->getNumTechniques() && material->getTechnique(0)->getNumPasses()
+                        && (look.contains("reflections") || stage.reflectionOverrides.contains(material->getName())))
+                        RTShaderHelper::setPbrEnvIntensity(material->getTechnique(0)->getPass(0),
+                            stage.reflectionOverrides.value(material->getName(),energy));
                 }
         }
         RTShaderHelper::refreshAllPbrMaterialsForHdr();

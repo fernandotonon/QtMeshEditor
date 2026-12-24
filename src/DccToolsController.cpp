@@ -326,10 +326,12 @@ QJsonObject resolveObjects(const QJsonObject& doc, const QDir& base, bool relati
     QJsonArray objects;
     for (auto entry : doc["objects"].toArray()) {
         auto o = entry.toObject();
-        auto asset = o["asset"].toString();
-        if (QUrl(asset).isLocalFile()) asset = QUrl(asset).toLocalFile();
-        if (!asset.isEmpty())
-            o["asset"] = relative ? base.relativeFilePath(asset) : base.absoluteFilePath(asset);
+        for (auto key : {"asset", "heightMap"}) {
+            auto asset = o[key].toString();
+            if (QUrl(asset).isLocalFile()) asset = QUrl(asset).toLocalFile();
+            if (!asset.isEmpty())
+                o[key] = relative ? base.relativeFilePath(asset) : base.absoluteFilePath(asset);
+        }
         objects.append(o);
     }
     result["objects"] = objects;

@@ -248,11 +248,65 @@ Window {
                 pathPad.setKeys(list.sort((a,b)=>a.time-b.time))
             }
             else if (track.field==="keys") patch({keys:keys})
+            else if (track.field==="headTurns") patch({headTurns:keys})
             else if (track.field==="lightTracks") setLampKeys(keys)
             else edit({[track.field]:keys})
         }
         frame.value=to
         render()
+    }
+    Dialog {
+        id: headEditor
+        title: qsTr("Head turn · frame %1").arg(frame.value)
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(root.width-32,420)
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: {
+            const keys=root.actor.headTurns ?? []
+            const a=keys.filter(k=>k.frame<=frame.value).pop() ?? keys[0]
+            const b=keys.find(k=>k.frame>=frame.value) ?? a
+            const u=a && b.frame!==a.frame ? (frame.value-a.frame)/(b.frame-a.frame) : 0
+            function sample(field) {
+                const start=a?.[field] ?? 0
+                return Math.round(start+((b?.[field] ?? 0)-start)*u*u*(3-2*u))
+            }
+            yawAngle.value=sample("yaw")
+            pitchAngle.value=sample("pitch")
+            rollAngle.value=sample("roll")
+            spineAngle.value=sample("twist")
+            breath.value=root.actor.breathing ?? 0
+        }
+        onAccepted: {
+            root.patch({headTurns:root.atFrame(root.actor.headTurns,{
+                yaw:yawAngle.value,pitch:pitchAngle.value,roll:rollAngle.value,twist:spineAngle.value
+            }),breathing:breath.value})
+            root.render()
+        }
+        contentItem: GridLayout {
+            columns: 2
+            Label {
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: qsTr("Angles in degrees relative to the animation. Requires a Head bone.")
+            }
+            Label { text: qsTr("Turn (yaw)") }
+            SpinBox { id: yawAngle; from: -180; to: 180; editable: true }
+            Label { text: qsTr("Nod (pitch)") }
+            SpinBox { id: pitchAngle; from: -180; to: 180; editable: true }
+            Label { text: qsTr("Tilt (roll)") }
+            SpinBox { id: rollAngle; from: -180; to: 180; editable: true }
+            Label { text: qsTr("Spine twist") }
+            SpinBox { id: spineAngle; from: -180; to: 180; editable: true }
+            Label { text: qsTr("Breathing (whole shot)") }
+            Slider {
+                id: breath
+                from: 0; to: 5; stepSize: 0.1
+                ToolTip.visible: pressed || hovered
+                ToolTip.text: value.toFixed(1)+"°"
+            }
+        }
     }
     Dialog {
         id: lampEditor
@@ -499,6 +553,12 @@ Window {
         onAccepted: root.save(selectedFile)
     }
     Dialogs.FileDialog {
+        id: heightPicker
+        title: qsTr("Choose grayscale height map")
+        nameFilters: [qsTr("Height maps (*.png *.jpg *.jpeg *.bmp)")]
+        onAccepted: root.patch({heightMap:selectedFile.toString(), displacement:root.actor.displacement || 0.01})
+    }
+    Dialogs.FileDialog {
         id: asset
         property bool replace: false
         nameFilters: ["Models (*.glb *.gltf *.mesh *.obj *.fbx)"]
@@ -570,10 +630,27 @@ Window {
                     Label { text: qsTr("Material") }
                     ThemedComboBox {
                         Layout.fillWidth: true
-                        readonly property var modes: ["original","albedo","packedPbr"]
-                        model: [qsTr("Original"),qsTr("Lit base color"),qsTr("Packed PBR")]
+                        readonly property var modes: ["original","albedo","packedPbr","packedPbrNormal"]
+                        model: [qsTr("Original"),qsTr("Lit base color"),qsTr("Packed PBR"),qsTr("Packed PBR + normals")]
                         currentIndex: modes.indexOf(root.actor.surfaceMode ?? "original")
                         onActivated: i => root.patch({surfaceMode:modes[i]})
+                    }
+                    Label {
+                        visible: reflectionLevel.visible
+                        text: qsTr("Reflections")
+                    }
+                    Slider {
+                        id: reflectionLevel
+                        visible: (root.actor.surfaceMode ?? "").startsWith("packedPbr")
+                        Layout.fillWidth: true
+                        from: 0; to: 2; stepSize: 0.01
+                        value: root.actor.reflections ?? root.scene.look?.reflections ?? 1
+                        ToolTip.visible: hovered || pressed
+                        ToolTip.text: qsTr("HDR reflections · %1 · double-click to inherit").arg(value.toFixed(2))
+                        TapHandler { onDoubleTapped: root.patch({reflections:undefined}) }
+                        onPressedChanged: if (!pressed && enabled && value !== (root.actor.reflections ?? root.scene.look?.reflections ?? 1))
+                            root.patch({reflections:value})
+                        onMoved: if (!pressed) root.patch({reflections:value})
                     }
                     Label { text: qsTr("Surface polish") }
                     Slider {
@@ -586,6 +663,32 @@ Window {
                         onPressedChanged: if (!pressed && enabled && value !== (root.actor.polish ?? 0))
                             root.patch({polish:value})
                         onMoved: if (!pressed) root.patch({polish:value})
+                    }
+                    Button { text: qsTr("Height map…"); onClicked: heightPicker.open() }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label {
+                            Layout.fillWidth: true
+                            elide: Text.ElideMiddle
+                            text: root.actor.heightMap?.split("/").pop() || qsTr("None")
+                        }
+                        Button {
+                            visible: !!root.actor.heightMap
+                            text: qsTr("Clear")
+                            onClicked: root.patch({heightMap:"", displacement:0})
+                        }
+                    }
+                    Label { text: qsTr("Displacement") }
+                    Slider {
+                        Layout.fillWidth: true
+                        enabled: !!root.actor.heightMap
+                        from: -0.1; to: 0.1; stepSize: 0.001
+                        value: root.actor.displacement ?? 0
+                        ToolTip.visible: hovered || pressed
+                        ToolTip.text: qsTr("%1% of mesh height · black stays fixed").arg((value*100).toFixed(1))
+                        onPressedChanged: if (!pressed && enabled && value !== (root.actor.displacement ?? 0))
+                            root.patch({displacement:value})
+                        onMoved: if (!pressed) root.patch({displacement:value})
                     }
                     Label { text: qsTr("Banner wind") }
                     Slider {
@@ -631,6 +734,21 @@ Window {
                     TextField { Layout.fillWidth: true; enabled: !!root.actor.parent; text: root.actor.bone ?? ""; onEditingFinished: root.patch({bone:text || undefined}) }
                     Label { text: qsTr("Offset (s)") }
                     TextField { Layout.fillWidth: true; text: root.actor.offset ?? 0; validator: DoubleValidator {} onEditingFinished: root.patch({offset:Number(text)}) }
+                }
+                RowLayout {
+                    Button {
+                        text: qsTr("Key head turn…")
+                        enabled: !!root.actor.id && !root.playing
+                        onClicked: headEditor.open()
+                    }
+                    Button {
+                        text: qsTr("Delete turn")
+                        enabled: (root.actor.headTurns ?? []).some(k=>k.frame===frame.value)
+                        onClicked: {
+                            root.patch({headTurns:root.atFrame(root.actor.headTurns,null)})
+                            root.render()
+                        }
+                    }
                 }
                 CheckBox { enabled: !!root.actor.id; text: qsTr("Loop clip"); checked: root.actor.loop ?? true; onClicked: root.patch({loop:checked}) }
                 CheckBox { enabled: !!root.actor.id; text: qsTr("Spark collider"); checked: root.actor.collider ?? false; onClicked: root.patch({collider:checked}) }
@@ -928,6 +1046,7 @@ Window {
                     Repeater {
                         model: [
                             {name:root.actor.id ?? qsTr("Transform"),field:"keys",keys:root.actor.keys ?? [],tint:"#57c78d"},
+                            {name:qsTr("Head turn"),field:"headTurns",keys:root.actor.headTurns ?? [],tint:"#d5a6ff"},
                             {name:qsTr("Camera"),field:"path",keys:pathPad.valid ? pathPad.keys.map(k=>({frame:Math.round(k.time*fps.value)})) : [],tint:"#76e3ef"},
                             {name:qsTr("Cuts"),field:"cuts",keys:root.scene.cuts ?? [],tint:"#58b6ff"},
                             {name:qsTr("Effects"),field:"events",keys:root.scene.events ?? [],tint:"#ffa83b"},
