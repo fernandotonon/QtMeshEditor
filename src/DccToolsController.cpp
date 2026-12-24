@@ -312,13 +312,6 @@ void DccToolsController::editScene(const QUrl& file)
     EditorDialogs::open(nullptr, "CinematicEditor", {{"initialFile", file}});
 }
 
-QVariantMap DccToolsController::loadScene(const QUrl& file)
-{
-    QJsonObject doc;
-    const QString error = Cinematic::read(file.toLocalFile(), doc);
-    return {{"document", doc}, {"error", error}};
-}
-
 namespace {
 QJsonObject resolveObjects(const QJsonObject& doc, const QDir& base, bool relative)
 {
@@ -337,6 +330,17 @@ QJsonObject resolveObjects(const QJsonObject& doc, const QDir& base, bool relati
     result["objects"] = objects;
     return result;
 }
+}
+
+QVariantMap DccToolsController::loadScene(const QUrl& file)
+{
+    QJsonObject doc;
+    const QString error = Cinematic::read(file.toLocalFile(), doc);
+    // Preserve the source directory through Save As, including when assets
+    // are missing and the user is opening the document to relink them.
+    if (doc["objects"].isArray())
+        doc = resolveObjects(doc, QFileInfo(file.toLocalFile()).absoluteDir(), false);
+    return {{"document", doc}, {"error", error}};
 }
 
 QString DccToolsController::storeScene(const QUrl& file, const QJsonObject& doc)

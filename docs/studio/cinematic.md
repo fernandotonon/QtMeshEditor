@@ -233,6 +233,11 @@ Example actor fields for a one-second glance at 24 fps
 Keys must be in ascending frame order. Missing angles default to zero.
 The first and last values hold outside the keyed interval.
 
+For actors with head turns, displacement or banner wind, the renderer keeps
+the highest-detail mesh when the asset defines separate manual levels of
+detail. This keeps deformations visible across camera cuts. Automatically
+generated levels continue to share the animated mesh.
+
 ### Height displacement
 
 Select an actor, choose **Height map…** and load a grayscale PNG aligned

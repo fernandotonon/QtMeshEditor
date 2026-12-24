@@ -11,7 +11,13 @@ The MIT License
 #include "DccToolsController.h"
 #include "MCPServer.h"
 
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QUrl>
 
 class DccToolsControllerTest : public ::testing::Test {
 protected:
@@ -71,4 +77,34 @@ TEST_F(DccToolsControllerTest, RunForwardsToolResultsAndErrors)
 TEST_F(DccToolsControllerTest, DefaultOutputDirEndsWithTheLeaf)
 {
     EXPECT_TRUE(ctl->defaultOutputDir("QtMeshEditor_maps").endsWith("QtMeshEditor_maps"));
+}
+
+TEST_F(DccToolsControllerTest, SaveAsPreservesSourceMeshAndHeightMap)
+{
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const QDir root(tmp.path());
+    for (const auto folder : {"source", "destination"}) {
+        ASSERT_TRUE(root.mkdir(folder));
+        for (const auto name : {"hero.obj", "height.png"}) {
+            QFile file(root.filePath(QString(folder) + "/" + name));
+            ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+            file.write(folder);
+        }
+    }
+    const QJsonObject doc{{"version",1},{"camera","Wide"},
+        {"cameras",QJsonArray{QJsonObject{{"id","Wide"},{"path","0:0,2,4>0,0,0"}}}},
+        {"objects",QJsonArray{QJsonObject{{"id","hero"},{"asset","hero.obj"},
+            {"heightMap","height.png"},{"displacement",.02}}}}};
+    const auto source = QUrl::fromLocalFile(root.filePath("source/shot.qmscene"));
+    const auto dest = QUrl::fromLocalFile(root.filePath("destination/shot.qmscene"));
+    ASSERT_TRUE(ctl->storeScene(source, doc).isEmpty());
+    const auto loaded = ctl->loadScene(source);
+    ASSERT_TRUE(loaded["error"].toString().isEmpty());
+    ASSERT_TRUE(ctl->storeScene(dest, loaded["document"].toJsonObject()).isEmpty());
+    QFile saved(dest.toLocalFile());
+    ASSERT_TRUE(saved.open(QIODevice::ReadOnly));
+    const auto actor = QJsonDocument::fromJson(saved.readAll()).object()["objects"].toArray().first().toObject();
+    EXPECT_EQ(actor["asset"].toString(), QStringLiteral("../source/hero.obj"));
+    EXPECT_EQ(actor["heightMap"].toString(), QStringLiteral("../source/height.png"));
 }

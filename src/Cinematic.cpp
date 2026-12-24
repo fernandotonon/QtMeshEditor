@@ -496,6 +496,12 @@ struct Stage {
                     parent->attachObject(moving);
                     mesh = moving;
                 }
+                // Manual levels are independent entities with separate buffers
+                // and skeletons. Keep the prepared entity visible at every
+                // distance. Generated levels already share its vertex data.
+                if (mesh->getMesh()->hasManualLodLevel() &&
+                    (wind || displacement != 0 || !a.spec["headTurns"].toArray().isEmpty()))
+                    mesh->setMeshLodBias(1.f, 0, 0);
                 if (a.spec["color"].toArray().size() == 3) {
                     const auto rgb = vector(a.spec["color"]);
                     for (unsigned j=0; j<mesh->getNumSubEntities(); ++j) {
