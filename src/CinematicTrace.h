@@ -170,6 +170,15 @@ class TraceScene {
             }
             auto mat=sub->getMaterial();
             if (!mat || !mat->getNumTechniques() || !mat->getTechnique(0)->getNumPasses()) return false;
+            // One record per (entity, material): a closed mesh split across
+            // subentities that share a material stays one solid for scattering,
+            // whose boundary checks compare these indices (CPU and GPU).
+            const auto key=std::make_pair(static_cast<const void*>(mesh),static_cast<const void*>(mat.get()));
+            if (auto known=materialIndex.find(key); known!=materialIndex.end()) {
+                faceMaterials.insert(faceMaterials.end(),count/3,known->second);
+                continue;
+            }
+            materialIndex[key]=uint32_t(materials.size());
             auto *pass=mat->getTechnique(0)->getPass(0);
             Material m{rgb(pass->getDiffuse()),rgb(pass->getSelfIllumination()),
                        float(spec["rayReflection"].toDouble()),float(spec["rayRoughness"].toDouble(.15))};
@@ -300,6 +309,7 @@ class TraceScene {
             const auto mr=m.packed ? texel(m.packed,uv) : V(0,m.roughness,0);
             const float glossy=std::clamp(std::max(m.reflectivity,.04f+.96f*mr.z),0.f,1.f);
             V diffuse=base*(1-glossy);
+            float diffuseWeight=1;  // a solid exit also halves diffuse continuation
             if (m.scatter>0) {
                 Hit exit;
                 const V start=origin-n*(2*eps);
@@ -308,6 +318,7 @@ class TraceScene {
                     const float t=-std::log(1-rng.next())*m.scatter;
                     if (t<exit.t) result+=throughput*diffuse*scattered(start+dir*t,int(faceMaterials[hit.face]),1/m.scatter)*.5f;
                     diffuse*=.5f;
+                    diffuseWeight=.5f;
                 }
             }
             const float rough=m.reflectivity>0 ? m.roughness : mr.y;
@@ -354,7 +365,7 @@ class TraceScene {
             } else {
                 addEmission=cumulative.empty();
                 dir=rng.lobe(n,1);
-                throughput=throughput*base;
+                throughput=throughput*base*diffuseWeight;
             }
             const int previous=hit.face;
             if (!tree.intersect(vec(origin),vec(dir),eps,1e7f,hit,previous)) {
@@ -369,6 +380,7 @@ class TraceScene {
     // bind pose, and Ogre recomputes the software copy lazily per frame. Ask for
     // software animation once and refresh it so the snapshot reads this pose.
     std::set<Ogre::Entity*> softwareAnimated;
+    std::map<std::pair<const void*,const void*>,uint32_t> materialIndex;
     void refreshAnimation(Ogre::Entity *entity) {
         auto *states=entity->getAllAnimationStates();
         if (!states || !(entity->hasSkeleton() || entity->getMesh()->hasVertexAnimation())) return;
@@ -471,6 +483,7 @@ public:
     template<class Actors>
     bool snapshot(const Actors &actors,Ogre::SceneManager *sm) {
         vertices.clear(); positions.clear(); indices.clear(); faceMaterials.clear(); materials.clear(); lights.clear();
+        materialIndex.clear();
         for (const auto &a:actors) for (auto *entity:a.meshes) {
             if (!entity->isVisible()) continue;
             refreshAnimation(entity);

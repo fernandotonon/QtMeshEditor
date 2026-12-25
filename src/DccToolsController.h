@@ -54,8 +54,8 @@ public:
     Q_INVOKABLE QVariantMap loadScene(const QUrl& file);
     Q_INVOKABLE QString storeScene(const QUrl& file, const QJsonObject& doc);
     Q_INVOKABLE void previewScene(const QUrl& file, const QJsonObject& doc, int frame, int fps, QJSValue callback);
-    /// Stop the buffering multi-frame preview started with this `_previewSession`
-    /// immediately (single-frame previews finish; other sessions are untouched).
+    /// Stop the preview workers started with this `_previewSession` immediately
+    /// (a traced frame may not return for a long time); other sessions are untouched.
     Q_INVOKABLE void stopPreview(const QString& session);
     static DccToolsController* instance();
     static DccToolsController* qmlInstance(QQmlEngine* engine, QJSEngine* scriptEngine);

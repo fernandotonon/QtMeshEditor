@@ -716,11 +716,12 @@ Window {
     function render() {
         cacheKey=""
         stopPlayback()
-        if (busy) { pendingPreview=true; return }
+        // A newer request supersedes a running frame: stop it instead of waiting.
+        if (busy) { pendingPreview=true; DccToolsController.stopPreview(previewSession); return }
         pendingPreview=false
         const requested=frame.value
         busy = true; status.text = qsTr("Rendering frame %1…").arg(requested)
-        DccToolsController.previewScene(file, scene, frame.value, fps.value, function(url,error) {
+        DccToolsController.previewScene(file, Object.assign({},scene,{_previewSession:previewSession}), frame.value, fps.value, function(url,error) {
             root.busy = false
             if (root.pendingPreview || requested!==frame.value) return
             status.text = error

@@ -198,6 +198,7 @@ kernel void traceScene(constant Camera &cam [[buffer(0)]],
                 float3 mr=m.mr.y!=0u ? SAMPLE(m.mr,uv) : float3(0,m.emission.w,0);
                 float glossy=clamp(max(m.base.w,.04f+.96f*mr.z),0.f,1.f);
                 float3 diffuse=base*(1-glossy);
+                float diffuseWeight=1;  // a solid exit also halves diffuse continuation
                 float density=cam.medium.x;
                 // First integrate the path in air, then sample the interior
                 // of closed surfaces with a nonzero scattering distance.
@@ -212,6 +213,7 @@ kernel void traceScene(constant Camera &cam [[buffer(0)]],
                         if (boundary.type==MISS || tri[boundary.primitive_id].w!=ids.w) continue;
                         limit=boundary.distance;
                         diffuse*=.5f;
+                        diffuseWeight=.5f;
                     }
                     float extinction=solid ? 1/radius : density;
                     float t=-log(1-nextValue(rng))/extinction;
@@ -314,7 +316,7 @@ kernel void traceScene(constant Camera &cam [[buffer(0)]],
                 } else {
                     addEmission=emitters==0u;
                     dir=lobe(n,1,rng);
-                    throughput*=base;
+                    throughput*=base*diffuseWeight;
                 }
             }
             if (dot(dir,n)<=0) break;

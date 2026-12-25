@@ -21,7 +21,8 @@ jobs:
           cmake --build build
           c++ -std=c++17 -DQTMESH_VULKAN_TRACE tests/trace_backend.cpp build/libqtmesh_vulkan_trace.a -ldl -o smoke
           VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation ./smoke vulkan required 2>&1 | tee validation.log
-          ! grep -E "VUID-|Validation Error" validation.log
+          # A negated command does not trip errexit: fail explicitly on a validation error.
+          if grep -E "VUID-|Validation Error" validation.log; then exit 1; fi
           VK_DRIVER_FILES=/nonexistent ./smoke vulkan
   metal:
     runs-on: macos-15
@@ -29,4 +30,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           clang++ -std=c++17 -DQTMESH_METAL_TRACE -fobjc-arc tests/trace_backend.cpp src/RenderCore/MetalTrace.mm -framework Metal -framework Foundation -o smoke
-          ./smoke metal
+          ./smoke metal required

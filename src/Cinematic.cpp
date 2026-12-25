@@ -44,8 +44,12 @@
 #include <QSaveFile>
 #include <QTemporaryDir>
 #include <QSet>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <thread>
 
 namespace Cinematic {
 double clipTime(double seconds, double offset, double length, bool loop)
@@ -290,6 +294,28 @@ QString save(const QString &path, const QJsonObject &scene)
 }
 
 namespace {
+class CancelWatchdog {
+    std::atomic<bool> done{false};
+    std::thread thread;
+public:
+    explicit CancelWatchdog(const QString &marker) {
+        if (marker.isEmpty()) return;
+        thread = std::thread([this, marker] {
+            while (!done) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                if (!QFileInfo::exists(marker)) continue;
+                for (int i = 0; i < 40 && !done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                if (done) return;
+                std::fputs("Cancelled (renderer did not return within 10 s)\n", stderr);
+                std::_Exit(130);
+            }
+        });
+    }
+    ~CancelWatchdog() { done = true; if (thread.joinable()) thread.join(); }
+    CancelWatchdog(const CancelWatchdog &) = delete;
+    CancelWatchdog &operator=(const CancelWatchdog &) = delete;
+};
+
 Ogre::Vector3 vector(const QJsonValue &v, float fallback = 0)
 {
     auto a = v.toArray();
@@ -1210,6 +1236,10 @@ QString run(int argc, char **argv)
     if (!dir.mkpath(".")) return "Cannot create frame directory";
     const auto cancelled = [&] { return QFileInfo::exists(args.value("--cancel-file")); };
     if (!args.value("--cancel-file").isEmpty() && cancelled()) return "Cancelled";
+    // A GPU trace call can block without returning to the cancellation checks.
+    // Honour the cancel marker anyway: after a grace period, end the worker
+    // (complete frames already written are kept).
+    CancelWatchdog watchdog(args.value("--cancel-file"));
     const auto look = scene["look"].toObject();
     const auto environment = look["environment"].toString();
     Stage stage;
