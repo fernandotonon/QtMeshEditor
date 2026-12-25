@@ -28,6 +28,15 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      # Hosted macOS runners are VMs without Metal ray tracing, so the kernel is
+      # compiled offline (catches shader errors anywhere) and the smoke run must
+      # either trace on Metal or report exactly that ray tracing is unsupported.
+      # Any other reason (kernel, pipeline or device failure) fails the job.
       - run: |
+          set -o pipefail
+          python3 -c "import sys; s=open('src/RenderCore/TraceKernel.inc').read(); open('kernel.metal','w').write(s.split('R\"MSL(',1)[1].rsplit(')MSL\"',1)[0])"
+          xcrun -sdk macosx metal -std=metal3.0 -c kernel.metal -o kernel.air
           clang++ -std=c++17 -DQTMESH_METAL_TRACE -fobjc-arc tests/trace_backend.cpp src/RenderCore/MetalTrace.mm -framework Metal -framework Foundation -o smoke
-          ./smoke metal required
+          ./smoke metal | tee smoke.log
+          if grep -q '^Metal/' smoke.log; then exit 0; fi
+          grep -qx 'CPU fallback: Metal ray tracing is unavailable on this device' smoke.log
