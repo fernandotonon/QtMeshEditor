@@ -501,9 +501,10 @@ TEST(CinematicScene, RebaseAssetsKeepsEveryObjectFilePointingAtTheSameFile)
     const auto objects=scene["objects"].toArray();
     const auto a=objects[0].toObject(), b=objects[1].toObject();
     for (auto key : Cinematic::assetKeys())
-        EXPECT_EQ(to.absoluteFilePath(a[key].toString()),from.absoluteFilePath(masked[key].toString())) << key.toStdString();
-    EXPECT_EQ(a["latticeMask"].toString(),"../../scenes/maps/mask.png");
+        EXPECT_EQ(QDir::cleanPath(to.absoluteFilePath(a.value(key).toString())),
+                  QDir::cleanPath(from.absoluteFilePath(masked.value(key).toString()))) << key.toStdString();
+    EXPECT_EQ(a.value("latticeMask").toString(),"../../scenes/maps/mask.png");
     EXPECT_FALSE(b.contains("latticeMask"));
     EXPECT_FALSE(b.contains("heightMap"));
-    EXPECT_EQ(b["id"].toString(),"b");
+    EXPECT_EQ(b.value("id").toString(),"b");
 }

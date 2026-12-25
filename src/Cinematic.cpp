@@ -267,7 +267,8 @@ void rebaseAssets(QJsonObject &scene, const QDir &from, const QDir &to)
     for (auto entry : scene["objects"].toArray()) {
         auto object = entry.toObject();
         for (auto key : assetKeys()) {
-            const auto asset = object[key].toString();
+            // value(), not operator[]: a non-const lookup inserts a null field.
+            const auto asset = object.value(key).toString();
             if (!asset.isEmpty()) object[key] = to.relativeFilePath(from.absoluteFilePath(asset));
         }
         objects.append(object);
