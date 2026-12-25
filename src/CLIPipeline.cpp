@@ -11,6 +11,7 @@
 #include "BrushAssetLibrary.h"
 #include "MeshWeldOps.h"
 #include "CloudCLIPipeline.h"
+#include "MarketplaceCLI.h"
 #include "GamificationManager.h"
 #include "Manager.h"
 #include "OgrePrimarySurface.h"
@@ -1070,6 +1071,7 @@ void CLIPipeline::printUsage()
         "  cloud status [--json]             Show whether a QtMesh Cloud session is stored locally.\n"
         "  cloud limits [--json]             Print server-reported upload size limits.\n"
         "  cloud list [--json]               List cloud projects for the signed-in account.\n"
+        "  marketplace list|info|download    Browse the QtMesh Cloud asset marketplace (browsing needs no account; download needs cloud login).\n"
         "  cloud upload <file> [--name <n>] [--include \"<glob>,...\"] [--exclude \"<glob>,...\"]\n"
         "                                    [--no-scan] [--no-confirm] [--json]\n"
         "                                    Package the asset + dependencies and upload to QtMesh Cloud.\n"
@@ -1897,6 +1899,7 @@ int CLIPipeline::run(int argc, char* argv[])
     else if (cmd == "nodeanim") rc = cmdNodeAnim(argc, argv);
     else if (cmd == "ps1") rc = cmdPs1(argc, argv);
     else if (cmd == "cloud") rc = CloudCLIPipeline::run(argc, argv);
+    else if (cmd == "marketplace") rc = MarketplaceCLI::run(argc, argv);
 
     if (rc < 0) {
         err() << "Error: Unknown command '" << cmd << "'" << Qt::endl;

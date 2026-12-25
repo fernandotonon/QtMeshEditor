@@ -89,6 +89,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelFetch_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/AIAgentHarnessV3_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MapBaker_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MarketplaceClient_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshCompare_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ScanBake_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SculptController_test.cpp
@@ -184,6 +185,9 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CloudUploadPlanner.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CloudCLIPipeline.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CloudProjectsController.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MarketplaceClient.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MarketplaceController.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MarketplaceCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CloudUploadDialog.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CloudUploadProgress.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/DependencyResolver.cpp

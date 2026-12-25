@@ -39,7 +39,7 @@ bool isCliSubcommand(const QString& arg)
         QStringLiteral("segment"), QStringLiteral("lattice"), QStringLiteral("submesh"),
         QStringLiteral("generate3d"), QStringLiteral("generate-image"), QStringLiteral("canvas-plan"), QStringLiteral("canvas-pbr"),
         QStringLiteral("morph"),
-        QStringLiteral("nodeanim"), QStringLiteral("ps1"), QStringLiteral("cloud"),
+        QStringLiteral("nodeanim"), QStringLiteral("ps1"), QStringLiteral("cloud"), QStringLiteral("marketplace"),
         QStringLiteral("mocap"), QStringLiteral("lipsync"), QStringLiteral("dna"), QStringLiteral("body"), QStringLiteral("character"),
         QStringLiteral("agent-bench"), QStringLiteral("batch-assets"),
     };

@@ -162,6 +162,7 @@ Rectangle {
                 enabled: false
             }
             ThemedMenuSeparator {}
+            ThemedMenuItem { text: qsTr("Asset Library…"); onTriggered: editorHost.showMarketplaceDialog() }
             ThemedMenuItem { text: qsTr("My Cloud Projects…"); onTriggered: editorHost.showCloudProjectsDialog() }
             ThemedMenuItem { text: uploadCommand.text; enabled: uploadCommand.enabled; onTriggered: uploadCommand.trigger() }
             ThemedMenuItem { text: feedbackCommand.text; onTriggered: feedbackCommand.trigger() }

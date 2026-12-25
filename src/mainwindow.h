@@ -142,6 +142,7 @@ private slots:
     void signOutOfQtMeshCloud();
     void uploadFilesToQtMeshCloud();
     void showCloudProjectsDialog();
+    void showMarketplaceDialog();
     QtMeshCloudSession* cloudSessionForToken(const QString& token);
     void showSendFeedbackDialog(const FeedbackPrefill& prefill = FeedbackPrefill{});
     bool startMCPServer(int port);
@@ -251,6 +252,8 @@ private:
                                     const QString& projectSlug = QString());
     void closeCloudProjectsQmlDialog();
     QObject* m_cloudProjectsWindow = nullptr;
+    QObject* m_marketplaceWindow = nullptr;
+    QQmlApplicationEngine* m_marketplaceEngine = nullptr;
     QQmlApplicationEngine* m_cloudProjectsEngine = nullptr;
 
 #ifdef ENABLE_AUTO_UPDATER
