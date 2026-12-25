@@ -1641,7 +1641,7 @@ if(APPLE)
 endif()
 
 if(APPLE AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    option(QTMESH_ENABLE_METAL_TRACE "Enable Metal ray tracing in Studio" ON)
+    # QTMESH_ENABLE_METAL_TRACE is declared in the top-level CMakeLists.txt.
     if(QTMESH_ENABLE_METAL_TRACE AND CMAKE_OSX_SYSROOT MATCHES "MacOSX10")
         message(STATUS "Metal tracing requires a newer SDK")
     elseif(QTMESH_ENABLE_METAL_TRACE)
