@@ -238,6 +238,86 @@ the highest-detail mesh when the asset defines separate manual levels of
 detail. This keeps deformations visible across camera cuts. Automatically
 generated levels continue to share the animated mesh.
 
+### Animated lattices
+
+Select an actor and open **Animate lattice…**. The chest preset assumes an
+upright, Y-up bind pose. Start with 0.7 strength, 0.24 breaths per second and
+zero phase. A cycle starts at rest and reaches full expansion halfway through.
+Set the frequency to zero for a constant deformation.
+
+For other shapes, save a grid from the Editor lattice tool and use **Import
+cage…**. The scene embeds the grid in mesh coordinates, so it should come
+from the same model. A grayscale **Mask…** uses UV0. Black pins rigid parts,
+white applies the full deformation, and gray blends them. A mask can keep
+a breastplate rigid while the existing spine animation lifts it.
+
+**Key strength** stores the influence at the current frame. Add another key
+and drag diamonds on the Lattice row to adjust timing. Keys override the
+cycle until the last key is deleted. The outside values hold. For example,
+these actor fields make a single inhale and exhale over 96 frames.
+
+```json
+{
+  "latticeMask": "torso.png",
+  "lattice": {
+    "strength": 0.7, "frequency": 0.24, "phase": 0,
+    "keys": [
+      {"frame": 0, "strength": 0},
+      {"frame": 48, "strength": 1},
+      {"frame": 96, "strength": 0}
+    ]
+  }
+}
+```
+
+The optional `lattice.grid` is a complete `qtmesh-lattice-v1` document.
+Studio evaluates the deformed shape once after height displacement. Each
+sample interpolates from the same rest positions before skinning. The
+influence is animated, while cage topology and the target shape stay fixed.
+Authored normals are preserved. Use either lattice or banner wind per actor.
+Vertex morph animation is unsupported on a deformed actor.
+
+### CPU ray tracing
+
+In **Look… → Renderer**, choose **Ogre + ray reflections**, apply, then select
+a reflective actor. Try **Ray reflection** 0.5 and **Ray roughness** 0.04 for
+polished steel. Set the emissive object's **Ray emission** to 4 for a stronger
+reflection. Try four samples and one bounce. A zero-roughness one-bounce
+mirror only needs one ray and is never filtered, whatever the sample count. The faster default Ogre renderer remains available.
+
+| Setting | Scene field | Meaning |
+|---|---|---|
+| Renderer | `look.tracing` | `raster` (default), `reflections` or `path` |
+| Samples | `look.raySamples` | 1–256 paths per pixel, default 4 |
+| Bounces | `look.rayBounces` | 1–8 secondary hits, default 2 |
+| Ray reflection | actor `rayReflection` | 0–1, default 0. A nonzero value opts the actor into hybrid reflections |
+| Ray roughness | actor `rayRoughness` | 0–1, default 0.15. Zero gives a sharp reflection |
+| Ray emission | actor `rayEmission` | 0–64 multiplier on existing emission in traced light, default 1 |
+
+Both modes require floating-point capture. The CPU takes an Ogre triangle
+snapshot per shutter sample and builds a bounding volume hierarchy. Rays
+can hit objects behind the camera. The hybrid mode adds local reflected
+radiance to the existing Ogre image. Reduce the actor's environment
+reflections if both contributions together make the surface too bright.
+
+**CPU path tracing** is experimental. It shades mesh hits with direct lights,
+shadow rays, stochastic diffuse and glossy bounces, emission and an optional
+HDR environment. Start at low resolution with 16–32 samples. A small
+edge-aware filter reduces sampling noise. The worker still uses Ogre for
+scene evaluation, depth, the background and post-processing. The HDR
+environment lights path-traced surfaces directly, so the six directional
+lights that approximate it for raster materials are not created in this mode.
+With **Fine** quality the tracer runs at the doubled capture resolution before
+downsampling, so traced edges are antialiased like raster ones.
+
+The tracer handles opaque triangle lists. It approximates material response
+using vertex normals, base color and compatible packed maps. It does not
+reproduce tangent normal maps, transmission, transparency, particle sprites
+or all Blender shader nodes. Volumes are composited separately. Bright small
+emitters can cause noise, and the filter can soften fine detail. The full
+mode does not guarantee matching Cycles lighting or convergence. Use the
+hybrid mode for shots that rely on sparks or complex raster materials.
+
 ### Height displacement
 
 Select an actor, choose **Height map…** and load a grayscale PNG aligned

@@ -9,6 +9,7 @@ The MIT License
 */
 #include <gtest/gtest.h>
 #include "DccToolsController.h"
+#include "LatticeDeformer.h"
 #include "MCPServer.h"
 
 #include <QDir>
@@ -107,4 +108,21 @@ TEST_F(DccToolsControllerTest, SaveAsPreservesSourceMeshAndHeightMap)
     const auto actor = QJsonDocument::fromJson(saved.readAll()).object()["objects"].toArray().first().toObject();
     EXPECT_EQ(actor["asset"].toString(), QStringLiteral("../source/hero.obj"));
     EXPECT_EQ(actor["heightMap"].toString(), QStringLiteral("../source/height.png"));
+}
+
+TEST_F(DccToolsControllerTest, LatticeImportValidatesBeforeEmbedding)
+{
+    QTemporaryDir tmp;
+    QFile file(tmp.filePath("cage.json"));
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    file.write("{}");
+    file.close();
+    const auto url=QUrl::fromLocalFile(file.fileName());
+    EXPECT_FALSE(ctl->loadLatticeGrid(url)["error"].toString().isEmpty());
+    auto grid=Lattice::Grid::fromBounds(Ogre::AxisAlignedBox(-1,-1,-1,1,1,1),3,3,3);
+    grid.points[13].y+=.5f;
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    file.write(QJsonDocument(grid.toJson()).toJson());
+    file.close();
+    EXPECT_EQ(ctl->loadLatticeGrid(url)["grid"].toJsonObject(),grid.toJson());
 }
