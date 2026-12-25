@@ -274,7 +274,9 @@ kernel void traceScene(constant Camera &cam [[buffer(0)]],
                                 float3 color=mat[tri[lo].w].emission.xyz;
                                 float alignment=abs(dot(to,normalize(cross(e,f))));
                                 float power=dot(color,float3(.2126f,.7152f,.0722f));
-                                sum+=throughput*diffuse*color*(dot(n,to)*alignment*total/(M_PI_F*dist*dist*power));
+                                // Medium transmittance along the emitter segment, as for lamps.
+                                float transmittance=cam.medium.x>0 ? exp(-cam.medium.x*dist) : 1.f;
+                                sum+=throughput*diffuse*color*(transmittance*dot(n,to)*alignment*total/(M_PI_F*dist*dist*power));
                             }
                         }
                     }

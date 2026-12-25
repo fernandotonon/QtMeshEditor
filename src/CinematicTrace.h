@@ -216,7 +216,10 @@ class TraceScene {
         if (tree.intersect(vec(origin),vec(to),eps,dist-eps,blocker,int(face))) return V::ZERO;
         const auto color=materials[faceMaterials[face]].emission;
         const float alignment=std::abs(to.dotProduct(e.crossProduct(f).normalisedCopy()));
-        return color*(cosine*alignment*cumulative.back()/(3.14159265f*dist*dist*luminance(color)));
+        // The surface-to-emitter segment crosses the medium like a lamp's
+        // shadow ray, so it gets the same transmittance.
+        const float transmittance=density>0 ? std::exp(-density*dist) : 1.f;
+        return color*(transmittance*cosine*alignment*cumulative.back()/(3.14159265f*dist*dist*luminance(color)));
     }
 
     V normalAt(const Hit &hit,V direction) const {
