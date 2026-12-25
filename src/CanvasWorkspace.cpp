@@ -354,14 +354,13 @@ CanvasWorkspace *MainWindow::createCanvasWorkspace() {
             QJsonObject scene;
             const auto error=Cinematic::read(source,scene);
             if (!error.isEmpty()) { EditorDialogs::notify(this,tr("Canvas"),error); return; }
-            QJsonArray objects;
-            const auto from=QFileInfo(source).absoluteDir(), to=QFileInfo(path).absoluteDir();
-            for (auto entry:scene["objects"].toArray()) {
-                auto object=entry.toObject();
-                object["asset"]=to.relativeFilePath(from.absoluteFilePath(object["asset"].toString()));
-                objects.append(object);
+            Cinematic::rebaseAssets(scene,QFileInfo(source).absoluteDir(),QFileInfo(path).absoluteDir());
+            // Validate the relocated scene, not only the source, so a broken
+            // export is reported here instead of by its next reader.
+            if (const auto invalid=Cinematic::validate(scene,path); !invalid.isEmpty()) {
+                EditorDialogs::notify(this,tr("Canvas"),invalid);
+                return;
             }
-            scene["objects"]=objects;
             const auto bytes=QJsonDocument(scene).toJson();
             QFile dest(path);
             if (dest.open(QIODevice::WriteOnly|QIODevice::NewOnly)) {

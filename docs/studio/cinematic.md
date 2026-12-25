@@ -283,7 +283,7 @@ In **Look… → Renderer**, choose **Ogre + ray reflections**, apply, then sele
 a reflective actor. Try **Ray reflection** 0.5 and **Ray roughness** 0.04 for
 polished steel. Set the emissive object's **Ray emission** to 4 for a stronger
 reflection. Try four samples and one bounce. A zero-roughness one-bounce
-mirror only needs one ray. The faster default Ogre renderer remains available.
+mirror only needs one ray and is never filtered, whatever the sample count. The faster default Ogre renderer remains available.
 
 | Setting | Scene field | Meaning |
 |---|---|---|
@@ -304,7 +304,11 @@ reflections if both contributions together make the surface too bright.
 shadow rays, stochastic diffuse and glossy bounces, emission and an optional
 HDR environment. Start at low resolution with 16–32 samples. A small
 edge-aware filter reduces sampling noise. The worker still uses Ogre for
-scene evaluation, depth, the background and post-processing.
+scene evaluation, depth, the background and post-processing. The HDR
+environment lights path-traced surfaces directly, so the six directional
+lights that approximate it for raster materials are not created in this mode.
+With **Fine** quality the tracer runs at the doubled capture resolution before
+downsampling, so traced edges are antialiased like raster ones.
 
 The tracer handles opaque triangle lists. It approximates material response
 using vertex normals, base color and compatible packed maps. It does not

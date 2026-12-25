@@ -18,6 +18,7 @@
 #include <system_error>
 #include <thread>
 #include <map>
+#include <set>
 #include <cstring>
 #include <algorithm>
 #include <functional>
@@ -90,6 +91,7 @@ class TraceScene {
         V light=V::ZERO,normal=V::ZERO;
         float distance=0;
         int surface=-1;
+        bool filter=false;  // false: a single deterministic ray, keep it sharp
     };
     BVH tree;
 
@@ -263,6 +265,18 @@ class TraceScene {
         }
         return result;
     }
+    // Skinned and morph/pose animated entities only expose the posed vertices
+    // in their software buffers. Hardware animation leaves the CPU copy at the
+    // bind pose, and Ogre recomputes the software copy lazily per frame. Ask for
+    // software animation once and refresh it so the snapshot reads this pose.
+    std::set<Ogre::Entity*> softwareAnimated;
+    void refreshAnimation(Ogre::Entity *entity) {
+        auto *states=entity->getAllAnimationStates();
+        if (!states || !(entity->hasSkeleton() || entity->getMesh()->hasVertexAnimation())) return;
+        if (softwareAnimated.insert(entity).second) entity->addSoftwareAnimationRequest(true);
+        states->_notifyDirty();
+        entity->_updateAnimation();
+    }
 public:
     void setEnvironment(const Ogre::TexturePtr &cube,float intensity) {
         if (!cube || cube->getNumFaces()!=6) return;
@@ -274,8 +288,11 @@ public:
     template<class Actors>
     bool snapshot(const Actors &actors,Ogre::SceneManager *sm) {
         vertices.clear(); positions.clear(); indices.clear(); faceMaterials.clear(); materials.clear(); lights.clear();
-        for (const auto &a:actors) for (auto *entity:a.meshes)
-            if (entity->isVisible() && !addMesh(entity,a.spec)) return false;
+        for (const auto &a:actors) for (auto *entity:a.meshes) {
+            if (!entity->isVisible()) continue;
+            refreshAnimation(entity);
+            if (!addMesh(entity,a.spec)) return false;
+        }
         if (indices.empty()) return false;
         tree.build(positions.data(),int(vertices.size()),indices.data(),int(indices.size()));
         sky=rgb(sm->getAmbientLight());
@@ -326,7 +343,7 @@ public:
                                 value+=radiance(start,r,reflected,depth,rng)*m.reflectivity;
                         }
                     }
-                    film[y*w+x]={value/float(count),n,hit.t,int(faceMaterials[hit.face])};
+                    film[y*w+x]={value/float(count),n,hit.t,int(faceMaterials[hit.face]),count>1};
                 }
             }
         };
@@ -341,13 +358,14 @@ public:
         for (auto &t:workers) t.join();
         if (stop) return false;
         // A small joint bilateral filter reduces noise without mixing adjacent
-        // objects or smearing the raster pass. Preserve one-ray mirror detail.
-        const int radius=samples==1 ? 0 : 2;
+        // objects or smearing the raster pass. Preserve one-ray mirror detail:
+        // a deterministic mirror has no noise, filtering would only blur it.
         for (int y=0;y<h;++y) {
             if (y%16==0 && cancelled()) return false;
             for (int x=0;x<w;++x) {
                 const auto &a=film[y*w+x];
                 if (a.surface<0) continue;
+                const int radius=a.filter ? 2 : 0;
                 V total=V::ZERO;
                 float weight=0;
                 for (int j=std::max(0,y-radius);j<=std::min(h-1,y+radius);++j)

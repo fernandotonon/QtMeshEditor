@@ -550,6 +550,7 @@ Window {
     function stopPlayback() {
         playing=false
         queued=[]
+        if (buffering) DccToolsController.stopPreview()
     }
     onSceneChanged: {
         if (playing) stopPlayback()
