@@ -1645,7 +1645,7 @@ if(APPLE AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     if(QTMESH_ENABLE_METAL_TRACE AND CMAKE_OSX_SYSROOT MATCHES "MacOSX10")
         message(STATUS "Metal tracing requires a newer SDK")
     elseif(QTMESH_ENABLE_METAL_TRACE)
-        enable_language(OBJCXX)
+        # OBJCXX is enabled in the top-level CMakeLists.txt.
         add_library(qtmesh_metal_trace STATIC RenderCore/MetalTrace.mm)
         set_target_properties(qtmesh_metal_trace PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED YES)
         target_compile_options(qtmesh_metal_trace PRIVATE -fobjc-arc)
