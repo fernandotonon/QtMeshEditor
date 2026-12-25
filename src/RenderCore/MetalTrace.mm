@@ -142,7 +142,10 @@ std::unique_ptr<Backend> makeMetal(std::string &error) {
     @autoreleasepool {
         if (@available(macOS 11.0,*)) {
             auto device=MTLCreateSystemDefaultDevice();
-            if (device && device.supportsRaytracing) {
+            // Keep "no device" distinct from "no ray tracing": CI accepts only the
+            // latter as an expected environment limit.
+            if (!device) { error="No Metal device"; return {}; }
+            if (device.supportsRaytracing) {
                 auto backend=std::make_unique<Metal>(device);
                 if (!backend->initialize(error)) return {};
                 return backend;
