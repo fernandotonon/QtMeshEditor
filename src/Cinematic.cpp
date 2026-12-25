@@ -15,7 +15,7 @@
 #include <QElapsedTimer>
 #include <QThread>
 #include <QPainter>
-#include <QtGui/qopengl.h>
+#include "RenderCore/OgreCapture.h"
 #include "Core/SceneEvents.h"
 #include <QRandomGenerator>
 #include <OgreManualObject.h>
@@ -61,13 +61,15 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
     const auto look = scene["look"].toObject();
     if (!QStringList{"raster","reflections","path"}.contains(look["tracing"].toString("raster"))
         || (look.contains("tracing") && !look["tracing"].isString())) return "Invalid tracing mode";
+    if (look.contains("traceBackend") && !QStringList{"auto","cpu","metal","vulkan"}.contains(look["traceBackend"].toString()))
+        return "Invalid trace backend";
     for (auto key : {"raySamples","rayBounces"}) {
         int limit=QString(key)=="raySamples" ? 256 : 8;
         if (look.contains(key) && (look[key].toInt()<1 || look[key].toInt()>limit)) return "Invalid ray budget";
     }
     const QMap<QString,QPair<double,double>> ranges{
         {"exposure",{-3,3}}, {"warmth",{-1,1}}, {"saturation",{0,2}}, {"bloom",{0,3}},
-        {"shadows",{0,1}}, {"occlusion",{0,1}}, {"fog",{0,.3}}, {"aperture",{0,4}},
+        {"shadows",{0,1}}, {"occlusion",{0,1}}, {"fog",{0,.3}}, {"traceDensity",{0,1}}, {"aperture",{0,4}},
         {"contrast",{.5,1.5}}, {"bounce",{0,3}}, {"reflections",{0,2}}, {"focus",{0,10000}}, {"shutter",{0,1}}, {"fill",{0,2}}};
     for (auto it=ranges.cbegin();it!=ranges.cend();++it) {
         const auto value=look[it.key()];
@@ -86,7 +88,7 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
         }
         if (value.size()!=3 || length<1e-8) return "Invalid key direction";
     }
-    for (const auto *key : {"hdr","volumes","linearLight","ambientFill"})
+    for (const auto *key : {"hdr","volumes","linearLight","ambientFill","adaptiveSampling","sampleEmitters","traceNormals"})
         if (look.contains(key) && !look[key].isBool()) return "Expected a boolean look switch";
     const auto lamps=scene["lightTracks"].toArray();
     if ((scene.contains("lightTracks") && !scene["lightTracks"].isArray()) || lamps.size()>4)
@@ -154,7 +156,7 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
             return id + ": reflections must be between 0 and 2";
         if (o.contains("polish") && (o["polish"].toDouble(-1)<0 || o["polish"].toDouble()>1))
             return id + ": polish must be between 0 and 1";
-        for (auto key : {"rayReflection","rayRoughness"})
+        for (auto key : {"rayReflection","rayRoughness","scatterDistance"})
             if (o.contains(key) && (o[key].toDouble(-1)<0 || o[key].toDouble()>1)) return id + ": invalid ray material";
         if (o.contains("rayEmission") && (o["rayEmission"].toDouble(-1)<0 || o["rayEmission"].toDouble()>64))
             return id + ": invalid ray emission";
@@ -883,23 +885,6 @@ struct Effect {
 
 using View = ModelTurntableRenderer::CameraShot;
 
-// Ogre's GL render target is still bound during the frame callback. Convert
-// window-space depth back to the positive view-space distance of the surface.
-std::vector<float> readDepth(int w, int h, int factor, const View &camera)
-{
-    std::vector<float> raw(size_t(w)*h*factor*factor,-1);
-    glReadPixels(0,0,w*factor,h*factor,GL_DEPTH_COMPONENT,GL_FLOAT,raw.data());
-    if (raw.front()<0) return {};
-    const float k = 1-camera.nearClip/camera.farClip;
-    for (int y=0;y<h;++y)
-        for (int x=0;x<w;++x) {
-            const float d = raw[(y*factor)*w*factor+x*factor];
-            raw[y*w+x] = d>=1 ? camera.farClip : camera.nearClip/(1-d*k);
-        }
-    raw.resize(size_t(w)*h);
-    return raw;
-}
-
 // Render one isolated depth layer per object only when instance labels are requested.
 // The closest surface wins. Labels and poses use the same object order as the scene.
 struct Conditioning {
@@ -1175,6 +1160,8 @@ QString run(int argc, char **argv)
         else if (path.isEmpty() && !key.startsWith('-')) path = key;
         else return "Invalid or incomplete argument: " + key;
     }
+    QElapsedTimer total;
+    total.start();
     QJsonObject scene;
     // An immutable Studio snapshot retains paths relative to its original document.
     const QDir assets(args.value("--asset-root",QFileInfo(path).absolutePath()));
@@ -1282,6 +1269,11 @@ QString run(int argc, char **argv)
     const auto tracing=look["tracing"].toString("raster");
     const bool trace=tracing!="raster";
     TraceScene rays;
+    rays.density=float(look["traceDensity"].toDouble());
+    rays.sampleLights=look["sampleEmitters"].toBool();
+    rays.normalMaps=look["traceNormals"].toBool();
+    rays.adaptive=look["adaptiveSampling"].toBool();
+    if (trace) rays.selectBackend(look["traceBackend"].toString("auto"));
     if (tracing=="path" && !environment.isEmpty())
         rays.setEnvironment(HDREnvironmentManager::getSingleton()->cubemap(),look["fill"].toDouble(.5));
     const bool linearRequested=trace || look["linearLight"].toBool() || bounce>0 || grade.contrast!=1;
@@ -1315,6 +1307,10 @@ QString run(int argc, char **argv)
     float focus = 1;
 
     QList<QImage> unused;
+    const auto reader=RenderCore::depthReader(Ogre::Root::getSingleton().getRenderSystem());
+    auto readDepth=[reader](int width,int height,int scale,const View &view) {
+        return RenderCore::captureDepth(reader,width,height,scale,view.nearClip,view.farClip);
+    };
     const bool rendered = ModelTurntableRenderer::renderShots(stage.entities, w*factor, h*factor,
         scene["studio"].toBool(true), (end-start)*passes,
         [&](int index, ModelTurntableRenderer::CameraShot *shot) {
@@ -1433,15 +1429,20 @@ QString run(int argc, char **argv)
             if (linear) Look::decode(source);
             QImage result = factor == 1 ? std::move(source) : source.scaled(w,h,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
             if (trace) {
+                QElapsedTimer profile;
+                profile.start();
                 if (!rays.snapshot(stage.actors,Manager::getSingleton()->getSceneMgr())) {
                     error="Ray tracing requires triangle meshes with readable positions and materials";
                     return false;
                 }
+                const auto prep=profile.restart();
                 if (!rays.render(result,eye,tracing=="path",look["raySamples"].toInt(4),
                                  look["rayBounces"].toInt(2),cancelled)) {
                     error="Cancelled";
                     return false;
                 }
+                if (qEnvironmentVariableIsSet("QTMESH_TRACE_PROFILE"))
+                    fprintf(stderr,"Snapshot %lld ms, trace and filter %lld ms\n", (long long)prep,(long long)profile.elapsed());
             }
             if (samples>1) {
                 if (sample==0) accumulated = result;
@@ -1494,6 +1495,8 @@ QString run(int argc, char **argv)
             }
             return true;
         }, scene.contains("lights"),look["hdr"].toBool() || linearRequested);
+    if (trace && qEnvironmentVariableIsSet("QTMESH_TRACE_PROFILE"))
+        fprintf(stderr,"Scene render %lld ms\n",(long long)total.elapsed());
     if (!rendered) return error.isEmpty() ? QString("Render failed") : error;
     if (!movie) return {};
     QTemporaryDir staging(QFileInfo(out).absolutePath() + "/.qtmesh-XXXXXX");

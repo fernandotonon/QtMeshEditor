@@ -37,6 +37,17 @@ TEST(StudioBlender, ListsNamedClipsWithoutLoadingGeometry)
     EXPECT_TRUE(gltfClips(glb.fileName()).isEmpty());
 }
 
+TEST(StudioRenderer, ReportsDeviceChanges)
+{
+    QString message;
+    MediaProgress progress({"render-scene"},[&](const QString &text,double){ message=text; });
+    progress.consume("QTMESH_TRACE_BACKEND Metal/");
+    progress.consume("Apple M5\nQTMESH_FRAME 1 2\n");
+    EXPECT_TRUE(message.contains("Metal/Apple M5"));
+    progress.consume("QTMESH_TRACE_BACKEND cpu fallback\nQTMESH_FRAME 2 2\n");
+    EXPECT_TRUE(message.contains("cpu fallback"));
+}
+
 TEST(StudioBlender, ParsesPartialFrameReportsAndRejectsUntrustedExecutable)
 {
     QList<double> fractions;

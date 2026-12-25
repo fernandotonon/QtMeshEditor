@@ -8,6 +8,8 @@ The MIT License
 -----------------------------------------------------------------------------------
 */
 #include <gtest/gtest.h>
+#include "RenderCore/TraceBackend.h"
+#include "RenderCore/DepthCapture.h"
 #include "CameraObjects.h"
 #include "Cinematic.h"
 #include "CinematicLattice.h"
@@ -307,9 +309,40 @@ TEST(CinematicScene, CameraSplineHitsKeysWithContinuousVelocity)
     EXPECT_LT(((c-b)-(b-a)).length(),.00002f);
 }
 
+TEST(CinematicScene, DepthAdapters)
+{
+    using RenderCore::captureDepth;
+    EXPECT_TRUE(captureDepth(nullptr,2,1,1,1,4).empty());
+    auto depth=captureDepth([](int w,int h,float *p){
+        p[0]=0; p[2]=.5f; p[4]=1;
+        return w==6 && h==2;
+    },3,1,2,1,4);
+    ASSERT_EQ(depth.size(),3u);
+    EXPECT_FLOAT_EQ(depth[0],1);
+    EXPECT_FLOAT_EQ(depth[1],1.6f);
+    EXPECT_FLOAT_EQ(depth[2],4);
+}
+
+TEST(CinematicScene, TraceBackendSelection)
+{
+    std::string reason;
+    EXPECT_FALSE(RenderCore::openBackend("invalid",reason));
+    EXPECT_FALSE(reason.empty());
+    EXPECT_FALSE(RenderCore::openBackend("cpu",reason));
+    EXPECT_TRUE(reason.empty());
+#ifndef QTMESH_METAL_TRACE
+    EXPECT_FALSE(RenderCore::openBackend("metal",reason));
+    EXPECT_FALSE(reason.empty());
+#endif
+#ifndef QTMESH_VULKAN_TRACE
+    EXPECT_FALSE(RenderCore::openBackend("vulkan",reason));
+    EXPECT_FALSE(reason.empty());
+#endif
+}
+
 TEST(CinematicScene, LookRejectsUnsupportedOrUnboundedControls)
 {
-    for (const auto &bad : {QJsonObject{{"curve","unknown"}}, QJsonObject{{"fog",-1}},
+    for (const auto &bad : {QJsonObject{{"curve","unknown"}}, QJsonObject{{"traceBackend","invalid"}}, QJsonObject{{"fog",-1}},
                             QJsonObject{{"contrast",1.51}}, QJsonObject{{"bounce",3.1}}, QJsonObject{{"reflections",-1}},
                             QJsonObject{{"shutter",1.01}}, QJsonObject{{"environment","not-local.hdr"}},
                             QJsonObject{{"keyDirection",QJsonArray{0,0,0}}}}) {

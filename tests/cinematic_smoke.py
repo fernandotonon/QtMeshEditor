@@ -156,11 +156,22 @@ def ray_check(root):
     scene = {"version": 1, "camera": "Still", "frames": 1,
              "cameras": [{"id": "Still", "path": "0:0,0,3>0,0,0"}],
              "objects": [mirror, source], "lights": {"version": 1, "lights": [], "ambient": [0, 0, 0]}}
-    for mode in ("raster", "reflections", "path"):
-        scene["look"] = dict(tracing=mode, raySamples=1, rayBounces=1, hdr=True, linearLight=True)
+    for mode, backend in (("raster", "auto"), ("reflections", "auto"), ("path", "auto"),
+                          ("reflections", "cpu"), ("path", "cpu"), ("path", "metal"), ("path", "vulkan")):
+        scene["look"] = dict(tracing=mode, raySamples=24, adaptiveSampling=True, sampleEmitters=True, traceNormals=True,
+                             rayBounces=1, hdr=True, linearLight=True, traceBackend=backend)
         path.write_text(json.dumps(scene))
-        out = root / mode
-        run(renderer, "render-scene", path, "--resolution", "128x128", "-o", out)
+        out = root / (mode + backend)
+        result = subprocess.run([renderer, "render-scene", path, "--resolution", "128x128", "-o", out],
+                                capture_output=True, timeout=180,
+                                env={k:v for k,v in os.environ.items() if k != "QTMESH_TRACE_BACKEND"})
+        assert result.returncode == 0, result.stderr[-800:]
+        if mode != "raster":
+            assert b"QTMESH_TRACE_BACKEND " in result.stderr
+        if backend == "cpu":
+            assert b"QTMESH_TRACE_BACKEND cpu" in result.stderr
+        if backend == os.getenv("QTMESH_REQUIRE_GPU"):
+            assert b"QTMESH_TRACE_BACKEND cpu" not in result.stderr, result.stderr[-800:]
         pixel = run("ffmpeg", "-v", "error", "-i", out / "frame_000000.png", "-vf", "crop=2:2",
                     "-pix_fmt", "rgb24", "-f", "rawvideo", "-")[:3]
         assert (pixel[0] > 150 and pixel[1] < 30) == (mode != "raster"), (mode, pixel)

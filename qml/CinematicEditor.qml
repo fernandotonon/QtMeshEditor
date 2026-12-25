@@ -121,10 +121,22 @@ Window {
                         objectName: "cinematicTraceMode"
                         Layout.fillWidth: true
                         readonly property var modes: ["raster","reflections","path"]
-                        model: [qsTr("Ogre"),qsTr("Ogre + ray reflections"),qsTr("CPU path tracing · experimental")]
+                        model: [qsTr("Ogre"),qsTr("Ogre + ray reflections"),qsTr("Path tracing · experimental")]
                         currentIndex: modes.indexOf(looks.draft.tracing ?? "raster")
                         onActivated: i => looks.change(i===0 ? {tracing:"raster"} :
                             {tracing:modes[i],hdr:true,linearLight:true})
+                    }
+                }
+                RowLayout {
+                    visible: renderMode.currentIndex>0
+                    Label { text: qsTr("Trace device") }
+                    ThemedComboBox {
+                        objectName: "cinematicTraceDevice"
+                        Layout.fillWidth: true
+                        readonly property var devices: ["auto","cpu","metal","vulkan"]
+                        model: [qsTr("Automatic"), qsTr("CPU"), qsTr("Metal (macOS)"), qsTr("Vulkan (experimental)")]
+                        currentIndex: devices.indexOf(looks.draft.traceBackend ?? "auto")
+                        onActivated: i => looks.change({traceBackend:devices[i]})
                     }
                 }
                 RowLayout {
@@ -142,13 +154,43 @@ Window {
                         onValueModified: looks.change({rayBounces:value})
                     }
                 }
+                RowLayout {
+                    visible: renderMode.currentIndex>0
+                    CheckBox {
+                        text: qsTr("Normal maps")
+                        checked: looks.draft.traceNormals ?? false
+                        onClicked: looks.change({traceNormals:checked})
+                    }
+                    CheckBox {
+                        text: qsTr("Sample emitters")
+                        checked: looks.draft.sampleEmitters ?? false
+                        onClicked: looks.change({sampleEmitters:checked})
+                    }
+                }
+                RowLayout {
+                    visible: renderMode.currentIndex===2
+                    Label { text: qsTr("Volume density") }
+                    Slider {
+                        Layout.fillWidth: true
+                        from: 0; to: 1; stepSize: .001
+                        value: looks.draft.traceDensity ?? 0
+                        onMoved: looks.change({traceDensity:value})
+                    }
+                    Label { text: (looks.draft.traceDensity ?? 0).toFixed(3) }
+                }
+                CheckBox {
+                    visible: renderMode.currentIndex>0 && (looks.draft.raySamples ?? 4)>16
+                    text: qsTr("Adaptive sampling")
+                    checked: looks.draft.adaptiveSampling ?? false
+                    onClicked: looks.change({adaptiveSampling:checked})
+                }
                 Label {
                     visible: renderMode.currentIndex>0
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     text: renderMode.currentIndex===1 ?
                           qsTr("Set Ray reflection on each reflective actor. Start with one bounce.") :
-                          qsTr("CPU rendering can be slow. Particle sprites and transparent materials are not traced.")
+                          qsTr("Unavailable devices fall back to CPU. Particle sprites and transparent materials are not traced.")
                 }
                 RowLayout {
                     CheckBox {
@@ -855,6 +897,22 @@ Window {
                         onMoved: if (!pressed) root.patch({rayEmission:value})
                         onPressedChanged: if (!pressed && enabled && value !== (root.actor.rayEmission ?? 1))
                             root.patch({rayEmission:value})
+                    }
+                    Label {
+                        visible: scatter.visible
+                        text: qsTr("Scatter distance")
+                    }
+                    Slider {
+                        id: scatter
+                        visible: root.scene.look?.tracing==="path"
+                        Layout.fillWidth: true
+                        from: 0; to: 1; stepSize: .001
+                        value: root.actor.scatterDistance ?? 0
+                        ToolTip.visible: hovered || pressed
+                        ToolTip.text: qsTr("Closed meshes only · %1 scene units").arg(value.toFixed(3))
+                        onMoved: if (!pressed) root.patch({scatterDistance:value})
+                        onPressedChanged: if (!pressed && enabled && value !== (root.actor.scatterDistance ?? 0))
+                            root.patch({scatterDistance:value})
                     }
                     Label { text: qsTr("Surface polish") }
                     Slider {

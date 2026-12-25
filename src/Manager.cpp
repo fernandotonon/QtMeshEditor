@@ -949,11 +949,21 @@ void Manager::initRoot()
 
 void Manager::initRenderSystem()
 {
-    Ogre::RenderSystem *renderSystem = mRoot->getRenderSystemByName("OpenGL Rendering Subsystem");
+    const auto requested=qEnvironmentVariable("QTMESH_OGRE_RENDERER","auto");
+    for (auto *system:mRoot->getAvailableRenderers())
+        qInfo() << "Ogre render system available:" << system->getName().c_str();
+    // Native render systems need a validated window host and depth reader.
+    // Restrict selection to compatible adapters until both are present.
+    const bool gl3=requested=="gl3";
+    if (!gl3 && requested!="gl" && requested!="auto")
+        qWarning() << "Unsupported viewport renderer" << requested << "using OpenGL";
+    Ogre::RenderSystem *renderSystem = mRoot->getRenderSystemByName(
+        gl3 ? "OpenGL 3+ Rendering Subsystem" : "OpenGL Rendering Subsystem");
 
     if (!renderSystem)
     {
-        renderSystem = mRoot->getRenderSystemByName("OpenGL 3+ Rendering Subsystem");
+        renderSystem = mRoot->getRenderSystemByName(
+            gl3 ? "OpenGL Rendering Subsystem" : "OpenGL 3+ Rendering Subsystem");
     }
 
     if (!renderSystem)
@@ -963,6 +973,7 @@ void Manager::initRenderSystem()
             "Manager::initRenderSystem");
     }
 
+    qInfo() << "Ogre viewport:" << renderSystem->getName().c_str();
     mRoot->setRenderSystem( renderSystem );
     SentryReporter::setTag("ogre_renderer", QString::fromStdString(renderSystem->getName()));
 
