@@ -57,6 +57,7 @@ Window {
     component ValueSlider: Slider {
         id: control
         implicitHeight: 24
+        implicitWidth: 200
         background: Rectangle {
             x: control.leftPadding
             y: control.topPadding + (control.availableHeight - height) / 2
@@ -675,7 +676,11 @@ Window {
         if (playing) stopPlayback()
         lamp=Math.min(lamp, Math.max(0,(scene.lightTracks?.length ?? 0)-1))
     }
-    onVisibleChanged: if (!visible) stopPlayback()
+    onVisibleChanged: if (!visible) {
+        stopPlayback()
+        // Also end a single traced frame: the worker outlives the window otherwise.
+        DccToolsController.stopPreview(previewSession)
+    }
     function buffer(first) {
         const count = Math.min(120, frame.to-first+1)
         const draft = Object.assign({},scene,{_previewCount:count,_previewSession:previewSession,quality:"standard"})

@@ -20,6 +20,7 @@
 #include <system_error>
 #include <thread>
 #include <map>
+#include <tuple>
 #include <set>
 #include <cstring>
 #include <algorithm>
@@ -170,10 +171,11 @@ class TraceScene {
             }
             auto mat=sub->getMaterial();
             if (!mat || !mat->getNumTechniques() || !mat->getTechnique(0)->getNumPasses()) return false;
-            // One record per (entity, material): a closed mesh split across
-            // subentities that share a material stays one solid for scattering,
-            // whose boundary checks compare these indices (CPU and GPU).
-            const auto key=std::make_pair(static_cast<const void*>(mesh),static_cast<const void*>(mat.get()));
+            // One record per (entity, material, UV availability): a closed mesh
+            // split across subentities that share a material stays one solid for
+            // scattering, whose boundary checks compare these indices (CPU and
+            // GPU). Texture maps need UVs, so a UV-less subentity keeps its own.
+            const auto key=std::make_tuple(static_cast<const void*>(mesh),static_cast<const void*>(mat.get()),uv.stride!=0);
             if (auto known=materialIndex.find(key); known!=materialIndex.end()) {
                 faceMaterials.insert(faceMaterials.end(),count/3,known->second);
                 continue;
@@ -380,7 +382,7 @@ class TraceScene {
     // bind pose, and Ogre recomputes the software copy lazily per frame. Ask for
     // software animation once and refresh it so the snapshot reads this pose.
     std::set<Ogre::Entity*> softwareAnimated;
-    std::map<std::pair<const void*,const void*>,uint32_t> materialIndex;
+    std::map<std::tuple<const void*,const void*,bool>,uint32_t> materialIndex;
     void refreshAnimation(Ogre::Entity *entity) {
         auto *states=entity->getAllAnimationStates();
         if (!states || !(entity->hasSkeleton() || entity->getMesh()->hasVertexAnimation())) return;
