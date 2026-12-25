@@ -321,8 +321,8 @@ QJsonObject resolveObjects(const QJsonObject& doc, const QDir& base, bool relati
     QJsonArray objects;
     for (auto entry : doc["objects"].toArray()) {
         auto o = entry.toObject();
-        for (auto key : {"asset", "heightMap", "latticeMask"}) {
-            auto asset = o[key].toString();
+        for (const auto& key : Cinematic::assetKeys()) {
+            auto asset = o.value(key).toString();  // operator[] would insert a null field
             if (QUrl(asset).isLocalFile()) asset = QUrl(asset).toLocalFile();
             if (!asset.isEmpty())
                 o[key] = relative ? base.relativeFilePath(asset) : base.absoluteFilePath(asset);
@@ -380,6 +380,7 @@ void DccToolsController::previewScene(const QUrl& file, const QJsonObject& doc, 
     const auto snapshot = path + ".qmscene";
     auto draft=doc;
     const int count=std::clamp(draft.take("_previewCount").toInt(1),1,240);
+    const auto session=draft.take("_previewSession").toString();
     const auto error = Cinematic::save(snapshot, resolveObjects(draft, QFileInfo(file.toLocalFile()).absoluteDir(), false));
     if (!error.isEmpty()) { done({}, error); return; }
     auto *worker = new QProcess(this);
@@ -389,6 +390,9 @@ void DccToolsController::previewScene(const QUrl& file, const QJsonObject& doc, 
         worker->deleteLater();
     });
     if (count>1) {
+        // stopPreview() finds buffering playback workers by name.
+        worker->setObjectName(QStringLiteral("cinematicPlayback"));
+        worker->setProperty("previewSession", session);
         worker->setReadChannel(QProcess::StandardError);
         connect(worker,&QProcess::readyReadStandardError,worker,[worker,callback,frame,path] {
             while (worker->canReadLine()) {
@@ -425,6 +429,17 @@ void DccToolsController::previewScene(const QUrl& file, const QJsonObject& doc, 
     worker->start(renderer, {"render-scene", snapshot,
         "--fps", QString::number(fps), "--start", QString::number(frame), "--end", QString::number(frame+count),
         "--resolution", count>1 ? "640x360" : "800x450", "-o", path});
+}
+
+void DccToolsController::stopPreview(const QString& session)
+{
+    // A traced frame can take far longer than the gap between frame notices,
+    // so Stop must not wait for the next one: end the playback worker now.
+    // Only the requesting editor's worker: other editor windows keep playing.
+    if (session.isEmpty()) return;
+    for (auto *worker : findChildren<QProcess*>(QStringLiteral("cinematicPlayback"), Qt::FindDirectChildrenOnly))
+        if (worker->property("previewSession").toString() == session && worker->state() != QProcess::NotRunning)
+            worker->kill();
 }
 
 // Use the existing isolated GGUF worker. Only the relevant stage controls are

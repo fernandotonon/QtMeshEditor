@@ -1131,10 +1131,9 @@ void CanvasWorkflow::advance() {
         const auto split = value.indexOf(':');
         bool matched = false;
         QJsonArray objects;
+        Cinematic::rebaseAssets(scene, base, target);
         for (auto entry : scene["objects"].toArray()) {
             auto object = entry.toObject();
-            const auto path = base.absoluteFilePath(object["asset"].toString());
-            object["asset"] = target.relativeFilePath(path);
             if (op.command == "scene-clip" && split > 0 && object["id"] == value.left(split).trimmed()) {
                 object["clip"] = value.mid(split+1).trimmed();
                 matched = true;

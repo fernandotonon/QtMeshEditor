@@ -263,6 +263,21 @@ QString read(const QString &path, QJsonObject &scene)
     return read(path,scene,QFileInfo(path).absolutePath());
 }
 
+void rebaseAssets(QJsonObject &scene, const QDir &from, const QDir &to)
+{
+    QJsonArray objects;
+    for (auto entry : scene["objects"].toArray()) {
+        auto object = entry.toObject();
+        for (auto key : assetKeys()) {
+            // value(), not operator[]: a non-const lookup inserts a null field.
+            const auto asset = object.value(key).toString();
+            if (!asset.isEmpty()) object[key] = to.relativeFilePath(from.absoluteFilePath(asset));
+        }
+        objects.append(object);
+    }
+    scene["objects"] = objects;
+}
+
 QString save(const QString &path, const QJsonObject &scene)
 {
     const auto error = validate(scene, path);
@@ -1232,7 +1247,10 @@ QString run(int argc, char **argv)
         // Directional lights sort ahead of nearby point lights in Ogre's
         // limited light list. An ambient average leaves the rig its full budget.
         const bool ambientFill=look["ambientFill"].toBool();
-        for (int i=0; i<6 && fill>0; ++i) {
+        // Path tracing samples the HDR directly when a path escapes. Proxy
+        // lights there would count the environment twice and cast false shadows.
+        const bool pathTraced=look["tracing"].toString()=="path";
+        for (int i=0; i<6 && fill>0 && !pathTraced; ++i) {
             const auto rgb = hdr->faceRadiance(i);
             auto compress = [fill](float c) {return fill*c/(1+std::max(0.f,c));};
             if (ambientFill) {
@@ -1427,7 +1445,8 @@ QString run(int argc, char **argv)
             }
             QImage source=frame;
             if (linear) Look::decode(source);
-            QImage result = factor == 1 ? std::move(source) : source.scaled(w,h,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+            // Trace at the capture resolution so fine quality supersamples the
+            // traced pixels too, then downscale the combined image.
             if (trace) {
                 QElapsedTimer profile;
                 profile.start();
@@ -1436,7 +1455,7 @@ QString run(int argc, char **argv)
                     return false;
                 }
                 const auto prep=profile.restart();
-                if (!rays.render(result,eye,tracing=="path",look["raySamples"].toInt(4),
+                if (!rays.render(source,eye,tracing=="path",look["raySamples"].toInt(4),
                                  look["rayBounces"].toInt(2),cancelled)) {
                     error="Cancelled";
                     return false;
@@ -1444,6 +1463,7 @@ QString run(int argc, char **argv)
                 if (qEnvironmentVariableIsSet("QTMESH_TRACE_PROFILE"))
                     fprintf(stderr,"Snapshot %lld ms, trace and filter %lld ms\n", (long long)prep,(long long)profile.elapsed());
             }
+            QImage result = factor == 1 ? std::move(source) : source.scaled(w,h,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
             if (samples>1) {
                 if (sample==0) accumulated = result;
                 else {

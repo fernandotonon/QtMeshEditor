@@ -520,3 +520,24 @@ TEST(CinematicScene, LatticeEnvelopeIsSeekableAndValidated)
     EXPECT_FALSE(Cinematic::validateLattice({{"lattice",cycle}}).isEmpty());
     EXPECT_FALSE(Cinematic::validateLattice({{"lattice",QJsonObject{{"strength",2}}}}).isEmpty());
 }
+
+TEST(CinematicScene, RebaseAssetsKeepsEveryObjectFilePointingAtTheSameFile)
+{
+    // Canvas moves scenes between directories: the mesh, height map and lattice
+    // mask must all keep naming the same files, and absent fields stay absent.
+    QJsonObject masked{{"id","a"},{"asset","models/hero.glb"},{"heightMap","maps/h.png"},
+                       {"latticeMask","maps/mask.png"}};
+    QJsonObject plain{{"id","b"},{"asset","models/prop.glb"}};
+    QJsonObject scene{{"objects",QJsonArray{masked,plain}}};
+    const QDir from("/projects/shot/scenes"), to("/projects/shot/export/v1");
+    Cinematic::rebaseAssets(scene,from,to);
+    const auto objects=scene["objects"].toArray();
+    const auto a=objects[0].toObject(), b=objects[1].toObject();
+    for (auto key : Cinematic::assetKeys())
+        EXPECT_EQ(QDir::cleanPath(to.absoluteFilePath(a.value(key).toString())),
+                  QDir::cleanPath(from.absoluteFilePath(masked.value(key).toString()))) << key.toStdString();
+    EXPECT_EQ(a.value("latticeMask").toString(),"../../scenes/maps/mask.png");
+    EXPECT_FALSE(b.contains("latticeMask"));
+    EXPECT_FALSE(b.contains("heightMap"));
+    EXPECT_EQ(b.value("id").toString(),"b");
+}

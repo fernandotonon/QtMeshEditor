@@ -20,6 +20,7 @@
 #include <system_error>
 #include <thread>
 #include <map>
+#include <set>
 #include <cstring>
 #include <algorithm>
 #include <functional>
@@ -93,6 +94,7 @@ class TraceScene {
         V light=V::ZERO,normal=V::ZERO;
         float distance=0;
         int surface=-1;
+        bool filter=false;  // false: a single deterministic ray, keep it sharp
     };
     BVH tree;
 
@@ -359,6 +361,18 @@ class TraceScene {
         }
         return result;
     }
+    // Skinned and morph/pose animated entities only expose the posed vertices
+    // in their software buffers. Hardware animation leaves the CPU copy at the
+    // bind pose, and Ogre recomputes the software copy lazily per frame. Ask for
+    // software animation once and refresh it so the snapshot reads this pose.
+    std::set<Ogre::Entity*> softwareAnimated;
+    void refreshAnimation(Ogre::Entity *entity) {
+        auto *states=entity->getAllAnimationStates();
+        if (!states || !(entity->hasSkeleton() || entity->getMesh()->hasVertexAnimation())) return;
+        if (softwareAnimated.insert(entity).second) entity->addSoftwareAnimationRequest(true);
+        states->_notifyDirty();
+        entity->_updateAnimation();
+    }
     std::unique_ptr<RenderCore::Backend> accelerator;
     RenderCore::Scene gpu;
     std::map<const Ogre::Image*,RenderCore::UInt4> offsets;
@@ -424,7 +438,10 @@ class TraceScene {
             auto c=output[i].colorDistance,n=output[i].normalSurface;
             if (!std::isfinite(c.x+c.y+c.z+c.w+n.x+n.y+n.z+n.w) || n.w< -1 || n.w>=materials.size())
                 throw std::runtime_error("Invalid GPU sample");
-            film[i]={{c.x,c.y,c.z},{n.x,n.y,n.z},c.w,int(n.w)};
+            // Same rule as the kernel's sample count: a one-bounce zero-roughness
+            // mirror is a single deterministic ray and must stay unfiltered.
+            const bool mirror=n.w>=0 && !full && materials[size_t(n.w)].roughness<=.001f && depth==1;
+            film[i]={{c.x,c.y,c.z},{n.x,n.y,n.z},c.w,int(n.w),!mirror && samples>1};
         }
         return status;
     }
@@ -451,8 +468,11 @@ public:
     template<class Actors>
     bool snapshot(const Actors &actors,Ogre::SceneManager *sm) {
         vertices.clear(); positions.clear(); indices.clear(); faceMaterials.clear(); materials.clear(); lights.clear();
-        for (const auto &a:actors) for (auto *entity:a.meshes)
-            if (entity->isVisible() && !addMesh(entity,a.spec)) return false;
+        for (const auto &a:actors) for (auto *entity:a.meshes) {
+            if (!entity->isVisible()) continue;
+            refreshAnimation(entity);
+            if (!addMesh(entity,a.spec)) return false;
+        }
         if (indices.empty()) return false;
         cumulative.clear();
         if (sampleLights) {
@@ -542,7 +562,7 @@ public:
                                 if (taken>=16 && variance<tolerance*tolerance*taken*(taken-1)) break;
                             }
                         }
-                        film[y*w+x]={value/float(taken),n,hit.t,int(faceMaterials[hit.face])};
+                        film[y*w+x]={value/float(taken),n,hit.t,int(faceMaterials[hit.face]),count>1};
                     }
                 }
             };
@@ -558,13 +578,14 @@ public:
             if (stop) return false;
         }
         // A small joint bilateral filter reduces noise without mixing adjacent
-        // objects or smearing the raster pass. Preserve one-ray mirror detail.
-        const int radius=samples==1 ? 0 : 2;
+        // objects or smearing the raster pass. Preserve one-ray mirror detail:
+        // a deterministic mirror has no noise, filtering would only blur it.
         for (int y=0;y<h;++y) {
             if (y%16==0 && cancelled()) return false;
             for (int x=0;x<w;++x) {
                 const auto &a=film[y*w+x];
                 if (a.surface<0) continue;
+                const int radius=a.filter ? 2 : 0;
                 V total=V::ZERO;
                 float weight=0;
                 for (int j=std::max(0,y-radius);j<=std::min(h-1,y+radius);++j)

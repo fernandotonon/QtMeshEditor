@@ -17,6 +17,8 @@ Window {
     readonly property var camera: scene.cameras.find(c => c.id === scene.camera) ?? ({})
     property bool busy: false
     property bool pendingPreview: false
+    // Identifies this window's playback worker: Stop must not end another editor's.
+    readonly property string previewSession: Date.now().toString(36)+Math.random().toString(36).slice(2)
     onBusyChanged: if (!busy && pendingPreview) Qt.callLater(render)
     property bool dirty: false
     property bool discard: false
@@ -592,6 +594,7 @@ Window {
     function stopPlayback() {
         playing=false
         queued=[]
+        if (buffering) DccToolsController.stopPreview(previewSession)
     }
     onSceneChanged: {
         if (playing) stopPlayback()
@@ -600,7 +603,7 @@ Window {
     onVisibleChanged: if (!visible) stopPlayback()
     function buffer(first) {
         const count = Math.min(120, frame.to-first+1)
-        const draft = Object.assign({},scene,{_previewCount:count,quality:"standard"})
+        const draft = Object.assign({},scene,{_previewCount:count,_previewSession:previewSession,quality:"standard"})
         // Match the worker's bounded disk cache and avoid replaying stale paths.
         if (Object.keys(playbackCache).length+count>240) playbackCache={}
         busy = buffering = true
