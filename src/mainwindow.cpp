@@ -158,6 +158,7 @@
 #include "CharacterGen/CharacterController.h"
 #include "MotionGraphManager.h"
 #include "ImageTo3D/MeshGenController.h"
+#include "ImageTo3D/ImageSourceController.h"
 #include "ImageTo3D/ShapeGuide.h"
 #include "Mocap/MocapController.h"
 #include "MorphAnimationManager.h"
@@ -481,6 +482,10 @@ void registerEditorQmlTypes()
     qmlRegisterSingletonType<IsometricSpritesController>("PropertiesPanel", 1, 0, "IsometricSpritesController",
         [](QQmlEngine* engine, QJSEngine*) -> QObject* {
             return IsometricSpritesController::qmlInstance(engine, nullptr);
+        });
+    qmlRegisterSingletonType<ImageSourceController>("PropertiesPanel", 1, 0, "ImageSourceController",
+        [](QQmlEngine* engine, QJSEngine* js) -> QObject* {
+            return ImageSourceController::create(engine, js);
         });
     qmlRegisterSingletonType<MeshGenController>("MaterialEditorQML", 1, 0, "MeshGenController",
         [](QQmlEngine* engine, QJSEngine* js) -> QObject* {
@@ -821,6 +826,7 @@ MainWindow::~MainWindow()
         CharacterController::kill();
         MotionGraphManager::kill();
         MeshGenController::kill();
+        ImageSourceController::kill();
         MocapController::kill();
         MeshDepthRenderer::shutdown();
         MeshValidator::kill();

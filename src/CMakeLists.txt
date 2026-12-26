@@ -275,6 +275,11 @@ CharacterGen/Eyelashes.cpp
 CharacterGen/LidClose.cpp
 CharacterGen/MouthMorphRepair.cpp
 CharacterGen/Clothing.cpp
+CharacterGen/PhotoAppearance.cpp
+CharacterGen/PhotoCharacter.cpp
+CharacterGen/MouthFit.cpp
+CharacterGen/BodyShape.cpp
+CharacterGen/Proportions.cpp
 CharacterGen/CharacterCLI.cpp
 DNA/DnaScene.cpp
 DNA/DnaCLI.cpp
@@ -349,6 +354,7 @@ ImageTo3D/ShapeGuideScene.cpp
 ImageTo3D/Trellis2Predictor.cpp
 ImageTo3D/MeshGenBuilder.cpp
 ImageTo3D/MeshGenController.cpp
+ImageTo3D/ImageSourceController.cpp
 ImageTo3D/BackgroundRemover.cpp
 ImageTo3D/ImageCaptioner.cpp
 PbrMapSynth.cpp
@@ -705,6 +711,7 @@ ModelTurntableRenderer.h
 ModelIsometricRenderer.h
 IsometricSpritesController.h
 ImageTo3D/MeshGenController.h
+ImageTo3D/ImageSourceController.h
 EditableMesh.h
 EditModeController.h
 EditorModeController.h

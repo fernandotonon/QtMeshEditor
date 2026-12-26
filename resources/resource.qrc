@@ -21,6 +21,9 @@
         <file>spring.png</file>
         <file>scale.png</file>
     </qresource>
+    <qresource prefix="/character">
+        <file>face_landmark_fit.bin</file>
+    </qresource>
     <!-- QtMesh Games showcase thumbnails (384x216, from games.qtmesh.dev) for the
          Welcome / About screens. Compiled in so the screens work offline. -->
     <qresource prefix="/ecosystem">
