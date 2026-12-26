@@ -18,7 +18,7 @@ namespace MeshWrapScene {
 
 struct Report {
     double meanResidualPct = 0, maxResidualPct = 0;
-    int vertices = 0, weldedVertices = 0;
+    int vertices = 0, weldedVertices = 0, divergedVertices = 0;
 };
 
 // Three-phase API so a GUI can run the (seconds-long) fit on a worker thread: prepare() and commit()
@@ -32,6 +32,10 @@ struct Job {
     Ogre::Matrix4 sourceWorld;
 };
 bool prepare(Ogre::Entity* source, Ogre::Entity* target, Job& job, QString* error);
+// Source side only (job.tgtV/tgtF are left for the caller, e.g. a generated variant).
+bool prepareSource(Ogre::Entity* source, Job& job, QString* error);
+// Put the source's positions/normals back to what prepare*() read (after a non-undoable commit).
+bool restore(Ogre::Entity* source, const Job& job, QString* error);
 MeshWrap::Result compute(const Job& job, const MeshWrap::Options& opts);
 bool commit(Ogre::Entity* source, const Job& job, const MeshWrap::Result& r, bool undoable,
             Report* report, QString* error);

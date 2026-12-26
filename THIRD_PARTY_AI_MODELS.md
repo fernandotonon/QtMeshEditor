@@ -133,6 +133,18 @@ For a one-page overview of every model and what it does in the app, see
   `scripts/upload-triposr-models.sh`). First use downloads them; if ever absent the
   feature reports a clean "not yet hosted" state (no crash) — the RigNet precedent.
 
+## TripoSG VAE encoder — mesh variants (epic #845, Slice A #846)
+
+- **Model:** the encoder half (`encoder.*` + `quant.*`, 125 tensors) of the TripoSG shape VAE, from the
+  checkpoint already used by the TripoSG backend: https://huggingface.co/VAST-AI/TripoSG — code and
+  weights **MIT** (VAST-AI-Research). Exported by `scripts/export-triposg-encoder-onnx.py` (offline dev tool,
+  not shipped) to `triposg_vae_encoder.onnx` (~110 MB, fp32, no new weights beyond the MIT checkpoint).
+- **Use:** encodes a surface point cloud of an existing mesh into the latent the flow model denoises
+  (`qtmesh variants`, MCP `generate_mesh_variants`, Inspector "AI: Variations"). Local only.
+- **Hosting:** `triposg/triposg_vae_encoder.onnx` in the models repo (same overrides as the other TripoSG
+  graphs: `QTMESH_TRIPOSG_MODEL_BASE_URL`, `QTMESH_TRIPOSG_NO_DOWNLOAD`). Pending upload; sha256
+  `d17dd742d19da63d1260576b485779bd994c31fdf677545e462f84d6d1917926`.
+
 ## TripoSplat — image-to-3D Gaussian splats (native ONNX backend)
 
 - **Model:** VAST-AI TripoSplat — *"Generative 3D Gaussians with Learned

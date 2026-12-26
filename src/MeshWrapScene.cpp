@@ -61,6 +61,32 @@ bool prepare(Ogre::Entity* source, Ogre::Entity* target, Job& job, QString* erro
     return true;
 }
 
+bool prepareSource(Ogre::Entity* source, Job& job, QString* error)
+{
+    auto fail = [&](const QString& m) { if (error) *error = m; return false; };
+    if (!source) return fail(QStringLiteral("no source entity"));
+    EditableMesh sm;
+    if (!sm.loadFromEntity(source)) return fail(QStringLiteral("could not read the source mesh"));
+    job.sourceWorld = worldOf(source);
+    Flat s = flatten(sm, job.sourceWorld);
+    job.srcV = std::move(s.v); job.srcF = std::move(s.f);
+    job.sourceName = source->getName();
+    job.meshIdentity = source->getMesh().get();
+    job.rest.clear(); job.restNormals.clear();
+    for (const auto& sub : sm.subMeshes()) {
+        std::vector<Ogre::Vector3> a, n;
+        for (const auto& v : sub.vertices) { a.push_back(v.position); n.push_back(v.normal); }
+        job.rest.push_back(std::move(a)); job.restNormals.push_back(std::move(n));
+    }
+    return true;
+}
+
+bool restore(Ogre::Entity* source, const Job& job, QString* error)
+{
+    return LatticeCmd::writePositionsToEntity(source->getName(), job.rest, &job.restNormals,
+                                              /*recomputeNormals=*/false, job.meshIdentity ? static_cast<const Ogre::Mesh*>(job.meshIdentity) : nullptr, error);
+}
+
 MeshWrap::Result compute(const Job& job, const MeshWrap::Options& opts)
 {
     return MeshWrap::wrap(job.srcV, job.srcF, job.tgtV, job.tgtF, opts);
@@ -100,7 +126,7 @@ bool commit(Ogre::Entity* source, const Job& job, const MeshWrap::Result& r, boo
     }
     if (report) {
         report->meanResidualPct = r.meanResidualPct; report->maxResidualPct = r.maxResidualPct;
-        report->vertices = int(k); report->weldedVertices = r.weldedVertices;
+        report->vertices = int(k); report->weldedVertices = r.weldedVertices; report->divergedVertices = r.divergedVertices;
     }
     return true;
 }

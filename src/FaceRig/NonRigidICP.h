@@ -51,6 +51,12 @@ struct NricpOptions {
     // annealed stiffness weights (high = rigid, low = free); ~3 inner iters each
     std::vector<double> stiffness = {50, 20, 8, 3, 1, 0.5};
     int itersPerLevel = 3;
+    // Broad-phase candidates per vertex (nearest triangle CENTROIDS) before the exact point-triangle test.
+    // 4 suits a face mesh; meshes with very uneven triangle sizes (cloth, hats) want 16+.
+    int candidates = 4;
+    // Seed the CG solve with the affine that reproduces the current positions (see the .cpp). Off by
+    // default: the face-rig anneal was tuned with the legacy seed.
+    bool exactWarmStart = false;
     int cgIters = 400;           // CG cap per axis solve
     double cgTol = 1e-6;
     // Optional landmark anchors (template vertex → user position). Added as

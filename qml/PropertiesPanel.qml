@@ -994,6 +994,17 @@ Rectangle {
                 Component.onCompleted: content = latticeDeformComponent
             }
 
+            // ---- AI: Variations (#845/#848, Object mode) ----
+            CollapsibleSection {
+                title: "AI: Variations"
+                sectionVisible: root.modeToolSectionVisible(
+                    EditorModeController.ObjectMode,
+                    VariantsController.hasSelection && VariantsController.available)
+                expanded: false
+
+                Component.onCompleted: content = variantsComponent
+            }
+
             // ---- Wrap to Target (#845/#849, Object mode) ----
             CollapsibleSection {
                 title: "Wrap to Target"
@@ -9919,6 +9930,139 @@ Rectangle {
                 activeFocusOnPress: true
                 cursorVisible: false
                 persistentSelection: true
+            }
+        }
+    }
+
+    Component {
+        id: variantsComponent
+
+        Column {
+            id: variantsContent
+            width: parent ? parent.width : 200
+            padding: 8
+            spacing: 6
+            property int count: 4
+            property real strength: 0.4
+            property int steps: 25
+
+            Text {
+                width: parent.width - 16
+                wrapMode: Text.WordWrap
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+                text: "Generate variations of the selected mesh. Each variant keeps the pose and overall "
+                    + "shape but changes details. Variants appear next to the original (geometry only); "
+                    + "use Wrap to Target to give one the original's UVs, skin weights and rig."
+            }
+            Row {
+                spacing: 6
+                Text { text: "Variants:"; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                Slider {
+                    width: 100; from: 1; to: 12; stepSize: 1
+                    value: variantsContent.count
+                    onMoved: variantsContent.count = Math.round(value)
+                }
+                Text { text: variantsContent.count; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+            }
+            Row {
+                spacing: 6
+                Text { text: "Strength:"; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                Slider {
+                    width: 100; from: 0.2; to: 0.8; stepSize: 0.05
+                    value: variantsContent.strength
+                    onMoved: variantsContent.strength = value
+                }
+                Text {
+                    text: variantsContent.strength.toFixed(2) + (variantsContent.strength < 0.35 ? " subtle"
+                          : variantsContent.strength < 0.6 ? " clear" : " wild")
+                    color: PropertiesPanelController.textColor; font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+            Row {
+                spacing: 6
+                Text { text: "Seed:"; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                TextField {
+                    id: variantsSeed
+                    width: 80; height: 24
+                    text: "42"
+                    inputMethodHints: Qt.ImhDigitsOnly
+                    validator: IntValidator { bottom: 0; top: 2147483647 }
+                    font.pixelSize: 11
+                }
+            }
+
+            Rectangle {
+                id: variantsBtn
+                property bool clickEnabled: !VariantsController.busy
+                width: Math.min(parent ? parent.width - 16 : 200, variantsBtnLabel.implicitWidth + 20)
+                height: 26
+                radius: 3
+                opacity: clickEnabled ? 1.0 : 0.45
+                color: variantsBtnMa.containsMouse && clickEnabled
+                    ? PropertiesPanelController.highlightColor : PropertiesPanelController.headerColor
+                border.color: PropertiesPanelController.borderColor
+                border.width: 1
+                Text {
+                    id: variantsBtnLabel
+                    anchors.centerIn: parent
+                    text: "Generate Variants"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                }
+                MouseArea {
+                    id: variantsBtnMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: variantsBtn.clickEnabled
+                    cursorShape: variantsBtn.clickEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: {
+                        variantsFeedback.text = ""
+                        VariantsController.generate(variantsContent.count, variantsContent.strength,
+                                                    parseInt(variantsSeed.text || "42"), variantsContent.steps, 192)
+                    }
+                }
+            }
+
+            Column {
+                visible: VariantsController.busy
+                width: parent.width - 16
+                spacing: 4
+                Text { text: VariantsController.progressLabel; color: PropertiesPanelController.textColor; font.pixelSize: 11 }
+                Rectangle {
+                    width: parent.width; height: 6; radius: 3
+                    color: PropertiesPanelController.headerColor
+                    Rectangle {
+                        width: parent.width * Math.max(0, Math.min(1, VariantsController.progressFraction))
+                        height: parent.height; radius: 3
+                        color: PropertiesPanelController.highlightColor
+                    }
+                }
+                Rectangle {
+                    width: variantsCancelLabel.implicitWidth + 14; height: 22; radius: 3
+                    color: PropertiesPanelController.headerColor
+                    border.color: PropertiesPanelController.borderColor
+                    Text { id: variantsCancelLabel; anchors.centerIn: parent; text: "Cancel"; color: PropertiesPanelController.textColor; font.pixelSize: 11 }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: VariantsController.cancel() }
+                }
+            }
+
+            Text {
+                id: variantsFeedback
+                width: parent.width - 16
+                wrapMode: Text.WordWrap
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+                text: ""
+            }
+
+            Connections {
+                target: VariantsController
+                function onFinished(status, isError) {
+                    variantsFeedback.color = isError ? toolColors.errorText : toolColors.readyText
+                    variantsFeedback.text = status
+                }
             }
         }
     }

@@ -79,6 +79,28 @@ Result wrap(const std::vector<float>& srcV, const std::vector<int>& srcF,
     if (uf.empty()) { r.error = "source mesh has no usable triangles after welding"; return r; }
     r.weldedVertices = int(w.uniqueV.size() / 3);
 
+    // Rigid pre-align by bounding box (centre + diagonal scale). NRICP's own pre-align matches vertex
+    // CENTROIDS, which differ between the welded source and the unwelded target even for identical
+    // meshes (different vertex multiplicity), starting the fit visibly off.
+    std::vector<float> start = w.uniqueV;
+    if (opts.rigidAlign) {
+        auto bbox = [](const std::vector<float>& v, double mn[3], double mx[3]) {
+            for (int a = 0; a < 3; ++a) { mn[a] = 1e30; mx[a] = -1e30; }
+            for (size_t i = 0; i + 2 < v.size(); i += 3)
+                for (int a = 0; a < 3; ++a) { mn[a] = std::min(mn[a], double(v[i+a])); mx[a] = std::max(mx[a], double(v[i+a])); }
+        };
+        double smn[3], smx[3], tmn[3], tmx[3];
+        bbox(start, smn, smx); bbox(tgtV, tmn, tmx);
+        auto diag = [](const double* a, const double* b) {
+            return std::sqrt((b[0]-a[0])*(b[0]-a[0]) + (b[1]-a[1])*(b[1]-a[1]) + (b[2]-a[2])*(b[2]-a[2]));
+        };
+        const double sd = diag(smn, smx), td = diag(tmn, tmx);
+        const double sc = sd > 1e-12 ? td / sd : 1.0;
+        for (size_t i = 0; i + 2 < start.size(); i += 3)
+            for (int a = 0; a < 3; ++a)
+                start[i+a] = float((start[i+a] - 0.5*(smn[a]+smx[a])) * sc + 0.5*(tmn[a]+tmx[a]));
+    }
+
     FaceRig::NricpOptions no;
     const int steps = std::max(1, opts.stiffnessSteps);
     no.stiffness.clear();
@@ -87,7 +109,9 @@ Result wrap(const std::vector<float>& srcV, const std::vector<int>& srcF,
         no.stiffness.push_back(opts.startStiffness * std::pow(opts.endStiffness / opts.startStiffness, t));
     }
     no.itersPerLevel = std::max(1, opts.itersPerLevel);
-    no.skipPrealign = !opts.rigidAlign;
+    no.candidates = 24;
+    no.exactWarmStart = true;
+    no.skipPrealign = true;   // aligned above
     no.landmarkWeight = opts.landmarkWeight;
     for (const auto& lm : opts.landmarks) {
         if (lm.sourceVertex < 0 || size_t(lm.sourceVertex) >= w.toUnique.size()) {
@@ -102,13 +126,48 @@ Result wrap(const std::vector<float>& srcV, const std::vector<int>& srcF,
 
     FaceRig::NricpProgressFn prog;
     if (opts.progress) prog = [&](int a, int b) { return opts.progress(a, b); };
-    const FaceRig::NricpResult fr = FaceRig::fit(w.uniqueV, uf, tgtV, tgtF, no, prog);
+    const FaceRig::NricpResult fr = FaceRig::fit(start, uf, tgtV, tgtF, no, prog);
     if (!fr.ok) { r.error = "non-rigid fit did not converge (cancelled or degenerate meshes)"; return r; }
+
+    // Vertices whose affine solve diverged come back non-finite. Fill them from their good
+    // neighbours (repeated averaging over the triangle graph) so a few bad vertices never punch holes.
+    std::vector<float> fitted = fr.fitted;
+    {
+        const size_t nu = fitted.size() / 3;
+        std::vector<char> bad(nu, 0);
+        for (size_t i = 0; i < nu; ++i)
+            bad[i] = !(std::isfinite(fitted[i*3]) && std::isfinite(fitted[i*3+1]) && std::isfinite(fitted[i*3+2]));
+        for (size_t i = 0; i < nu; ++i) r.divergedVertices += bad[i];
+        for (int pass = 0; pass < 60 && r.divergedVertices > 0; ++pass) {
+            std::vector<double> acc(nu * 3, 0.0);
+            std::vector<int> cnt(nu, 0);
+            for (size_t t = 0; t + 2 < uf.size(); t += 3)
+                for (int a = 0; a < 3; ++a) {
+                    const size_t va = size_t(uf[t + a]);
+                    if (!bad[va]) continue;
+                    for (int b = 0; b < 3; ++b) {
+                        const size_t vb = size_t(uf[t + b]);
+                        if (a == b || bad[vb]) continue;
+                        for (int k = 0; k < 3; ++k) acc[va*3+k] += fitted[vb*3+k];
+                        ++cnt[va];
+                    }
+                }
+            bool any = false;
+            for (size_t i = 0; i < nu; ++i)
+                if (bad[i] && cnt[i] > 0) {
+                    for (int k = 0; k < 3; ++k) fitted[i*3+k] = float(acc[i*3+k] / cnt[i]);
+                    bad[i] = 0; any = true;
+                }
+            if (!any) break;
+        }
+        for (size_t i = 0; i < nu; ++i)   // isolated leftovers: keep the source position
+            if (bad[i]) for (int k = 0; k < 3; ++k) fitted[i*3+k] = start[i*3+k];
+    }
 
     r.positions.resize(srcV.size());
     for (size_t i = 0; i < w.toUnique.size(); ++i) {
         const size_t u = size_t(w.toUnique[i]) * 3;
-        r.positions[i*3] = fr.fitted[u]; r.positions[i*3+1] = fr.fitted[u+1]; r.positions[i*3+2] = fr.fitted[u+2];
+        r.positions[i*3] = fitted[u]; r.positions[i*3+1] = fitted[u+1]; r.positions[i*3+2] = fitted[u+2];
     }
     if (fr.diag > 0) {
         r.meanResidualPct = 100.0 * fr.meanResidual / fr.diag;

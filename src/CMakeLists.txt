@@ -345,6 +345,7 @@ ImageTo3D/MeshyPredictor.cpp
 ImageTo3D/RodinPredictor.cpp
 ImageTo3D/GameReadyPresets.cpp
 ImageTo3D/TripoSGPredictor.cpp
+ImageTo3D/MeshVariants.cpp
 ImageTo3D/TripoSplatPredictor.cpp
 ImageTo3D/SplatToMesh.cpp
 ImageTo3D/Trellis2Interchange.cpp
@@ -423,6 +424,7 @@ LatticeDeformer.cpp
 MeshWrap.cpp
 MeshWrapScene.cpp
 WrapController.cpp
+VariantsController.cpp
 VertexShading.cpp
 VertexPaintOps.cpp
 VertexPalette.cpp
@@ -640,6 +642,7 @@ CinematicTrace.h
 MeshWrap.h
 MeshWrapScene.h
 WrapController.h
+VariantsController.h
 VertexShading.h
 VertexPaintOps.h
 VertexPalette.h

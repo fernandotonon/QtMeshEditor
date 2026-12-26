@@ -36,7 +36,7 @@ bool isCliSubcommand(const QString& arg)
         QStringLiteral("vat"), QStringLiteral("uv"), QStringLiteral("hdri"), QStringLiteral("light"),
         QStringLiteral("retopo"),
         QStringLiteral("skin"), QStringLiteral("rig"), QStringLiteral("facerig"),
-        QStringLiteral("segment"), QStringLiteral("lattice"), QStringLiteral("wrap"), QStringLiteral("submesh"),
+        QStringLiteral("segment"), QStringLiteral("lattice"), QStringLiteral("wrap"), QStringLiteral("variants"), QStringLiteral("submesh"),
         QStringLiteral("generate3d"), QStringLiteral("generate-image"), QStringLiteral("canvas-plan"), QStringLiteral("canvas-pbr"),
         QStringLiteral("morph"),
         QStringLiteral("nodeanim"), QStringLiteral("ps1"), QStringLiteral("cloud"),

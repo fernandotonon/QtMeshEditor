@@ -390,6 +390,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/RodinPredictor.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/GameReadyPresets.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/TripoSGPredictor.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshVariants.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/TripoSplatPredictor.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/SplatToMesh.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/Trellis2Interchange.cpp
@@ -416,6 +417,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshWrap.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshWrapScene.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/WrapController.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/VariantsController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexShading.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPaintOps.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPalette.cpp

@@ -42,6 +42,7 @@ struct Result {
     double meanResidualPct = 0.0;  // of the target bbox diagonal
     double maxResidualPct = 0.0;
     int weldedVertices = 0;        // unique positions actually fitted
+    int divergedVertices = 0;      // fits that came back non-finite and were filled from neighbours
 };
 
 // srcV/tgtV: xyz interleaved; srcF/tgtF: triangle index triples.
