@@ -167,6 +167,52 @@ TEST(MarketplaceClient, FetchListIncludesTexturesButNotDocumentation)
     EXPECT_TRUE(MarketplaceClient::filesToFetch(d.files, "nope").isEmpty());
 }
 
+namespace {
+QByteArray makeGlb(const QByteArray& json)
+{
+    QByteArray padded = json;
+    while (padded.size() % 4) padded.append(' ');
+    const auto le32 = [](quint32 v) {
+        QByteArray b(4, 0);
+        for (int i = 0; i < 4; ++i) b[i] = char((v >> (8 * i)) & 0xff);
+        return b;
+    };
+    QByteArray out = "glTF" + le32(2) + le32(quint32(20 + padded.size()));
+    out += le32(quint32(padded.size())) + "JSON" + padded;
+    return out;
+}
+} // namespace
+
+TEST(MarketplaceClient, ReferencedNamesComeFromTheModelItself)
+{
+    // The live pack's GLBs point at textures by name instead of embedding them.
+    const QByteArray glb = makeGlb(R"({"images":[{"uri":"tex_diffuse.png"},
+        {"uri":"sub/dir/Tex%20Normal.png"},{"uri":"data:image/png;base64,AAAA"},
+        {"bufferView":3,"mimeType":"image/png"}],"buffers":[{"uri":"mesh.bin"},{"byteLength":4}]})");
+    EXPECT_EQ(MarketplaceClient::referencedFileNames(glb, "glb"),
+              (QStringList{"tex_diffuse.png", "Tex Normal.png", "mesh.bin"}));
+    EXPECT_TRUE(MarketplaceClient::referencedFileNames("not a glb at all....", "glb").isEmpty());
+
+    const QByteArray mat = "material m { texture_unit { texture a_diffuse.png 10 }\n"
+                           " texture_unit { texture C:\\\\x\\\\b_normal.PNG } }";
+    EXPECT_EQ(MarketplaceClient::referencedFileNames(mat, "material"),
+              (QStringList{"a_diffuse.png", "b_normal.PNG"}));
+}
+
+TEST(MarketplaceClient, ReferencedNamesPullTheirListingFilesOnly)
+{
+    const auto d = MarketplaceClient::parseDetail(R"({"listing":{"id":"1","slug":"p","ownerSlug":"o",
+      "files":[
+       {"id":"m","name":"door.glb","role":"model","extension":"glb","sizeBytes":1},
+       {"id":"t1","name":"qtmesh_gen3d_7_diffuse.png","role":"texture","extension":"png","sizeBytes":1},
+       {"id":"t2","name":"qtmesh_gen3d_8_diffuse.png","role":"texture","extension":"png","sizeBytes":1},
+       {"id":"o","name":"other.glb","role":"model","extension":"glb","sizeBytes":1}]}})");
+    ASSERT_TRUE(d.ok);
+    EXPECT_EQ(MarketplaceClient::idsForNames(d.files, {"QTMESH_GEN3D_7_DIFFUSE.PNG", "other.glb"}, {}),
+              (QStringList{"t1"}));  // case-insensitive; never pulls another model
+    EXPECT_TRUE(MarketplaceClient::idsForNames(d.files, {"qtmesh_gen3d_7_diffuse.png"}, {"t1"}).isEmpty());
+}
+
 TEST(MarketplaceClient, PackListingsOnlyFetchTheModelsOwnFiles)
 {
     // Shape of the live "doors & gates" pack: many GLBs, one .material each,

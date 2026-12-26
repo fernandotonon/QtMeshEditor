@@ -10,6 +10,8 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -340,6 +342,76 @@ QStringList MarketplaceClient::filesToFetch(const QList<File>& files, const QStr
     return ids;
 }
 
+QStringList MarketplaceClient::referencedFileNames(const QByteArray& data, const QString& extension)
+{
+    QStringList names;
+    const auto addLeaf = [&names](const QString& raw) {
+        if (raw.isEmpty() || raw.startsWith(QLatin1String("data:"), Qt::CaseInsensitive))
+            return;
+        const QString leaf = QUrl::fromPercentEncoding(raw.toUtf8())
+                                 .section(QLatin1Char('/'), -1).section(QLatin1Char('\\'), -1).trimmed();
+        if (!leaf.isEmpty() && !names.contains(leaf, Qt::CaseInsensitive))
+            names << leaf;
+    };
+
+    const QString ext = extension.toLower();
+    if (ext == QLatin1String("glb") || ext == QLatin1String("gltf")) {
+        QByteArray json = data;
+        if (ext == QLatin1String("glb")) {
+            // 12-byte header, then the first chunk (JSON): length, type, payload.
+            if (data.size() < 20 || data.left(4) != "glTF")
+                return names;
+            const auto u32 = [&data](int off) {
+                return quint32(quint8(data[off])) | (quint32(quint8(data[off + 1])) << 8)
+                     | (quint32(quint8(data[off + 2])) << 16) | (quint32(quint8(data[off + 3])) << 24);
+            };
+            const quint32 len = u32(12);
+            if (qint64(20) + len > data.size())
+                return names;
+            json = data.mid(20, int(len));
+        }
+        const QJsonObject root = QJsonDocument::fromJson(json).object();
+        for (const char* key : {"images", "buffers"}) {
+            const QJsonArray arr = root.value(QLatin1String(key)).toArray();
+            for (const QJsonValue& v : arr)
+                addLeaf(v.toObject().value(QStringLiteral("uri")).toString());
+        }
+        return names;
+    }
+
+    if (ext == QLatin1String("material") || ext == QLatin1String("mtl")
+        || ext == QLatin1String("json")) {
+        static const QRegularExpression re(
+            QStringLiteral("([^\\s\"'/\\\\]+\\.(?:png|jpe?g|tga|bmp|webp|dds|tiff?|exr|hdr|ktx2?))"),
+            QRegularExpression::CaseInsensitiveOption);
+        auto it = re.globalMatch(QString::fromUtf8(data));
+        while (it.hasNext())
+            addLeaf(it.next().captured(1));
+    }
+    return names;
+}
+
+QStringList MarketplaceClient::idsForNames(const QList<File>& files, const QStringList& names,
+                                           const QStringList& skipIds)
+{
+    QStringList ids;
+    for (const File& f : files) {
+        if (skipIds.contains(f.id) || ids.contains(f.id))
+            continue;
+        if (f.role != QLatin1String("texture") && f.role != QLatin1String("material")
+            && f.role != QLatin1String("sidecar"))
+            continue;
+        const QString leaf = safeFileName(f.name);
+        for (const QString& n : names) {
+            if (leaf.compare(n, Qt::CaseInsensitive) == 0) {
+                ids << f.id;
+                break;
+            }
+        }
+    }
+    return ids;
+}
+
 QString MarketplaceClient::safeFileName(const QString& name)
 {
     QString out = name;
@@ -524,9 +596,11 @@ MarketplaceClient::DownloadResult MarketplaceClient::downloadAsset(const QString
         QStringLiteral("marketplace download start %1/%2 (%3 files)")
             .arg(detail.listing.ownerSlug, detail.listing.slug).arg(ids.size()));
 
-    const int total = ids.size();
-    for (int i = 0; i < total; ++i) {
-        const QString& id = ids.at(i);
+    // `ids` grows while we go: a downloaded model / material names the textures
+    // it needs, and those are fetched too (a .glb does not have to embed them).
+    QStringList queue = ids;
+    for (int i = 0; i < queue.size(); ++i) {
+        const QString id = queue.at(i);
         const File* file = nullptr;
         for (const File& f : detail.files) {
             if (f.id == id)
@@ -539,7 +613,7 @@ MarketplaceClient::DownloadResult MarketplaceClient::downloadAsset(const QString
             return out;
         }
         if (progress)
-            progress(i + 1, total, file->name);
+            progress(i + 1, int(queue.size()), file->name);
 
         const QString local = dir + QLatin1Char('/') + safeFileName(file->name);
         int status = 0;
@@ -553,6 +627,16 @@ MarketplaceClient::DownloadResult MarketplaceClient::downloadAsset(const QString
         }
         if (id == mainFileId)
             out.localMainFile = local;
+
+        if (file->role == QLatin1String("texture"))
+            continue;
+        QFile fh(local);
+        if (!fh.open(QIODevice::ReadOnly))
+            continue;
+        // A model can be large; only its header/JSON is needed, but reading the
+        // file once keeps this simple (the cap stops a hostile giant text file).
+        const QByteArray bytes = fh.read(256LL * 1024 * 1024);
+        queue << idsForNames(detail.files, referencedFileNames(bytes, file->extension), queue);
     }
 
     // Keep the licence with the files: a CC-BY asset used a year later still

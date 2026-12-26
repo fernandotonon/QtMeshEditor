@@ -118,6 +118,16 @@ public:
     /// @p mainFileId followed by the texture/material/sidecar files it needs.
     static QStringList filesToFetch(const QList<File>& files, const QString& mainFileId);
 
+    /// Names of the files a model / material points at: glTF `images[].uri` and
+    /// `buffers[].uri` (a .glb does not have to embed its textures), and image
+    /// names inside .material / .mtl text. Leaf names, no data: URIs.
+    static QStringList referencedFileNames(const QByteArray& data, const QString& extension);
+
+    /// Ids of listing files (texture/material/sidecar role) whose leaf name is
+    /// one of @p names (case-insensitive) and not already in @p skipIds.
+    static QStringList idsForNames(const QList<File>& files, const QStringList& names,
+                                   const QStringList& skipIds);
+
     /// Cache folder `<root>/<owner>/<slug>`; slugs are sanitised so a hostile
     /// listing cannot write outside @p root.
     static QString cacheDirFor(const QString& ownerSlug, const QString& slug,
