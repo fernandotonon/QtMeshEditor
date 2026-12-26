@@ -1,7 +1,7 @@
-# AI models used in QtMesh Editor
+# AI models used in QtMesh Platform
 
 An at-a-glance index of every AI model (and model-like asset) the project uses:
-what it is, what it does inside QtMesh Editor, and under what licence.
+what it is, what it does inside QtMesh Platform, and under what licence.
 
 - **Nothing is bundled in the binary.** Models download on first use (or from
   *AI Model Settings*) into `<AppData>/ai_models/…`, unless noted. Most are
@@ -21,6 +21,18 @@ GGUF), **stable-diffusion.cpp** (`ENABLE_STABLE_DIFFUSION`), **trellis.cpp**
 (out-of-process helper) and a Python sidecar for the TRELLIS.2 CUDA path.
 
 ---
+
+## Studio video generation
+
+In **AI Model Settings → QtMesh Models → Video generation**, choose a package individually or confirm installation when you first generate a take. Packages use `<AppData>/studio/models` or `QTMESH_STUDIO_MODELS`. See [installation, license links, hardware notes and presets](studio/video.md#local-model-storage).
+
+| Model | Download | Terms |
+| --- | ---: | --- |
+| Wan 2.2 TI2V 5B Q4 | 8.5 GB | Apache-2.0 |
+| LTX 2.3 Dev 22B | 28.1 GB | LTX-2 Community and Gemma terms |
+| MiniMax H3 FL2VA | 42.8 GB | MiniMax-H3 Community |
+
+Download sizes exclude inference working space. LTX and MiniMax H3 have not been validated end to end on the development Mac.
 
 ## 1. Image / text → 3D mesh
 

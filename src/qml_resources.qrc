@@ -8,6 +8,7 @@
     <file alias="ThemedMenuSeparator.qml">../qml/menus/ThemedMenuSeparator.qml</file>
   </qresource>
   <qresource prefix="/MaterialEditorQML">
+    <file alias="VideoInstallDialog.qml">../qml/VideoInstallDialog.qml</file>
     <file alias="EditorPalette.qml">../qml/EditorPalette.qml</file>
     <file alias="WorkflowCanvas.qml">../qml/WorkflowCanvas.qml</file>
     <file alias="MaterialEditorWindow.qml">../qml/MaterialEditorWindow.qml</file>
@@ -60,6 +61,7 @@
     <file alias="GradientRampEditor.qml">../qml/GradientRampEditor.qml</file>
   </qresource>
   <qresource prefix="/ModeBar">
+    <file alias="VideoInstallDialog.qml">../qml/VideoInstallDialog.qml</file>
     <file alias="EditorPalette.qml">../qml/EditorPalette.qml</file>
     <file alias="ThemedComboBox.qml">../qml/ThemedComboBox.qml</file>
     <file alias="PS1Session.qml">../qml/PS1Session.qml</file>

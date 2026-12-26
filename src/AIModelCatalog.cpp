@@ -1,4 +1,5 @@
 #include "AIModelCatalog.h"
+#include "StudioModelLibrary.h"
 #include "ImageTo3D/TripoSplatPredictor.h"
 #include "AppStorage.h"
 
@@ -47,6 +48,12 @@ QString sourceForModelId(const QString& id)
         return QStringLiteral("huggingface");
     return QStringLiteral("bundled");
 }
+}
+
+QObject *AIModelCatalog::videoLibrary()
+{
+    static auto *library = new StudioModelLibrary(this);
+    return library;
 }
 
 AIModelCatalog* AIModelCatalog::instance()

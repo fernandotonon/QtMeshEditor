@@ -13,6 +13,7 @@ class AIModelCatalog : public QObject
     QML_SINGLETON
 
     Q_PROPERTY(QVariantList models READ models NOTIFY modelsChanged)
+    Q_PROPERTY(QObject* videoLibrary READ videoLibrary CONSTANT)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString activeModelId READ activeModelId NOTIFY activeModelChanged)
     Q_PROPERTY(QString activeModelName READ activeModelName NOTIFY activeModelChanged)
@@ -22,6 +23,7 @@ public:
     static AIModelCatalog* instance();
     static AIModelCatalog* qmlInstance(QQmlEngine* engine, QJSEngine* scriptEngine);
 
+    QObject *videoLibrary();
     QVariantList models() const;
     bool busy() const { return m_busy; }
     QString activeModelId() const { return m_activeModelId; }
