@@ -35,6 +35,12 @@ Dialog {
     readonly property color pendingFill: systemColors.pendingFill
     readonly property color errorText: systemColors.errorText
 
+    readonly property var videos: AIModelCatalog.videoLibrary
+    VideoInstallDialog {
+        id: videoInstall
+        onAccepted: aiSettingsDialog.videos.install(packageInfo.id)
+    }
+
     property string pendingDeleteModelId: ""
     property string pendingDeleteModelName: ""
     property string pendingDeleteLlmFile: ""
@@ -168,7 +174,7 @@ Dialog {
             background: Rectangle { color: panelColor }
             SettingsTab { text: qsTr("Models") }
             SettingsTab { text: qsTr("Download") }
-            SettingsTab { text: qsTr("QtMesh Editor Models"); width: implicitWidth + 12 }
+            SettingsTab { text: qsTr("QtMesh Models"); width: implicitWidth + 12 }
             SettingsTab { text: qsTr("Settings") }
             SettingsTab {
                 text: qsTr("Image Models")
@@ -439,7 +445,79 @@ Dialog {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: "QtMesh Editor Models"
+                                text: qsTr("Video generation")
+                                font.bold: true
+                                color: textColor
+                            }
+                            SettingsButton {
+                                text: qsTr("Refresh")
+                                onClicked: aiSettingsDialog.videos.refresh()
+                            }
+                        }
+                        Repeater {
+                            model: aiSettingsDialog.videos.models
+                            delegate: Rectangle {
+                                required property var modelData
+                                objectName: "videoModel-" + modelData.id
+                                Layout.fillWidth: true
+                                implicitHeight: videoRow.implicitHeight + 20
+                                color: panelColor
+                                border.color: modelData.missing.length ? borderColor : readyText
+                                radius: 5
+                                RowLayout {
+                                    id: videoRow
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Text { text: modelData.title; font.bold: true; color: textColor }
+                                        Text {
+                                            text: modelData.license + (modelData.runtime ? "" : qsTr(" • Runtime missing"))
+                                            color: secondaryText
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+                                    SettingsButton {
+                                        text: qsTr("Folder")
+                                        onClicked: aiSettingsDialog.videos.folder(modelData.id)
+                                    }
+                                    SettingsButton {
+                                        objectName: "downloadVideo-" + modelData.id
+                                        text: modelData.missing.length ? qsTr("Download %1…").arg(modelData.downloadSize) : qsTr("Installed")
+                                        enabled: !!modelData.missing.length && !ModelDownloader.isDownloading
+                                            && !aiSettingsDialog.videos.downloading && !AIModelCatalog.busy
+                                        onClicked: videoInstall.request(modelData, false)
+                                    }
+                                }
+                            }
+                        }
+                        RowLayout {
+                            visible: !!aiSettingsDialog.videos.status
+                            Text {
+                                Layout.fillWidth: true
+                                color: textColor
+                                text: aiSettingsDialog.videos.status
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                            }
+                            SettingsButton {
+                                text: qsTr("Cancel")
+                                visible: aiSettingsDialog.videos.downloading
+                                onClicked: aiSettingsDialog.videos.cancel()
+                            }
+                        }
+                        ProgressBar {
+                            Layout.fillWidth: true
+                            visible: aiSettingsDialog.videos.downloading
+                            value: ModelDownloader.downloadProgress
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTr("Editor models")
                                 font.pointSize: 12
                                 font.bold: true
                                 color: textColor
@@ -451,7 +529,7 @@ Dialog {
                             }
                             SettingsButton {
                                 text: "Download All"
-                                enabled: !AIModelCatalog.busy
+                                enabled: !AIModelCatalog.busy && !ModelDownloader.isDownloading
                                 onClicked: AIModelCatalog.downloadAllModels()
                             }
                             SettingsButton {

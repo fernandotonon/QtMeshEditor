@@ -5,7 +5,7 @@
 #include "MeshInfoOverlay.h"
 #include "Studio/Session.h"
 #include "Studio/Preview.h"
-#include "StudioModelLibrary.h"
+#include "AIModelCatalog.h"
 #include <QActionGroup>
 #include <QCoreApplication>
 #include <QQmlContext>
@@ -32,7 +32,7 @@ void MainWindow::createWorkspaceSwitch() {
     m_studio->renderer = QCoreApplication::applicationFilePath();
     auto *context = rootContext();
     context->setContextProperty("cinematicEditor", DccToolsController::instance());
-    context->setContextProperty("studioModels", new StudioModelLibrary(this));
+    context->setContextProperty("studioModels", AIModelCatalog::instance()->videoLibrary());
     context->setContextProperty("studioPreviewAvailable", Studio::registerPreview());
     context->setContextProperty("studioSession", m_studio);
     context->setContextProperty("workspaceModules", registry.entries());

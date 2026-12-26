@@ -95,6 +95,8 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SculptController_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ModelingOps_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CameraObjects_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/RenderCore/Denoise_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/RenderCore/Volume_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/DccToolsController_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/TextMesh_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CurveObjects_test.cpp
@@ -439,6 +441,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/TextCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/SequenceCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/Cinematic.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/RenderCore/Denoise.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBoolean.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBooleanOps.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshBooleanCLI.cpp

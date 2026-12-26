@@ -342,7 +342,7 @@ TEST(CinematicScene, TraceBackendSelection)
 
 TEST(CinematicScene, LookRejectsUnsupportedOrUnboundedControls)
 {
-    for (const auto &bad : {QJsonObject{{"curve","unknown"}}, QJsonObject{{"traceBackend","invalid"}}, QJsonObject{{"fog",-1}},
+    for (const auto &bad : {QJsonObject{{"curve","unknown"}}, QJsonObject{{"traceBackend","invalid"}}, QJsonObject{{"traceDenoise","svgf"}}, QJsonObject{{"fog",-1}},
                             QJsonObject{{"contrast",1.51}}, QJsonObject{{"bounce",3.1}}, QJsonObject{{"reflections",-1}},
                             QJsonObject{{"shutter",1.01}}, QJsonObject{{"environment","not-local.hdr"}},
                             QJsonObject{{"keyDirection",QJsonArray{0,0,0}}}}) {

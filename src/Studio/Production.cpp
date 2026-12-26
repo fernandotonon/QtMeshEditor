@@ -507,7 +507,8 @@ QString generate(const Request &request, QJsonObject &doc, int index, const Exec
         {"thumbnail", reference(request.document, thumbnail)},
         {"source", textOnly ? QJsonValue("") : shot["source"]},
         {"motion", choice.isEmpty() ? shot["motion"] : QJsonValue("Generated")},
-        {"generation", provenance}, {"negativePrompt", shot["negativePrompt"]},
+        {"generation", provenance},
+        {"negativePrompt", provenance.value("negativePrompt").toString(shot["negativePrompt"].toString())},
         {"provider", provider}, {"renderer", renderer}, {"canvas", shot["canvas"]}, {"prompt", shot["prompt"]}, {"camera", shot["camera"]},
         {"trim", shot["trim"]}, {"settings", doc["settings"]}, {"seconds", shot["seconds"]},
         {"sourceModified", file.lastModified().toUTC().toString(Qt::ISODate)}, {"created", timestamp()}});

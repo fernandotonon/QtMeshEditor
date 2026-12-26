@@ -13,6 +13,8 @@
 #include <QImage>
 #include <QJsonObject>
 #include "RenderCore/TraceBackend.h"
+#include "RenderCore/Denoise.h"
+#include "RenderCore/Volume.h"
 #include <stdexcept>
 #include <atomic>
 #include <array>
@@ -92,7 +94,7 @@ class TraceScene {
         return rgb(faces[face].getColourAt(pixel(u),pixel(v),0))*skyScale;
     }
     struct Sample {
-        V light=V::ZERO,normal=V::ZERO;
+        V light=V::ZERO,normal=V::ZERO,albedo=V::ZERO;  // albedo: path-mode denoiser guide
         float distance=0;
         int surface=-1;
         bool filter=false;  // false: a single deterministic ray, keep it sharp
@@ -229,8 +231,18 @@ class TraceScene {
         const float alignment=std::abs(to.dotProduct(e.crossProduct(f).normalisedCopy()));
         // The surface-to-emitter segment crosses the medium like a lamp's
         // shadow ray, so it gets the same transmittance.
-        const float transmittance=density>0 ? std::exp(-density*dist) : 1.f;
-        return color*(transmittance*cosine*alignment*cumulative.back()/(3.14159265f*dist*dist*luminance(color)));
+        const float shadow=transmittance(origin,to,dist,rng);
+        return color*(shadow*cosine*alignment*cumulative.back()/(3.14159265f*dist*dist*luminance(color)));
+    }
+
+    Ogre::Vector2 uvAt(const Hit &hit) const {
+        auto i=indices.data()+hit.face*3;
+        return vertices[i[0]].uv*(1-hit.u-hit.v)+vertices[i[1]].uv*hit.u+vertices[i[2]].uv*hit.v;
+    }
+    static V baseAt(const Material &m,Ogre::Vector2 uv) {
+        if (!m.albedo) return m.base;
+        const V color=texel(m.albedo,uv);
+        return m.base*color*color;
     }
 
     V normalAt(const Hit &hit,V direction) const {
@@ -261,9 +273,54 @@ class TraceScene {
         return direction.dotProduct(n)>0 ? -n : n;
     }
 
-    // Isotropic single scattering. For a closed solid, require an exit through
-    // the same material before tracing the remaining shadow segment in air.
-    V scattered(V point,int solid,float extinction) const {
+    // Participating medium: the uniform scene density plus the optional grid.
+    bool mediumActive() const { return density>0 || !volume.empty(); }
+    float densityAt(V p) const { return density+volume.density(p.x,p.y,p.z); }
+    static V sphere(Random &rng) {
+        const float z=1-2*rng.next(), a=6.2831853f*rng.next(), r=std::sqrt(std::max(0.f,1-z*z));
+        return V(r*std::cos(a),r*std::sin(a),z);
+    }
+    // Distance to the next real collision in [0,limit), or limit when none.
+    // Uniform media sample it analytically (one random number, as before);
+    // with a grid, Woodcock delta tracking against the global majorant.
+    float freeFlight(V o,V d,float limit,Random &rng) const {
+        if (volume.empty()) {
+            const float t=-std::log(1-rng.next())/density;
+            return t<limit ? t : limit;
+        }
+        const float majorant=density+volume.majorant();
+        float t=0;
+        for (int step=0;step<4096;++step) {
+            t+=-std::log(1-rng.next())/majorant;
+            if (t>=limit) return limit;
+            if (rng.next()*majorant<densityAt(o+d*t)) return t;
+        }
+        return limit;
+    }
+    // Transmittance over [0,dist]: analytic for the uniform part, ratio
+    // tracking through the grid box. `uniform` false skips the uniform part
+    // (directional lights never attenuated through the scene's uniform fog).
+    float transmittance(V o,V d,float dist,Random &rng,bool uniform=true) const {
+        float T=uniform && density>0 ? std::exp(-density*dist) : 1.f;
+        if (volume.empty() || T<=0) return T;
+        const float o3[3]={o.x,o.y,o.z}, d3[3]={d.x,d.y,d.z};
+        float t0=0, t1=dist;
+        if (!volume.clip(o3,d3,t0,t1)) return T;
+        const float majorant=volume.majorant();
+        float t=t0;
+        for (int step=0;step<4096;++step) {
+            t+=-std::log(1-rng.next())/majorant;
+            if (t>=t1) break;
+            const V p=o+d*t;
+            T*=1-volume.density(p.x,p.y,p.z)/majorant;
+            if (T<1e-5f) return 0;
+        }
+        return T;
+    }
+
+    // Isotropic scattering toward the lights. For a closed solid, require an exit
+    // through the same material before tracing the remaining shadow segment in air.
+    V scattered(V point,int solid,float extinction,Random &rng) const {
         V value=V::ZERO;
         for (const auto &l:lights) {
             V to=l.directional ? -l.direction : l.position-point;
@@ -283,7 +340,11 @@ class TraceScene {
             if (tree.intersect(vec(point),vec(to),inside+eps,dist,boundary)) continue;
             const float att=l.directional ? 1.f : std::max(.001f,l.constant+dist*(l.linear+l.quadratic*dist));
             const float air=l.directional ? 0.f : dist-inside;
-            value+=l.color*(cone*std::exp(-extinction*inside-density*air)/(12.5663706f*att));
+            if (volume.empty())
+                value+=l.color*(cone*std::exp(-extinction*inside-density*air)/(12.5663706f*att));
+            else
+                value+=l.color*(cone*std::exp(-extinction*inside)
+                                *transmittance(point+to*inside,to,dist-inside,rng,!l.directional)/(12.5663706f*att));
         }
         return value;
     }
@@ -292,22 +353,37 @@ class TraceScene {
     V radiance(V origin,V dir,Hit hit,int depth,Random &rng) const {
         V throughput=V::UNIT_SCALE,result=V::ZERO;
         bool addEmission=true;
+        int mediumBounces=volumeBounces;
         for (int d=0;d<depth;++d) {
+            if (mediumActive()) {
+                // Per segment, one of two unbiased estimators. If the path may
+                // still scatter, a real collision scatters it (delta tracking:
+                // no collision means full weight to the surface). Otherwise the
+                // historic estimator: light the collision point and continue to
+                // the surface weighted by the transmittance.
+                const bool canScatter=mediumBounces>0 && d+1<depth;
+                const float t=freeFlight(origin,dir,hit.t,rng);
+                if (t<hit.t) {
+                    result+=throughput*scattered(origin+dir*t,-1,0,rng);
+                    if (canScatter) {
+                        --mediumBounces;
+                        origin+=dir*t;
+                        dir=sphere(rng);
+                        addEmission=true;
+                        if (!tree.intersect(vec(origin),vec(dir),eps,1e7f,hit)) {
+                            result+=throughput*environment(dir);
+                            break;
+                        }
+                        continue;
+                    }
+                }
+                if (!canScatter) throughput*=transmittance(origin,dir,hit.t,rng);
+            }
             const Material &m=materials[faceMaterials[hit.face]];
             const V n=normalAt(hit,dir);
-            if (density>0) {
-                const float t=-std::log(1-rng.next())/density;
-                if (t<hit.t) result+=throughput*scattered(origin+dir*t,-1,0);
-                throughput*=std::exp(-density*hit.t);
-            }
             origin+=dir*hit.t+n*eps;
-            auto i=indices.data()+hit.face*3;
-            const auto uv=vertices[i[0]].uv*(1-hit.u-hit.v)+vertices[i[1]].uv*hit.u+vertices[i[2]].uv*hit.v;
-            V base=m.base;
-            if (m.albedo) {
-                const V color=texel(m.albedo,uv);
-                base=base*color*color;
-            }
+            const auto uv=uvAt(hit);
+            const V base=baseAt(m,uv);
             const auto mr=m.packed ? texel(m.packed,uv) : V(0,m.roughness,0);
             const float glossy=std::clamp(std::max(m.reflectivity,.04f+.96f*mr.z),0.f,1.f);
             V diffuse=base*(1-glossy);
@@ -317,8 +393,26 @@ class TraceScene {
                 const V start=origin-n*(2*eps);
                 if (tree.intersect(vec(start),vec(dir),eps,1e7f,exit,hit.face)
                     && faceMaterials[exit.face]==faceMaterials[hit.face]) {
+                    const int solid=int(faceMaterials[hit.face]);
                     const float t=-std::log(1-rng.next())*m.scatter;
-                    if (t<exit.t) result+=throughput*diffuse*scattered(start+dir*t,int(faceMaterials[hit.face]),1/m.scatter)*.5f;
+                    if (t<exit.t) {
+                        // Random walk: the first event follows the view ray (the
+                        // historic single scattering), later ones scatter isotropically
+                        // and lose the base colour at each event.
+                        V p=start+dir*t, walk=V::UNIT_SCALE;
+                        result+=throughput*diffuse*scattered(p,solid,1/m.scatter,rng)*.5f;
+                        for (int step=1;step<scatterSteps;++step) {
+                            const V w=sphere(rng);
+                            Hit boundary;
+                            if (!tree.intersect(vec(p),vec(w),eps,1e7f,boundary)
+                                || int(faceMaterials[boundary.face])!=solid) break;
+                            const float s=-std::log(1-rng.next())*m.scatter;
+                            if (s>=boundary.t) break;
+                            p+=w*s;
+                            walk=walk*base;
+                            result+=throughput*diffuse*walk*scattered(p,solid,1/m.scatter,rng)*.5f;
+                        }
+                    }
                     diffuse*=.5f;
                     diffuseWeight=.5f;
                 }
@@ -341,7 +435,7 @@ class TraceScene {
                     if (alignment<l.outer) continue;
                     cone=std::min(1.f,(alignment-l.outer)/std::max(.0001f,l.inner-l.outer));
                 }
-                if (!l.directional && density>0) cone*=std::exp(-density*distance);
+                if (mediumActive()) cone*=transmittance(origin,to,distance,rng,!l.directional);
                 const float cosine=n.dotProduct(to);
                 if (cosine<=0) continue;
                 Hit blocker;
@@ -441,24 +535,26 @@ class TraceScene {
             for (auto &face:faces) for (unsigned y=0;y<width;++y) for (unsigned x=0;x<width;++x)
                 gpu.environment.push_back(pack(rgb(face.getColourAt(x,y,0)),0));
         }
+        if (gpu.volume.empty()) volume.pack(gpu.volume);  // static for the whole job
         RenderCore::Camera camera{pack(eye.position,eye.nearClip),
             pack(eye.orientation*V::NEGATIVE_UNIT_Z,eye.farClip),pack(eye.orientation*V::UNIT_X,pixel),
             pack(eye.orientation*V::UNIT_Y,float(cumulative.size())),pack(sky,skyScale),
             {uint32_t(w),uint32_t(h),uint32_t(samples),uint32_t(depth)},
-            {(full?1u:0u)|(adaptive?2u:0u),uint32_t(lights.size()),0,width},{density,0,0,0}};
+            {(full?1u:0u)|(adaptive?2u:0u),uint32_t(lights.size()),0,width},
+            {density,float(scatterSteps),float(volumeBounces),0}};
         std::vector<Pixel> output;
         std::string reason;
         auto status=accelerator->trace(gpu,camera,output,cancelled,reason);
         if (status==Status::Cancelled) return status;
         if (status!=Status::Success || output.size()!=film.size()) throw std::runtime_error(reason);
         for (size_t i=0;i<film.size();++i) {
-            auto c=output[i].colorDistance,n=output[i].normalSurface;
+            auto c=output[i].colorDistance,n=output[i].normalSurface,a=output[i].albedo;
             if (!std::isfinite(c.x+c.y+c.z+c.w+n.x+n.y+n.z+n.w) || n.w< -1 || n.w>=materials.size())
                 throw std::runtime_error("Invalid GPU sample");
             // Same rule as the kernel's sample count: a one-bounce zero-roughness
             // mirror is a single deterministic ray and must stay unfiltered.
             const bool mirror=n.w>=0 && !full && materials[size_t(n.w)].roughness<=.001f && depth==1;
-            film[i]={{c.x,c.y,c.z},{n.x,n.y,n.z},c.w,int(n.w),!mirror && samples>1};
+            film[i]={{c.x,c.y,c.z},{n.x,n.y,n.z},{a.x,a.y,a.z},c.w,int(n.w),!mirror && samples>1};
         }
         return status;
     }
@@ -468,6 +564,11 @@ class TraceScene {
 public:
     float density=0;
     bool adaptive=false,normalMaps=false,sampleLights=false;
+    RenderCore::DenoiseMethod denoiseMethod=RenderCore::DenoiseMethod::Bilateral;
+    RenderCore::VolumeGrid volume;  // optional heterogeneous medium on top of `density`
+    int scatterSteps=1;             // random-walk events inside scattering solids (1 = single)
+    int volumeBounces=0;            // medium scattering events per path (0 = single scattering)
+    bool denoiseReported=false;
     void selectBackend(QString choice) {
         const QString overrideName=qEnvironmentVariable("QTMESH_TRACE_BACKEND");
         if (!overrideName.isEmpty()) choice=overrideName;
@@ -580,7 +681,8 @@ public:
                                 if (taken>=16 && variance<tolerance*tolerance*taken*(taken-1)) break;
                             }
                         }
-                        film[y*w+x]={value/float(taken),n,hit.t,int(faceMaterials[hit.face]),count>1};
+                        film[y*w+x]={value/float(taken),n,full ? baseAt(m,uvAt(hit)) : V::ZERO,hit.t,
+                                     int(faceMaterials[hit.face]),count>1};
                     }
                 }
             };
@@ -595,28 +697,29 @@ public:
             for (auto &t:workers) t.join();
             if (stop) return false;
         }
-        // A small joint bilateral filter reduces noise without mixing adjacent
-        // objects or smearing the raster pass. Preserve one-ray mirror detail:
-        // a deterministic mirror has no noise, filtering would only blur it.
+        // Denoise the traced contribution, then composite. Every method keeps
+        // objects apart (surface id, distance, normal) and leaves deterministic
+        // one-ray mirrors sharp; "filter" is the historic small bilateral.
+        std::vector<RenderCore::DenoisePixel> guide(film.size());
+        for (size_t i=0;i<film.size();++i) {
+            const auto &s=film[i];
+            auto &g=guide[i];
+            for (int k=0;k<3;++k) { g.color[k]=s.light[k]; g.albedo[k]=s.albedo[k]; g.normal[k]=s.normal[k]; }
+            g.distance=s.distance; g.surface=s.surface; g.filter=s.filter;
+        }
+        RenderCore::DenoiseReport report;
+        if (!RenderCore::denoise(guide,w,h,denoiseMethod,{},cancelled,&report)) return false;
+        if (!denoiseReported) {
+            denoiseReported=true;
+            fprintf(stderr,"QTMESH_TRACE_DENOISE %s %s\n",RenderCore::denoiseMethodId(report.used),report.note.c_str());
+        }
         for (int y=0;y<h;++y) {
             if (y%16==0 && cancelled()) return false;
             for (int x=0;x<w;++x) {
-                const auto &a=film[y*w+x];
-                if (a.surface<0) continue;
-                const int radius=a.filter ? 2 : 0;
-                V total=V::ZERO;
-                float weight=0;
-                for (int j=std::max(0,y-radius);j<=std::min(h-1,y+radius);++j)
-                    for (int i=std::max(0,x-radius);i<=std::min(w-1,x+radius);++i) {
-                        const auto &b=film[j*w+i];
-                        if (a.surface!=b.surface || std::abs(a.distance-b.distance)>a.distance*.025f) continue;
-                        const float align=std::max(0.f,a.normal.dotProduct(b.normal));
-                        const float wgt=std::pow(align,16.f)/(1+.35f*((x-i)*(x-i)+(y-j)*(y-j)));
-                        weight+=wgt;
-                        total+=b.light*wgt;
-                    }
+                const auto &g=guide[size_t(y)*w+x];
+                if (g.surface<0) continue;
                 auto *p=pixels+y*stride+4*x;
-                for (int k=0;k<3;++k) p[k]=(full ? 0.f : p[k])+total[k]/std::max(.001f,weight);
+                for (int k=0;k<3;++k) p[k]=(full ? 0.f : p[k])+g.color[k];
             }
         }
         return true;

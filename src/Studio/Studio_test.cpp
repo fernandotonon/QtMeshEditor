@@ -286,14 +286,22 @@ TEST(StudioVideo, WanPresetsIncludeDetailAndOptionalAnchor)
     QJsonObject options{{"source", "frame.png"}, {"seconds", 1},
         {"settings", QJsonObject{{"width", 1920}, {"height", 1080}}}};
     auto params = videoParameters(wan, options);
-    EXPECT_EQ(params["width"].toInt(), 640);
-    EXPECT_EQ(params["steps"].toInt(), 20);
+    EXPECT_EQ(params["width"].toInt(), 832);
+    EXPECT_EQ(params["steps"].toInt(), 36);
+    const auto defaultArgs = videoArguments(wan, options, "clip.avi");
+    ASSERT_TRUE(defaultArgs.contains("-n"));
+    EXPECT_TRUE(defaultArgs.value(defaultArgs.indexOf("-n")+1).contains("blurry"));
+    options["generation"] = QJsonObject{{"avoidArtifacts", false}};
+    EXPECT_FALSE(videoArguments(wan, options, "clip.avi").contains("-n"));
+    options["negativePrompt"] = "custom exclusion";
+    EXPECT_EQ(videoParameters(wan, options)["negativePrompt"].toString(), "custom exclusion");
+    options.remove("negativePrompt");
     options["generation"] = QJsonObject{{"size", 832}};
     params = videoParameters(wan, options);
     EXPECT_EQ(params["tileSize"].toString(), "448x272");
     EXPECT_EQ(params["width"].toInt(), 832);
     EXPECT_EQ(params["height"].toInt(), 480);
-    EXPECT_EQ(params["steps"].toInt(), 24);
+    EXPECT_EQ(params["steps"].toInt(), 36);
     EXPECT_FALSE(videoArguments(wan, options, "clip.avi").contains("--end-img"));
     options["generation"] = QJsonObject{{"anchor", true}, {"large", false}};
     EXPECT_EQ(videoParameters(wan, options)["width"].toInt(), 384);
@@ -310,6 +318,25 @@ TEST(StudioVideo, WanPresetsIncludeDetailAndOptionalAnchor)
     EXPECT_EQ(args.value(args.indexOf("--steps")+1), "28");
     options.remove("source");
     EXPECT_FALSE(videoArguments(wan, options, "clip.avi").contains("--end-img"));
+}
+
+TEST(StudioVideo, DownloadManifestsArePinnedAndComplete)
+{
+    for (const auto &profile : videoModels()) {
+        ASSERT_FALSE(profile.weights.isEmpty());
+        QSet<QString> files;
+        for (const auto &weight : profile.weights) {
+            EXPECT_GT(weight.bytes, 0);
+            EXPECT_EQ(weight.sha256.size(), 64);
+            EXPECT_EQ(QByteArray::fromHex(weight.sha256.toLatin1()).toHex(), weight.sha256.toLatin1());
+            EXPECT_TRUE(weight.url.startsWith("https://huggingface.co/"));
+            EXPECT_EQ(weight.url.section("/resolve/", 1).section('/', 0, 0).size(), 40);
+            EXPECT_TRUE(weight.url.endsWith("/" + weight.filename));
+            EXPECT_EQ(QFileInfo(weight.filename).fileName(), weight.filename);
+            EXPECT_FALSE(files.contains(weight.filename));
+            files.insert(weight.filename);
+        }
+    }
 }
 
 TEST(StudioVideo, CompatibleProfilesAndFrameCounts)

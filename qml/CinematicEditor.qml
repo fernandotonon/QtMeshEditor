@@ -132,6 +132,9 @@ Window {
         standardButtons: Dialog.Apply | Dialog.Cancel
         property var draft: ({})
         function change(patch) { draft = Object.assign({}, draft, patch) }
+        function unset(key) { const d = Object.assign({}, draft); delete d[key]; draft = d }
+        // look.traceVolume edits keep the other grid fields.
+        function volumeChange(patch) { change({traceVolume: Object.assign({}, draft.traceVolume ?? {}, patch)}) }
         function applyLook() {
             root.edit({look: draft})
             close()
@@ -219,6 +222,19 @@ Window {
                 }
                 RowLayout {
                     visible: renderMode.currentIndex>0
+                    TextLabel { text: qsTr("Denoise") }
+                    ThemedComboBox {
+                        objectName: "cinematicTraceDenoise"
+                        Layout.fillWidth: true
+                        readonly property var methods: ["filter","auto","atrous","oidn","off"]
+                        model: [qsTr("Edge filter (default)"), qsTr("Best available"), qsTr("Wavelet (a-trous)"),
+                                qsTr("Open Image Denoise"), qsTr("Off")]
+                        currentIndex: methods.indexOf(looks.draft.traceDenoise ?? "filter")
+                        onActivated: i => looks.change({traceDenoise:methods[i]})
+                    }
+                }
+                RowLayout {
+                    visible: renderMode.currentIndex>0
                     TextLabel { text: qsTr("Samples") }
                     SpinBox {
                         from: 1; to: 256; editable: true
@@ -255,6 +271,90 @@ Window {
                         onMoved: looks.change({traceDensity:value})
                     }
                     TextLabel { text: (looks.draft.traceDensity ?? 0).toFixed(3) }
+                }
+                RowLayout {
+                    visible: renderMode.currentIndex===2
+                    TextLabel { text: qsTr("Scatter steps") }
+                    SpinBox {
+                        objectName: "cinematicScatterSteps"
+                        from: 1; to: 16; editable: true
+                        value: looks.draft.traceScatterSteps ?? 1
+                        onValueModified: looks.change({traceScatterSteps:value})
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Random-walk events inside actors with a Scatter distance. 1 = single scattering")
+                    }
+                    TextLabel { text: qsTr("Volume bounces") }
+                    SpinBox {
+                        objectName: "cinematicVolumeBounces"
+                        from: 0; to: 8; editable: true
+                        value: looks.draft.traceVolumeBounces ?? 0
+                        onValueModified: looks.change({traceVolumeBounces:value})
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Light scattering events per path through fog and noise volumes. 0 = single scattering")
+                    }
+                }
+                CheckBox {
+                    objectName: "cinematicNoiseVolume"
+                    visible: renderMode.currentIndex===2
+                    text: qsTr("Noise volume (clouds, smoke) in a box")
+                    checked: !!looks.draft.traceVolume
+                    onClicked: checked ? looks.change({traceVolume:{min:[-2,0,-2], max:[2,3,2], density:1, coverage:.4, frequency:2, seed:1}})
+                                       : looks.unset("traceVolume")
+                }
+                GridLayout {
+                    visible: renderMode.currentIndex===2 && !!looks.draft.traceVolume
+                    columns: 4
+                    Repeater {
+                        model: [["min",qsTr("Box min")],["max",qsTr("Box max")]]
+                        delegate: RowLayout {
+                            id: cornerRow
+                            required property var modelData
+                            Layout.columnSpan: 4
+                            TextLabel { text: cornerRow.modelData[1]; Layout.preferredWidth: 64 }
+                            Repeater {
+                                model: 3
+                                delegate: SpinBox {
+                                    required property int index
+                                    readonly property string key: cornerRow.modelData[0]
+                                    from: -100000; to: 100000; stepSize: 10; editable: true
+                                    Layout.preferredWidth: 96
+                                    // Tenths of a scene unit.
+                                    value: Math.round(((looks.draft.traceVolume ?? {})[key] ?? [0,0,0])[index]*10)
+                                    textFromValue: v => (v/10).toFixed(1)
+                                    valueFromText: t => Math.round(parseFloat(t)*10)
+                                    onValueModified: {
+                                        const corner = (((looks.draft.traceVolume ?? {})[key]) ?? [0,0,0]).slice()
+                                        corner[index] = value/10
+                                        const patch = {}
+                                        patch[key] = corner
+                                        looks.volumeChange(patch)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Repeater {
+                        model: [["density",qsTr("Density"),0,20,1],["coverage",qsTr("Coverage"),0,0.9,0.4],
+                                ["frequency",qsTr("Detail"),0.05,32,2]]
+                        delegate: RowLayout {
+                            required property var modelData
+                            Layout.columnSpan: 4
+                            TextLabel { text: modelData[1]; Layout.preferredWidth: 64 }
+                            ValueSlider {
+                                Layout.fillWidth: true
+                                from: modelData[2]; to: modelData[3]
+                                value: (looks.draft.traceVolume ?? {})[modelData[0]] ?? modelData[4]
+                                onMoved: { const p = {}; p[modelData[0]] = value; looks.volumeChange(p) }
+                            }
+                            TextLabel { text: ((looks.draft.traceVolume ?? {})[modelData[0]] ?? modelData[4]).toFixed(2) }
+                        }
+                    }
+                    TextLabel { text: qsTr("Seed") }
+                    SpinBox {
+                        from: 0; to: 99999; editable: true
+                        value: (looks.draft.traceVolume ?? {}).seed ?? 1
+                        onValueModified: looks.volumeChange({seed:value})
+                    }
                 }
                 CheckBox {
                     visible: renderMode.currentIndex>0 && (looks.draft.raySamples ?? 4)>16

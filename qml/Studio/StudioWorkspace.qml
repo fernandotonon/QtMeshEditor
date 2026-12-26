@@ -39,8 +39,9 @@ Rectangle {
     readonly property var profile: studioModels.models.find(m => backend === m.id + ".t2v" || backend === m.id + ".i2v")
     readonly property bool wan: profile?.id === "wan2.2-5b"
     readonly property var presets: studioModels.presets(profile?.id ?? "", doc.settings?.width ?? 0, doc.settings?.height ?? 0)
-    readonly property int sizeIndex: generation.size !== undefined ? presets.findIndex(p => p.size === generation.size)
-        : generation.large !== undefined ? (generation.large ? 1 : 0) : wan ? 1 : 0
+    readonly property int selectedSize: generation.size ?? (generation.large !== undefined
+        ? (generation.large ? 640 : 384) : profile?.defaultSize ?? 384)
+    readonly property int sizeIndex: presets.findIndex(p => p.size === selectedSize)
     readonly property int steps: generation.steps ?? presets[sizeIndex]?.steps ?? 12
     function generationEdit(patch) { edit({generation: Object.assign({}, generation, patch)}) }
     property string preview: ""
@@ -148,6 +149,7 @@ Rectangle {
             else root.session.openSample(file)
         }
         function onChanged() {
+            if (root.pendingTake && root.pendingTake !== root.takeIdentity()) root.pendingTake = ""
             if (root.current >= root.shots.length) root.select(0)
             if (root.person >= root.cast.length) root.person = 0
             if (root.session.busy) return
@@ -274,22 +276,29 @@ Rectangle {
             }
         }
     }
-    Dialog {
-        id: installDialog
-        title: qsTr("Install Wan 2.2 TI2V 5B")
-        anchors.centerIn: parent
-        width: Math.min(425, root.width - 32)
-        implicitHeight: 225
-        modal: true
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        contentItem: Label {
-            text: qsTr("Download 8.5 GB from Hugging Face into the Studio models folder? The Q4 model, UMT5 encoder and VAE are verified with SHA-256. No project content is uploaded.")
-            wrapMode: Text.Wrap
-            color: colors.text
-        }
-        background: Panel {}
-        onAccepted: studioModels.installWan()
+    property string pendingTake: ""
+    function takeIdentity() {
+        return JSON.stringify([session.file, current, shot, doc.settings])
     }
+    VideoInstallDialog {
+        id: installDialog
+        onAccepted: {
+            if (studioModels.downloading || packageInfo.id !== root.profile?.id) return
+            root.pendingTake = generateAfter ? root.takeIdentity() : ""
+            studioModels.install(packageInfo.id)
+        }
+    }
+    Connections {
+        target: studioModels
+        function onInstallFinished(id) {
+            const resume = root.pendingTake
+            root.pendingTake = ""
+            if (id && resume && root.visible && !session.busy && root.profile?.id === id
+                    && resume === root.takeIdentity()) session.start(root.current, [])
+        }
+    }
+    onVisibleChanged: if (!visible) pendingTake = ""
+    onCurrentChanged: pendingTake = ""
     Popup {
         id: jobs
         anchors.centerIn: parent
@@ -865,8 +874,8 @@ Rectangle {
                         const withImage = !!shot.source && !root.clipSource && !root.blendScene
                         const patch = {provider: id ? id + (withImage ? ".i2v" : ".t2v") : ""}
                         if (id && id !== root.profile?.id) {
-                            patch.size = id === "wan2.2-5b" ? 640 : 384
-                            patch.steps = id === "wan2.2-5b" ? 20 : 12
+                            patch.size = studioModels.models[i - 1].defaultSize
+                            patch.steps = studioModels.models[i - 1].defaultSteps
                         }
                         root.generationEdit(patch)
                     }
@@ -890,9 +899,9 @@ Rectangle {
                     wrapMode: Text.WrapAnywhere
                 }
                 ActionButton {
-                    visible: root.profile?.id === "wan2.2-5b" && !!root.profile?.missing.length && !studioModels.downloading
-                    text: qsTr("Install Wan • 8.5 GB…")
-                    onClicked: installDialog.open()
+                    visible: !!root.profile?.missing.length && !studioModels.downloading
+                    text: qsTr("Download • %1…").arg(root.profile?.downloadSize ?? "")
+                    onClicked: installDialog.request(root.profile, false)
                 }
                 Caption {
                     visible: !!studioModels.status
@@ -1073,7 +1082,7 @@ Rectangle {
                     color: root.sizeIndex === 0 || root.steps < 16 ? colors.pendingText : colors.text
                     text: qsTr("%1 steps  ·  ").arg(root.steps)
                         + (root.sizeIndex === 0 || root.steps < 16 ? qsTr("Quick test only. Fine detail may be lost.")
-                            : root.sizeIndex === 2 ? qsTr("High memory use. Start with one second.")
+                            : root.sizeIndex === 2 ? qsTr("Slow, high memory use. Try 1 second first. For more detail, export at 720p or higher.")
                             : qsTr("Medium resolution."))
                     wrapMode: Text.Wrap
                 }
@@ -1093,6 +1102,12 @@ Rectangle {
                 }
                 ColumnLayout {
                     visible: root.neural && advanced.checked
+                    CheckBox {
+                        visible: root.wan && !shot?.negativePrompt?.trim()
+                        text: qsTr("Anti-blur negative prompt")
+                        checked: root.generation.avoidArtifacts ?? true
+                        onClicked: root.generationEdit({avoidArtifacts: checked})
+                    }
                     Notes {
                         text: shot?.negativePrompt ?? ""
                         placeholderText: qsTr("Negative prompt")
@@ -1181,12 +1196,14 @@ Rectangle {
                     objectName: "studioGenerate"
                     active: true
                     enabled: root.cinematic ? root.sceneSource : root.cycles ? studioModels.hasBlender && root.blendInput
-                                         : root.neural ? !!root.profile?.available && !!videoPrompt.text.trim() && shot?.seconds <= 6
+                                         : root.neural ? !!root.profile?.runtime && (root.profile.available || !studioModels.downloading) && !!videoPrompt.text.trim() && shot?.seconds <= 6
                                           && (!root.imageCondition || (!!shot.source && !root.clipSource && !root.blendScene))
                                          : !!shot?.source && !root.blendScene
                     onClicked: {
                         if (root.neural && shot.prompt !== videoPrompt.text) root.edit({prompt:videoPrompt.text})
-                        session.start(current, [])
+                        if (root.neural && root.profile.missing.length)
+                            installDialog.request(root.profile, true)
+                        else session.start(current, [])
                     }
                 }
                 ThemedComboBox {

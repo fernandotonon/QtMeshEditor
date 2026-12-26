@@ -49,6 +49,8 @@
 #include "OgreWidget.h"
 #include "EditorCommands.h"
 #include "Studio/Session.h"
+#include "StudioModelLibrary.h"
+#include "AIModelCatalog.h"
 #include "Studio/Project.h"
 #include <QProcess>
 #include "CanvasWorkflow.h"
@@ -300,6 +302,47 @@ TEST_F(MainWindowTest, RebuildAllOgreViewportsDoesNotCrash)
 
 // Opt in with --gtest_also_run_disabled_tests and the exact filter. This test
 // needs a visible software-rendered window, FFmpeg and Qt Multimedia.
+TEST_F(MainWindowTest, StudioOffersVideoDownloadBeforeFirstGeneration)
+{
+    const auto oldModels = qgetenv("QTMESH_STUDIO_MODELS");
+    const auto oldHelper = qgetenv("QTMESH_SDCLI_HELPER");
+    const auto restore = qScopeGuard([&] {
+        if (oldModels.isNull()) qunsetenv("QTMESH_STUDIO_MODELS"); else qputenv("QTMESH_STUDIO_MODELS", oldModels);
+        if (oldHelper.isNull()) qunsetenv("QTMESH_SDCLI_HELPER"); else qputenv("QTMESH_SDCLI_HELPER", oldHelper);
+    });
+    qputenv("QTMESH_STUDIO_MODELS", tempDir.path().toLocal8Bit());
+    qputenv("QTMESH_SDCLI_HELPER", QCoreApplication::applicationFilePath().toLocal8Bit());
+    auto *library = qobject_cast<StudioModelLibrary *>(AIModelCatalog::instance()->videoLibrary());
+    ASSERT_NE(library, nullptr);
+    library->refresh();
+    ASSERT_EQ(library->models().size(), 3);
+    auto doc = Studio::project("Install");
+    auto shot = Studio::shot();
+    shot["prompt"] = "A quiet forest";
+    shot["generation"] = QJsonObject{{"provider", "ltx-2.3.t2v"}};
+    doc["shots"] = QJsonArray{shot};
+    const auto path = tempDir.filePath("install.qtstudio");
+    ASSERT_TRUE(Studio::save(path, doc).isEmpty());
+    window->show();
+    window->openLaunchFiles({path});
+    QTest::qWait(300);
+    auto *root = window->rootObject();
+    auto *generate = editorItem(root, "studioGenerate");
+    ASSERT_NE(generate, nullptr);
+    ASSERT_TRUE(generate->isEnabled());
+    ASSERT_TRUE(QMetaObject::invokeMethod(generate, "clicked"));
+    auto *view = editorItem(root, "studioView");
+    ASSERT_NE(view, nullptr);
+    auto *dialog = view->findChild<QObject *>("videoInstallDialog");
+    ASSERT_NE(dialog, nullptr);
+    EXPECT_TRUE(dialog->property("visible").toBool());
+    EXPECT_TRUE(dialog->property("title").toString().contains("LTX"));
+    EXPECT_TRUE(dialog->property("generateAfter").toBool());
+    ASSERT_TRUE(QMetaObject::invokeMethod(dialog, "reject"));
+    EXPECT_FALSE(library->downloading());
+    EXPECT_FALSE(window->m_studio->busy());
+}
+
 TEST_F(MainWindowTest, StudioNarratorControlsFollowProject)
 {
     window->show();
@@ -950,6 +993,26 @@ TEST_F(MainWindowTest, ModelPickerKeepsSelectionWhileNavigating)
     EXPECT_EQ(picker->property("currentIndex").toInt(), 0);
     QMetaObject::invokeMethod(popup, "close");
     QMetaObject::invokeMethod(window->rootObject()->findChild<QObject*>("aiModelSettings"), "close");
+}
+
+TEST_F(MainWindowTest, ModelSettingsListsStudioDownloads)
+{
+    window->show();
+    window->showAIModelSettings();
+    auto *dialog = window->rootObject()->findChild<QObject *>("aiModelSettings");
+    ASSERT_NE(dialog, nullptr);
+    auto *tabs = dialog->findChild<QObject *>("modelSettingsTabs");
+    ASSERT_NE(tabs, nullptr);
+    tabs->setProperty("currentIndex", 2);
+    auto *content = dialog->property("contentItem").value<QQuickItem *>();
+    ASSERT_NE(content, nullptr);
+    for (const auto &id : {"wan2.2-5b", "ltx-2.3", "minimax-h3"}) {
+        auto *button = editorItem(content, QStringLiteral("downloadVideo-") + id);
+        ASSERT_NE(button, nullptr);
+        EXPECT_TRUE(button->isVisible());
+        EXPECT_FALSE(button->property("text").toString().isEmpty());
+    }
+    QMetaObject::invokeMethod(dialog, "close");
 }
 
 TEST_F(MainWindowTest, MeshyKeyFieldIsMaskedAndClearsOnClose)

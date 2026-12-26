@@ -30,7 +30,7 @@ StudioModelLibrary::StudioModelLibrary(QObject *parent) : QObject(parent)
         const auto text = name + QString(" • %1%").arg(100 * bytes / total);
         if (message == text) return;
         message = text;
-        emit changed();
+        emit statusChanged();
     });
     connect(downloads, &ModelDownloader::downloadCompleted, this, [this](const QString &name) {
         if (downloading() && active == name)
@@ -50,7 +50,14 @@ QVariantList StudioModelLibrary::models() const
     const bool runtime = !Studio::videoRuntime({}).isEmpty();
     for (const auto &model : Studio::videoModels()) {
         const auto missing = model.missing();
-        result.append(QVariantMap{{"id", model.id}, {"title", model.title}, {"license", model.license},
+        const auto defaults = Studio::videoParameters(model, {});
+        qint64 bytes = 0;
+        for (const auto &weight : model.weights)
+            if (missing.contains(weight.filename)) bytes += weight.bytes;
+        const auto size = tr("%1 GB").arg(bytes / 1e9, 0, 'f', 1);
+        result.append(QVariantMap{{"downloadSize", size}, {"directory", model.directory()},
+            {"defaultSize", defaults["size"].toInt()}, {"defaultSteps", defaults["steps"].toInt()},
+            {"id", model.id}, {"title", model.title}, {"license", model.license},
             {"runtime", runtime}, {"missing", missing}, {"available", runtime && missing.isEmpty()}});
     }
     return result;
@@ -94,46 +101,66 @@ void StudioModelLibrary::folder(const QString &id)
     }
 }
 
-void StudioModelLibrary::finish(const QString &text)
+void StudioModelLibrary::finish(const QString &text, const QString &installedId)
 {
     active.clear();
+    packageId.clear();
     message = text;
+    emit statusChanged();
     emit changed();
+    emit installFinished(installedId);
 }
 
-void StudioModelLibrary::installWan()
+static const Studio::VideoModel *findVideoPackage(const QString &id)
+{
+    for (const auto &model : Studio::videoModels())
+        if (model.id == id) return &model;
+    return nullptr;
+}
+
+void StudioModelLibrary::install(const QString &id)
 {
     if (downloading()) return;
-    const auto &model = Studio::videoModels().first();
-    if (!QDir().mkpath(model.directory())) return finish(tr("Cannot create model folder"));
+    const auto *model = findVideoPackage(id);
+    if (!model) return finish(tr("Unknown video model"));
+    if (!QDir().mkpath(model->directory())) return finish(tr("Cannot create model folder"));
     qint64 required = 0;
-    for (const auto &weight : model.weights) {
-        const QFileInfo file(QDir(model.directory()).filePath(weight.filename));
-        if (file.exists() && file.size() != weight.bytes)
-            return finish(tr("Move the incomplete file out of the model folder first • ") + weight.filename);
-        if (!file.exists()) required += weight.bytes;
+    for (const auto &weight : model->weights) {
+        if (weight.bytes <= 0 || weight.sha256.size() != 64 || !weight.url.startsWith("https://"))
+            return finish(tr("Missing verified download information"));
+        const QFileInfo file(QDir(model->directory()).filePath(weight.filename));
+        if (file.exists()) {
+            if (!file.isFile() || !file.isReadable() || file.size() != weight.bytes)
+                return finish(tr("Move the incomplete file out of the model folder first • ") + weight.filename);
+            continue;
+        }
+        const auto partial = QFileInfo(file.filePath() + ".part").size();
+        required += weight.bytes - (partial < weight.bytes ? partial : 0);
     }
-    const QStorageInfo disk(model.directory());
-    if (disk.isValid() && disk.bytesAvailable() < required + 1024LL * 1024 * 1024)
-        return finish(tr("Not enough free disk space for Wan and working files"));
+    const QStorageInfo disk(model->directory());
+    if (required && disk.isValid() && disk.bytesAvailable() < required + 1024LL * 1024 * 1024)
+        return finish(tr("Not enough free disk space for %1 and working files").arg(model->title));
+    packageId = id;
     next();
 }
 
 void StudioModelLibrary::next()
 {
+    const auto *model = findVideoPackage(packageId);
+    if (!model) return;
     auto *downloads = ModelDownloader::instance();
-    if (downloads->isDownloading()) return finish(tr("Another model download is active"));
-    const auto &model = Studio::videoModels().first();
-    for (const auto &weight : model.weights) {
-        const auto file = QDir(model.directory()).filePath(weight.filename);
+    for (const auto &weight : model->weights) {
+        const auto file = QDir(model->directory()).filePath(weight.filename);
         if (QFileInfo(file).size() == weight.bytes) continue;
-        active = "Wan • " + weight.filename;
+        if (downloads->isDownloading()) return finish(tr("Another model download is active"));
+        active = model->title + " • " + weight.filename;
         message = active;
+        emit statusChanged();
         emit changed();
         downloads->startDownload(weight.url, file, active, weight.sha256);
         return;
     }
-    finish(tr("Wan files installed"));
+    finish(tr("%1 files installed").arg(model->title), model->id);
 }
 
 void StudioModelLibrary::recordAction(const QString &action)
@@ -154,7 +181,9 @@ void StudioModelLibrary::cancel()
         return;
     }
     auto *downloads = ModelDownloader::instance();
-    if (downloading() && downloads->currentModelName() == active) downloads->cancelDownload();
+    if (!downloading()) return;
+    if (downloads->isDownloading() && downloads->currentModelName() == active) downloads->cancelDownload();
+    else finish(tr("Download cancelled"));
 }
 
 QVariantList StudioModelLibrary::audioPacks() const
