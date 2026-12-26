@@ -39,6 +39,7 @@ THE SOFTWARE.
 #include "ViewportSettingsKeys.h"
 
 #include "OgreWidget.h"
+#include <cmath>
 #include "Manager.h"
 #include "OgrePrimarySurface.h"
 #include "SpaceCamera.h"
@@ -216,16 +217,7 @@ void OgreWidget::initOgreWindow(void)
 
     OgrePrimarySurface::ensure(Manager::getSingleton(), "EditorHidden");
 
-    // Get the parameters of the window QT created
-    const auto winHandle = Ogre::StringConverter::toString(winId());
-
-    Ogre::NameValuePairList params;
-
-    params["externalWindowHandle"] = winHandle;
-#ifdef Q_OS_MACOS
-    params["macAPI"] = "cocoa";
-    params["macAPICocoaUseNSView"] = "true";
-#endif
+    auto params=RenderCore::windowParameters(mOgreRoot->getRenderSystem(),*this);
 
     QSettings settings;
     const int requestedFsaa = settings.value(
@@ -449,6 +441,11 @@ void OgreWidget::keyReleaseEvent(QKeyEvent *e)
 
 void OgreWidget::wheelEvent(QWheelEvent *e)
 {
+    // During an Edit Mode gizmo drag with proportional / soft selection on, the wheel resizes the falloff radius.
+    if (auto* edit = EditModeController::instance(); edit && edit->liveDragActive()) {
+        const double steps = e->angleDelta().y() / 120.0;
+        if (steps != 0.0 && edit->adjustFalloffRadius(std::pow(1.1, steps))) { e->accept(); return; }
+    }
     QtInputManager::getInstance().wheelEvent(e);
     mCamera->wheelEvent(e);
 }

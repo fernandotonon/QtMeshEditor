@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Manager.h"
-#include <QWindow>
+#include "RenderCore/OgreWindow.h"
 
 // Ogre shares GL resources with its first render window. Keep that context
 // alive until Root shuts down, even when the user closes or rebuilds every
@@ -16,12 +16,7 @@ public:
             if (root->getRenderTarget(existing)) return;
 
         auto* host = new OgrePrimarySurface(manager);
-        Ogre::NameValuePairList params;
-        params["externalWindowHandle"] = Ogre::StringConverter::toString(host->window.winId());
-#ifdef Q_OS_MACOS
-        params["macAPI"] = "cocoa";
-        params["macAPICocoaUseNSView"] = "true";
-#endif
+        auto params=RenderCore::windowParameters(root->getRenderSystem(),host->window);
         auto* primary = root->createRenderWindow(name, 1, 1, false, &params);
         primary->setAutoUpdated(false);
         primary->setActive(false);

@@ -1,5 +1,8 @@
 #include "MeshGenPredictor.h"
 #include "MeshGenCleanup.h"
+#include "CloudProvider.h"
+#include "MeshyPredictor.h"
+#include "RodinPredictor.h"
 
 #include "MarchingCubes.h"
 #include "MeshRefine.h"       // Taubin smoothing + iso-surface reprojection
@@ -946,6 +949,9 @@ MeshGenPredictor::Result MeshGenPredictor::predict(const QImage& image,
                                                    const Options& opts,
                                                    const ProgressFn& progress)
 {
+    // Cloud services are providers behind one interface (CloudProvider.h): adding one needs no change here.
+    if (const CloudProvider* cloud = CloudProviderRegistry::instance().forBackend(opts.backend))
+        return cloud->predict(image, opts, progress);
     Result r = predictImpl(image, encoderModelPath, decoderModelPath, opts, progress);
     if (r.ok)
         finalizeTopology(r, opts);

@@ -1,5 +1,7 @@
 #include "ModelTurntableRenderer.h"
 
+#include "CameraObjects.h"
+#include "CurveObjects.h"
 #include "GlobalDefinitions.h"
 #include "Manager.h"
 #include "MeshImporterExporter.h"
@@ -171,7 +173,7 @@ void restoreTurntableLighting(Ogre::SceneManager *sm)
   RTShaderHelper::invalidateShadergenScheme();
 }
 
-bool ensureRenderTarget(int width, int height, const Ogre::ColourValue &bg, QString *errorOut)
+bool ensureRenderTarget(int width, int height, const Ogre::ColourValue &bg, QString *errorOut, bool floatingPoint = false)
 {
   auto *sm = sceneMgr();
   auto *root = Ogre::Root::getSingletonPtr();
@@ -182,7 +184,8 @@ bool ensureRenderTarget(int width, int height, const Ogre::ColourValue &bg, QStr
   }
 
   TurntableState &st = state();
-  if (st.renderTarget && st.rttWidth == width && st.rttHeight == height) {
+  const auto format = floatingPoint ? Ogre::PF_FLOAT16_RGBA : Ogre::PF_BYTE_RGBA;
+  if (st.renderTarget && st.rttTexture->getFormat() == format && st.rttWidth == width && st.rttHeight == height) {
     if (st.renderTarget->getNumViewports() > 0) {
       Ogre::Viewport *vp = st.renderTarget->getViewport(0);
       vp->setBackgroundColour(bg);
@@ -197,8 +200,12 @@ bool ensureRenderTarget(int width, int height, const Ogre::ColourValue &bg, QStr
   try {
     st.rttTexture = Ogre::TextureManager::getSingleton().createManual(
         "ModelTurntableRTT", Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME, Ogre::TEX_TYPE_2D,
-        static_cast<Ogre::uint32>(width), static_cast<Ogre::uint32>(height), 0, Ogre::PF_BYTE_RGBA,
+        static_cast<Ogre::uint32>(width), static_cast<Ogre::uint32>(height), 0, format,
         Ogre::TU_RENDERTARGET);
+    if (floatingPoint && st.rttTexture->getFormat() != format) {
+      ModelTurntableRenderer::shutdown();
+      return false;
+    }
     st.renderTarget = st.rttTexture->getBuffer()->getRenderTarget();
     OgreRenderTargetUtil::configureOffscreenRenderTarget(st.renderTarget);
     st.rttWidth = width;
@@ -492,14 +499,15 @@ void prepareMaterialsForTurntable(const QList<Ogre::Entity *> &entities)
 
 QImage readRenderTarget(int width, int height)
 {
-  QImage image(width, height, QImage::Format_RGBA8888);
-  image.fill(Qt::transparent);
   TurntableState &st = state();
+  const bool hdr = st.renderTarget && st.rttTexture->getFormat() == Ogre::PF_FLOAT16_RGBA;
+  QImage image(width, height, hdr ? QImage::Format_RGBA32FPx4 : QImage::Format_RGBA8888);
+  image.fill(Qt::transparent);
   if (!st.renderTarget)
     return image;
 
   Ogre::PixelBox pb(static_cast<Ogre::uint32>(width), static_cast<Ogre::uint32>(height), 1,
-                    Ogre::PF_BYTE_RGBA, image.bits());
+                    hdr ? Ogre::PF_FLOAT32_RGBA : Ogre::PF_BYTE_RGBA, image.bits());
   st.renderTarget->copyContentsToMemory(Ogre::Box(0, 0, width, height), pb,
                                         Ogre::RenderTarget::FB_AUTO);
   return image;
@@ -759,6 +767,104 @@ bool ModelTurntableRenderer::renderToImages(const QList<Ogre::Entity *> &entitie
     if (errorOut)
       *errorOut = QStringLiteral("Turntable render failed");
     SentryReporter::addBreadcrumb("cli.turntable", QStringLiteral("render failed"));
+    return false;
+  }
+}
+
+bool ModelTurntableRenderer::renderShots(const QList<Ogre::Entity *> &entities, int widthIn, int heightIn, bool studio,
+                                         int frameCountIn, const std::function<bool(int, CameraShot *)> &setup,
+                                         QList<QImage> *outFrames, QString *errorOut,
+                                         const std::function<bool(int, const QImage&)>& consume, bool useSceneLights, bool floatingPoint)
+{
+  if (!outFrames || !setup) {
+    if (errorOut)
+      *errorOut = QStringLiteral("Invalid arguments");
+    return false;
+  }
+  outFrames->clear();
+  auto *sm = sceneMgr();
+  if (!sm || entities.isEmpty()) {
+    if (errorOut)
+      *errorOut = QStringLiteral("Ogre scene manager is not available or there is nothing to render");
+    return false;
+  }
+  const int width = std::clamp(widthIn, 16, 8192);
+  const int height = std::clamp(heightIn, 16, 8192);
+  const int frameCount = consume ? std::max(1,frameCountIn) : std::clamp(frameCountIn,1,10000);
+  const Ogre::ColourValue background(0.12f,0.12f,0.13f,1.0f);
+  if (!ensureRenderTarget(width, height, background, errorOut, floatingPoint)) {
+    if (!floatingPoint || !ensureRenderTarget(width,height,background,errorOut)) return false;
+    if (errorOut) errorOut->clear();
+    qWarning("Floating point capture unavailable. Using RGBA8.");
+  }
+
+  SelectionGuard selectionGuard;
+  prepareSceneForCapture(entities);
+  prepareMaterialsForTurntable(entities);
+  if (!useSceneLights) applyTurntableLighting(sm, studio);
+  TurntableState &st = state();
+  st.pivotNode->setPosition(Ogre::Vector3::ZERO);
+  st.pivotNode->setOrientation(Ogre::Quaternion::IDENTITY);
+
+  // A free camera can see the editor grid (the orbit cameras never look at it from the side): hide it
+  // for the capture and put it back on every exit path.
+  struct GridGuard {
+    Ogre::SceneNode *node = nullptr;
+    bool wasVisible = true;
+    GridGuard()
+    {
+      if (Manager::getSingletonPtr() && Manager::getSingleton()->hasSceneNode("GridLine_node")) {
+        node = Manager::getSingleton()->getSceneNode("GridLine_node");
+        if (node) {
+          wasVisible = node->getAttachedObject(0) ? node->getAttachedObject(0)->getVisible() : true;
+          node->setVisible(false);
+        }
+      }
+    }
+    ~GridGuard() { if (node) node->setVisible(wasVisible); CurveObjects::setOverlaysVisible(true); CameraObjects::setGizmosVisible(true); }
+    GridGuard(const GridGuard &) = delete;
+    GridGuard &operator=(const GridGuard &) = delete;
+  } gridGuard;
+  CameraObjects::setGizmosVisible(false);
+  CurveObjects::setOverlaysVisible(false); // curve overlays are editing aids, not part of the picture
+
+  if (!consume) outFrames->reserve(frameCount);
+  try {
+    for (int i = 0; i < frameCount; ++i) {
+      CameraShot shot;
+      if (!setup(i, &shot)) {
+        outFrames->clear();
+        if (!useSceneLights) restoreTurntableLighting(sm);
+        if (errorOut && errorOut->isEmpty())
+          *errorOut = QStringLiteral("camera setup failed at frame %1").arg(i);
+        return false;
+      }
+      st.cameraNode->setPosition(shot.position);
+      st.cameraNode->setOrientation(shot.orientation);
+      st.camera->setFOVy(Ogre::Degree(shot.fovYDegrees));
+      st.camera->setNearClipDistance(shot.nearClip);
+      st.camera->setFarClipDistance(shot.farClip);
+      st.renderTarget->update();
+      const QImage frame = readRenderTarget(width, height);
+      if (consume) {
+        if (!consume(i, frame)) {
+          if (!useSceneLights) restoreTurntableLighting(sm);
+          return false;
+        }
+      } else {
+        outFrames->append(frame);
+      }
+    }
+    if (!useSceneLights) restoreTurntableLighting(sm);
+    st.camera->setNearClipDistance(0.01f);
+    st.camera->setFarClipDistance(100000.0f);
+    st.camera->setFOVy(Ogre::Degree(45.0f));
+    return true;
+  } catch (const Ogre::Exception &e) {
+    outFrames->clear();
+    if (!useSceneLights) restoreTurntableLighting(sm);
+    if (errorOut)
+      *errorOut = QString::fromStdString(e.getFullDescription());
     return false;
   }
 }

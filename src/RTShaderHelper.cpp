@@ -549,6 +549,11 @@ void RTShaderHelper::finalizeShaderGenMaterial(Ogre::MaterialPtr& mat,
     if (!pass)
         return;
 
+    // Capture prepares every material again after loading the environment.
+    // Preserve the packed shader instead of rebuilding a diffuse-only pass.
+    if (pass->getUserObjectBindings().getUserAny("qtme.packedCapture").has_value()
+        && applyPbrIfTagged(mat))
+        return;
     Ogre::String normalTex = normalMapTexName;
     if (normalTex.empty())
         normalTex = resolveNormalMapTextureName(pass);
@@ -1088,6 +1093,88 @@ void RTShaderHelper::applyNormalMap(Ogre::MaterialPtr& mat, const std::string& n
 }
 
 // LCOV_EXCL_STOP
+
+Ogre::MaterialPtr RTShaderHelper::packedCopy(const Ogre::MaterialPtr& source,
+                                             const Ogre::String& name, bool useNormalMap)
+{
+    if (!source || !source->getNumTechniques() || !source->getTechnique(0)->getNumPasses())
+        return {};
+    auto *original=source->getTechnique(0)->getPass(0);
+    const auto mr=textureOnSlot(original,"metallic");
+    if (mr.empty() || mr!=textureOnSlot(original,"roughness")) return {};
+    const auto texture=original->getTextureUnitState("metallic")->_getTexturePtr();
+    if (!texture) return {};
+    auto material=litAlbedoCopy(source,name);
+    if (!material) return {};
+    auto *pass=material->getTechnique(0)->getPass(0);
+    auto *data=pass->createTextureUnitState();
+    data->setName("metallic");
+    data->setTexture(texture);
+    Ogre::RTShader::ShaderGenerator::_markNonFFP(data);
+    if (useNormalMap) {
+        const auto normal = resolveNormalMapTextureName(original);
+        if (!normal.empty()) {
+            if (auto tex = Ogre::TextureManager::getSingleton().getByName(normal)) {
+                auto *unit = pass->createTextureUnitState();
+                unit->setName("normal_map");
+                unit->setTexture(tex);
+                Ogre::RTShader::ShaderGenerator::_markNonFFP(unit);
+            }
+        }
+    }
+    pass->getUserObjectBindings().setUserAny("qtme.packedCapture",Ogre::Any(true));
+    pass->getUserObjectBindings().setUserAny(kPbrWorkflowKey,Ogre::Any(Ogre::String("metallic_roughness")));
+    return material;
+}
+
+Ogre::MaterialPtr RTShaderHelper::litAlbedoCopy(const Ogre::MaterialPtr& source,
+                                                const Ogre::String& name)
+{
+    if (!source || !source->getNumTechniques() || !source->getTechnique(0)->getNumPasses())
+        return {};
+    auto *original=source->getTechnique(0)->getPass(0);
+    auto *base=original->getTextureUnitState("diffuse_map");
+    if (!base) base=original->getTextureUnitState("albedo");
+    if (!base || base->getTextureName().empty()) return {};
+    auto material=source->clone(name);
+    for (int i=int(material->getNumTechniques())-1;i>0;--i)
+        if (material->getTechnique(i)->getSchemeName()==Ogre::RTShader::ShaderGenerator::DEFAULT_SCHEME_NAME)
+            material->removeTechnique(i);
+    auto *pass=material->getTechnique(0)->getPass(0);
+    // Keep one color sampler with its existing UVs, filtering and alpha.
+    for (int i=int(pass->getNumTextureUnitStates())-1;i>=0;--i) {
+        const auto slot=pass->getTextureUnitState(i)->getName();
+        if (slot!=base->getName())
+            pass->removeTextureUnitState(i);
+    }
+    auto &bindings=pass->getUserObjectBindings();
+    bindings.eraseUserAny("qtme.normal_map");
+    bindings.eraseUserAny(kPbrWorkflowKey);
+    pass->setSpecular(0,0,0,1);
+    pass->setShininess(0);
+    finalizeShaderGenMaterial(material);
+    return material;
+}
+
+Ogre::MaterialPtr RTShaderHelper::polishedCopy(const Ogre::MaterialPtr& source,
+                                               const Ogre::String& name, float polish)
+{
+    if (!source || !source->getNumTechniques() || !source->getTechnique(0)->getNumPasses()
+        || !source->getTechnique(0)->getPass(0)->getLightingEnabled()
+        || isMetallicRoughnessMaterial(source) || !(polish>0 && polish<=1))
+        return {};
+    auto material=source->clone(name);
+    // Generated techniques retain the source shader state. Rebuild the private
+    // copy so changes to the specular term reach the new lighting program.
+    for (int i=int(material->getNumTechniques())-1;i>0;--i)
+        if (material->getTechnique(i)->getSchemeName()==Ogre::RTShader::ShaderGenerator::DEFAULT_SCHEME_NAME)
+            material->removeTechnique(i);
+    auto *pass=material->getTechnique(0)->getPass(0);
+    pass->setSpecular(polish,polish,polish,1);
+    pass->setShininess(8+112*polish*polish);
+    finalizeShaderGenMaterial(material);
+    return material;
+}
 
 bool RTShaderHelper::applyPbrIfTagged(Ogre::MaterialPtr& mat)
 {

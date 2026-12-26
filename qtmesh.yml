@@ -39,7 +39,7 @@ rules:
   max_anim_duration: 30.0
   min_anim_keyframes: 2
 
-  # All demo assets should have a skeleton and at least one animation
+  # Require rigged, animated assets by default.
   require_skeleton: true
   require_animations: true
 
@@ -65,6 +65,13 @@ rules:
   # re-exports the asset via MeshImporterExporter for every supported
   # format (FBX/glTF/glb/DAE/OBJ/PLY/STL/.mesh) — no Assimp::Exporter.
   # redundant_keyframes_pct: 40
+
+scopes:
+  # Forge OBJ files are static. The scene drives the hammer through a bone
+  # attachment to smith.gltf, which still requires a skeleton and clips.
+  "examples/cinematic/*.obj":
+    require_skeleton: false
+    require_animations: false
 
 report:
   fail_on: error

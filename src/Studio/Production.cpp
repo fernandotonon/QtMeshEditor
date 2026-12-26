@@ -1,10 +1,13 @@
 #include "Production.h"
+#include "../Core/SceneEvents.h"
 #include "Blender.h"
 #include "Speech.h"
 #include "Project.h"
 #include "VideoModels.h"
 #include "../SdCliHelper.h"
 #include <QDateTime>
+#include <QJsonDocument>
+#include <QFile>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -18,6 +21,7 @@ using namespace QtMesh;
 MediaProgress::MediaProgress(const QStringList &arguments, Progress report)
     : report(std::move(report))
 {
+    cinematic = arguments.value(0) == "render-scene";
     blender = arguments.contains("--python-exit-code");
     if (arguments.value(1) == "vid_gen" && arguments.contains("--steps"))
         steps = arguments.value(arguments.indexOf("--steps") + 1).toInt();
@@ -27,7 +31,7 @@ MediaProgress::MediaProgress(const QStringList &arguments, Progress report)
 
 void MediaProgress::consume(const QByteArray &bytes)
 {
-    if (bytes.isEmpty() || (!steps && !frames && !blender)) return;
+    if (bytes.isEmpty() || (!steps && !frames && !blender && !cinematic)) return;
     // The sampler rewrites one line with CR. A process read can contain
     // several updates or end in the middle of a counter.
     pending += bytes;
@@ -40,12 +44,17 @@ void MediaProgress::consume(const QByteArray &bytes)
     static const QRegularExpression tilePattern("Wan VAE temporal tile (\\d+)/(\\d+):");
     static const QRegularExpression regionPattern("processing (\\d+) tiles");
     for (const auto &line : lines) {
-        if (blender && line.startsWith("QTMESH_FRAME ")) {
+        if (cinematic && line.startsWith("QTMESH_TRACE_BACKEND ")) {
+            device=QString::fromUtf8(line.mid(sizeof("QTMESH_TRACE_BACKEND ")-1,100)).trimmed();
+            continue;
+        }
+        if ((cinematic || blender) && line.startsWith("QTMESH_FRAME ")) {
             const auto parts = line.split(' ');
             const int frame = parts.value(1).toInt(), total = parts.value(2).toInt();
             if (frame <= lastFrame || frame > total) continue;
             lastFrame = frame;
-            report(QString("Blender • frame %1 of %2").arg(frame).arg(total), double(frame) / total);
+            const QString engine=cinematic ? (device.isEmpty() ? QString("Ogre") : "Ogre + "+device) : QString("Blender");
+            report(QString("%1 • frame %2 of %3").arg(engine).arg(frame).arg(total), double(frame) / total);
             continue;
         }
         if (frames && line.startsWith("frame=")) {
@@ -108,7 +117,13 @@ Execution worker(std::function<bool()> cancelled, Progress progress)
         if (inference && diskLow()) return diskWarning;
         if (inference) process.setProcessChannelMode(QProcess::MergedChannels);
         else process.setStandardOutputFile(QProcess::nullDevice());
-        process.start(program, arguments);
+        auto workerArgs = arguments;
+        QString stopFile;
+        if (arguments.value(0) == "render-scene") {
+            stopFile = arguments.value(arguments.indexOf("--output")+1) + ".cancel";
+            workerArgs << "--cancel-file" << stopFile;
+        }
+        process.start(program, workerArgs);
         if (!process.waitForStarted(5000)) return process.errorString();
         process.closeWriteChannel();
         QElapsedTimer time;
@@ -128,7 +143,14 @@ Execution worker(std::function<bool()> cancelled, Progress progress)
                 nextDiskCheck = time.elapsed() + 1000;
             }
             if (cancelled() || low || time.elapsed() > timeout) {
-                process.kill();
+                if (!stopFile.isEmpty()) {
+                    QFile stop(stopFile);
+                    if (stop.open(QIODevice::WriteOnly)) {
+                        stop.close();
+                        process.waitForFinished(3000);
+                    }
+                }
+                if (process.state() != QProcess::NotRunning) process.kill();
                 process.waitForFinished();
                 return cancelled() ? QString("Cancelled") : low ? diskWarning : QString("Media process timed out");
             }
@@ -221,6 +243,7 @@ QString localize(const QJsonObject &doc, const QString &document, const QDir &fo
     QFile audio(base + ".pcm");
     if (!audio.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return audio.errorString();
     int index = 0, time = 0, cue = 0;
+    QByteArray impacts;
     QString subtitles;
     QJsonArray speakers;
     for (const auto &v : doc["shots"].toArray()) {
@@ -235,6 +258,17 @@ QString localize(const QJsonObject &doc, const QString &document, const QDir &fo
         if (!text.isEmpty() && tracks["subtitles"].toBool())
             subtitles += QString::number(++cue) + "\n" + cueTime(time) + " --> " + cueTime(time + seconds)
                        + "\n" + text.replace('\r', ' ').replace('\n', ' ') + "\n\n";
+        const auto take = selectedTake(shot);
+        if (take["provider"] == "qtmesh.cinematic") {
+            const auto meta = take["generation"].toObject();
+            const int rate = take["settings"].toObject()["fps"].toInt(24);
+            auto sound = QtMesh::impactAudio(meta["scene"].toObject(),
+                meta["firstFrame"].toInt() + take["clipIn"].toInt()*rate, seconds*rate, rate);
+            if (!sound.isEmpty()) {
+                impacts.append(QByteArray(qsizetype(time)*96000-impacts.size(), 0));
+                impacts.append(sound);
+            }
+        }
         time += seconds;
         ++index;
         QByteArray samples;
@@ -295,6 +329,15 @@ QString localize(const QJsonObject &doc, const QString &document, const QDir &fo
         graph += "[" + key + "];";
         inputs += "[" + key + "]";
     }
+    if (!impacts.isEmpty()) {
+        const auto path = base + "-impact.pcm";
+        const auto error = writeFile(path, impacts);
+        if (!error.isEmpty()) return error;
+        args << "-f" << "s16le" << "-ar" << "48000" << "-ac" << "1" << "-i" << path;
+        const auto gain = qBound(0, tracks["effectsVolume"].toInt(60), 200)/100.;
+        graph += QString("[%1:a]volume=%2,pan=stereo|c0=c0|c1=c0[impact];").arg(++streams).arg(gain);
+        inputs += "[impact]";
+    }
     if (!subtitles.isEmpty()) {
         auto error = writeFile(base + ".srt", subtitles.toUtf8());
         if (!error.isEmpty()) return error;
@@ -330,6 +373,28 @@ Providers localProviders(const QString &renderer)
     registerSpeech(providers);
     registerBlender(providers, clip);
     if (!renderer.isEmpty()) {
+        providers.add({"qtmesh.cinematic", "QtMesh Cinematic (Ogre3D)", Media::Scene, Media::Clip,
+                       {"QtMeshEditor", "ffmpeg"}, "Ogre", "Host renderer", {{"format", "qmscene"},
+                        {"passes",QJsonArray{"RGB","depth","normal","mask","pose","camera"}}}},
+            [renderer](const QJsonObject &options, const QString &output, const Execution &exec) -> QString {
+                const auto settings = options["settings"].toObject();
+                const auto generation = options["generation"].toObject();
+                const int fps = settings["fps"].toInt();
+                const int first = generation["firstFrame"].toInt();
+                if (first < 0 || first > 10000000) return "Invalid first frame";
+                const auto camera = generation["sceneCamera"].toString().trimmed();
+                QStringList args{"render-scene", options["source"].toString(),
+                    "--start", QString::number(first), "--end", QString::number(first + fps * options["seconds"].toInt()),
+                    "--fps", QString::number(fps), "--resolution",
+                    QString("%1x%2").arg(settings["width"].toInt()).arg(settings["height"].toInt()),
+                    "--output", output};
+                if (!camera.isEmpty()) args << "--camera" << camera;
+                if (!options["assetRoot"].toString().isEmpty()) args << "--asset-root" << options["assetRoot"].toString();
+                if (generation["conditioning"].toBool()) args << "--passes" << "all";
+                auto error = exec.run(renderer, args);
+                if (!error.isEmpty() || options["thumbnail"].toString().isEmpty()) return error;
+                return ffmpeg(exec, {"-i", output, "-frames:v", "1", "-vf", "scale=480:-2", options["thumbnail"].toString()});
+            });
         providers.add({"qtmesh.orbit", "Ogre turntable", Media::Model, Media::Clip,
                        {"QtMeshEditor", "ffmpeg"}, "Ogre", "Host renderer", {{"maxFrames", 240}}},
             [renderer](const QJsonObject &options, const QString &output, const Execution &exec) -> QString {
@@ -380,16 +445,17 @@ QString generate(const Request &request, QJsonObject &doc, int index, const Exec
     const QFileInfo file(source);
     if (!textOnly && !file.isFile()) return QString("Missing source for shot %1").arg(index + 1);
     const auto suffix = file.suffix().toLower();
+    const bool scene = suffix == "qmscene";
     const bool video = QStringList{"mp4","mov","mkv"}.contains(suffix);
     const bool blender = choice == "blender.cycles";
     const bool model = QStringList{"glb","gltf","obj","mesh"}.contains(suffix) || (blender && suffix == "blend");
     if (blender && !model) return "Choose a Blender scene or model";
-    if (!textOnly && !video && !model && !QStringList{"png","jpg","jpeg","webp"}.contains(suffix))
+    if (!scene && !textOnly && !video && !model && !QStringList{"png","jpg","jpeg","webp"}.contains(suffix))
         return "Use a supported local image, clip or mesh";
     exec.progress(QString("Generating shot %1").arg(index + 1));
     const auto base = folder.filePath("take-" + QString::number(index + 1));
     const bool orbit = model && choice.isEmpty() && shot["motion"] == "Orbit";
-    const auto input = (orbit || blender) ? Media::Model : textOnly ? Media::Text : video ? Media::Clip : Media::Image;
+    const auto input = scene ? Media::Scene : (orbit || blender) ? Media::Model : textOnly ? Media::Text : video ? Media::Clip : Media::Image;
     const auto provider = providers.select(input, Media::Clip, orbit ? QStringLiteral("qtmesh.orbit") : choice);
     if (provider.isEmpty()) return "No compatible video provider for this source";
     QString renderer;
@@ -402,15 +468,34 @@ QString generate(const Request &request, QJsonObject &doc, int index, const Exec
         source = base + ".png";
     }
     const auto output = base + ".mp4", thumbnail = base + "-preview.png";
-    const auto options = QJsonObject{{"source", source}, {"settings", doc["settings"]}, {"seconds", shot["seconds"]}, {"camera", shot["camera"]},
+    auto options = QJsonObject{{"source", source}, {"settings", doc["settings"]}, {"seconds", shot["seconds"]}, {"camera", shot["camera"]},
         {"prompt", shot["prompt"]}, {"negativePrompt", shot["negativePrompt"]}, {"generation", generation},
         {"motion", shot["motion"]}, {"video", video}, {"trim", shot["trim"]}, {"thumbnail", thumbnail}};
+    QJsonObject revision;
+    if (scene) {
+        QFile document(source);
+        if (!document.open(QIODevice::ReadOnly)) return document.errorString();
+        revision = QJsonDocument::fromJson(document.readAll()).object();
+        if (revision.isEmpty()) return "Invalid scene document";
+        QFile snapshot(base+".qmscene");
+        const auto bytes=QJsonDocument(revision).toJson(QJsonDocument::Compact);
+        if (!snapshot.open(QIODevice::NewOnly|QIODevice::WriteOnly) || snapshot.write(bytes)!=bytes.size() ||
+            !snapshot.flush()) return snapshot.errorString();
+        snapshot.close();
+        options["source"]=snapshot.fileName();
+        options["assetRoot"]=file.absolutePath();
+    }
     auto error = providers.execute(provider, input, Media::Clip, options, output, exec);
     if (!error.isEmpty()) return error;
     if (!QFileInfo(output).size()) return "Missing output from video provider";
     const auto id = uid();
     auto takes = shot["takes"].toArray();
     auto provenance = generation;
+    if (scene) {
+        renderer = "qtmesh.cinematic";
+        provenance["scene"] = revision;
+        provenance["frames"] = reference(request.document, output + ".frames");
+    }
     if (blender) {
         renderer = "blender.cycles";
         provenance["frames"] = reference(request.document, output + ".frames");

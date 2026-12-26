@@ -1,4 +1,7 @@
 #include "CanvasWorkflow.h"
+#include "Cinematic.h"
+#include "ImageTo3D/MeshySettings.h"
+#include "ImageTo3D/RodinSettings.h"
 #include "AIMotion/QtMeshT2M.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -48,9 +51,26 @@ struct Operation {
     QString suffix = "glb";
     std::optional<Type> secondary{};
 };
-const QStringList generators{"auto", "trellis2", "triposr", "triposg", "pixal3d", "triposplat"};
+const QStringList generators{"auto", "trellis2", "triposr", "triposg", "pixal3d", "triposplat", "rodin"};
 const QVariantMap fileParameter{{"value", QVariantMap{{"type", "file"}, {"required", true}}}};
 const QList<Operation> registry = {
+    {"Import scene", "Source", {}, Type::Scene, "scene-import", fileParameter, {}, "qmscene"},
+    {"Assign clip", "Animation", Type::Scene, Type::Scene, "scene-clip",
+     {{"value", QVariantMap{{"type", "text"}, {"default", "smith:Strike"}}}}, {}, "qmscene"},
+    {"Render conditioning", "Generation", Type::Scene, Type::Video, "render-scene",
+     {{"value", QVariantMap{{"type", "text"}, {"default", ""}}}}, {}, "mp4"},
+    {"Depth frame", "Generation", Type::Video, Type::Image, "pass-depth",
+     {{"value", QVariantMap{{"type","text"},{"default","0"}}}}, {}, "png"},
+    {"Normal frame", "Generation", Type::Video, Type::Image, "pass-normal",
+     {{"value", QVariantMap{{"type","text"},{"default","0"}}}}, {}, "png"},
+    {"Instance mask", "Generation", Type::Video, Type::Image, "pass-mask",
+     {{"value", QVariantMap{{"type","text"},{"default","0"}}}}, {}, "png"},
+    {"Pose and camera", "Generation", Type::Video, Type::File, "pass-pose",
+     {{"value", QVariantMap{{"type","text"},{"default","0"}}}}, {}, "json"},
+    {"RGB frame", "Generation", Type::Video, Type::Image, "pass-frame",
+     {{"value", QVariantMap{{"type","text"},{"default","0"}}}}, {}, "png"},
+    {"Render shot", "Generation", Type::Scene, Type::Video, "render-scene",
+     {{"value", QVariantMap{{"type", "text"}, {"default", ""}}}}, {}, "mp4"},
     {"Import image", "Source", {}, Type::Image, {}, fileParameter},
     {"Generate mesh",
      "Generation",
@@ -66,6 +86,13 @@ const QList<Operation> registry = {
      "optimize",
      {{"value", QVariantMap{{"type", "number"}, {"minimum", 0.0}, {"maximum", 1.0}, {"default", 0.5}}}}},
     {"Repair mesh", "Processing", Type::Mesh, Type::Mesh, "fix", {}, {"--all"}},
+    {"Fix normals",
+     "Processing",
+     Type::Mesh,
+     Type::Mesh,
+     "modeling",
+     {},
+     {"--op", "weighted_normals", "--submesh", "all"}},
     {"Unwrap UV", "Processing", Type::Mesh, Type::Mesh, "uv", {}, {"--unwrap"}},
     {"Retopology", "Processing", Type::Mesh, Type::Mesh, "retopo", {}},
     {"Segment mesh", "Processing", Type::Mesh, Type::Mesh, "segment", {}, {"--split-parts"}},
@@ -173,6 +200,7 @@ const QList<Operation> registry = {
     {"Export PlayStation TMD", "Export", Type::Mesh, Type::File, "convert", {}, {}, "tmd"},
     {"Collect animations", "Animation", Type::Mesh, Type::Mesh, "anim", {}, {}, "glb", Type::Mesh},
     {"Compare statistics", "Quality", Type::File, Type::File, "compare", {}, {}, "json", Type::File},
+    {"Compare meshes", "Quality", Type::Mesh, Type::File, "mesh-compare", {}, {"--json"}, "json", Type::Mesh},
     {"Import audio", "Source", {}, Type::File, {}, fileParameter},
     {"Lip sync", "Animation", Type::Mesh, Type::Mesh, "lipsync", {}, {}, "glb", Type::File},
     {"Export FBX", "Export", Type::Mesh, Type::File, "convert", {}, {}, "fbx"},
@@ -191,7 +219,7 @@ const QList<Card> library = {
     {"Start", "Image", {{"Import image", "From file"}, {"Generate image", "Generate"}, {"Edit image", "Edit"}}},
     {"Start", "Import model", {{"Import mesh", {}}}},
     {"Start", "Generate model", {{"Generate mesh", {}}}},
-    {"Mesh", "Repair mesh", {{"Repair mesh", {}}}},
+    {"Mesh", "Repair mesh", {{"Repair mesh", {}}, {"Fix normals", "Fix normals"}}},
     {"Mesh", "Simplify mesh", {{"Optimize", {}}}},
     {"Mesh", "Retopology", {{"Retopology", {}}}},
     {"Mesh", "Segment mesh", {{"Segment mesh", {}}}},
@@ -220,11 +248,9 @@ const Card *cardFor(const QString &name) {
                 return &card;
     return nullptr;
 }
-bool available(const Operation &op, bool generatorAvailable) {
+bool available(const Operation &op) {
     if (op.name == "QtMesh text-to-motion")
         return AIMotion::QtMeshT2M::buildSupported();
-    if (op.command == "generate3d")
-        return generatorAvailable;
 #ifndef ENABLE_ONNX
     if (op.command == "canvas-pbr" || op.command == "body" || op.name == "Upscale texture")
         return false;
@@ -237,6 +263,9 @@ bool available(const Operation &op, bool generatorAvailable) {
 }
 QString cacheKey(const Operation &op, const QJsonObject &n, const QString &first, const QString &second,
                  const QString &executable) {
+    // External glTF buffers, textures and skeletons may change independently
+    // of the scene JSON. Re-evaluate rather than reusing stale footage.
+    if (op.output == Type::Scene || op.input == Type::Scene || op.command.startsWith("pass-")) return {};
     const QFileInfo binary(executable);
     QJsonArray identity{op.name,
                         n.value("value"),
@@ -245,9 +274,17 @@ QString cacheKey(const Operation &op, const QJsonObject &n, const QString &first
                         QCoreApplication::applicationVersion(),
                         binary.lastModified().toMSecsSinceEpoch(),
                         binary.size()};
+    const bool rodin = op.command == "generate3d" && n.value("value") == "rodin";
+    if (op.name == "Import image" || rodin) {
+        // Editing the source in place must invalidate its cached copy.
+        QFile file(rodin ? first : n.value("value").toString());
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file)) return {};
+        identity.append(QString::fromLatin1(hash.result().toHex()));
+    }
     if (!n.value("clipName").toString().isEmpty())
         identity.append(n.value("clipName"));
-    if (op.command == "generate3d" || op.command == "generate-image" || op.command == "body" ||
+    if ((op.command == "generate3d" && !rodin) || op.command == "generate-image" || op.command == "body" ||
         op.command == "anim" || op.command == "material") {
         identity.append(qEnvironmentVariable("QTMESH_CANVAS_MODEL_VERSION"));
         identity.append(42); // CLI default generation seed
@@ -298,6 +335,8 @@ void invalidate(QJsonArray &nodes, QString id) {
                 }
                 n.remove("artifact");
                 n.remove("thumbnail");
+                n.remove("meshyTaskId");
+                n.remove("rodinTaskId");
                 n.remove("stage");
                 n.remove("progress");
                 n.remove("status");
@@ -344,14 +383,21 @@ void CanvasWorkflow::commit(QJsonArray next) {
 }
 QVariantList CanvasWorkflow::operations() const {
     QVariantList result;
-    for (const auto &op : registry)
+    for (const auto &op : registry) {
+        auto parameters = op.parameters;
+        if (op.command == "generate3d" && MeshySettings::configured()) {
+            auto param = parameters.value("value").toMap();
+            param["choices"] = generators + QStringList{"meshy"};
+            parameters["value"] = param;
+        }
         result.append(QVariantMap{{"name", op.name},
-                                  {"available", available(op, generatorAvailable)},
+                                  {"available", available(op)},
                                   {"input", op.input ? typeName(*op.input) : QString()},
                                   {"output", typeName(op.output)},
                                   {"secondary", op.secondary ? typeName(*op.secondary) : QString()},
                                   {"category", op.category},
-                                  {"parameters", op.parameters}});
+                                  {"parameters", parameters}});
+    }
     return result;
 }
 QVariantList CanvasWorkflow::cards() const {
@@ -413,11 +459,23 @@ QVariantList CanvasWorkflow::validate() const {
                  !QFileInfo(node.value("value").toString()).isFile() &&
                  !QFileInfo(node.value("artifact").toString()).isFile())
             reason = tr("Choose an existing source file.");
-        else if (!available(op, generatorAvailable))
+        else if (op.command == "generate3d" && node.value("value").toString() == "meshy") {
+            if (!MeshySettings::configured())
+                reason = tr("Configure Meshy in AI Model Settings.");
+        } else if ((op.command == "generate3d" && !generatorAvailable && node.value("value") != "rodin")
+                   || !available(op))
             reason = tr("Backend unavailable in this build.");
         else if (op.command == "generate3d" && !node.value("value").toString().isEmpty() &&
                  !generators.contains(node.value("value").toString()))
             reason = tr("Unknown generator backend.");
+        else if (op.command.startsWith("pass-")) {
+            bool ok=false;
+            const int frame=node["value"].toString().toInt(&ok);
+            const int parent=index(node["parent"].toString());
+            if (!ok || frame<0 || frame>=10000) reason=tr("Enter a zero-based frame number.");
+            else if (op.command!="pass-frame" && (parent<0 || graph[parent].toObject()["op"]!="Render conditioning"))
+                reason=tr("Connect Render conditioning to produce this pass.");
+        }
         else if (op.name == "Bake VAT" &&
                  (node.value("value").toString().isEmpty() || node.value("value").toString().contains('/') ||
                   node.value("value").toString().contains('\\') ||
@@ -477,7 +535,7 @@ bool CanvasWorkflow::changeMode(QString id, QString op) {
     const auto &after = registry[key];
     const auto *card = cardFor(op);
     if (!card || card != cardFor(before.name) || before.output != after.output ||
-        before.secondary != after.secondary || !available(after, generatorAvailable))
+        before.secondary != after.secondary || !available(after))
         return false;
     if (before.name == op)
         return true;
@@ -751,7 +809,7 @@ bool CanvasWorkflow::batch(const QString &sourceId, const QStringList &files) {
             const auto id = n.value("id").toString();
             if (!branch.contains(id))
                 continue;
-            for (auto key : {"artifact", "status", "stage", "thumbnail", "progress"})
+            for (auto key : {"artifact", "status", "stage", "thumbnail", "progress", "meshyTaskId", "rodinTaskId"})
                 n.remove(key);
             n.remove("revisions");
             n["id"] = ids.value(id);
@@ -840,6 +898,7 @@ bool CanvasWorkflow::load(QString path) {
         n.remove("parent");
         n.remove("second");
         n.remove("status");
+        n.remove("meshyTaskId");
         n.remove("artifact");
         test.graph.append(n);
     }
@@ -867,6 +926,7 @@ bool CanvasWorkflow::load(QString path) {
     const QString cache = QFileInfo(artifactDirectory).canonicalFilePath();
     for (int i = 0; i < nodes.size(); ++i) {
         auto n = nodes[i].toObject();
+        n.remove("rodinTaskId");
         QJsonArray revisions;
         for (auto ref : n.value("revisions").toArray()) {
             const QFileInfo previous(ref.toString());
@@ -926,6 +986,12 @@ void CanvasWorkflow::run(QString id, bool force) {
             }
             const auto def = graph[index(node)].toObject();
             stack.append({node, true});
+            // Extract from the existing take until the user explicitly rerenders
+            // it. Running the whole graph still rereads external scene assets.
+            if (!id.isEmpty() && registry[operation(def["op"].toString())].command.startsWith("pass-")) {
+                const auto movie=artifact(def["parent"].toString())["path"].toString();
+                if (QFileInfo(movie).isFile() && QDir(movie+".frames").exists()) continue;
+            }
             stack.append({def.value("second").toString(), false});
             stack.append({def.value("parent").toString(), false});
         }
@@ -970,7 +1036,7 @@ void CanvasWorkflow::advance() {
     const auto signature =
         cacheKey(op, n, artifact(n.value("parent").toString()).value("path").toString(),
                  artifact(n.value("second").toString()).value("path").toString(), executable);
-    if (n.value("cacheKey") == signature && QFileInfo(n.value("artifact").toString()).isFile()) {
+    if (!signature.isEmpty() && n.value("cacheKey") == signature && QFileInfo(n.value("artifact").toString()).isFile()) {
         QTimer::singleShot(0, this, &CanvasWorkflow::advance);
         return;
     }
@@ -1050,6 +1116,38 @@ void CanvasWorkflow::advance() {
                    : tr("Cannot write comparison"));
         return;
     }
+    if (op.command.startsWith("pass-")) {
+        const auto name=op.command.mid(5)+"_"+QString("%1").arg(value.toInt(),6,10,QChar('0'))+"."+op.suffix;
+        const auto source=QDir(input+".frames").filePath(name);
+        if (!QFileInfo(source).isFile()) return finish(tr("Missing pass. Check frame range and render again."));
+        return finish(QFile::copy(source,output) ? QString() : tr("Cannot copy conditioning pass"));
+    }
+    if (op.output == Type::Scene) {
+        QJsonObject scene;
+        const auto error = Cinematic::read(input, scene);
+        if (!error.isEmpty()) { finish(error); return; }
+        const auto base = QFileInfo(input).absoluteDir();
+        const auto target = QFileInfo(output).absoluteDir();
+        const auto split = value.indexOf(':');
+        bool matched = false;
+        QJsonArray objects;
+        Cinematic::rebaseAssets(scene, base, target);
+        for (auto entry : scene["objects"].toArray()) {
+            auto object = entry.toObject();
+            if (op.command == "scene-clip" && split > 0 && object["id"] == value.left(split).trimmed()) {
+                object["clip"] = value.mid(split+1).trimmed();
+                matched = true;
+            }
+            objects.append(object);
+        }
+        if (op.command == "scene-clip" && !matched) {
+            finish(tr("Enter an existing object ID and clip as object:clip"));
+            return;
+        }
+        scene["objects"] = objects;
+        finish(Cinematic::save(output, scene));
+        return;
+    }
     if (op.command.isEmpty()) {
         auto *watcher = new QFutureWatcher<bool>(this);
         connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher, finish] {
@@ -1072,6 +1170,9 @@ void CanvasWorkflow::advance() {
         return;
     }
     QStringList args{op.command, QFileInfo(input).absoluteFilePath(), "-o", output};
+    if (op.name == "Render conditioning") args << "--passes" << "all";
+    if (op.command == "render-scene" && !value.trimmed().isEmpty())
+        args << "--camera" << value.trimmed();
     if (op.name == "Collect animations")
         args << "--merge" << secondary;
     if (op.command == "lipsync")
@@ -1105,6 +1206,8 @@ void CanvasWorkflow::advance() {
         op.suffix == "json" && !bundle && op.command != "canvas-pbr" && op.command != "compare";
     if (report)
         args = {op.command, QFileInfo(input).absoluteFilePath()};
+    if (op.command == "mesh-compare")
+        args << secondary;
     args.append(op.flags);
     if (op.command == "memory")
         args << "--budget" << value;
@@ -1112,19 +1215,57 @@ void CanvasWorkflow::advance() {
         args << "--backend" << value;
     if (op.command == "optimize")
         args << "--reduction" << value;
+    // Cache hits returned above. Never persist consent or pass a key on the command line.
+    if (op.command == "generate3d" && value == "rodin") {
+        const bool personal = RodinSettings::personal();
+        const auto source = graph.at(parent).toObject();
+        const QString original = source.value("op") == "Import image" ? source.value("value").toString() : QString();
+        if (!confirmRodinUpload || !confirmRodinUpload(input, personal, original) || cancelled) {
+            finish(tr("Rodin upload cancelled"));
+            return;
+        }
+        args << "--confirm-rodin-upload";
+        if (personal) args << "--allow-rodin-charges";
+    }
+    if (op.command == "generate3d" && value == "meshy") {
+        if (!confirmMeshyUpload || !confirmMeshyUpload(input) || cancelled) {
+            finish(tr("Meshy upload cancelled"));
+            return;
+        }
+        if (!MeshySettings::configured()) {
+            finish(tr("Configure Meshy in AI Model Settings."));
+            return;
+        }
+    }
     process = new QProcess(this);
     auto *job = process;
 #ifdef Q_OS_UNIX
     job->setChildProcessModifier([] { setpgid(0, 0); });
 #endif
-    if (op.command == "generate3d") {
-        auto environment = QProcessEnvironment::systemEnvironment();
+    auto environment = QProcessEnvironment::systemEnvironment();
+    if (op.command != "generate3d" || value != "rodin")
+        environment.remove("RODIN_API_KEY");
+    if (op.command == "generate3d" || op.command == "render-scene") {
+        if (op.command == "render-scene") args << "--cancel-file" << QDir(dir).filePath("cancel");
         environment.insert("QTMESH_CANVAS_PROGRESS", "1");
         environment.insert("QTMESH_CANVAS_CANCEL_FILE", QDir(dir).filePath("cancel"));
-        job->setProcessEnvironment(environment);
         connect(job, &QProcess::readyReadStandardOutput, this, [this, job, i] {
             while (job->canReadLine()) {
                 const auto line = job->readLine().trimmed();
+                if (line.startsWith("Rodin task: ")) {
+                    auto node = graph[i].toObject();
+                    node["rodinTaskId"] = QString::fromUtf8(line.mid(sizeof("Rodin task: ") - 1));
+                    graph[i] = node;
+                    emit changed();
+                    continue;
+                }
+                if (line.startsWith("Meshy task: ")) {
+                    auto node = graph[i].toObject();
+                    node["meshyTaskId"] = QString::fromUtf8(line.mid(sizeof("Meshy task: ") - 1));
+                    graph[i] = node;
+                    emit changed();
+                    continue;
+                }
                 if (!line.startsWith("canvas-progress "))
                     continue;
                 const auto fields = line.split(' ');
@@ -1143,24 +1284,26 @@ void CanvasWorkflow::advance() {
         });
     } else
         job->setStandardOutputFile((report || bundle) ? output : QProcess::nullDevice());
-    auto complete = [this, job, finish, output, op](bool ok) {
+    job->setProcessEnvironment(environment);
+    auto complete = [this, job, finish, output, op, rodin = op.command == "generate3d" && value == "rodin"](bool ok) {
         if (process != job)
             return;
         process = nullptr;
         QString detail = QString::fromLocal8Bit(job->readAllStandardError()).trimmed().right(1200);
-        if (ok && !cancelled && QFileInfo(output).size() > 0) {
-            if (op.output != Type::Mesh) {
+        if (ok && (!cancelled || rodin) && QFileInfo(output).size() > 0) {
+            if (op.output != Type::Mesh || cancelled) {
                 finish({});
                 job->deleteLater();
                 return;
             }
             auto *preview = new QProcess(this);
             process = preview;
-            auto done = [this, preview, finish] {
+            auto done = [this, preview, finish, rodin] {
                 if (process != preview)
                     return;
                 process = nullptr;
-                finish(cancelled ? tr("Cancelled") : QString());
+                // The cloud asset was committed before this optional preview.
+                finish(cancelled && !rodin ? tr("Cancelled") : QString());
                 preview->deleteLater();
             };
             connect(preview, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
@@ -1169,6 +1312,9 @@ void CanvasWorkflow::advance() {
                 if (e == QProcess::FailedToStart)
                     done();
             });
+            auto previewEnvironment = QProcessEnvironment::systemEnvironment();
+            previewEnvironment.remove("RODIN_API_KEY");
+            preview->setProcessEnvironment(previewEnvironment);
             preview->start(executable,
                            {"turntable", output, "-o", QFileInfo(output).absolutePath() + "/preview.png",
                             "--frames", "1", "--size", "512x512"});

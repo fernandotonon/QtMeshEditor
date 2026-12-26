@@ -5,8 +5,15 @@ import MaterialEditorQML 1.0
 
 Dialog {
     id: aiSettingsDialog
+    readonly property var audioLibrary: typeof studioModels !== "undefined" ? studioModels : null
     objectName: "aiModelSettings"
     title: "AI Model Settings"
+    onClosed: {
+        meshyKey.clear()
+        meshyError.visible = false
+        rodinKey.clear()
+        rodinError.visible = false
+    }
     modal: true
     width: 680
     height: 620
@@ -536,6 +543,48 @@ Dialog {
                             }
                         }
 
+                        ColumnLayout {
+                            visible: !!aiSettingsDialog.audioLibrary
+                            Layout.fillWidth: true
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("Studio audio · Install separately with Python 3.12. Sizes exclude Python packages.")
+                                color: aiSettingsDialog.textColor
+                                wrapMode: Text.Wrap
+                            }
+                            Repeater {
+                                model: aiSettingsDialog.audioLibrary?.audioPacks ?? []
+                                delegate: RowLayout {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    Label {
+                                        Layout.fillWidth: true
+                                        color: aiSettingsDialog.textColor
+                                        text: modelData.title
+                                        wrapMode: Text.Wrap
+                                    }
+                                    SettingsButton {
+                                        text: modelData.installed ? qsTr("Installed") : modelData.supported ? qsTr("Install") : qsTr("Unavailable")
+                                        enabled: modelData.supported && !modelData.installed && !aiSettingsDialog.audioLibrary.downloading
+                                        onClicked: aiSettingsDialog.audioLibrary.installAudio(modelData.id)
+                                    }
+                                }
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: aiSettingsDialog.audioLibrary?.status ?? ""
+                                visible: !!text
+                                textFormat: Text.PlainText
+                                wrapMode: Text.WrapAnywhere
+                                color: aiSettingsDialog.textColor
+                            }
+                            SettingsButton {
+                                visible: aiSettingsDialog.audioLibrary?.downloading ?? false
+                                text: qsTr("Cancel Studio task")
+                                onClicked: aiSettingsDialog.audioLibrary.cancel()
+                            }
+                        }
+
                         Rectangle {
                             Layout.fillWidth: true
                             height: 74
@@ -719,6 +768,142 @@ Dialog {
                         spacing: 15
 
                         Item { Layout.preferredHeight: 8 }
+
+                        GroupBox {
+                            Layout.fillWidth: true
+                            title: qsTr("Meshy · Image to 3D")
+
+                            ColumnLayout {
+                                width: parent.width
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    color: aiSettingsDialog.textColor
+                                    text: MeshGenController.meshyEnvironment
+                                        ? qsTr("Using MESHY_API_KEY. It takes precedence over a saved key.")
+                                        : MeshGenController.meshyLegacy
+                                            ? qsTr("Your old key is stored unencrypted. Move it to the OS credential store or remove it.")
+                                            : qsTr("Meshy uploads images and spends account credits. Save your API key in the OS credential store or set MESHY_API_KEY.")
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    TextField {
+                                        id: meshyKey
+                                        objectName: "meshyKeyInput"
+                                        Layout.fillWidth: true
+                                        visible: !MeshGenController.meshyEnvironment
+                                        echoMode: TextInput.Password
+                                        placeholderText: MeshGenController.meshySaved
+                                            ? qsTr("Key saved · enter a replacement") : qsTr("Meshy API key")
+                                        color: aiSettingsDialog.textColor
+                                        placeholderTextColor: secondaryText
+                                        background: Rectangle {
+                                            radius: 5
+                                            color: panelColor
+                                            border.color: meshyKey.activeFocus ? accentColor : borderColor
+                                        }
+                                    }
+                                    SettingsButton {
+                                        visible: meshyKey.visible
+                                        text: qsTr("Save key")
+                                        enabled: meshyKey.text.trim().length > 0
+                                        onClicked: {
+                                            meshyError.visible = !MeshGenController.saveMeshyKey(meshyKey.text)
+                                            meshyKey.clear()
+                                        }
+                                    }
+                                    SettingsButton {
+                                        visible: MeshGenController.meshyLegacy && !MeshGenController.meshyEnvironment
+                                        text: qsTr("Move to OS storage")
+                                        onClicked: meshyError.visible = !MeshGenController.migrateMeshyKey()
+                                    }
+                                    SettingsButton {
+                                        visible: MeshGenController.meshySaved
+                                        text: qsTr("Remove saved key")
+                                        onClicked: {
+                                            meshyError.visible = !MeshGenController.saveMeshyKey("")
+                                            meshyKey.clear()
+                                        }
+                                    }
+                                }
+                                Text {
+                                    id: meshyError
+                                    visible: false
+                                    color: aiSettingsDialog.errorText
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("Could not update the credential store. Unlock it or use MESHY_API_KEY. Linux requires secret-tool.")
+                                }
+                            }
+                        }
+
+                        GroupBox {
+                            Layout.fillWidth: true
+                            title: qsTr("Rodin · Image to 3D")
+
+                            ColumnLayout {
+                                width: parent.width
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    color: aiSettingsDialog.textColor
+                                    text: MeshGenController.rodinEnvironment
+                                        ? (MeshGenController.rodinPersonal
+                                            ? qsTr("RODIN_API_KEY overrides the saved key. Each upload may spend personal credits.")
+                                            : qsTr("RODIN_API_KEY selects the public trial. Usage and rate limits apply."))
+                                        : MeshGenController.rodinSaved
+                                            ? qsTr("Personal key saved in the OS credential store. Each upload may spend credits. Remove the key to return to the public trial.")
+                                            : qsTr("Public trial · No key needed. Usage and rate limits apply. Availability is not guaranteed. Save a personal key to use your own credits.")
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    TextField {
+                                        id: rodinKey
+                                        objectName: "rodinKeyInput"
+                                        Layout.fillWidth: true
+                                        visible: !MeshGenController.rodinEnvironment
+                                        echoMode: TextInput.Password
+                                        inputMethodHints: Qt.ImhHiddenText | Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
+                                        placeholderText: MeshGenController.rodinSaved
+                                            ? qsTr("Key saved · enter a replacement") : qsTr("Rodin API key")
+                                        color: aiSettingsDialog.textColor
+                                        placeholderTextColor: secondaryText
+                                        background: Rectangle {
+                                            radius: 5
+                                            color: panelColor
+                                            border.color: rodinKey.activeFocus ? accentColor : borderColor
+                                        }
+                                    }
+                                    SettingsButton {
+                                        objectName: "rodinSaveKey"
+                                        visible: rodinKey.visible
+                                        text: qsTr("Save key")
+                                        enabled: rodinKey.text.trim().length > 0
+                                        onClicked: {
+                                            rodinError.visible = !MeshGenController.saveRodinKey(rodinKey.text)
+                                            rodinKey.clear()
+                                        }
+                                    }
+                                    SettingsButton {
+                                        objectName: "rodinRemoveKey"
+                                        visible: MeshGenController.rodinSaved
+                                        text: qsTr("Remove saved key")
+                                        onClicked: {
+                                            rodinError.visible = !MeshGenController.saveRodinKey("")
+                                            rodinKey.clear()
+                                        }
+                                    }
+                                }
+                                Text {
+                                    id: rodinError
+                                    visible: false
+                                    color: aiSettingsDialog.errorText
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("Could not update the personal key. Check the key and unlock the OS credential store, or use RODIN_API_KEY. Linux requires secret-tool.")
+                                }
+                            }
+                        }
 
                         GroupBox {
                             Layout.fillWidth: true

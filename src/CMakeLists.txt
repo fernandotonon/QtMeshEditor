@@ -275,6 +275,11 @@ CharacterGen/Eyelashes.cpp
 CharacterGen/LidClose.cpp
 CharacterGen/MouthMorphRepair.cpp
 CharacterGen/Clothing.cpp
+CharacterGen/PhotoAppearance.cpp
+CharacterGen/PhotoCharacter.cpp
+CharacterGen/MouthFit.cpp
+CharacterGen/BodyShape.cpp
+CharacterGen/Proportions.cpp
 CharacterGen/CharacterCLI.cpp
 DNA/DnaScene.cpp
 DNA/DnaCLI.cpp
@@ -333,6 +338,11 @@ ImageTo3D/MeshGenBaker.cpp
 ImageTo3D/PartUnwrap.cpp
 ImageTo3D/PillowResample.cpp
 ImageTo3D/MeshGenPredictor.cpp
+ImageTo3D/CloudSettings.cpp
+ImageTo3D/CloudProvider.cpp
+ImageTo3D/CloudProviders.cpp
+ImageTo3D/MeshyPredictor.cpp
+ImageTo3D/RodinPredictor.cpp
 ImageTo3D/GameReadyPresets.cpp
 ImageTo3D/TripoSGPredictor.cpp
 ImageTo3D/TripoSplatPredictor.cpp
@@ -344,6 +354,7 @@ ImageTo3D/ShapeGuideScene.cpp
 ImageTo3D/Trellis2Predictor.cpp
 ImageTo3D/MeshGenBuilder.cpp
 ImageTo3D/MeshGenController.cpp
+ImageTo3D/ImageSourceController.cpp
 ImageTo3D/BackgroundRemover.cpp
 ImageTo3D/ImageCaptioner.cpp
 PbrMapSynth.cpp
@@ -375,6 +386,8 @@ QtMeshEcosystem.cpp
 QtMeshId.cpp
 ScanConfig.cpp
 ScanEngine.cpp
+ScanBake.cpp
+SculptController.cpp
 PlatformProfile.cpp
 QtMeshCloudClient.cpp
 CloudCredentialStore.cpp
@@ -386,6 +399,9 @@ GamificationTypes.cpp
 GamificationEventQueue.cpp
 GamificationManager.cpp
 CloudProjectsController.cpp
+MarketplaceClient.cpp
+MarketplaceController.cpp
+MarketplaceCLI.cpp
 CloudDeepLink.cpp
 CloudUploadProgress.cpp
 CloudCLIPipeline.cpp
@@ -411,6 +427,29 @@ VertexShading.cpp
 VertexPaintOps.cpp
 VertexPalette.cpp
 VertexBake.cpp
+MapBaker.cpp
+MeshCompare.cpp
+ModelingOps.cpp
+ProceduralTools.cpp
+PhysicsSim.cpp
+ClothSim.cpp
+Ragdoll.cpp
+PhysicsScene.cpp
+PhysicsCLI.cpp
+ModelingScene.cpp
+ModelingCLI.cpp
+CameraObjects.cpp
+DccToolsController.cpp
+CurveObjects.cpp
+TextMesh.cpp
+TextCLI.cpp
+SequenceCLI.cpp
+Cinematic.cpp
+MeshBoolean.cpp
+MeshBooleanOps.cpp
+MeshBooleanCLI.cpp
+MCPServerDcc.cpp
+MapBakerCLI.cpp
 VertexPaintController.cpp
 commands/VertexPaintCommands.cpp
 VertexPaintCLI.cpp
@@ -596,10 +635,33 @@ MeshDecimator.h
 MeshDecimatorController.h
 PartOpsController.h
 LatticeDeformer.h
+CinematicLattice.h
+CinematicTrace.h
 VertexShading.h
 VertexPaintOps.h
 VertexPalette.h
 VertexBake.h
+MapBaker.h
+MeshCompare.h
+ModelingOps.h
+ProceduralTools.h
+PhysicsSim.h
+ClothSim.h
+Ragdoll.h
+PhysicsScene.h
+PhysicsCLI.h
+ModelingScene.h
+ModelingCLI.h
+CameraObjects.h
+DccToolsController.h
+CurveObjects.h
+TextMesh.h
+TextCLI.h
+SequenceCLI.h
+MeshBoolean.h
+MeshBooleanOps.h
+MeshBooleanCLI.h
+MapBakerCLI.h
 VertexPaintController.h
 commands/VertexPaintCommands.h
 VertexPaintCLI.h
@@ -625,6 +687,8 @@ QtMeshId.h
 AppBranding.h
 ScanConfig.h
 ScanEngine.h
+ScanBake.h
+SculptController.h
 PlatformProfile.h
 QtMeshCloudClient.h
 CloudCredentialStore.h
@@ -636,6 +700,9 @@ GamificationTypes.h
 GamificationEventQueue.h
 GamificationManager.h
 CloudProjectsController.h
+MarketplaceClient.h
+MarketplaceController.h
+MarketplaceCLI.h
 CloudDeepLink.h
 CloudUploadProgress.h
 CloudCLIPipeline.h
@@ -650,6 +717,7 @@ ModelTurntableRenderer.h
 ModelIsometricRenderer.h
 IsometricSpritesController.h
 ImageTo3D/MeshGenController.h
+ImageTo3D/ImageSourceController.h
 EditableMesh.h
 EditModeController.h
 EditorModeController.h
@@ -917,8 +985,9 @@ else()
     message(STATUS "OGRE Codec_Assimp not found, using built-in Assimp integration")
 endif()
 
+find_package(OpenGL REQUIRED)
 target_link_libraries(${CMAKE_PROJECT_NAME}
-        qtmesh_studio_view
+        OpenGL::GL qtmesh_studio_view
 ${CODEC_ASSIMP_LINK_LIB}
 ${OGRE_LIBRARIES}
 ${ASSIMP_LIBRARIES}
@@ -930,6 +999,7 @@ Qt::Quick
 Qt::QuickControls2
 meshoptimizer
 xatlas
+qtmesh_mikktspace
 qtmesh_webp
 qtmesh_sodium
 )
@@ -957,6 +1027,8 @@ endif()
 # Windows registry reads (updater/InstallFlavor).
 if(WIN32)
     target_link_libraries(${CMAKE_PROJECT_NAME} advapi32)
+elseif(APPLE)
+    target_link_libraries(${CMAKE_PROJECT_NAME} "-framework Security" "-framework CoreFoundation")
 endif()
 
 # Debug macro, scoped to OUR target only (never the FetchContent deps — see
@@ -992,6 +1064,12 @@ endif()
 # won't be found at runtime.
 if(ENABLE_ALEMBIC)
     target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_alembic)
+endif()
+if(ENABLE_MANIFOLD)
+    target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_manifold)
+endif()
+if(ENABLE_BULLET)
+    target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_bullet)
 endif()
 if(ENABLE_USD)
     target_link_libraries(${CMAKE_PROJECT_NAME} qtmesh_usd)
@@ -1267,14 +1345,14 @@ if(BUILD_TESTS)
 
     # Link against Google Test libraries (no gtest_main - we provide our own main)
     target_link_libraries(UnitTests
-        qtmesh_studio_view
+        OpenGL::GL qtmesh_studio_view
     gtest
     gmock
     ${CODEC_ASSIMP_LINK_LIB}
     ${OGRE_LIBRARIES}
     ${ASSIMP_LIBRARIES}
     Qt::Widgets Qt::Core Qt::Gui Qt::Test Qt::Network Qt::Qml Qt::Quick Qt::QuickWidgets Qt::QuickControls2
-    meshoptimizer xatlas qtmesh_webp qtmesh_sodium qtmesh_updater)
+    meshoptimizer xatlas qtmesh_mikktspace qtmesh_webp qtmesh_sodium qtmesh_updater)
 
     if(stb_SOURCE_DIR)
         target_include_directories(UnitTests PRIVATE ${stb_SOURCE_DIR})
@@ -1295,6 +1373,8 @@ if(BUILD_TESTS)
     # Windows registry reads (updater/InstallFlavor), same as the app.
     if(WIN32)
         target_link_libraries(UnitTests advapi32)
+    elseif(APPLE)
+        target_link_libraries(UnitTests "-framework Security" "-framework CoreFoundation")
     endif()
 
     # Link llama.cpp for tests if enabled (mtmd for the captioner where present)
@@ -1315,6 +1395,12 @@ if(BUILD_TESTS)
         target_link_libraries(UnitTests qtmesh_alembic)
     endif()
 
+    if(ENABLE_MANIFOLD)
+        target_link_libraries(UnitTests qtmesh_manifold)
+    endif()
+    if(ENABLE_BULLET)
+        target_link_libraries(UnitTests qtmesh_bullet)
+    endif()
     if(ENABLE_USD)
         target_link_libraries(UnitTests qtmesh_usd)
     endif()
@@ -1565,4 +1651,33 @@ if(APPLE)
         "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"
         "${CMAKE_INSTALL_PREFIX}/Info.plist"
         @ONLY)
+endif()
+
+if(APPLE AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    # QTMESH_ENABLE_METAL_TRACE is declared in the top-level CMakeLists.txt.
+    if(QTMESH_ENABLE_METAL_TRACE AND CMAKE_OSX_SYSROOT MATCHES "MacOSX10")
+        message(STATUS "Metal tracing requires a newer SDK")
+    elseif(QTMESH_ENABLE_METAL_TRACE)
+        # OBJCXX is enabled in the top-level CMakeLists.txt.
+        add_library(qtmesh_metal_trace STATIC RenderCore/MetalTrace.mm)
+        set_target_properties(qtmesh_metal_trace PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED YES)
+        target_compile_options(qtmesh_metal_trace PRIVATE -fobjc-arc)
+        target_compile_definitions(qtmesh_metal_trace PUBLIC QTMESH_METAL_TRACE=1)
+        target_link_libraries(qtmesh_metal_trace PUBLIC "-framework Metal" "-framework Foundation")
+        foreach(app IN ITEMS ${CMAKE_PROJECT_NAME} UnitTests)
+            if(TARGET ${app})
+                target_link_libraries(${app} qtmesh_metal_trace)
+            endif()
+        endforeach()
+    endif()
+endif()
+
+option(QTMESH_ENABLE_VULKAN_TRACE "Build experimental Vulkan ray queries" OFF)
+if(QTMESH_ENABLE_VULKAN_TRACE)
+    add_subdirectory(RenderCore)
+    foreach(app IN ITEMS ${CMAKE_PROJECT_NAME} UnitTests)
+        if(TARGET ${app})
+            target_link_libraries(${app} qtmesh_vulkan_trace)
+        endif()
+    endforeach()
 endif()

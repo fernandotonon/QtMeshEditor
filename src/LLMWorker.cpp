@@ -309,8 +309,12 @@ void LLMWorker::generate(const QString &systemPrompt, const QString &userPrompt,
     if (mem) {
         if (commonLen == 0) {
             llama_memory_clear(mem, false);                              // full reset
-        } else {
-            llama_memory_seq_rm(mem, 0, (llama_pos)commonLen, -1);      // trim suffix
+        } else if (!llama_memory_seq_rm(mem, 0, (llama_pos)commonLen, -1)) {
+            // Hybrid/recurrent models (Qwen 3.5/3.6, Mamba-style state) cannot drop
+            // just a suffix of the sequence: the trim is refused and the state is no
+            // longer consistent, so decoding the suffix fails. Start over instead.
+            llama_memory_clear(mem, false);
+            commonLen = 0;
         }
     }
     qDebug() << "LLMWorker: KV prefix reuse" << commonLen << "/" << tokens.size()

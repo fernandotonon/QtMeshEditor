@@ -135,6 +135,11 @@ mat3 mtxFromCols(vec3 a, vec3 b, vec3 c)
 #define IN(decl, sem) decl [[ attribute(sem) ]];
 #else
 // GLSL
+// QtMesh: the split-sum IBL shader uses explicit mip levels. GLSL 1.20
+// requires the extension before any declarations in the generated source.
+#if __VERSION__ == 120
+#extension GL_ARB_shader_texture_lod : enable
+#endif
 #include "GLSL_GL3Support.glsl"
 
 #ifdef VULKAN

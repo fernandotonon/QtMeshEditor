@@ -25,7 +25,10 @@ void evaluateIBLQtme(inout PixelParams pixel,
     float shading_NoV = clampNoV(abs(dot(shading_normal, shading_view)));
     vec3 shading_reflected = reflect(-shading_view, shading_normal);
 
-    pixel.dfg = PrefilteredDFG_LUT(brdfLut, pixel.perceptualRoughness, shading_NoV);
+    // QtMesh bakes (scale, bias) at (roughness, N.V). Ogre interpolates
+    // between the F0=0 and F0=1 endpoints and divides by the latter.
+    vec2 ab = texture2D(brdfLut, vec2(pixel.perceptualRoughness, shading_NoV)).rg;
+    pixel.dfg = vec3(ab.y, max(ab.x + ab.y, 0.001), 0.0);
     vec3 E = specularDFG(pixel);
     vec3 r = getSpecularDominantDirection(shading_normal, shading_reflected, pixel.roughness);
 
@@ -33,7 +36,7 @@ void evaluateIBLQtme(inout PixelParams pixel,
     r.z *= -1.0;
     shading_normal = normalize(mul(invViewMat, vec4(shading_normal, 0.0)).xyz);
 
-    vec3 Fr = E * prefilteredRadiance(prefilterTex, r, pixel.perceptualRoughness, prefilterMaxLod);
+    vec3 Fr = E * decodeDataForIBL(textureCubeLod(prefilterTex, r, pixel.perceptualRoughness * prefilterMaxLod));
     vec3 diffuseIrradiance = sampleIrradianceCube(irradianceTex, shading_normal);
     vec3 Fd = pixel.diffuseColor * diffuseIrradiance * (1.0 - E);
 
@@ -41,14 +44,6 @@ void evaluateIBLQtme(inout PixelParams pixel,
     Fr *= tint;
     Fd *= tint;
 
-#ifndef USE_LINEAR_COLOURS
-    color = pow(color, vec3_splat(2.2));
-#endif
-
+    // RTSS encodes the combined result after direct lighting.
     color += Fr + Fd;
-
-#ifndef USE_LINEAR_COLOURS
-    color = pow(color, vec3_splat(1.0 / 2.2));
-    color = saturate(color);
-#endif
 }

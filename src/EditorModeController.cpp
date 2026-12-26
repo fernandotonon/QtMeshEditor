@@ -1,4 +1,5 @@
 #include "EditorModeController.h"
+#include "SculptController.h"
 
 #include "EditModeController.h"
 #include "SentryReporter.h"
@@ -74,7 +75,10 @@ void EditorModeController::requestMode(int mode)
 
 void EditorModeController::toggleObjectEditMode()
 {
-    setModeInternal(editController()->isEditModeActive() ? ObjectMode : EditMode, true);
+    // With the sculpt brush armed the UI shows Edit mode although vertex editing is off: Tab leaves for Object mode.
+    const bool inEdit = editController()->isEditModeActive() || (m_currentMode == EditMode && SculptController::instance()->enabled());
+    if (inEdit && !editController()->isEditModeActive()) SculptController::instance()->setEnabled(false);
+    setModeInternal(inEdit ? ObjectMode : EditMode, true);
 }
 
 QString EditorModeController::modeName() const
@@ -176,7 +180,8 @@ void EditorModeController::syncFromEditMode()
         // setModeInternal already refreshes the status text via
         // edit->modeLabel() when entering EditMode, so don't double-set it.
         setModeInternal(EditMode, false);
-    } else if (m_currentMode == EditMode) {
+    } else if (m_currentMode == EditMode && !SculptController::instance()->enabled()) {
+        // (arming the sculpt brush leaves vertex editing but stays in the Edit workflow)
         // setModeInternal sets status text to "Object mode" here too.
         setModeInternal(ObjectMode, false);
     }
@@ -191,6 +196,9 @@ void EditorModeController::refreshEditAvailability()
 void EditorModeController::setModeInternal(Mode mode, bool driveEditController)
 {
     auto* edit = editController();
+
+    // The sculpt brush belongs to the Edit workflow: leaving it for another mode disarms it (its panel is hidden there).
+    if (mode != EditMode && SculptController::instance()->enabled()) SculptController::instance()->setEnabled(false);
 
     if (driveEditController) {
         if (mode == EditMode) {

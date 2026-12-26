@@ -13,7 +13,7 @@ cmake_minimum_required(VERSION 3.25.0)
 cmake_policy(SET CMP0005 NEW)
 cmake_policy(SET CMP0048 NEW) # manages project version
 
-project(QtMeshEditor VERSION 4.0.0 LANGUAGES C CXX)
+project(QtMeshEditor VERSION 4.4.0 LANGUAGES C CXX)
 message(STATUS "Building QtMeshEditor version ${PROJECT_VERSION}")
 
 set(QTMESHEDITOR_VERSION_STRING "\"${PROJECT_VERSION}\"")
@@ -43,6 +43,16 @@ if(WIN32)
 endif()
 
 enable_language(CXX)
+# Metal tracing (src/RenderCore/MetalTrace.mm) is Objective-C++. The language must
+# be enabled here, at the top: enabled only in src/, the Makefile generator fails
+# with "CMAKE_OBJCXX_COMPILE_OBJECT not set" once a dependency adds its own
+# project() directory (llama.cpp does).
+if(APPLE AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    option(QTMESH_ENABLE_METAL_TRACE "Enable Metal ray tracing in Studio" ON)
+    if(QTMESH_ENABLE_METAL_TRACE AND NOT CMAKE_OSX_SYSROOT MATCHES "MacOSX10")
+        enable_language(OBJCXX)
+    endif()
+endif()
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 # Building directories
 if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_BUILD_TYPE STREQUAL "debug")
@@ -193,6 +203,11 @@ if(ENABLE_LOCAL_LLM)
 
     # Enable Metal on macOS for GPU acceleration
     if(APPLE)
+        # ggml-metal's .m files are plain Objective-C. When something earlier
+        # (the OGRE SDK's CMake config on a fresh CI build) enables OBJCXX but
+        # not OBJC, CMake compiles every .m as Objective-C++, where
+        # `T* p = calloc(...)` is an error. Enabling OBJC pins .m to ObjC.
+        enable_language(OBJC)
         set(GGML_METAL ON CACHE BOOL "" FORCE)
         set(GGML_METAL_EMBED_LIBRARY ON CACHE BOOL "" FORCE)
         message(STATUS "Enabling Metal acceleration for llama.cpp on macOS")
@@ -388,6 +403,22 @@ endif()
 # adds ~40 MB of static code and a ~1 minute cold build. The C++ is
 # #ifdef ENABLE_USD-guarded (src/UsdBridge.*) so a build without it compiles,
 # links, and answers every USD request with "rebuild with -DENABLE_USD=ON".
+option(ENABLE_MANIFOLD "Enable Manifold mesh booleans (#821 T2)" ON)
+if(ENABLE_MANIFOLD)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Manifold.cmake)
+    add_definitions(-DENABLE_MANIFOLD)
+else()
+    message(STATUS "Manifold booleans disabled (-DENABLE_MANIFOLD=ON to enable)")
+endif()
+
+option(ENABLE_BULLET "Enable Bullet rigid-body / ragdoll simulation (#821 T4)" ON)
+if(ENABLE_BULLET)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Bullet.cmake)
+    add_definitions(-DENABLE_BULLET)
+else()
+    message(STATUS "Bullet physics disabled (-DENABLE_BULLET=ON to enable)")
+endif()
+
 option(ENABLE_USD "Enable USD (.usd/.usda/.usdc/.usdz) import + export" OFF)
 
 if(ENABLE_USD)
@@ -538,6 +569,18 @@ if(NOT TARGET xatlas)
     target_compile_definitions(xatlas PRIVATE XA_MULTITHREADED=0)
 endif()
 message(STATUS "xatlas enabled (auto UV unwrap)")
+
+##############################################################
+#  MikkTSpace (zlib) — the reference tangent-space generator Blender,
+#  Substance, Unity and glTF viewers share, so a baked tangent-space normal
+#  map decodes correctly there (#821 follow-up). Two stand-alone C files,
+#  vendored UNMODIFIED in src/dependencies/mikktspace/.
+##############################################################
+if(NOT TARGET qtmesh_mikktspace)
+    add_library(qtmesh_mikktspace STATIC ${CMAKE_CURRENT_SOURCE_DIR}/src/dependencies/mikktspace/mikktspace.c)
+    target_include_directories(qtmesh_mikktspace PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/dependencies/mikktspace)
+    set_target_properties(qtmesh_mikktspace PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
 
 ##############################################################
 #  QuadriFlow — field-aligned quad remeshing (BSD-3). Built as

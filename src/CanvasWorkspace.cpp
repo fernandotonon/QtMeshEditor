@@ -2,6 +2,10 @@
 #include "AnimationControlController.h"
 #include "CanvasPlanner.h"
 #include "CanvasWorkflow.h"
+#include "Cinematic.h"
+#include <QJsonDocument>
+#include <QJsonArray>
+#include "ImageTo3D/MeshGenController.h"
 #include "EditorActions.h"
 #include "ImageTo3D/MeshGenPredictor.h"
 #include "ImageTo3D/Trellis2Predictor.h"
@@ -54,6 +58,14 @@ CanvasWorkspace *MainWindow::createCanvasWorkspace() {
     auto *canvas = new CanvasWorkspace(this);
     auto *workflow = new CanvasWorkflow(
         canvas, {}, MeshGenPredictor::isAvailable() || Trellis2Predictor::runtimeAvailable());
+    connect(MeshGenController::instance(), &MeshGenController::meshyConfigChanged,
+            workflow, &CanvasWorkflow::providersChanged);
+    workflow->confirmRodinUpload = &MeshGenController::confirmRodinUpload;
+    workflow->confirmMeshyUpload = [this](const QString& path) {
+        return EditorDialogs::choose(this, tr("Generate with Meshy"),
+            tr("Upload %1 to Meshy and spend account credits? Stopping locally may still incur charges.").arg(path),
+            {tr("Cancel"), tr("Upload and generate")}) == 1;
+    };
     rootContext()->setContextProperty("workflow", workflow);
     connect(workflow, &CanvasWorkflow::changed, m_studio, &Studio::Session::assetsChanged);
     for (const auto &operation : workflow->operations()) {
@@ -77,7 +89,7 @@ CanvasWorkspace *MainWindow::createCanvasWorkspace() {
             const auto suffix = info.suffix().toLower();
             const bool image = asset.value("type") == "Image";
             const bool model = suffix == "glb" || suffix == "gltf" || suffix == "obj";
-            if (!image && !model && suffix != "mesh") continue;
+            if (!image && !model && suffix != "mesh" && suffix != "qmscene" && suffix != "mp4") continue;
             const auto operation = node.value("op").toString();
             const auto clip = node.value("clipName").toString();
             const auto label = operation + " · " + (clip.isEmpty() ? info.fileName() : clip);
@@ -235,13 +247,14 @@ CanvasWorkspace *MainWindow::createCanvasWorkspace() {
         if (!canvas->item->property("sourceSelected").toBool())
             return;
         const bool image = canvas->item->property("imageSelected").toBool();
-        const auto filter =
+        const bool scene = canvas->item->property("sceneSelected").toBool();
+        const auto filter = scene ? tr("QtMesh scenes (*.qmscene)") :
             image ? tr("Images (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff);;All files (*)")
                   : tr("Meshes (*.glb *.gltf *.obj *.fbx *.dae *.mesh *.ply *.stl);;All files (*)");
         const bool audio = canvas->item->property("audioSelected").toBool();
         const auto path =
             EditorDialogs::pick(this, EditorDialogs::Selection::Open, audio   ? tr("Choose audio")
-                                         : image ? tr("Choose reference image")
+                                         : scene ? tr("Choose scene") : image ? tr("Choose reference image")
                                                  : tr("Choose mesh"),
                                          {}, audio ? tr("Audio (*.wav);;All files (*)") : filter);
         if (!path.isEmpty())
@@ -336,7 +349,28 @@ CanvasWorkspace *MainWindow::createCanvasWorkspace() {
         }
         const auto path =
             EditorDialogs::pick(this, EditorDialogs::Selection::Save, tr("Save artifact"), QFileInfo(source).fileName());
-        if (!path.isEmpty() && !QFile::copy(source, path))
+        if (path.isEmpty()) return;
+        if (source.endsWith(".qmscene",Qt::CaseInsensitive)) {
+            QJsonObject scene;
+            const auto error=Cinematic::read(source,scene);
+            if (!error.isEmpty()) { EditorDialogs::notify(this,tr("Canvas"),error); return; }
+            Cinematic::rebaseAssets(scene,QFileInfo(source).absoluteDir(),QFileInfo(path).absoluteDir());
+            // Validate the relocated scene, not only the source, so a broken
+            // export is reported here instead of by its next reader.
+            if (const auto invalid=Cinematic::validate(scene,path); !invalid.isEmpty()) {
+                EditorDialogs::notify(this,tr("Canvas"),invalid);
+                return;
+            }
+            const auto bytes=QJsonDocument(scene).toJson();
+            QFile dest(path);
+            if (dest.open(QIODevice::WriteOnly|QIODevice::NewOnly)) {
+                if (dest.write(bytes)==bytes.size() && dest.flush()) return;
+                dest.remove();
+            }
+            EditorDialogs::notify(this,tr("Canvas"),tr("Cannot save scene. Choose a writable, unused file name."));
+            return;
+        }
+        if (!QFile::copy(source, path))
             EditorDialogs::notify(this, tr("Canvas"), tr("Choose a writable, unused file name."));
     });
     auto *saveThumbnail = new QAction(tr("Save preview image…"), canvas);

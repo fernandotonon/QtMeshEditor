@@ -29,5 +29,6 @@ private:
     void applyRTSSNormalMap(Ogre::MaterialPtr mat, const Ogre::String& normalMapName);
 
     QString m_sourceDirectory;
+    Ogre::String m_embeddedPrefix;
     std::vector<Ogre::MaterialPtr> materials;
 };

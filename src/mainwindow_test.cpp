@@ -10,6 +10,8 @@
 #include <QMimeData>
 #include <QQuickItem>
 #include <QQuickView>
+#include <QQmlContext>
+#include "StudioModelLibrary.h"
 #include <QSettings>
 #include <QSignalSpy>
 #include <QDateTime>
@@ -55,6 +57,7 @@
 #include "UndoManager.h"
 #include "PrimitiveObject.h"
 #include "PropertiesPanelController.h"
+#include "ImageTo3D/MeshGenController.h"
 #include "ThemeManager.h"
 #include <QUndoStack>
 #include <QPalette>
@@ -535,7 +538,7 @@ TEST_F(MainWindowTest, WorkspaceSwitchKeepsCanvasAndEditorInOneWindow)
     EXPECT_FALSE(loader->isVisible());
     auto *header = editorItem(root, "editorHeader");
     ASSERT_NE(header, nullptr);
-    for (const auto *name : {"studioTitle", "studioNew", "studioOpen", "studioUndo", "studioRedo"}) {
+    for (const auto *name : {"studioTitle", "studioNew", "studioOpen", "studioRecent", "studioUndo", "studioRedo"}) {
         auto *tool = editorItem(root, name);
         ASSERT_NE(tool, nullptr) << name;
         EXPECT_TRUE(tool->isVisible()) << name;
@@ -657,14 +660,15 @@ TEST_F(MainWindowTest, QmlMenusAndBrushSettingsOpen)
     QMetaObject::invokeMethod(popup, "close");
     EditorModeController::instance()->requestMode(EditorModeController::MaterialMode);
     QTest::qWait(140);
-    auto* brush = editorItem(root, "brushSettings");
-    ASSERT_NE(brush, nullptr);
-    clickEditorItem(window, brush);
+    // The paint brush settings live in a portal popup opened from the paint tool's icon.
+    auto* paint = editorItem(root, "modeMaterialPaintBrushAction");
+    ASSERT_NE(paint, nullptr);
+    QMetaObject::invokeMethod(paint, "portalRequested");
     QTest::qWait(150);
-    bool visible = false;
-    for (auto* w : QGuiApplication::topLevelWindows())
-        if (w->objectName() == "brushSettingsWindow") visible = w->isVisible();
-    EXPECT_TRUE(visible);
+    auto* portal = root->findChild<QObject*>("brushPortalPopup");
+    ASSERT_NE(portal, nullptr);
+    EXPECT_TRUE(portal->property("visible").toBool());
+    QMetaObject::invokeMethod(portal, "close");
 }
 
 TEST_F(MainWindowTest, ModeBarLoadsAndModeChangeUpdatesStatusIndicator)
@@ -1009,6 +1013,98 @@ TEST_F(MainWindowTest, ModelSettingsListsStudioDownloads)
         EXPECT_FALSE(button->property("text").toString().isEmpty());
     }
     QMetaObject::invokeMethod(dialog, "close");
+}
+
+TEST_F(MainWindowTest, MeshyKeyFieldIsMaskedAndClearsOnClose)
+{
+    if (!qEnvironmentVariable("MESHY_API_KEY").trimmed().isEmpty())
+        GTEST_SKIP() << "Environment key overrides manual entry";
+    window->show();
+    window->showAIModelSettings();
+    auto* dialog = window->rootObject()->findChild<QObject*>("aiModelSettings");
+    ASSERT_NE(dialog, nullptr);
+    auto* tabs = dialog->findChild<QObject*>("modelSettingsTabs");
+    auto* field = dialog->findChild<QObject*>("meshyKeyInput");
+    ASSERT_NE(tabs, nullptr);
+    ASSERT_NE(field, nullptr);
+    ASSERT_TRUE(tabs->setProperty("currentIndex", 3));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return field->property("visible").toBool(); }));
+    field->setProperty("text", "unsaved-secret");
+    EXPECT_NE(field->property("displayText").toString(), "unsaved-secret");
+    QMetaObject::invokeMethod(dialog, "close");
+    EXPECT_TRUE(QTest::qWaitFor([&] { return field->property("text").toString().isEmpty(); }));
+}
+
+TEST_F(MainWindowTest, RodinSettingsMaskClearAndRemoveThePersonalKey)
+{
+    if (MeshGenController::instance()->rodinEnvironment())
+        GTEST_SKIP() << "Environment key overrides manual entry";
+    window->show();
+    window->showAIModelSettings();
+    auto* dialog = window->rootObject()->findChild<QObject*>("aiModelSettings");
+    ASSERT_NE(dialog, nullptr);
+    auto* tabs = dialog->findChild<QObject*>("modelSettingsTabs");
+    auto* field = dialog->findChild<QObject*>("rodinKeyInput");
+    auto* save = dialog->findChild<QObject*>("rodinSaveKey");
+    auto* remove = dialog->findChild<QObject*>("rodinRemoveKey");
+    ASSERT_TRUE(tabs && field && save && remove);
+    ASSERT_TRUE(tabs->setProperty("currentIndex", 3));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return field->property("visible").toBool(); }));
+    field->setProperty("text", "desktop-test");
+    EXPECT_NE(field->property("displayText").toString(), "desktop-test");
+    ASSERT_TRUE(QMetaObject::invokeMethod(save, "clicked"));
+    EXPECT_TRUE(field->property("text").toString().isEmpty());
+    EXPECT_TRUE(MeshGenController::instance()->rodinPersonal());
+    ASSERT_TRUE(QMetaObject::invokeMethod(remove, "clicked"));
+    EXPECT_FALSE(MeshGenController::instance()->rodinPersonal());
+    field->setProperty("text", "unsaved-secret");
+    QMetaObject::invokeMethod(dialog, "close");
+    EXPECT_TRUE(QTest::qWaitFor([&] { return field->property("text").toString().isEmpty(); }));
+}
+
+TEST_F(MainWindowTest, RodinIsAnExplicitEditorChoice)
+{
+    window->show();
+    auto* root = window->rootObject();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return editorItem(root, "meshGenSection") != nullptr; }));
+    auto* section = editorItem(root, "meshGenSection");
+    // The test harness normally hides this heavy section. Load it for this test only.
+    section->setProperty("sectionVisible", true);
+    section->setProperty("expanded", true);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return editorItem(section, "imageTo3DBackend") != nullptr; }));
+    auto* selector = editorItem(section, "imageTo3DBackend");
+    EXPECT_NE(selector->property("backendId").toString(), "rodin");
+    for (int i = 0; i < selector->property("count").toInt(); ++i) {
+        selector->setProperty("currentIndex", i);
+        if (selector->property("backendId").toString() == "rodin") break;
+    }
+    ASSERT_EQ(selector->property("backendId").toString(), "rodin");
+    auto* notice = editorItem(section, "imageTo3DCloudNotice");
+    auto* generate = editorItem(section, "imageTo3DGenerate");
+    ASSERT_TRUE(notice && generate);
+    EXPECT_TRUE(notice->property("text").toString().contains("Rodin"));
+    EXPECT_TRUE(generate->property("text").toString().contains("Rodin"));
+    EXPECT_FALSE(generate->property("clickEnabled").toBool());
+}
+
+TEST_F(MainWindowTest, RodinUploadPromptDistinguishesTrialAndPersonalCredits)
+{
+    window->show();
+    for (bool personal : {false, true}) {
+        QString message;
+        QObject lifetime;
+        QTimer::singleShot(0, &lifetime, [&message] {
+            for (auto* prompt : QGuiApplication::topLevelWindows()) {
+                if (prompt->objectName() != "editorPrompt") continue;
+                message = prompt->property("message").toString();
+                prompt->setProperty("choice", 0);
+                prompt->close();
+            }
+        });
+        EXPECT_FALSE(MeshGenController::confirmRodinUpload("subject.png", personal));
+        EXPECT_TRUE(message.contains("subject.png"));
+        EXPECT_TRUE(message.contains(personal ? "personal key" : "public trial"));
+    }
 }
 
 TEST_F(MainWindowTest, ModelSettingsTextContrastInBothThemes)
@@ -1899,4 +1995,123 @@ TEST_F(MainWindowTest, CrashReportMenuToggleToEnabledShowsConfirmationPath)
 
     EXPECT_TRUE(crashAction->isChecked());
     SentryReporter::setEnabled(oldEnabled);
+}
+
+TEST_F(MainWindowTest, StudioAudioPacksAreExplicitAndLocal)
+{
+    window->show();
+    auto *models = qobject_cast<StudioModelLibrary *>(
+        window->engine()->rootContext()->contextProperty("studioModels").value<QObject *>());
+    ASSERT_NE(models, nullptr);
+    QStringList ids;
+    for (const auto &item : models->audioPacks())
+        ids.append(item.toMap()["id"].toString());
+    EXPECT_EQ(ids, (QStringList{"kokoro", "qwen3-tts", "whisper"}));
+    EXPECT_TRUE(QFile::exists(":/studio-audio/studio_audio_install.py"));
+    EXPECT_TRUE(QFile::exists(":/studio-audio/studio_audio_models.json"));
+    models->installAudio("../unknown");
+    EXPECT_FALSE(models->downloading());
+    QSignalSpy spy(models, &StudioModelLibrary::transcript);
+    models->transcribe(QUrl("https://example.invalid/speech.wav"), "en-US");
+    EXPECT_FALSE(models->downloading());
+    EXPECT_FALSE(models->status().isEmpty());
+    EXPECT_TRUE(spy.isEmpty());
+}
+
+TEST_F(MainWindowTest, CinematicEditorAndStudioSceneControlsLoad)
+{
+    window->show();
+    QQmlComponent editor(window->engine(), QUrl("qrc:/ModeBar/CinematicEditor.qml"));
+    if (editor.isLoading()) ASSERT_TRUE(QTest::qWaitFor([&]{ return !editor.isLoading(); }));
+    ASSERT_TRUE(editor.isReady()) << editor.errorString().toStdString();
+    QFile scene(tempDir.filePath("forge.qmscene"));
+    QFile asset(tempDir.filePath("hammer.obj"));
+    ASSERT_TRUE(asset.open(QIODevice::WriteOnly));
+    asset.close();
+    ASSERT_TRUE(scene.open(QIODevice::WriteOnly));
+    scene.write(R"({"version":1,"camera":"Wide","cameras":[{"id":"Wide","path":"0:1,2,3>0,1,0"}],
+                  "objects":[{"id":"hammer","asset":"hammer.obj"}]})");
+    scene.close();
+    const auto source = QUrl::fromLocalFile(scene.fileName());
+    QScopedPointer<QObject> dialog(editor.createWithInitialProperties({{"initialFile",source}}));
+    ASSERT_TRUE(dialog) << editor.errorString().toStdString();
+    EXPECT_EQ(dialog->property("file").toUrl(), source);
+    auto *look = dialog->findChild<QObject*>("cinematicLook");
+    ASSERT_NE(look,nullptr);
+    EXPECT_TRUE(QMetaObject::invokeMethod(look, "open"));
+    app->processEvents();
+    auto *preset = dialog->findChild<QObject*>("lookFirelight");
+    ASSERT_NE(preset,nullptr);
+    EXPECT_TRUE(QMetaObject::invokeMethod(preset, "clicked"));
+    const auto draft = look->property("draft").value<QJSValue>().toVariant().toMap();
+    EXPECT_EQ(draft.value("curve").toString(), "ACES");
+    EXPECT_TRUE(QMetaObject::invokeMethod(look, "reject"));
+    EXPECT_FALSE(dialog->property("dirty").toBool());
+    auto doc = Studio::project("Forge");
+    auto shot = Studio::shot();
+    shot["source"] = "forge.qmscene";
+    shot["generation"] = QJsonObject{{"provider","qtmesh.cinematic"}};
+    doc["shots"] = QJsonArray{shot};
+    const auto path = tempDir.filePath("forge.qtstudio");
+    ASSERT_TRUE(Studio::save(path,doc).isEmpty());
+    window->openLaunchFiles({path});
+    auto *root = window->rootObject();
+    ASSERT_TRUE(QTest::qWaitFor([&]{return editorItem(root,"studioGenerator") != nullptr;}));
+    auto *recent = editorItem(root,"studioRecent");
+    ASSERT_NE(recent,nullptr);
+    EXPECT_EQ(recent->property("count").toInt(),1);
+    EXPECT_TRUE(recent->isEnabled());
+    auto *picker = editorItem(root,"studioGenerator");
+    EXPECT_TRUE(QTest::qWaitFor([&]{return picker->property("currentText").toString().contains("Cinematic");}));
+    clickEditorItem(window, editorItem(root, "workspaceEditor"));
+    clickEditorItem(window, editorItem(root, "workspaceStudio"));
+    EXPECT_EQ(editorItem(root,"studioGenerator"), picker);
+    EXPECT_TRUE(picker->property("currentText").toString().contains("Cinematic"));
+}
+
+TEST_F(MainWindowTest, CinematicProposalValidationAndPlayback)
+{
+    window->show();
+    QFile asset(tempDir.filePath("prop.obj"));
+    ASSERT_TRUE(asset.open(QIODevice::WriteOnly));
+    asset.write("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n");
+    asset.close();
+    QFile scene(tempDir.filePath("play.qmscene"));
+    ASSERT_TRUE(scene.open(QIODevice::WriteOnly));
+    scene.write(R"({"version":1,"frames":3,"camera":"Wide","cameras":[{"id":"Wide","path":"0:1,2,3>0,0,0"}],
+                  "objects":[{"id":"left","asset":"prop.obj"},{"id":"right","asset":"prop.obj"}]})");
+    scene.close();
+    QQmlComponent editor(window->engine(), QUrl("qrc:/ModeBar/CinematicEditor.qml"));
+    if (editor.isLoading()) ASSERT_TRUE(QTest::qWaitFor([&]{ return !editor.isLoading(); }));
+    ASSERT_TRUE(editor.isReady()) << editor.errorString().toStdString();
+    QScopedPointer<QObject> dialog(editor.createWithInitialProperties({{"initialFile",QUrl::fromLocalFile(scene.fileName())}}));
+    ASSERT_TRUE(dialog);
+    auto *review=dialog->findChild<QObject*>("directionReview");
+    auto *proposal=dialog->findChild<QObject*>("directionProposal");
+    ASSERT_TRUE(review && proposal);
+    const QString plan=R"({"frames":3,"offset":0,"position":[-1,0,0],"clip":"","path":"0:1,2,3>0,0,0;50:0,1,3>0,0,0",
+        "actors":[{"id":"right","clip":"","offset":0,"position":[1,0,0]}],"cuts":[{"camera":"Wide","frame":1}],
+        "events":[{"frame":2,"type":"sparks","position":[0,0,0]}]})";
+    proposal->setProperty("text",plan);
+    ASSERT_TRUE(QMetaObject::invokeMethod(review,"apply"));
+    EXPECT_FALSE(dialog->property("dirty").toBool());
+    EXPECT_TRUE(review->property("message").toString().contains("seconds"));
+    auto valid=plan;
+    proposal->setProperty("text",valid.replace(";50:", ";0.1:"));
+    ASSERT_TRUE(QMetaObject::invokeMethod(review,"apply"));
+    ASSERT_TRUE(dialog->property("dirty").toBool()) << review->property("message").toString().toStdString();
+    const auto data=dialog->property("scene").value<QJSValue>().toVariant().toMap();
+    EXPECT_EQ(data["cuts"].toList().size(),1);
+    EXPECT_EQ(data["events"].toList().size(),1);
+    ASSERT_EQ(data["objects"].toList().size(),2);
+    EXPECT_EQ(data["objects"].toList()[1].toMap()["position"].toList().value(0).toInt(),1);
+    auto *play=dialog->findChild<QObject*>("cinematicPlay");
+    auto *frame=dialog->findChild<QObject*>("cinematicFrame");
+    auto *image=dialog->findChild<QObject*>("cinematicImage");
+    ASSERT_TRUE(play && frame && image);
+    ASSERT_TRUE(QMetaObject::invokeMethod(play,"clicked"));
+    EXPECT_TRUE(dialog->property("playing").toBool());
+    ASSERT_TRUE(QTest::qWaitFor([&]{return !dialog->property("playing").toBool();},60000));
+    EXPECT_EQ(frame->property("value").toInt(),2);
+    EXPECT_TRUE(image->property("source").toUrl().toLocalFile().endsWith("frame_000002.png"));
 }

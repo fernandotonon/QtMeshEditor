@@ -1,0 +1,11 @@
+version: 2
+updates:
+  # The legacy TRELLIS.2 Python sidecar (ai/trellis2) deliberately uses version ranges (transformers>=4.56,<5)
+  # because it is installed by its own install.py next to a pinned CUDA stack; Dependabot cannot resolve it
+  # (dependency_file_not_supported) so it is excluded. The default runtime is trellis.cpp.
+  - package-ecosystem: "pip"
+    directory: "/"
+    exclude-paths:
+      - "ai/trellis2/**"
+    schedule:
+      interval: "weekly"

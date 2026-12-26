@@ -23,13 +23,28 @@ Rectangle {
     property string selected: ""
     property string sourcePort: ""
     property string feedback: ""
-    property var registry: workflow.operations()
+    Dialog {
+        id: taskDialog
+        title: "Rodin task ID"
+        anchors.centerIn: parent
+        modal: true
+        standardButtons: Dialog.Close
+        contentItem: TextField {
+            id: taskIdField
+            readOnly: true
+            selectByMouse: true
+            Accessible.name: "Rodin task ID"
+        }
+        onOpened: { taskIdField.forceActiveFocus(); taskIdField.selectAll() }
+    }
+    property var registry: workflow.operationList
     readonly property var cards: workflow.cards()
     readonly property var pendingSource: sourcePort ? workflow.nodes.find(n => n.id === sourcePort) : null
     onPendingSourceChanged: if (!pendingSource && sourcePort) sourcePort = ""
     readonly property var pendingOperation: pendingSource ? operationFor(pendingSource.op) : null
     property bool showMore: false
     property var current: workflow.nodes.find(n => n.id === selected)
+    property bool sceneSelected: !!current && current.op === "Import scene"
     property bool audioSelected: !!current && current.op === "Import audio"
     property bool imageSelected: !!current && current.op === "Import image"
     readonly property real cardWidth: 248
@@ -112,7 +127,7 @@ Rectangle {
         selection = [id];
         query.clear();
         fit();
-        if (name === "Import mesh" || name === "Import audio")
+        if (name === "Import scene" || name === "Import mesh" || name === "Import audio")
             browse(id);
     }
 
@@ -768,7 +783,10 @@ Rectangle {
                                     enabled: !workflow.busy
                                     Accessible.name: "Generation backend"
                                     model: visible ? card.parameter.choices : []
-                                    currentIndex: Math.max(0, model.indexOf(card.modelData.value))
+                                    currentIndex: model.indexOf(card.modelData.value || "auto")
+                                    displayText: currentText === "rodin" ? qsTr("Rodin (cloud)")
+                                                 : currentIndex < 0 && card.modelData.value === "meshy"
+                                                 ? "Meshy (key required)" : currentText
                                     onActivated: workflow.edit(card.modelData.id, currentText)
                                 }
                                 Item { Layout.fillWidth: true; visible: !card.parameter }
@@ -791,8 +809,20 @@ Rectangle {
                                 font.pixelSize: 11
                                 elide: Text.ElideRight
                                 HoverHandler { id: statusHover }
-                                ToolTip.visible: statusHover.hovered && truncated
-                                ToolTip.text: text
+                                ToolTip.visible: statusHover.hovered && (truncated || !!card.modelData.meshyTaskId || !!card.modelData.rodinTaskId)
+                                ToolTip.text: card.modelData.rodinTaskId
+                                    ? text + "\nRodin task: " + card.modelData.rodinTaskId
+                                    : card.modelData.meshyTaskId
+                                    ? text + "\nMeshy task: " + card.modelData.meshyTaskId : text
+                            }
+                            Button {
+                                visible: !!card.modelData.rodinTaskId
+                                text: "ID"
+                                Accessible.name: "Show and copy Rodin task ID"
+                                onClicked: {
+                                    taskIdField.text = card.modelData.rodinTaskId
+                                    taskDialog.open()
+                                }
                             }
                             ActionButton {
                                 visible: !!card.modelData.artifact && (card.operation.output === "Mesh" || card.modelData.artifact.endsWith(".glb"))

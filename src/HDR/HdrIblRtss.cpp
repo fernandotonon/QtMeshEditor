@@ -163,21 +163,25 @@ public:
                                  const Ogre::AutoParamDataSource* /*source*/,
                                  const Ogre::LightList* /*ll*/) override
     {
+        // Bindings override the template for this draw only. A generated
+        // pass without bindings must never inherit a previous pass's values.
+        float intensity = mEnvIntensity;
+        auto tint = mEnvTint;
         if (pass) {
-            const float intensity = readEnvIntensity(pass);
-            const Ogre::ColourValue tint = readEnvTint(pass);
-            if (intensity != mEnvIntensity || tint != mEnvTint) {
-                mEnvIntensity = intensity;
-                mEnvTint = tint;
-                mGpuParamsDirty = true;
-            }
+            const auto& bindings = pass->getUserObjectBindings();
+            if (bindings.getUserAny(kPbrEnvIntensityKey).has_value())
+                intensity = readEnvIntensity(pass);
+            if (bindings.getUserAny(kPbrEnvTintKey).has_value())
+                tint = readEnvTint(pass);
         }
-        if (!mGpuParamsDirty)
+        if (!mGpuParamsDirty && intensity == mLastIntensity && tint == mLastTint)
             return;
+        mLastIntensity = intensity;
+        mLastTint = tint;
         if (mIntensityParam)
-            mIntensityParam->setGpuParameter(mEnvIntensity);
+            mIntensityParam->setGpuParameter(intensity);
         if (mTintParam)
-            mTintParam->setGpuParameter(mEnvTint);
+            mTintParam->setGpuParameter(tint);
         if (mMaxLodParam)
             mMaxLodParam->setGpuParameter(mPrefilterMaxLod);
         mGpuParamsDirty = false;
@@ -198,6 +202,8 @@ private:
     Ogre::RTShader::UniformParameterPtr mIntensityParam;
     Ogre::RTShader::UniformParameterPtr mTintParam;
     Ogre::RTShader::UniformParameterPtr mMaxLodParam;
+    float mLastIntensity = 0;
+    Ogre::ColourValue mLastTint = Ogre::ColourValue::White;
     bool mGpuParamsDirty = true;
 };
 

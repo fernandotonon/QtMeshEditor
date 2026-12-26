@@ -11,6 +11,7 @@
 #include "BrushAssetLibrary.h"
 #include "MeshWeldOps.h"
 #include "CloudCLIPipeline.h"
+#include "MarketplaceCLI.h"
 #include "GamificationManager.h"
 #include "Manager.h"
 #include "OgrePrimarySurface.h"
@@ -23,6 +24,13 @@
 #include "SceneLightsCLI.h"
 #include "AIAgentCLI.h"
 #include "VertexPaintCLI.h"
+#include "MapBakerCLI.h"
+#include "MeshCompare.h"
+#include "MeshBooleanCLI.h"
+#include "ModelingCLI.h"
+#include "SequenceCLI.h"
+#include "TextCLI.h"
+#include "PhysicsCLI.h"
 #include "Mocap/MocapCLI.h"
 #include "AudioToFace/LipsyncCLI.h"
 #include "DNA/DnaCLI.h"
@@ -49,6 +57,7 @@
 #include "SentryReporter.h"
 #include "ScanConfig.h"
 #include "ScanEngine.h"
+#include "ScanBake.h"
 #include "PlatformProfile.h"
 #include "FBX/FBXExporter.h"
 #include "MaterialPresetLibrary.h"
@@ -88,6 +97,9 @@
 #include "FaceRig/FaceRigLandmarks.h"
 #include "ImageTo3D/GameReadyPresets.h"
 #include "ImageTo3D/MeshGenPredictor.h"
+#include "ImageTo3D/CloudProvider.h"
+#include "ImageTo3D/RodinPredictor.h"
+#include "ImageTo3D/RodinSettings.h"
 #include "ImageTo3D/ShapeGuide.h"
 #include "ImageTo3D/ShapeGuideScene.h"
 #include "ImageTo3D/TripoSGPredictor.h"
@@ -132,6 +144,8 @@
 #include <QImage>
 #include <QRegularExpression>
 #include <QImageReader>
+#include <QSaveFile>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QUuid>
 #ifdef ENABLE_ONNX
@@ -775,6 +789,10 @@ void CLIPipeline::printUsage()
         "  --sarif <file>            Write SARIF report to file\n"
         "  --fix                     Enable auto-fixes\n"
         "  --dry-run                 Show what fixes would be applied\n"
+        "  --bake <maps|all>         Bake maps (normal,ao,...) for every <name>_low / <name>_high FILE pair whose\n"
+        "                            maps are missing or older than the sources; without it such pairs are only\n"
+        "                            reported. [--bake-dir D] [--bake-resolution N] [--bake-format png|exr]\n"
+        "                            [--bake-tangents mikk|uv]; qtmesh.yml: bake: { maps: [normal], run: true }\n"
         "  --fix-mesh <list|all>     Also rewrite glTF/GLB mesh buffers (implies --fix): degenerates,\n"
         "                            weld, vertex-cache, overdraw, vertex-fetch (all = these five,\n"
         "                            lossless) and simplify (destructive, to max_triangles_per_submesh)\n"
@@ -908,6 +926,7 @@ void CLIPipeline::printUsage()
         "                                      --simplify-scale-tol S         default 0.0001\n"
         "                                      --simplify-preset P            shorthand for the three tolerances;\n"
         "                                                                     P = conservative | balanced | aggressive\n"
+        "  mesh-compare <a> <b> [-o report.json] [--samples N] [--json]   two-way surface deviation + counts between two meshes\n"
         "  bake-vertex-colors <file> -o <out.png> [--resolution N] [--dilation N] [--json]\n"
         "                                    Bake vertex colors to a UV-space PNG. Walks every UV-mapped\n"
         "                                    triangle, rasterizes barycentric-interpolated vertex colors,\n"
@@ -941,6 +960,13 @@ void CLIPipeline::printUsage()
         "  hdri [--list]                     List bundled HDRI catalog + on-disk status.\n"
         "  hdri --download <name>            Download one CC0 HDRI from Poly Haven into AppData/hdri/.\n"
         "  hdri --download-all               Download every downloadable catalog entry.\n"
+        "  sim <file> --mode rigid|ragdoll|cloth [--frames N] [--fps F] ... -o <out>   (physics -> baked animation)\n"
+        "  text \"<text>\" [--font F] [--size S] [--depth D] -o <out>   3D text from a system font\n"
+        "  render-scene <file.qmscene> --camera NAME --start 0 --end 120 --fps 24 --resolution 1920x1080 [--passes all] -o <dir|movie.mp4>\n"
+        "  sequence <file> --camera \"t:px,py,pz>tx,ty,tz;...\" -o <dir>   render a camera path over time\n"
+        "  modeling <file> --op inset|bridge|solidify|symmetrize|proportional_move|voxel_remesh|... -o <out>\n"
+        "  boolean --op union|difference|intersect <a> <b> -o <out>\n"
+        "  bake --low <low> --high <high> | --scene <file> (_low/_high pairs) --maps normal,ao,... -o <dir> [--format png|exr] [--resolution N] [--json]\n"
         "  vertex-paint <file> --list-shading [--json]\n"
         "  vertex-paint <file> --set-shading <faces> --mode flat|smooth|textured|textured-smooth -o <out>\n"
         "  vertex-paint <file> --fill <faces> --colour \"#rrggbb\" | --quantize-palette <name> | --quantize-ps1 ... -o <out>\n"
@@ -1045,6 +1071,7 @@ void CLIPipeline::printUsage()
         "  cloud status [--json]             Show whether a QtMesh Cloud session is stored locally.\n"
         "  cloud limits [--json]             Print server-reported upload size limits.\n"
         "  cloud list [--json]               List cloud projects for the signed-in account.\n"
+        "  marketplace list|info|download    Browse the QtMesh Cloud asset marketplace (browsing needs no account; download needs cloud login).\n"
         "  cloud upload <file> [--name <n>] [--include \"<glob>,...\"] [--exclude \"<glob>,...\"]\n"
         "                                    [--no-scan] [--no-confirm] [--json]\n"
         "                                    Package the asset + dependencies and upload to QtMesh Cloud.\n"
@@ -1777,6 +1804,14 @@ int CLIPipeline::run(int argc, char* argv[])
     else if (cmd == "agent-bench") rc = AIAgentCLI::runBench(argc, argv);
     else if (cmd == "batch-assets") rc = AIAgentCLI::runBatch(argc, argv);
     else if (cmd == "light") rc = SceneLightsCLI::run(argc, argv);
+    else if (cmd == "bake") rc = MapBakerCLI::run(argc, argv);
+    else if (cmd == "mesh-compare") rc = MeshCompareCLI::run(argc, argv);
+    else if (cmd == "boolean") rc = MeshBooleanCLI::run(argc, argv);
+    else if (cmd == "modeling") rc = ModelingCLI::run(argc, argv);
+    else if (cmd == "render-scene") rc = SequenceCLI::renderScene(argc, argv);
+    else if (cmd == "sequence") rc = SequenceCLI::run(argc, argv);
+    else if (cmd == "text") rc = TextCLI::run(argc, argv);
+    else if (cmd == "sim") rc = PhysicsCLI::run(argc, argv);
     else if (cmd == "vertex-paint") rc = VertexPaintCLI::runPaint(argc, argv);
     else if (cmd == "vertex-bake") rc = VertexPaintCLI::runBake(argc, argv);
     else if (cmd == "mocap") rc = MocapCLI::run(argc, argv);
@@ -1864,6 +1899,7 @@ int CLIPipeline::run(int argc, char* argv[])
     else if (cmd == "nodeanim") rc = cmdNodeAnim(argc, argv);
     else if (cmd == "ps1") rc = cmdPs1(argc, argv);
     else if (cmd == "cloud") rc = CloudCLIPipeline::run(argc, argv);
+    else if (cmd == "marketplace") rc = MarketplaceCLI::run(argc, argv);
 
     if (rc < 0) {
         err() << "Error: Unknown command '" << cmd << "'" << Qt::endl;
@@ -8427,6 +8463,9 @@ int CLIPipeline::cmdScan(int argc, char* argv[])
     int maxDrawCallsOverride = -1;
     double maxAcmrOverride = -1.0;
     QString fixMeshArg;
+    QString bakeArg, bakeDirArg, bakeFormatArg, bakeTangentsArg;
+    int bakeResolutionArg = 0;
+    bool bakeResolutionSupplied = false;
     int maxMeshesOverride = -1;
     int minMeshesOverride = -1;
     int maxMaterialsOverride = -1;
@@ -8522,6 +8561,21 @@ int CLIPipeline::cmdScan(int argc, char* argv[])
         parseResult = parseValueArg(arg, "--fix-mesh", i, value);
         if (parseResult == ParseValueResult::Error) return 2;
         if (parseResult == ParseValueResult::Matched) { fixMeshArg = value; fix = true; continue; }
+        parseResult = parseValueArg(arg, "--bake", i, value);
+        if (parseResult == ParseValueResult::Error) return 2;
+        if (parseResult == ParseValueResult::Matched) { bakeArg = value; continue; }
+        parseResult = parseValueArg(arg, "--bake-dir", i, value);
+        if (parseResult == ParseValueResult::Error) return 2;
+        if (parseResult == ParseValueResult::Matched) { bakeDirArg = value; continue; }
+        parseResult = parseValueArg(arg, "--bake-resolution", i, value);
+        if (parseResult == ParseValueResult::Error) return 2;
+        if (parseResult == ParseValueResult::Matched) { bool okRes = false; bakeResolutionArg = value.toInt(&okRes); if (!okRes) bakeResolutionArg = -1; bakeResolutionSupplied = true; continue; }
+        parseResult = parseValueArg(arg, "--bake-format", i, value);
+        if (parseResult == ParseValueResult::Error) return 2;
+        if (parseResult == ParseValueResult::Matched) { bakeFormatArg = value; continue; }
+        parseResult = parseValueArg(arg, "--bake-tangents", i, value);
+        if (parseResult == ParseValueResult::Error) return 2;
+        if (parseResult == ParseValueResult::Matched) { bakeTangentsArg = value; continue; }
         parseResult = parseValueArg(arg, "--include", i, value);
         if (parseResult == ParseValueResult::Error) return 2;
         if (parseResult == ParseValueResult::Matched) { includeArg = value; continue; }
@@ -8805,9 +8859,37 @@ int CLIPipeline::cmdScan(int argc, char* argv[])
     if (!projectRoot.isEmpty())
         ScanConfig::applyProjectConfig(config, projectRoot);
 
+    // When scanning a subtree, explicit config-relative prefixes refer to that same
+    // subtree. Keep the override in its original position so CLI flags still win.
+    if (!scanRoot.isEmpty() && !configPath.isEmpty()) {
+        const auto prefix=QFileInfo(configPath).absoluteDir().relativeFilePath(QDir(scanRoot).absolutePath()) + '/';
+        if (prefix!="./" && !prefix.startsWith("../") && !QDir::isAbsolutePath(prefix))
+            for (auto &scope:config.scopes)
+                if (scope.pathPattern.startsWith(prefix)) scope.pathPattern.remove(0,prefix.size());
+    }
+
     // CLI overrides
     if (fix)     config.fixEnabled = true;
     if (dryRun)  config.dryRun = true;
+    if (!bakeArg.isEmpty()) {
+        config.bakeMaps = bakeArg.split(QLatin1Char(','), Qt::SkipEmptyParts);
+        config.bakeRun = true;
+    }
+    if (!bakeDirArg.isEmpty()) config.bakeDir = bakeDirArg;
+    if (bakeResolutionSupplied) {
+        if (bakeResolutionArg < 16 || bakeResolutionArg > 8192) { err() << "Error: --bake-resolution must be an integer 16..8192" << Qt::endl; return 2; }
+        config.bakeResolution = bakeResolutionArg;
+    }
+    if (!bakeFormatArg.isEmpty()) config.bakeFormat = bakeFormatArg;
+    if (!bakeTangentsArg.isEmpty()) config.bakeTangents = bakeTangentsArg;
+    if (!config.bakeMaps.isEmpty()) {
+        ScanBake::Settings bs;
+        bs.maps = config.bakeMaps; bs.resolution = config.bakeResolution;
+        bs.format = config.bakeFormat; bs.tangents = config.bakeTangents;
+        const QString bad = ScanBake::validate(bs);
+        if (!bad.isEmpty()) { err() << "Error: " << bad << Qt::endl; return 2; }
+        SentryReporter::addBreadcrumb(QStringLiteral("cli.scan"), QStringLiteral("bake=%1").arg(config.bakeMaps.join(QLatin1Char(','))));
+    }
     if (!fixMeshArg.isEmpty()) {
         QStringList unknown;
         config.meshFixes = ScanConfig::normalizeMeshFixes({fixMeshArg}, &unknown);
@@ -14086,6 +14168,12 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     bool  pixalNoNaf  = false;
     MeshGenPredictor::Quality quality = MeshGenPredictor::Quality::Fp32;
     MeshGenPredictor::Backend backend = MeshGenPredictor::Backend::TripoSR;
+    QString rodinDownload;
+    QString unsupportedRodinFlag;
+    QStringList providerPairs;      // --provider-option key=value (cloud providers; schema in CloudProvider.h)
+    QString listProviderOptions;    // --list-provider-options <provider>
+    bool confirmRodinUpload = false;
+    bool allowRodinCharges = false;
     bool backendSet = false;    // explicit --backend beats the auto default
     QString genPrompt;          // --prompt: generate the source image from text
     QString imageModel;         // --image-model: SD model override for --prompt
@@ -14101,6 +14189,33 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     for (int i = 1; i < argc; ++i) {
         const QString arg = QString::fromLocal8Bit(argv[i]);
         if (arg == "generate3d" || arg == "--cli") continue;
+        if (arg == "--rodin-download") {
+            if (i + 1 >= argc || !rodinDownload.isEmpty()) {
+                err() << "Error: --rodin-download requires one existing task UUID." << Qt::endl;
+                return 2;
+            }
+            rodinDownload = QString::fromLocal8Bit(argv[++i]);
+            if (rodinDownload.size() != 36 || QUuid(rodinDownload).isNull()) {
+                err() << "Error: invalid Rodin task UUID." << Qt::endl;
+                return 2;
+            }
+            continue;
+        }
+        if (arg.startsWith("--") && arg != "--backend" && arg != "--output" && arg != "--no-color"
+            && arg != "--no-bake-texture" && arg != "--target-tris" && arg != "--confirm-rodin-upload"
+            && arg != "--allow-rodin-charges" && arg != "--prompt" && arg != "--game-preset"
+            && arg != "--provider-option" && arg != "--list-provider-options")
+            unsupportedRodinFlag = arg;
+        if (arg == "--provider-option") {
+            if (i + 1 >= argc) { err() << "Error: --provider-option requires key=value." << Qt::endl; return 2; }
+            providerPairs << QString::fromLocal8Bit(argv[++i]);
+            continue;
+        }
+        if (arg == "--list-provider-options") {
+            if (i + 1 >= argc) { err() << "Error: --list-provider-options requires a provider (" << CloudProviderRegistry::instance().ids().join('|') << ")." << Qt::endl; return 2; }
+            listProviderOptions = QString::fromLocal8Bit(argv[++i]);
+            continue;
+        }
         if (arg == "--no-color") { vertexColor = false; continue; }
         if (arg == "--no-model") { noModel = true; continue; }
         if (arg == "--remove-bg" || arg == "--rembg") { removeBg = true; continue; }
@@ -14156,9 +14271,17 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
             }
             continue;
         }
+        if (arg == "--allow-rodin-charges") {
+            allowRodinCharges = true;
+            continue;
+        }
+        if (arg == "--confirm-rodin-upload") {
+            confirmRodinUpload = true;
+            continue;
+        }
         if (arg == "--backend") {
             if (i + 1 >= argc) {
-                err() << "Error: --backend requires trellis2, pixal3d, triposr, triposg or triposplat." << Qt::endl;
+                err() << "Error: --backend requires trellis2, pixal3d, triposr, triposg, triposplat, meshy or rodin." << Qt::endl;
                 return 2;
             }
             const QString b = QString::fromLocal8Bit(argv[++i]).toLower();
@@ -14170,7 +14293,11 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                 backend = MeshGenPredictor::Backend::Pixal3D;
             else if (b == "triposplat" || b == "splat")
                 backend = MeshGenPredictor::Backend::TripoSplat;
-            else { err() << "Error: --backend must be trellis2, pixal3d, triposr, triposg or triposplat." << Qt::endl; return 2; }
+            else if (b == "rodin")
+                backend = MeshGenPredictor::Backend::Rodin;
+            else if (b == "meshy")
+                backend = MeshGenPredictor::Backend::Meshy;
+            else { err() << "Error: --backend must be trellis2, pixal3d, triposr, triposg, triposplat, meshy or rodin." << Qt::endl; return 2; }
             backendSet = true;
             continue;
         }
@@ -14380,8 +14507,46 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         if (!arg.startsWith("-") && inputPath.isEmpty()) { inputPath = arg; continue; }
     }
 
+    if (!rodinDownload.isEmpty()) {
+        if (backend != MeshGenPredictor::Backend::Rodin || !inputPath.isEmpty() || !genPrompt.isEmpty()
+            || confirmRodinUpload || allowRodinCharges || !unsupportedRodinFlag.isEmpty() || !gamePreset.isEmpty()
+            || targetTrisSet || !vertexColor || !bake || !providerPairs.isEmpty() || !listProviderOptions.isEmpty()
+            || !RodinPredictor::validateOutput(outputPath).isEmpty()) {
+            err() << "Usage: qtmesh generate3d --backend rodin --rodin-download <task-uuid> -o model.glb" << Qt::endl;
+            return 2;
+        }
+        const auto result = RodinPredictor::download(rodinDownload, RodinSettings::desktopKey());
+        if (!result.ok) {
+            err() << result.error << " Check the original task and credential. No new task was created." << Qt::endl;
+            return 1;
+        }
+        QSaveFile file(outputPath);
+        if (!file.open(QIODevice::WriteOnly) || file.write(result.glbData) != result.glbData.size()
+            || !file.commit()) {
+            err() << "Error: could not write recovered Rodin GLB: " << file.errorString() << Qt::endl;
+            return 1;
+        }
+        cliWrite(QStringLiteral("Wrote: %1\n").arg(outputPath));
+        return 0;
+    }
+
     // Shape-guide standalone ops: list the presets / write one as an OBJ the
     // user can edit (in QtMeshEditor or any DCC) and pass back via --guide.
+    if (!listProviderOptions.isEmpty()) {
+        const CloudProvider* cp = CloudProviderRegistry::instance().find(listProviderOptions);
+        if (!cp) { err() << "Error: unknown cloud provider '" << listProviderOptions << "' (" << CloudProviderRegistry::instance().ids().join('|') << ")." << Qt::endl; return 2; }
+        QString text = cp->displayName() + QStringLiteral(" options (use --provider-option key=value):\n");
+        for (const CloudOption& o : cp->options()) {
+            QStringList vals;
+            for (const auto& c : o.choices) vals << c.first;
+            const QString kind = o.type == CloudOption::Type::Toggle ? QStringLiteral("true|false")
+                               : o.type == CloudOption::Type::Integer ? QStringLiteral("%1..%2%3").arg(o.minValue).arg(o.maxValue).arg(o.zeroMeansAuto ? QStringLiteral(" (0 = auto)") : QString())
+                               : vals.join('|');
+            text += QStringLiteral("  %1  [%2]  default %3\n      %4\n").arg(o.id, kind, o.defaultValue.toString(), o.help);
+        }
+        cliWrite(text);
+        return 0;
+    }
     if (listGuides) {
         QString listing;
         for (const ShapeGuide::PresetInfo& p : ShapeGuide::presets())
@@ -14523,7 +14688,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                  "[--no-color] [--remove-bg] [--matting best|fast] [--quality fp32|int8] "
                  "[--no-smooth] [--no-refine] [--no-bake-texture] [--texture-size 1024] [--uv-layout parts|xatlas] "
                  "[--upscale-texture] [--no-pbr] [--keep-degenerates] "
-                 "[--backend trellis2|pixal3d|triposr|triposg|triposplat] [--flow-steps 25] [--guidance 7.0] "
+                 "[--backend trellis2|pixal3d|triposr|triposg|triposplat|meshy|rodin] [--flow-steps 25] [--guidance 7.0] "
                  "[--gaussians 262144] [--splat-out file.ply] [--no-splats] "
                  "[--seed 42] [--preset fast|balanced|high] [--game-preset ID] [--target-tris 0|1..10000000]"
                  " [--texture-supersample 1|2] [--tex-res 512|1024] [--no-source]"
@@ -14532,12 +14697,13 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
               << Qt::endl;
         err() << "       qtmesh generate3d --prompt \"a goblin warrior\" -o out.glb "
                  "[--image-model FLUX.2-klein-4B] [...same options]" << Qt::endl;
+        err() << "       qtmesh generate3d --backend rodin --rodin-download <task-uuid> -o model.glb" << Qt::endl;
         err() << "       qtmesh generate3d --list-game-presets" << Qt::endl;
         err() << "       qtmesh generate3d --list-guides | --export-guide house -o house.obj" << Qt::endl;
         err() << "  Default backend: trellis2 when its runtime is installed "
                  "(ai/trellis2/install.py), else triposr. --seed/--preset "
                  "apply to trellis2; --target-tris (game-ready simplify + "
-                 "detail-normal bake) applies to every backend, as does "
+                 "detail-normal bake) applies to the local backends, as does "
                  "--game-preset (" << GameReady::ids().join("|") << "; the "
                  "roblox-* presets enforce Roblox's 4k / 20k triangle and "
                  "1024 px texture upload limits). Custom values: --target-tris "
@@ -14547,6 +14713,53 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                  "generates the source image first (FLUX.2-klein-4B via "
                  "stable-diffusion.cpp — download it in AI Model Settings, or "
                  "any SD checkpoint via --image-model)." << Qt::endl;
+        err() << "  --backend rodin --confirm-rodin-upload uploads one image to Hyper3D for a limited "
+                 "public trial without a key. RODIN_API_KEY or a saved key takes priority and "
+                 "requires --allow-rodin-charges (may spend credits). GLB only, --target-tris 500..1000000." << Qt::endl;
+        err() << "  --backend meshy uses MESHY_API_KEY (or a key in AI Model Settings), uploads the image, "
+                 "and uses Meshy credits. --no-color or --no-bake-texture requests mesh only; "
+                 "--target-tris 100..300000 opts into Meshy remeshing." << Qt::endl;
+        return 2;
+    }
+    const bool useRodin = backendSet && backend == MeshGenPredictor::Backend::Rodin;
+    if (useRodin) {
+        const bool personalKey = RodinSettings::personal();
+        err() << RodinPredictor::modeNotice(personalKey) << Qt::endl;
+        if (!confirmRodinUpload) {
+            err() << "Error: --confirm-rodin-upload is required to upload this image to Hyper3D." << Qt::endl;
+            return 2;
+        }
+        if (allowRodinCharges != personalKey) {
+            err() << (allowRodinCharges
+                ? "Error: no personal key. Omit --allow-rodin-charges to confirm the public trial."
+                : "Error: add --allow-rodin-charges only if you approve using personal credits for this image.")
+                  << Qt::endl;
+            return 2;
+        }
+        if (!unsupportedRodinFlag.isEmpty()) {
+            err() << "Error: unsupported Rodin option " << unsupportedRodinFlag << Qt::endl;
+            return 2;
+        }
+        if (!genPrompt.trimmed().isEmpty() || !gamePreset.isEmpty()) {
+            err() << "Error: rodin requires an input image and GLB output, without --prompt or --game-preset." << Qt::endl;
+            return 2;
+        }
+    }
+    // Validate cloud settings BEFORE any prompt-image generation or model preparation (no wasted work on a bad value).
+    QVariantMap providerOptionsResolved;
+    if (backend == MeshGenPredictor::Backend::Meshy || backend == MeshGenPredictor::Backend::Rodin) {
+        const CloudProvider* cp = CloudProviderRegistry::instance().forBackend(backend);
+        QString optError;
+        QVariantMap raw;
+        for (const QString& pair : providerPairs) {
+            const int eq = pair.indexOf('=');
+            if (eq <= 0) { err() << "Error: --provider-option '" << pair << "' must be key=value." << Qt::endl; return 2; }
+            raw.insert(pair.left(eq).trimmed(), pair.mid(eq + 1));
+        }
+        providerOptionsResolved = cp ? cp->resolve(raw, &optError) : QVariantMap();
+        if (!optError.isEmpty()) { err() << "Error: " << optError << Qt::endl; return 2; }
+    } else if (!providerPairs.isEmpty()) {
+        err() << "Error: --provider-option applies only to cloud backends (meshy, rodin)." << Qt::endl;
         return 2;
     }
     // Prompt mode: generate the source image first, then run the normal
@@ -14593,6 +14806,14 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     if (outputPath.isEmpty())
         outputPath = fi.absolutePath() + "/" + fi.completeBaseName() + ".glb";
 
+    if (useRodin) {
+        const QString error = RodinPredictor::validateOutput(outputPath);
+        if (!error.isEmpty()) {
+            err() << "Error: " << error << Qt::endl;
+            return 2;
+        }
+    }
+
     // Resolve the default backend when none was requested: TRELLIS.2 when its
     // sidecar runtime is installed on this machine, else TripoSR.
     if (!backendSet) {
@@ -14606,28 +14827,14 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     // Everything gated on this flag applies to both.
     const bool useTrellis2 =
         MeshGenPredictor::isTrellisRuntime(backend);
-
-#ifndef ENABLE_ONNX
-    // The TRELLIS.2 sidecar backend has no ONNX dependency; only the local
-    // TripoSR/TripoSG paths need the ONNX build.
-    if (!useTrellis2) {
-        Q_UNUSED(resolution); Q_UNUSED(vertexColor); Q_UNUSED(noModel);
-        err() << "Error: this build was compiled without AI image-to-3D generation "
-                 "(rebuild with -DENABLE_ONNX=ON, or install the TRELLIS.2 runtime "
-                 "and use --backend trellis2)." << Qt::endl;
-        return 1;
-    }
-#endif
-    if (noModel) {
-        err() << "Error: --no-model given but TripoSR has no non-model fallback "
-                 "(unlike segmentation/in-betweening). Remove --no-model." << Qt::endl;
+    const bool useMeshy = backend == MeshGenPredictor::Backend::Meshy;
+    const bool remote = useMeshy || useRodin;
+    if (useMeshy && !gamePreset.isEmpty()) {
+        err() << "Error: --game-preset applies only to local backends; use --target-tris with meshy." << Qt::endl;
         return 2;
     }
-    QImage image(fi.absoluteFilePath());
-    if (image.isNull()) {
-        err() << "Error: failed to read image: " << inputPath << Qt::endl; return 1;
-    }
 
+    // Report invalid options before probing local runtime availability.
     const bool useSG = (backend == MeshGenPredictor::Backend::TripoSG);
     const bool useSplat = (backend == MeshGenPredictor::Backend::TripoSplat);
     if (!useSplat && splatOptionGiven) {
@@ -14652,11 +14859,28 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
             return 2;
         }
     }
-    const QString backendName =
-        useSplat ? QStringLiteral("triposplat")
-        : backend == MeshGenPredictor::Backend::Pixal3D ? QStringLiteral("pixal3d")
-        : useTrellis2 ? QStringLiteral("trellis2")
-        : (useSG ? QStringLiteral("triposg") : QStringLiteral("triposr"));
+
+#ifndef ENABLE_ONNX
+    // Cloud backends and the TRELLIS.2 sidecar run independently of ONNX.
+    if (!useTrellis2 && !remote) {
+        Q_UNUSED(resolution); Q_UNUSED(vertexColor); Q_UNUSED(noModel);
+        err() << "Error: this build was compiled without AI image-to-3D generation "
+                 "(rebuild with -DENABLE_ONNX=ON, or install the TRELLIS.2 runtime "
+                 "and use --backend trellis2)." << Qt::endl;
+        return 1;
+    }
+#endif
+    if (noModel) {
+        err() << "Error: --no-model given but TripoSR has no non-model fallback "
+                 "(unlike segmentation/in-betweening). Remove --no-model." << Qt::endl;
+        return 2;
+    }
+    QImage image(fi.absoluteFilePath());
+    if (image.isNull()) {
+        err() << "Error: failed to read image: " << inputPath << Qt::endl; return 1;
+    }
+
+    const QString backendName = MeshGenPredictor::backendName(backend);
     SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.image_to_3d"),
         QString("generate3d .%1 res=%2 color=%3 backend=%4")
             .arg(fi.suffix()).arg(resolution).arg(vertexColor)
@@ -14700,7 +14924,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         // back to the untextured clay result with a warning).
         if (bake)
             MeshGenPredictor::ensureModelBlocking(quality);
-    } else {
+    } else if (!remote) {
         const QString enc = MeshGenPredictor::ensureModelBlocking(quality);
         if (enc.isEmpty() || !MeshGenPredictor::modelsPresent(quality)) {
             err() << "  (looked for models in: "
@@ -14715,7 +14939,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         }
     }
 
-    if (!initOgreHeadless()) return 1;
+    if (!remote && !initOgreHeadless()) return 1;
 
     MeshGenPredictor::Options opts;
     opts.sdfResolution   = resolution;
@@ -14733,6 +14957,23 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     opts.removeDegenerates = removeDegenerates;
     opts.textureSize     = textureSize;
     opts.backend         = backend;
+    opts.providerOptions = providerOptionsResolved;
+    if (useRodin) {
+        const auto rodinKey = RodinSettings::desktopKey();
+        if (rodinKey.isEmpty() || RodinPredictor::isTrial(rodinKey) == allowRodinCharges) {
+            err() << "Error: Rodin credentials unavailable or changed. Check AI Model Settings and confirm again." << Qt::endl;
+            return 1;
+        }
+        opts.rodinApiKey = rodinKey;
+        opts.rodinTaskCreated = [](const QString& id) {
+            cliWrite(QStringLiteral("Rodin task: %1\n").arg(id));
+        };
+    }
+    if (useMeshy) {
+        opts.meshyTaskCreated = [](const QString& id) {
+            cliWrite(QStringLiteral("Meshy task: %1\n").arg(id));
+        };
+    }
     opts.flowSteps       = flowSteps;
     opts.guidanceScale   = guidance;
     opts.seed            = seed;
@@ -14818,7 +15059,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     MeshGenPredictor::ProgressFn progress;
     if (qEnvironmentVariableIsSet("QTMESH_CANVAS_PROGRESS")) {
         const QString cancelFile = qEnvironmentVariable("QTMESH_CANVAS_CANCEL_FILE");
-        progress = [cancelFile](MeshGenPredictor::Stage stage, int done, int total) {
+        progress = [cancelFile, useRodin](MeshGenPredictor::Stage stage, int done, int total) {
             // Some samplers poll this callback per texel. Limit filesystem probes per worker.
             thread_local QElapsedTimer poll;
             if (!cancelFile.isEmpty() && (!poll.isValid() || poll.elapsed() >= 100)) {
@@ -14834,6 +15075,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                 case MeshGenPredictor::Stage::Refine: label = "Refine"; break;
                 case MeshGenPredictor::Stage::Bake: label = "Bake"; break;
                 case MeshGenPredictor::Stage::Color: label = "Color"; break;
+                case MeshGenPredictor::Stage::Remote: label = useRodin ? "Rodin" : "Meshy"; break;
                 }
                 cliWrite(QStringLiteral("canvas-progress %1 %2 %3\n").arg(QString::fromLatin1(label)).arg(done).arg(total));
             }
@@ -14846,6 +15088,41 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     if (!res.ok) {
         err() << "Error: image-to-3D failed: " << res.error << Qt::endl;
         return 1;
+    }
+    if (remote) {
+        const QFileInfo output(outputPath);
+        if (output.suffix().compare(QStringLiteral("glb"), Qt::CaseInsensitive) == 0) {
+            QSaveFile file(output.absoluteFilePath());
+            if (!file.open(QIODevice::WriteOnly) || file.write(res.glbData) != res.glbData.size()
+                || !file.commit()) {
+                err() << "Error: could not write " << (useRodin ? "Rodin" : "Meshy") << " GLB: " << file.errorString() << Qt::endl;
+                return 1;
+            }
+        } else {
+            QTemporaryDir temp;
+            if (!temp.isValid()) {
+                err() << "Error: could not create a temporary directory for the Meshy GLB." << Qt::endl;
+                return 1;
+            }
+            QFile file(temp.filePath(QStringLiteral("meshy.glb")));
+            if (!file.open(QIODevice::WriteOnly) || file.write(res.glbData) != res.glbData.size()
+                || !file.flush()) {
+                err() << "Error: could not stage Meshy GLB: " << file.errorString() << Qt::endl;
+                return 1;
+            }
+            file.close();
+            if (!initOgreHeadless()) return 1;
+            MeshImporterExporter::importer({file.fileName()});
+            const auto& entities = Manager::getSingleton()->getEntities();
+            if (entities.size() != 1
+                || MeshImporterExporter::exporter(entities.first()->getParentSceneNode(),
+                       output.absoluteFilePath(), formatForExtension(outputPath)) != 0) {
+                err() << "Error: could not convert Meshy GLB; try a .glb output." << Qt::endl;
+                return 1;
+            }
+        }
+        cliWrite(QStringLiteral("Wrote: %1\n").arg(outputPath));
+        return 0;
     }
     if (!res.warning.isEmpty())
         err() << "Warning: " << res.warning << Qt::endl;

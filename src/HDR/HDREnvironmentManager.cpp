@@ -267,6 +267,15 @@ bool HDREnvironmentManager::registerIblTextures(const QString& cacheKey,
         texMgr.remove(brdfName);
 
     const int lutSize = result.brdfLut.size;
+    // On legacy GL the two-channel GR format may be sampled as luminance
+    // and alpha, duplicating the scale into the bias channel. Use explicit
+    // RGBA for the GPU copy while keeping the two-channel disk cache.
+    std::vector<float> rgba(size_t(lutSize)*lutSize*4,0.f);
+    for (size_t i=0;i<rgba.size()/4;++i) {
+        rgba[4*i]=result.brdfLut.rg[2*i];
+        rgba[4*i+1]=result.brdfLut.rg[2*i+1];
+        rgba[4*i+3]=1.f;
+    }
     m_brdfLut = texMgr.createManual(
         brdfName,
         Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME,
@@ -274,13 +283,13 @@ bool HDREnvironmentManager::registerIblTextures(const QString& cacheKey,
         static_cast<Ogre::uint32>(lutSize),
         static_cast<Ogre::uint32>(lutSize),
         0,
-        Ogre::PF_FLOAT32_GR,
+        Ogre::PF_FLOAT32_RGBA,
         Ogre::TU_STATIC);
     Ogre::PixelBox lutBox(static_cast<Ogre::uint32>(lutSize),
                           static_cast<Ogre::uint32>(lutSize),
                           1,
-                          Ogre::PF_FLOAT32_GR,
-                          result.brdfLut.rg.data());
+                          Ogre::PF_FLOAT32_RGBA,
+                          rgba.data());
     m_brdfLut->getBuffer()->blitFromMemory(lutBox);
     m_brdfLut->load();
 

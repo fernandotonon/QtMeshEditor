@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
@@ -15,11 +16,14 @@ class CanvasWorkflow : public QObject {
     explicit CanvasWorkflow(QObject *parent = nullptr, QString executable = {},
                             bool generatorAvailable = true, QString artifactDirectory = {});
     ~CanvasWorkflow() override;
-    enum class ArtifactType { Image, Mesh, Material, Skeleton, Animation, File };
+    enum class ArtifactType { Image, Mesh, Material, Skeleton, Animation, File, Scene, Video };
     Q_ENUM(ArtifactType)
     QVariantList nodes() const { return graph.toVariantList(); }
     bool busy() const { return running; }
     bool cancelling() const { return running && cancelled; }
+    std::function<bool(const QString&)> confirmMeshyUpload;
+    std::function<bool(const QString& upload, bool personal, const QString& source)> confirmRodinUpload;
+    Q_PROPERTY(QVariantList operationList READ operations NOTIFY providersChanged)
     Q_INVOKABLE QVariantList operations() const;
     Q_INVOKABLE QVariantList cards() const;
     Q_INVOKABLE QString thumbnail(QString id) const;
@@ -54,6 +58,7 @@ class CanvasWorkflow : public QObject {
     void newWorkflow();
     bool load(QString file);
   signals:
+    void providersChanged();
     void changed();
 
   private:

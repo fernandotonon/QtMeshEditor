@@ -33,6 +33,8 @@
 #include "BoneDragRelease.h"
 #include "EditModeController.h"
 #include "SkinWeightController.h"
+#include "SculptController.h"
+#include "CurveObjects.h"
 #include "LatticeController.h"
 #include "AnimGeneratorManager.h"
 #include "AutoRigController.h"
@@ -719,7 +721,8 @@ void TransformOperator::updateGizmo()
                 (EditModeController::instance()->isEditModeActive()
                  && EditModeController::instance()->vertexPaintEnabled())
                 || TexturePaintController::instance()->texturePaintEnabled()
-                || LatticeController::instance()->sessionActive();
+                || LatticeController::instance()->sessionActive()
+                || SculptController::instance()->enabled();
             m_pActiveWidget->setCursor(paintOn ? Qt::CrossCursor : Qt::ArrowCursor);
         } else {
             m_pActiveWidget->setCursor(Qt::ArrowCursor);
@@ -1280,6 +1283,13 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
             return;
         }
 
+        // Interactive inset: a click commits it (and is consumed).
+        if (editCtrl->insetSessionActive())
+        {
+            editCtrl->commitInset();
+            return;
+        }
+
         // Bevel session is active: priority path. If the click hits the
         // gizmo handle → start a width-drag; anywhere else → commit the
         // current width and fall through to normal selection.
@@ -1402,6 +1412,15 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
         }
 
         if (mTransformState == TS_SELECT) {
+            if (CurveObjects::Gizmo::beginDrag(m_pActiveWidget, e->pos())) {
+                mCurveDragActive = true;
+                return; // a control point of the selected curve owns the click
+            }
+            if (auto* sculpt = SculptController::instance(); sculpt && sculpt->enabled()
+                && sculpt->beginStroke(m_pActiveWidget, e->pos())) {
+                mSculptDragActive = sculpt->strokeActive();
+                return; // armed: the brush owns the click (a miss must not change the selection)
+            }
             if (auto* swc = SkinWeightController::instance();
                 swc && swc->weightPaintEnabled()) {
                 if (swc->beginStroke(m_pActiveWidget, e->pos())) {
@@ -1457,6 +1476,7 @@ void TransformOperator::mousePressEvent(QMouseEvent *e)
             mEditModeStartPositions = editCtrl->snapshotVertexPositions();
             mEditModeUndoSnapshot = mEditModeStartPositions; // immutable copy for undo
             mEditModeTransformActive = true;
+            if (mTransformState == TS_TRANSLATE) editCtrl->setLiveDragActive(true);
 
             // Reset snap accumulators
             mSnapTranslationAccum = Ogre::Vector3::ZERO;
@@ -1693,6 +1713,17 @@ void TransformOperator::mouseMoveEvent(QMouseEvent *e)
         lat->updateHover(m_pActiveWidget, e->pos());
     }
 
+    if (mCurveDragActive && (e->buttons() & Qt::LeftButton) && m_pActiveWidget) {
+        CurveObjects::Gizmo::updateDrag(m_pActiveWidget, e->pos());
+        return;
+    }
+    if (mSculptDragActive && (e->buttons() & Qt::LeftButton) && m_pActiveWidget) {
+        SculptController::instance()->updateStroke(m_pActiveWidget, e->pos());
+        return;
+    }
+    if (auto* sculpt = SculptController::instance(); sculpt && sculpt->enabled() && m_pActiveWidget && !mSculptDragActive)
+        sculpt->updateHover(m_pActiveWidget, e->pos());
+
     // Skel Slice D (#558): weight-paint drag / hover readout. Deliberately NOT
     // gated on edit mode — this is an Animation-mode feature.
     if (auto* swc = SkinWeightController::instance(); swc && m_pActiveWidget) {
@@ -1740,6 +1771,13 @@ void TransformOperator::mouseMoveEvent(QMouseEvent *e)
     if (editCtrl->knifeSessionActive() && m_pActiveWidget)
     {
         editCtrl->updateKnifeHover(m_pActiveWidget, e->pos().x(), e->pos().y());
+    }
+
+    // Interactive inset follows the mouse (no button needed).
+    if (EditModeController::instance()->insetSessionActive())
+    {
+        EditModeController::instance()->updateInsetFromMouse(e->pos().x(), e->pos().y());
+        return;
     }
 
     // Bevel gizmo drag: priority path.
@@ -2287,6 +2325,16 @@ void TransformOperator::mouseReleaseEvent(QMouseEvent *e)
         }
         return;
     }
+    if (mCurveDragActive && e->button() == Qt::LeftButton) {
+        CurveObjects::Gizmo::endDrag();
+        mCurveDragActive = false;
+        return;
+    }
+    if (mSculptDragActive && e->button() == Qt::LeftButton) {
+        SculptController::instance()->endStroke();
+        mSculptDragActive = false;
+        return;
+    }
     if (mWeightPaintDragActive && e->button() == Qt::LeftButton) {
         if (auto* swc = SkinWeightController::instance()) swc->endStroke();
         mWeightPaintDragActive = false;
@@ -2473,6 +2521,7 @@ void TransformOperator::mouseReleaseEvent(QMouseEvent *e)
         }
 
         mEditModeTransformActive = false;
+        EditModeController::instance()->setLiveDragActive(false);
         mEditModeStartPositions.clear();
         mEditModeUndoSnapshot.clear();
         mStartPoint = Ogre::Vector3::ZERO;

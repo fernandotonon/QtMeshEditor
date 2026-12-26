@@ -3,8 +3,10 @@
 
 #include "BackgroundRemover.h"
 #include "MeshGenBaker.h"   // ColorSampler (shared colour bake)
+#include <QByteArray>
 #include <QImage>
 #include <QString>
+#include <QVariantMap>
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -72,7 +74,21 @@ public:
     // Gaussians natively over ONNX; TripoSplatPredictor + SplatToMesh turn
     // them into a closed mesh, and the splat colours are baked into the
     // diffuse texture. Can also write the raw splats as a 3DGS .ply.
-    enum class Backend { TripoSR, TripoSG, Trellis2, Pixal3D, TripoSplat };
+    enum class Backend { TripoSR, TripoSG, Trellis2, Pixal3D, TripoSplat, Meshy, Rodin };
+
+    static QString backendName(Backend backend)
+    {
+        switch (backend) {
+        case Backend::Rodin: return QStringLiteral("rodin");
+        case Backend::Meshy: return QStringLiteral("meshy");
+        case Backend::TripoSplat: return QStringLiteral("triposplat");
+        case Backend::Pixal3D: return QStringLiteral("pixal3d");
+        case Backend::Trellis2: return QStringLiteral("trellis2");
+        case Backend::TripoSG: return QStringLiteral("triposg");
+        case Backend::TripoSR: return QStringLiteral("triposr");
+        }
+        return {};
+    }
 
     // True for the backends served by the trellis-cli runtime. Both share the
     // Trellis2Predictor path, the game-ready pass and the native PBR bake —
@@ -238,6 +254,16 @@ public:
         // ShapeGuide::kTripoSGGuideDefaultTriangles when that is 0).
         bool    guideFromTripoSG = false;
         int     guideTripoSGResolution = 384;
+        /// Cloud providers (Meshy, Rodin): user-selected settings, validated by CloudProvider::resolve (see CloudProvider.h).
+        /// Empty = every default, so existing callers behave exactly as before.
+        QVariantMap providerOptions;
+        std::function<void(const QString&)> rodinTaskCreated;
+        QByteArray rodinApiKey;
+        std::function<void(const QString&)> meshyTaskCreated;
+        QString meshyApiKey;
+        QString meshyBaseUrl;
+        int meshyPollIntervalMs = 5000;
+        int meshyTimeoutMs = 10 * 60 * 1000;
     };
 
     struct Result {
@@ -306,6 +332,9 @@ public:
         // TripoSplat: the .ply written for Options::splatPlyPath (empty if
         // none was requested or the write failed — see warning).
         QString splatPlyPath;
+        QByteArray glbData;
+        QString meshyTaskId;
+        QString rodinTaskId;
     };
 
     // True only when built with ENABLE_ONNX. (Model presence is checked per call.)
@@ -339,6 +368,7 @@ public:
         Refine,   // iso-surface reprojection probes (per-chunk)
         Bake,     // texture bake colour queries (per-chunk, baker-reported)
         Color,    // per-vertex colour fallback pass (per-chunk)
+        Remote,   // Cloud task progress (0–100)
     };
 
     // Progress/cancel callback. Invoked per unit of work with

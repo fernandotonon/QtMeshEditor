@@ -1,5 +1,13 @@
 #include "EditorDialogs.h"
 #include "MeshGenController.h"
+#include "CloudProvider.h"
+#include "RodinPredictor.h"
+#include "RodinSettings.h"
+#include "MeshySettings.h"
+#include "AppStorage.h"
+#include "Manager.h"
+#include <QSaveFile>
+#include <QUuid>
 
 #include "GamificationManager.h"
 
@@ -19,9 +27,7 @@
 #include "SentryReporter.h"
 #include "AIAssistManager.h"    // ensureUpscaleModel (main-thread model fetch)
 #include "TextureUpscaler.h"    // worker-side Real-ESRGAN 2x on the baked diffuse
-#include "ImageCaptioner.h"     // background SmolVLM caption of the picked image
-#include "SDManager.h"          // prompt-to-3D: text → source image (FLUX.2)
-#include "SDWorker.h"           // Flux2Set detection
+#include "ImageSourceController.h"   // the shared source image (picker, prompt, caption)
 
 #include <OgreSceneNode.h>
 
@@ -96,6 +102,16 @@ MeshGenController* MeshGenController::create(QQmlEngine* engine, QJSEngine*)
     return instance();
 }
 
+MeshGenController::~MeshGenController()
+{
+    m_cancel = true;
+    // Both backends post to this QObject and write into Pending. Finish those
+    // writes before either the result or the controller's members go away.
+    if (m_pending && m_pending->worker.joinable())
+        m_pending->worker.join();
+    delete m_pending;
+}
+
 void MeshGenController::kill()
 {
     delete s_instance;
@@ -116,6 +132,82 @@ bool MeshGenController::available() const
     // sets this org name) skips the surface. Pure-data pieces are covered directly.
     if (QCoreApplication::organizationName() == QLatin1String("QtMeshEditorTests"))
         return false;
+    // Rodin can be selected explicitly even without a local runtime or a key.
+    return true;
+}
+
+bool MeshGenController::meshyConfigured() const { return MeshySettings::configured(); }
+bool MeshGenController::meshyEnvironment() const { return !MeshySettings::environmentKey().isEmpty(); }
+bool MeshGenController::meshySaved() const { return MeshySettings::saved(); }
+
+bool MeshGenController::saveMeshyKey(const QString& key)
+{
+    const bool ok = MeshySettings::save(key);
+    emit meshyConfigChanged();
+    return ok;
+}
+
+bool MeshGenController::meshyLegacy() const { return MeshySettings::legacy(); }
+
+bool MeshGenController::migrateMeshyKey()
+{
+    const bool ok = MeshySettings::migrate();
+    emit meshyConfigChanged();
+    return ok;
+}
+
+bool MeshGenController::rodinEnvironment() const { return RodinSettings::environment(); }
+bool MeshGenController::rodinSaved() const { return RodinSettings::saved(); }
+bool MeshGenController::rodinPersonal() const { return RodinSettings::personal(); }
+
+QVariantList MeshGenController::cloudProviders() const
+{
+    return CloudProviderRegistry::instance().describeAll();
+}
+
+QString MeshGenController::cloudOptionsError(const QString& providerId, const QVariantMap& options) const
+{
+    const CloudProvider* p = CloudProviderRegistry::instance().find(providerId);
+    if (!p) return {};
+    QString err;
+    p->resolve(options, &err);
+    return err;
+}
+
+QString MeshGenController::cloudCostHint(const QString& providerId, const QVariantMap& options) const
+{
+    const CloudProvider* p = CloudProviderRegistry::instance().find(providerId);
+    if (!p) return {};
+    QString err;
+    const QVariantMap r = p->resolve(options, &err);
+    return err.isEmpty() ? p->costHint(r) : QString();
+}
+
+bool MeshGenController::saveRodinKey(const QString& key)
+{
+    const bool ok = RodinSettings::save(key);
+    emit rodinConfigChanged();
+    return ok;
+}
+
+bool MeshGenController::confirmRodinUpload(const QString& path, bool personal, const QString& source)
+{
+    const QString message = personal
+        ? tr("Upload this image to Hyper3D Rodin using your personal key? This may spend account credits. "
+             "Stopping locally may still incur charges.")
+        : tr("Upload this image to Hyper3D Rodin for a public trial? Usage and rate limits apply. "
+             "Availability is not guaranteed. No personal credits will be used.");
+    const auto image = QUrl::fromLocalFile(path);
+    const auto description = source.isEmpty() ? path : tr("Source: %1\nUpload: %2").arg(source, path);
+    const QStringList buttons{tr("Cancel"), personal ? tr("Upload and use credits") : tr("Upload for trial")};
+    std::unique_ptr<QQuickWindow> dialog(EditorDialogs::window(nullptr, "EditorPrompt",
+        {{"title", tr("Generate with Rodin")}, {"message", message + "\n\n" + description},
+         {"previewImage", image}, {"buttons", buttons}}));
+    return EditorDialogs::exec(dialog.get()) && dialog->property("choice").toInt() == 1;
+}
+
+bool MeshGenController::localAvailable() const
+{
     // The TRELLIS.2 sidecar backend needs no ONNX build — a machine with its
     // runtime installed gets the section even on a non-ONNX build.
     return MeshGenPredictor::isAvailable() || Trellis2Predictor::runtimeAvailable();
@@ -133,6 +225,8 @@ QString MeshGenController::trellis2RuntimeHint() const
 
 void MeshGenController::setBusy(bool b)
 {
+    // the shared source image cannot be swapped or cleared under a running generation
+    ImageSourceController::instance()->setLocked(this, b);
     if (m_busy == b) return;
     m_busy = b;
     emit busyChanged();
@@ -156,7 +250,7 @@ bool MeshGenController::modelsPresent(int quality) const
 void MeshGenController::downloadModels(int quality)
 {
     if (m_busy) return;
-    if (!available()) {
+    if (!MeshGenPredictor::isAvailable()) {
         emit modelDownloadFinished(false);
         emit error(tr("Image-to-3D needs an ONNX build (rebuild with -DENABLE_ONNX)."));
         return;
@@ -177,402 +271,15 @@ void MeshGenController::downloadModels(int quality)
     emit modelDownloadFinished(ok);
 }
 
-void MeshGenController::selectImage()
-{
-    if (m_busy) return;
-    const QString path = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Open,
-        tr("Select an image to reconstruct in 3D"), QString(),
-        tr("Images (*.png *.jpg *.jpeg *.bmp *.webp)"));
-    if (path.isEmpty()) return;
-    applySelectedImage(path);
-}
-
-void MeshGenController::applySelectedImage(const QString& path)
-{
-    m_selectedImage = path;
-
-    // Build a small preview thumbnail as a data:image/png;base64 URL (same idiom
-    // as the texture-packer previews). Fit within 220px so it's a light payload.
-    m_previewSource.clear();
-    QImage img(path);
-    if (!img.isNull()) {
-        const QImage thumb = img.scaled(220, 220, Qt::KeepAspectRatio,
-                                        Qt::SmoothTransformation);
-        QByteArray png;
-        QBuffer buf(&png);
-        buf.open(QIODevice::WriteOnly);
-        if (thumb.save(&buf, "PNG"))
-            m_previewSource = QStringLiteral("data:image/png;base64,")
-                              + QString::fromLatin1(png.toBase64());
-    }
-    SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.image_to_3d"),
-        QStringLiteral("MeshGenController selectImage %1").arg(QFileInfo(path).fileName()));
-    emit selectedImageChanged();
-    emit statusMessage(tr("Selected: %1").arg(QFileInfo(path).fileName()));
-
-    // Caption the image in the BACKGROUND now, so it's ready by the time the
-    // (slow) mesh generation finishes and the AI texture pass needs it — no
-    // blocking the UI to caption. Shown under the thumbnail as it lands.
-    m_caption.clear();
-    startCaptioning(path);
-}
-
-QString MeshGenController::selectedImageUrl() const
-{
-    return m_selectedImage.isEmpty()
-        ? QString()
-        : QUrl::fromLocalFile(m_selectedImage).toString();
-}
-
-void MeshGenController::clearSelectedImage()
-{
-    if (m_busy || m_imageGenActive) return;
-    m_selectedImage.clear();
-    m_previewSource.clear();
-    m_caption.clear();
-    m_captioning = false;
-    // Drop any in-flight caption for the cleared image — its late result
-    // must not repopulate the caption of a selection that no longer exists.
-    m_captionForPath.clear();
-    emit selectedImageChanged();
-    emit captionChanged();
-    emit statusMessage(tr("Image cleared."));
-}
-
-int MeshGenController::imageGenSizeForModel(const QString& model)
-{
-    if (SDManager::isFluxKleinModelName(model)) return 1024;
-    // SDXL checkpoints train at 1024²; SD 1.x at 512² (bigger makes SD 1.5
-    // duplicate the subject). Matches SDManager's own auto-detect naming.
-    const QString lower = model.toLower();
-    if (lower.contains(QLatin1String("sdxl")) || lower.contains(QLatin1String("sd_xl")))
-        return 1024;
-    return 512;
-}
-
-QString MeshGenController::normalisedSavePath(const QString& destPath)
-{
-    QString dest = destPath.trimmed();
-    if (dest.startsWith(QLatin1String("file://"))) dest = QUrl(dest).toLocalFile();
-    if (!dest.isEmpty() && QFileInfo(dest).suffix().isEmpty())
-        dest += QStringLiteral(".png");
-    return dest;
-}
-
-QString MeshGenController::suggestedImageFileName() const
-{
-    // Prefer the caption/prompt so a folder of saved images is readable;
-    // fall back to the source file's own name.
-    QString stem = m_caption.trimmed();
-    if (stem.isEmpty()) stem = QFileInfo(m_selectedImage).completeBaseName();
-    if (stem.isEmpty()) return QStringLiteral("generated_image.png");
-    // Keep it filesystem-safe and short: captions are sentences, not names.
-    stem.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9 _-]")), QString());
-    stem = stem.simplified();
-    stem.replace(' ', '_');
-    if (stem.size() > 60) stem = stem.left(60);
-    if (stem.isEmpty()) return QStringLiteral("generated_image.png");
-    return stem + QStringLiteral(".png");
-}
-
-bool MeshGenController::saveSelectedImageAs(const QString& destPath)
-{
-    SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
-        QStringLiteral("Save source image"));
-    if (m_selectedImage.isEmpty() || !QFileInfo::exists(m_selectedImage)) {
-        emit error(tr("There is no source image to save."));
-        return false;
-    }
-    // QML's FileDialog hands back a file:// URL; a caller may pass a plain
-    // path. One normaliser, shared with the interactive variant so the path
-    // it RETURNS is the path this writes.
-    const QString dest = normalisedSavePath(destPath);
-    if (dest.isEmpty()) {
-        emit error(tr("No save location chosen."));
-        return false;
-    }
-    // Saving onto the source would delete it via the overwrite below.
-    if (QFileInfo(dest).absoluteFilePath()
-        == QFileInfo(m_selectedImage).absoluteFilePath()) {
-        emit statusMessage(tr("Image is already saved there."));
-        return true;
-    }
-    QDir().mkpath(QFileInfo(dest).absolutePath());
-    // Write through QSaveFile: it stages into a temporary and commits on
-    // commit(), so a failure part-way leaves an EXISTING destination intact.
-    // Removing the target first (QFile::copy refuses to overwrite) would
-    // destroy the user's previous file if the copy then failed.
-    QFile src(m_selectedImage);
-    if (!src.open(QIODevice::ReadOnly)) {
-        emit error(tr("Could not read the source image."));
-        return false;
-    }
-    QSaveFile out(dest);
-    if (!out.open(QIODevice::WriteOnly)) {
-        emit error(tr("Could not save the image to %1.").arg(dest));
-        return false;
-    }
-    char buf[64 * 1024];
-    while (!src.atEnd()) {
-        const qint64 n = src.read(buf, sizeof(buf));
-        if (n < 0 || out.write(buf, n) != n) {
-            out.cancelWriting();     // existing destination untouched
-            emit error(tr("Could not save the image to %1.").arg(dest));
-            return false;
-        }
-    }
-    if (!out.commit()) {
-        emit error(tr("Could not save the image to %1.").arg(dest));
-        return false;
-    }
-    emit statusMessage(tr("Saved %1").arg(QFileInfo(dest).fileName()));
-    return true;
-}
-
-QString MeshGenController::saveSelectedImageInteractive()
-{
-    if (m_selectedImage.isEmpty() || !QFileInfo::exists(m_selectedImage)) {
-        emit error(tr("There is no source image to save."));
-        return {};
-    }
-    const QString startDir =
-        QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
-    const QString suggested =
-        QDir(startDir.isEmpty() ? QDir::homePath() : startDir)
-            .filePath(suggestedImageFileName());
-    const QString dest = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
-        tr("Save Source Image"), suggested,
-        tr("PNG image (*.png);;All files (*)"));
-    if (dest.isEmpty()) return {};          // cancelled — not an error
-    // Return the path actually WRITTEN: saveSelectedImageAs appends .png to a
-    // suffix-less name, so returning the raw dialog result would hand callers
-    // a path that does not exist.
-    const QString written = normalisedSavePath(dest);
-    return saveSelectedImageAs(written) ? written : QString();
-}
-
-// ── Prompt-to-3D: generate the SOURCE image from text (FLUX.2-klein via
-// stable-diffusion.cpp) instead of importing one ─────────────────────────────
-
-bool MeshGenController::imageGenAvailable() const
-{
-#ifdef ENABLE_STABLE_DIFFUSION
-    SDManager* sd = SDManager::instance();
-    if (!sd) return false;
-    return SDWorker::detectFlux2Set(SDManager::flux2KleinDirectory()).valid()
-           || sd->isModelLoaded()
-           || !sd->availableModels().isEmpty();
-#else
-    return false;
-#endif
-}
-
-QString MeshGenController::imageGenModelName() const
-{
-#ifdef ENABLE_STABLE_DIFFUSION
-    SDManager* sd = SDManager::instance();
-    // An EXPLICITLY LOADED model wins. Klein used to short-circuit here, so
-    // downloading and loading another checkpoint (e.g. SDXL Base, the whole
-    // point of offering a non-distilled option) silently still generated
-    // with klein — the alternative was unusable unless klein was deleted.
-    if (sd && sd->isModelLoaded() && !sd->currentModelName().isEmpty())
-        return sd->currentModelName();
-    if (SDWorker::detectFlux2Set(SDManager::flux2KleinDirectory()).valid())
-        return SDManager::flux2KleinModelName();
-    if (sd && !sd->availableModels().isEmpty())
-        return sd->availableModels().first();
-#endif
-    return {};
-}
-
-void MeshGenController::generateSourceImage(const QString& prompt)
-{
-#ifdef ENABLE_STABLE_DIFFUSION
-    if (m_busy || m_imageGenActive) {
-        // The QML button flips its local busy flag BEFORE calling in — a
-        // silent return would leave it stuck. Report the rejection.
-        emit imageGenStatus(
-            tr("Busy — wait for the current generation to finish."), true);
-        return;
-    }
-    const QString trimmed = prompt.trimmed();
-    if (trimmed.isEmpty()) {
-        emit imageGenStatus(tr("Enter a prompt first."), true);
-        return;
-    }
-    SDManager* sd = SDManager::instance();
-    const QString model = imageGenModelName();
-    if (!sd || model.isEmpty()) {
-        emit imageGenStatus(
-            tr("No image model — download FLUX.2-klein-4B in AI Model "
-               "Settings (or install a Stable Diffusion model)."), true);
-        return;
-    }
-
-    // EDIT mode: an image is already selected → the prompt describes a
-    // CHANGE to it (FLUX.2 kontext-style reference editing). Only klein can
-    // do that; on an SD checkpoint tell the user instead of silently
-    // generating something unrelated.
-    m_imageGenRef.clear();
-    if (!m_selectedImage.isEmpty()) {
-        if (!SDManager::isFluxKleinModelName(model)) {
-            emit imageGenStatus(
-                tr("Editing the loaded image needs FLUX.2-klein-4B or FLUX.3 (AI Model "
-                   "Settings) — or remove the image (🗑) to generate from "
-                   "scratch."), true);
-            return;
-        }
-        m_imageGenRef = m_selectedImage;
-    }
-
-    // Fresh generation: steer toward what the 3D reconstruction wants — one
-    // isolated subject on a plain backdrop. Edits keep the reference image's
-    // composition, so no suffix there.
-    // NB "full body" and "single subject" caption HUMAN figure photography
-    // in the training data, and on a short prompt that association can beat
-    // the subject itself: "capybara" reproducibly generated a person in
-    // plain clothes on a grey backdrop — the suffix, rendered literally,
-    // with the animal absent. Steering must describe the FRAMING without
-    // implying a person.
-    m_imageGenPrompt = m_imageGenRef.isEmpty()
-        ? trimmed + QStringLiteral(", the entire subject fully visible, centered, "
-                                   "isolated on a plain light gray background")
-        : trimmed;
-    // Explicit output name: SDManager's generationCompleted is GLOBAL, so a
-    // texture generation finishing while we wait must not be mistaken for our
-    // image — onImageGenCompleted correlates on this exact filename.
-    m_imageGenFileName = QStringLiteral("prompt3d_%1.png")
-        .arg(QDateTime::currentMSecsSinceEpoch());
-    m_imageGenActive = true;
-
-    // One-time signal wiring. NB: Qt::UniqueConnection only works with
-    // member-function-pointer connections — on a LAMBDA it silently fails to
-    // connect at all (which is how the progress bar stayed "indeterminate"
-    // forever: the forwarder below never fired). Guard with a flag instead.
-    if (!m_imageGenWired) {
-        m_imageGenWired = true;
-        connect(sd, &SDManager::modelLoadCompleted, this,
-                &MeshGenController::onImageGenModelLoaded);
-        connect(sd, &SDManager::modelLoadError, this,
-                &MeshGenController::onImageGenError);
-        connect(sd, &SDManager::generationCompleted, this,
-                &MeshGenController::onImageGenCompleted);
-        connect(sd, &SDManager::generationError, this,
-                &MeshGenController::onImageGenError);
-        connect(sd, &SDManager::generationProgressChanged, this, [this, sd]() {
-            if (!m_imageGenActive) return;
-            emit imageGenProgress(sd->generationStep(),
-                                  sd->generationTotalSteps());
-        });
-    }
-
-    SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.image_to_3d"),
-        QStringLiteral("prompt-to-3d image gen (%1)").arg(model));
-
-    const bool loadedIsTarget =
-        sd->isModelLoaded() && sd->currentModelName() == model;
-    // Native training resolution: klein and SDXL are 1024 models; SD 1.x is
-    // 512 (and duplicates the subject when pushed higher). Running SDXL at
-    // 512 would quarter the pixel count of the very option added for quality.
-    m_imageGenSize = imageGenSizeForModel(model);
-    if (loadedIsTarget) {
-        emit imageGenStatus(m_imageGenRef.isEmpty()
-                                ? tr("Generating image…")
-                                : tr("Editing the loaded image…"), false);
-        sd->generateImage(m_imageGenPrompt, m_imageGenSize, m_imageGenSize,
-                          m_imageGenFileName, m_imageGenRef);
-    } else {
-        emit imageGenStatus(tr("Loading %1…").arg(model), false);
-        sd->loadModel(model);   // continues in onImageGenModelLoaded
-    }
-#else
-    Q_UNUSED(prompt);
-    emit imageGenStatus(
-        tr("This build has no Stable Diffusion support."), true);
-#endif
-}
-
-void MeshGenController::onImageGenModelLoaded()
-{
-#ifdef ENABLE_STABLE_DIFFUSION
-    if (!m_imageGenActive) return;
-    emit imageGenStatus(m_imageGenRef.isEmpty()
-                            ? tr("Generating image…")
-                            : tr("Editing the loaded image…"), false);
-    SDManager::instance()->generateImage(m_imageGenPrompt,
-                                         m_imageGenSize, m_imageGenSize,
-                                         m_imageGenFileName, m_imageGenRef);
-#endif
-}
-
-void MeshGenController::onImageGenCompleted(const QString& outputPath)
-{
-    if (!m_imageGenActive) return;   // someone else's SD generation
-    // Correlate: only OUR file ends the run (a texture generation finishing
-    // in parallel emits the same global signal with a different path).
-    if (QFileInfo(outputPath).fileName() != m_imageGenFileName) return;
-    m_imageGenActive = false;
-    applySelectedImage(outputPath);
-    emit imageGenStatus(
-        tr("Image ready — press Generate to build the 3D model."), false);
-}
-
-void MeshGenController::onImageGenError(const QString& message)
-{
-    if (!m_imageGenActive) return;
-    m_imageGenActive = false;
-    emit imageGenStatus(message, true);
-}
-
-void MeshGenController::startCaptioning(const QString& path)
-{
-    if (!ImageCaptioner::isAvailable() || path.isEmpty()) {
-        m_captioning = false;
-        emit captionChanged();
-        return;
-    }
-    m_captionForPath = path;
-    m_captioning = true;
-    emit captionChanged();
-
-    // Detached worker: ensure the model (first-use download; ModelFetch hands
-    // the transfer to the main-thread downloader) + caption, then hand the
-    // result back through a queued call on qApp. The QPointer is read on the
-    // main thread there, never on the worker.
-    QPointer<MeshGenController> self(this);
-    std::thread([self, path]() {   // NOSONAR(cpp:S5962): owns its inputs; results return via a queued call that re-checks the QPointer on the main thread
-        QString cap;
-        if (!ImageCaptioner::ensureModelBlocking().isEmpty()) {
-            QImage img(path);
-            if (!img.isNull())
-                cap = ImageCaptioner::caption(img);
-        }
-        QMetaObject::invokeMethod(qApp, [self, cap, path]() {
-            if (self)
-                self->setCaptionResult(cap, path);
-        }, Qt::QueuedConnection);
-    }).detach();
-}
-
-void MeshGenController::setCaptionResult(const QString& caption, const QString& forPath)
-{
-    // Drop a stale result if the user picked a different image meanwhile.
-    if (forPath != m_captionForPath) return;
-    m_caption = caption;
-    m_captioning = false;
-    emit captionChanged();
-    if (!caption.isEmpty())
-        emit statusMessage(tr("Image described: \"%1\"").arg(caption));
-}
-
 void MeshGenController::generateSelected(int resolution, bool removeBackground,
                                          int quality, const QVariantMap& options)
 {
-    if (m_selectedImage.isEmpty()) {
+    const QString image = ImageSourceController::instance()->selectedImagePath();
+    if (image.isEmpty()) {
         emit error(tr("Select an image first."));
         return;
     }
-    generate(m_selectedImage, resolution, removeBackground, quality, options);
+    generate(image, resolution, removeBackground, quality, options);
 }
 
 MeshGenPredictor::Quality MeshGenController::qualityFromInt(int q)
@@ -632,6 +339,69 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
     QImage image(fi.absoluteFilePath());
     if (image.isNull()) { emit error(tr("Could not load image: %1").arg(imagePath)); return; }
 
+    const auto provider = options.value("backend").toString();
+    if (provider == "meshy" || provider == "rodin") {
+        const bool rodin = provider == "rodin";
+        if (!rodin && !meshyConfigured()) {
+            emit error(tr("Configure Meshy in AI Model Settings."));
+            return;
+        }
+        MeshGenPredictor::Options opts;
+        if (const CloudProvider* cp = CloudProviderRegistry::instance().find(provider)) {
+            QString optError;
+            opts.providerOptions = cp->resolve(options.value("provider_options").toMap(), &optError);
+            if (!optError.isEmpty()) { emit error(optError); return; }
+        }
+        m_cancel = false;
+        setBusy(true);
+        if (rodin) {
+            const bool personal = rodinPersonal();
+            if (!confirmRodinUpload(fi.absoluteFilePath(), personal) || m_cancel.load()) {
+                setBusy(false);
+                emit statusMessage(tr("Rodin upload cancelled."));
+                return;
+            }
+            opts.backend = MeshGenPredictor::Backend::Rodin;
+            opts.rodinApiKey = RodinSettings::desktopKey();
+            if (opts.rodinApiKey.isEmpty() || RodinPredictor::isTrial(opts.rodinApiKey) == personal) {
+                setBusy(false);
+                emit error(tr("Rodin credentials unavailable or changed. Check AI Model Settings and confirm again."));
+                return;
+            }
+            opts.rodinTaskCreated = [this, personal](const QString& id) {
+                QMetaObject::invokeMethod(this, [this, id, personal] {
+                    emit statusMessage(personal
+                        ? tr("Rodin task %1 — stopping locally may still incur charges.").arg(id)
+                        : tr("Rodin trial task %1").arg(id));
+                }, Qt::QueuedConnection);
+            };
+        } else {
+            opts.backend = MeshGenPredictor::Backend::Meshy;
+            opts.meshyTaskCreated = [this](const QString& id) {
+                QMetaObject::invokeMethod(this, [this, id] {
+                    emit statusMessage(tr("Meshy task %1 — stopping locally may still incur charges.").arg(id));
+                }, Qt::QueuedConnection);
+            };
+        }
+        delete m_pending;
+        m_pending = new Pending();
+        m_pending->worker = std::thread([this, image, opts] {
+            m_pending->result = MeshGenPredictor::predict(image, {}, {}, opts,
+                [this](MeshGenPredictor::Stage, int done, int total) {
+                    if (total <= 0) return !m_cancel.load();
+                    QMetaObject::invokeMethod(this, [this, done, total] {
+                        emit progress(QStringLiteral("remote"), done, total);
+                    }, Qt::QueuedConnection);
+                    return !m_cancel.load();
+                });
+            QMetaObject::invokeMethod(this, "buildOnMainThread", Qt::QueuedConnection);
+        });
+        return;
+    }
+    if (!localAvailable()) {
+        emit error(tr("No local generation backend available."));
+        return;
+    }
     m_quality = qualityFromInt(quality);
 
     // Parse the user-selectable pipeline stages (defaults match the predictor's
@@ -1044,6 +814,7 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
                     case MeshGenPredictor::Stage::Refine:  name = "refine";  break;
                     case MeshGenPredictor::Stage::Bake:    name = "bake";    break;
                     case MeshGenPredictor::Stage::Color:   name = "color";   break;
+                    case MeshGenPredictor::Stage::Remote:  break;
                 }
                 if (name) post(QString::fromLatin1(name), done, total);
             }
@@ -1106,6 +877,36 @@ void MeshGenController::buildOnMainThread()
     if (!m_pending) { finish(); return; }
     const MeshGenPredictor::Result& r = m_pending->result;
 
+    const bool rodin = !r.rodinTaskId.isEmpty();
+    if (rodin || !r.meshyTaskId.isEmpty()) {
+        const auto fail = [&](const QString& reason) {
+            const QString message = rodin ? tr("Rodin task %1 — %2").arg(r.rodinTaskId, reason)
+                                          : tr("Meshy task %1 — %2").arg(r.meshyTaskId, reason);
+            finish();
+            emit error(message);
+        };
+        if (!r.ok) return fail(r.error);
+        QDir dir(QDir(AppStorage::persistentRoot()).filePath("generated_meshes"));
+        const QString path = dir.filePath(QUuid::createUuid().toString(QUuid::WithoutBraces) + ".glb");
+        QSaveFile file(path);
+        if (!dir.mkpath(".") || !file.open(QIODevice::WriteOnly)
+            || file.write(r.glbData) != r.glbData.size() || !file.commit())
+            return fail(tr("Could not save GLB to %1").arg(path));
+        if (m_cancel.load()) return fail(tr("Cancelled before import. Saved %1").arg(path));
+        auto* manager = Manager::getSingletonPtr();
+        if (!manager) return fail(tr("Scene unavailable. Saved %1").arg(path));
+        const auto before = manager->getEntities().size();
+        MeshImporterExporter::importer({path});
+        if (manager->getEntities().size() <= before)
+            return fail(tr("Import failed. Saved %1").arg(path));
+        QVariantMap result{{"ok", true}, {"path", path}};
+        if (rodin) result["rodinTaskId"] = r.rodinTaskId;
+        else result["meshyTaskId"] = r.meshyTaskId;
+        m_pending->result.glbData.clear();
+        finish();
+        emit completed(result);
+        return;
+    }
     if (!r.ok) {
         finish();
         emit error(r.error.isEmpty() ? tr("Image-to-3D failed.") : r.error);

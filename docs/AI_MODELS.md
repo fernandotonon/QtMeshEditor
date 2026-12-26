@@ -34,6 +34,46 @@ In **AI Model Settings → QtMesh Models → Video generation**, choose a packag
 
 Download sizes exclude inference working space. LTX and MiniMax H3 have not been validated end to end on the development Mac.
 
+## Rodin image-to-3D (optional online service)
+
+[Rodin setup and examples](../TECHNICAL_REFERENCE.md#optional-rodin-image-to-3d)
+cover Gen-2.5-Low image-to-GLB generation in Editor, Canvas, CLI and MCP.
+Auto stays local. Choose **Rodin (cloud)** in the Editor or `rodin` in
+Canvas and confirm each new upload to Hyper3D.
+
+Without a configured key, Rodin uses a public trial with usage and rate
+limits. Availability is not guaranteed. For personal credits, save a key
+in **AI Model Settings → Settings → Rodin** or set `RODIN_API_KEY`.
+The environment takes precedence. MCP only uses its server environment
+or the public trial. A personal key requires explicit charge approval.
+Failed requests never switch credentials.
+
+## Meshy image-to-3D (optional online service)
+
+Open **AI Model Settings → Settings → Meshy** and save your own API key.
+QtMesh uses macOS Keychain, Windows Credential Manager or Linux Secret
+Service (requires `/usr/bin/secret-tool` and an unlocked keyring).
+Choose **Move to OS storage** for an older plaintext key or **Remove saved
+key** to delete it. If the credential store is unavailable, launch
+QtMesh with `MESHY_API_KEY` set. The environment takes precedence.
+
+- **Editor** — In Object mode, open **AI: Image → 3D**, select an image,
+  choose **Meshy (cloud)** and click **Upload to Meshy and generate**.
+  QtMesh saves the textured GLB under `generated_meshes` in app storage
+  and imports it into the scene.
+- **Canvas** — Connect **Import image** to **Generate mesh**, select
+  `meshy` and run. Confirm each new upload. Cached output can be reused
+  without another request. Saved graphs contain the backend name only.
+
+Meshy is a paid external service. Only upload images you may share.
+Stopping locally may leave a billable task running. Check your Meshy
+account before retrying. A configured key enables the menu option.
+Meshy verifies the key when a request is submitted. **Auto** stays local.
+
+For scripts use `qtmesh generate3d input.png --backend meshy -o model.glb`.
+No weights are installed. Meshy’s service terms apply.
+
+
 ## 1. Image / text → 3D mesh
 
 | Model | What it is | Used in QtMesh Editor for | Licence |

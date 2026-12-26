@@ -562,6 +562,7 @@ Rectangle {
 
             // ---- AI: Image → 3D (epic #764, Object mode) ----
             CollapsibleSection {
+                objectName: "meshGenSection"
                 title: "AI: Image → 3D"
                 sectionVisible: MeshGenController.available
                     && root.modeToolMatches(EditorModeController.ObjectMode)
@@ -911,6 +912,73 @@ Rectangle {
                 expanded: false
 
                 Component.onCompleted: content = partOpsSplitComponent
+            }
+
+            // ---- DCC-parity tools (epic #821), each in the mode where it belongs ----
+            // Every section is one DccToolSection instance showing a single tool; the
+            // buttons are one MCP tool call each through DccToolsController.
+            CollapsibleSection {
+                title: "Boolean"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, DccToolsController.selectedEntities.length >= 2)
+                expanded: false
+
+                Component.onCompleted: content = dccBooleanComponent
+            }
+
+            CollapsibleSection {
+                title: "Remesh"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, DccToolsController.selectedEntities.length >= 1)
+                expanded: false
+
+                Component.onCompleted: content = dccRemeshComponent
+            }
+
+            CollapsibleSection {
+                title: "Sculpt Brush"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.EditMode, DccToolsController.selectedEntities.length >= 1)
+                expanded: false
+
+                Component.onCompleted: content = dccSculptComponent
+            }
+
+            CollapsibleSection {
+                title: "Curves & Sweep"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, true)
+                expanded: false
+
+                Component.onCompleted: content = dccCurveComponent
+            }
+
+            CollapsibleSection {
+                title: "Modeling"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.EditMode, EditModeController.editModeActive)
+                expanded: true
+
+                Component.onCompleted: content = dccModelingComponent
+            }
+
+            CollapsibleSection {
+                title: "Physics Bake"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.AnimationMode, true)
+                expanded: false
+
+                Component.onCompleted: content = dccPhysicsComponent
+            }
+
+            CollapsibleSection {
+                title: "Camera & Sequence Render"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.AnimationMode, true)
+                expanded: false
+
+                Component.onCompleted: content = dccCameraComponent
+            }
+
+            CollapsibleSection {
+                title: "Bake Maps (high to low)"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.MaterialMode, true)
+                expanded: false
+
+                Component.onCompleted: content = dccBakeComponent
             }
 
             // ---- Lattice Deform (free-form deformation, Object mode) ----
@@ -1807,324 +1875,13 @@ Rectangle {
                 opacity: 0.8
                 color: PropertiesPanelController.textColor
                 font.pixelSize: 10
-                text: "Reconstruct a 3D mesh from a single image (TripoSR). "
-                    + "Select an image, then Generate. Background removal (U²-Net) runs first."
+                text: qsTr("Select an image and a generation backend. Cloud backends upload the image.")
             }
 
-            // Step 1: select the source image (no generation yet).
-            InspectorButton {
-                text: "Select Image…"
-                clickEnabled: !MeshGenController.busy
-                onClicked: MeshGenController.selectImage()
-            }
-
-            // — or generate the source image from a TEXT PROMPT (FLUX.2-klein
-            // via stable-diffusion.cpp). Shown when the build has SD support
-            // and a usable image model exists (or can be pointed at).
-            Text {
-                text: MeshGenController.selectedImagePath.length > 0
-                    ? "— or EDIT the loaded image with a prompt (FLUX.2):"
-                    : "— or generate the image from text:"
-                color: PropertiesPanelController.textColor
-                opacity: 0.7; font.pixelSize: 10
-            }
-            Row {
+            // The source image (pick a file, or create / edit one from a prompt): shared with the Character Generator.
+            Loader {
                 width: parent.width - 16
-                spacing: 6
-                Rectangle {
-                    width: parent.width - imgGenBtn.width - 6; height: 24; radius: 3
-                    color: PropertiesPanelController.inputColor
-                    border.color: imgGenPromptIn.activeFocus
-                        ? PropertiesPanelController.highlightColor
-                        : PropertiesPanelController.borderColor
-                    TextInput {
-                        id: imgGenPromptIn
-                        anchors.fill: parent
-                        anchors.leftMargin: 6; anchors.rightMargin: 6
-                        verticalAlignment: TextInput.AlignVCenter
-                        color: PropertiesPanelController.textColor; font.pixelSize: 11
-                        clip: true; selectByMouse: true; activeFocusOnPress: true
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.IBeamCursor
-                            onPressed: function(mouse) {
-                                // WIDGET-level focus first: after the app window
-                                // deactivates, the QQuickWidget still thinks this
-                                // item has activeFocus, so forceActiveFocus alone
-                                // is a no-op while keys go to the viewport.
-                                PropertiesPanelController.focusPanel()
-                                imgGenPromptIn.forceActiveFocus()
-                                mouse.accepted = false
-                            }
-                        }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: !imgGenPromptIn.text && !imgGenPromptIn.activeFocus
-                            text: MeshGenController.selectedImagePath.length > 0
-                                ? "e.g. give him golden armor"
-                                : "describe it — \"a capybara standing on grass\", not \"capybara\""
-                            color: PropertiesPanelController.textColor
-                            opacity: 0.4; font.pixelSize: 11
-                        }
-                        onAccepted: imgGenBtn.run()
-                    }
-                }
-                Rectangle {
-                    id: imgGenBtn
-                    width: 88; height: 24; radius: 3
-                    property bool genBusy: false
-                    opacity: genBusy ? 0.5 : 1.0
-                    color: imgGenMa.pressed
-                        ? Qt.darker(PropertiesPanelController.highlightColor, 1.2)
-                        : imgGenMa.containsMouse
-                            ? Qt.lighter(PropertiesPanelController.highlightColor, 1.1)
-                            : PropertiesPanelController.highlightColor
-                    function run() {
-                        if (genBusy || !imgGenPromptIn.text.trim()) return
-                        if (!MeshGenController.imageGenAvailable()) {
-                            imgGenStatusTxt.isError = true
-                            imgGenStatusTxt.text =
-                                "Download FLUX.2-klein-4B in AI Model Settings first."
-                            return
-                        }
-                        genBusy = true
-                        MeshGenController.generateSourceImage(imgGenPromptIn.text)
-                    }
-                    // With an image already selected the prompt EDITS it
-                    // (FLUX.2 kontext-style) instead of generating from
-                    // scratch — a user who typed "capybara" after a previous
-                    // run got their old subject nudged, not a capybara. Say
-                    // which one the click will do.
-                    Text { anchors.centerIn: parent
-                           text: imgGenBtn.genBusy
-                                 ? "…"
-                                 : (MeshGenController.selectedImagePath.length > 0
-                                    ? "Edit Image" : "Create Image")
-                           color: "white"; font.pixelSize: 10 }
-                    MouseArea { id: imgGenMa; anchors.fill: parent; hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: imgGenBtn.run() }
-                }
-            }
-            // Edit mode is easy to miss (the placeholder only shows on an EMPTY
-            // field) and its failure is confusing: typing a new subject nudges
-            // the old image instead of generating that subject. Sibling of the
-            // Row, not a child — a Row lays out horizontally, so a full-width
-            // Text inside it would overflow and displace the input and button.
-            Text {
-                visible: MeshGenController.selectedImagePath.length > 0
-                text: "✎ Editing the loaded image — 🗑 it to create a new one"
-                color: PropertiesPanelController.textColor
-                opacity: 0.65; font.pixelSize: 10
-                wrapMode: Text.Wrap
-                width: parent.width - 16
-            }
-            TextEdit {
-                id: imgGenStatusTxt
-                width: parent.width - 16
-                visible: text.length > 0
-                property bool isError: false
-                color: isError ? toolColors.errorText : PropertiesPanelController.textColor
-                font.pixelSize: 10
-                wrapMode: TextEdit.WordWrap
-                text: ""
-                // Selectable so a failure message can be COPIED — see mgStatus.
-                readOnly: true
-                selectByMouse: true
-                activeFocusOnPress: true
-                cursorVisible: false
-                persistentSelection: true
-            }
-            // Progress while the image generates: determinate once sampling
-            // ticks arrive, indeterminate sweep during the (long) model load.
-            Rectangle {
-                id: imgGenProgress
-                width: parent.width - 16; height: 6; radius: 3
-                visible: imgGenBtn.genBusy
-                color: PropertiesPanelController.inputColor
-                border.color: PropertiesPanelController.borderColor
-                property int step: 0
-                property int total: 0
-                onVisibleChanged: if (visible) { step = 0; total = 0 }
-                // Determinate fill
-                Rectangle {
-                    visible: imgGenProgress.total > 0
-                    x: 1; y: 1; height: parent.height - 2; radius: 2
-                    width: imgGenProgress.total > 0
-                        ? Math.max(4, (parent.width - 2)
-                                       * imgGenProgress.step / imgGenProgress.total)
-                        : 0
-                    color: PropertiesPanelController.highlightColor
-                }
-                // Indeterminate sweep (model loading — no ticks yet)
-                Rectangle {
-                    id: imgGenSweep
-                    visible: imgGenProgress.total === 0 && imgGenProgress.visible
-                    y: 1; height: parent.height - 2; width: parent.width / 4
-                    radius: 2
-                    color: PropertiesPanelController.highlightColor
-                    opacity: 0.7
-                    SequentialAnimation on x {
-                        running: imgGenSweep.visible
-                        loops: Animation.Infinite
-                        NumberAnimation { from: 1; to: imgGenProgress.width * 3 / 4 - 1
-                                          duration: 900; easing.type: Easing.InOutQuad }
-                        NumberAnimation { from: imgGenProgress.width * 3 / 4 - 1; to: 1
-                                          duration: 900; easing.type: Easing.InOutQuad }
-                    }
-                }
-            }
-            Connections {
-                target: MeshGenController
-                function onImageGenStatus(message, isError) {
-                    imgGenStatusTxt.isError = isError
-                    imgGenStatusTxt.text = message
-                    // Busy only while a load/generate is still pending: any
-                    // error, and the final "Image ready" line, end the run.
-                    imgGenBtn.genBusy = !isError
-                        && message.indexOf("ready") < 0
-                }
-                function onImageGenProgress(step, total) {
-                    imgGenProgress.step = step
-                    imgGenProgress.total = total
-                }
-            }
-
-            // Preview of the selected image (shown once one is chosen).
-            // Click to open the full-size image in a viewer window.
-            Rectangle {
-                width: parent.width - 16
-                height: visible ? 140 : 0
-                visible: MeshGenController.selectedImagePath.length > 0
-                color: PropertiesPanelController.inputColor
-                border.color: PropertiesPanelController.borderColor
-                border.width: 1
-                radius: 3
-                Image {
-                    anchors.fill: parent
-                    anchors.margins: 4
-                    source: MeshGenController.previewSource
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                    cache: false
-                }
-                Text {
-                    anchors.right: parent.right; anchors.bottom: parent.bottom
-                    anchors.margins: 4
-                    text: "🔍"
-                    font.pixelSize: 12
-                    opacity: prevMa.containsMouse ? 1.0 : 0.5
-                }
-                MouseArea {
-                    id: prevMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: imageViewerWindow.open()
-                }
-                // Remove the image (back to generate-from-scratch).
-                Rectangle {
-                    anchors.right: parent.right; anchors.top: parent.top
-                    anchors.margins: 4
-                    width: 22; height: 22; radius: 3
-                    color: trashMa.containsMouse
-                        ? Qt.darker(PropertiesPanelController.headerColor, 1.1)
-                        : PropertiesPanelController.headerColor
-                    border.color: PropertiesPanelController.borderColor
-                    opacity: trashMa.containsMouse ? 1.0 : 0.7
-                    Text { anchors.centerIn: parent; text: "🗑"; font.pixelSize: 12 }
-                    MouseArea {
-                        id: trashMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: MeshGenController.clearSelectedImage()
-                    }
-                }
-            }
-            // Full-size viewer for the selected/generated source image.
-            Window {
-                id: imageViewerWindow
-                title: "Source Image"
-                flags: Qt.Dialog
-                color: PropertiesPanelController.panelColor
-                width: Math.min(1024, Screen.desktopAvailableWidth - 120)
-                height: Math.min(1024, Screen.desktopAvailableHeight - 120)
-                function open() {
-                    fullImage.source = ""   // force reload (same path, new pixels)
-                    fullImage.source = MeshGenController.selectedImageUrl
-                    show(); raise(); requestActivate()
-                }
-                Image {
-                    id: fullImage
-                    anchors.fill: parent
-                    anchors.margins: 8
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                    cache: false
-                }
-                // Declared before the controls so they are on top of it, and
-                // bounded above the button row so it cannot cover them.
-                MouseArea {
-                    anchors { left: parent.left; right: parent.right; top: parent.top
-                              bottom: saveRow.top }
-                    onDoubleClicked: imageViewerWindow.close()
-                }
-                // A generated image otherwise lives only in AppData under a
-                // timestamped name, so it is effectively thrown away after the
-                // mesh is built. Saving makes prompt-to-image useful on its own.
-                Row {
-                    id: saveRow
-                    // Bottom-RIGHT: the path label below is centred and full
-                    // width, so a centred button sat directly above it and
-                    // read as part of that label.
-                    anchors.bottom: sourcePathLabel.top
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.bottomMargin: 6
-                    spacing: 8
-                    Button {
-                        text: "Save Image As…"
-                        onClicked: MeshGenController.saveSelectedImageInteractive()
-                    }
-                }
-                Text {
-                    id: sourcePathLabel
-                    anchors.bottom: parent.bottom
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.margins: 4
-                    text: MeshGenController.selectedImagePath
-                    color: PropertiesPanelController.textColor
-                    opacity: 0.6; font.pixelSize: 10
-                    elide: Text.ElideMiddle
-                    width: parent.width - 16
-                    horizontalAlignment: Text.AlignHCenter
-                }
-                // Esc closes. The close-on-double-click MouseArea must not
-                // eat the button's clicks: `fullImage` fills the WHOLE window
-                // (anchors.fill: parent), so anchoring to it still covered the
-                // button row — and being declared last it sat on top, so Save
-                // never received a press. Stop it above the controls, and
-                // declare it BEFORE them so they win the overlap regardless.
-                Shortcut { sequence: "Esc"; onActivated: imageViewerWindow.close() }
-            }
-
-            // Auto-generated caption of the selected image (SmolVLM), computed
-            // in the background the moment the image is picked. Shown here so
-            // the user sees what the model "read" from the image — it becomes
-            // the texture prompt. "Describing…" while it's still running.
-            Text {
-                width: parent.width - 16
-                visible: MeshGenController.selectedImagePath.length > 0
-                    && (MeshGenController.captioning
-                        || MeshGenController.caption.length > 0)
-                text: MeshGenController.captioning
-                    ? "🔍 Describing image…"
-                    : "📝 " + MeshGenController.caption
-                color: PropertiesPanelController.textColor
-                font.pixelSize: 11
-                font.italic: MeshGenController.captioning
-                wrapMode: Text.WordWrap
+                source: "qrc:/AnimationControl/ImageSourcePicker.qml"
             }
 
             // Resolution picker — marching-cubes / splat→mesh grid. Cost grows
@@ -2133,7 +1890,7 @@ Rectangle {
             // resolution comes from the Quality preset).
             Row {
                 spacing: 6
-                visible: !mgBackendCombo.t2Selected
+                visible: !mgBackendCombo.t2Selected && !mgBackendCombo.remote && mgBackendCombo.backendId !== ""
                 Text {
                     text: "Resolution"
                     color: PropertiesPanelController.textColor
@@ -2175,6 +1932,7 @@ Rectangle {
                 }
                 InspectorComboBox {
                     id: mgBackendCombo
+                    objectName: "imageTo3DBackend"
                     width: 190
                     enabled: !MeshGenController.busy
                     // Runtime state read once at instantiation (an install
@@ -2185,8 +1943,13 @@ Rectangle {
                     // these rather than a positional currentIndex — the list
                     // previously hardcoded `currentIndex === 0/2` in 14 places,
                     // so inserting an entry silently rewired all of them.
-                    readonly property var backendIds: ["trellis2", "pixal3d", "triposr", "triposg", "triposplat"]
-                    readonly property string backendId: backendIds[currentIndex]
+                    readonly property var backendIds: (MeshGenController.localAvailable
+                        ? ["trellis2", "pixal3d", "triposr", "triposg", "triposplat"] : [])
+                        .concat(MeshGenController.meshyConfigured ? ["meshy"] : (MeshGenController.localAvailable ? [] : [""]))
+                        .concat(["rodin"])
+                    readonly property string backendId: backendIds[currentIndex] || ""
+                    readonly property bool rodin: backendId === "rodin"
+                    readonly property bool remote: backendId === "meshy" || rodin
                     // Pixal3D rides the SAME trellis-cli runtime as TRELLIS.2,
                     // so every trellis-only control applies to both.
                     readonly property bool t2Selected: backendId === "trellis2"
@@ -2194,12 +1957,15 @@ Rectangle {
                     readonly property bool pxSelected: backendId === "pixal3d"
                     readonly property bool sgSelected: backendId === "triposg"
                     readonly property bool splatSelected: backendId === "triposplat"
-                    model: ["TRELLIS.2 (high quality" + (t2Ready ? ")" : ", needs runtime)"),
+                    model: (MeshGenController.localAvailable ? ["TRELLIS.2 (high quality" + (t2Ready ? ")" : ", needs runtime)"),
                             "Pixal3D" + (t2Ready ? "" : " (needs runtime)"),
                             "TripoSR (fast, textured)",
                             "TripoSG (best geometry)",
-                            "TripoSplat (Gaussians, detailed)"]
-                    currentIndex: t2Ready ? 0 : 2
+                            "TripoSplat (Gaussians, detailed)"] : [])
+                        .concat(MeshGenController.meshyConfigured ? ["Meshy (cloud)"]
+                            : (MeshGenController.localAvailable ? [] : [qsTr("Choose a backend…")]))
+                        .concat([qsTr("Rodin (cloud)")])
+                    currentIndex: !MeshGenController.localAvailable || t2Ready ? 0 : 2
                     // Switching to TripoSG snaps the tier picker to fp32 (its
                     // only geometry tier); the int8 option is meaningless there.
                     // TripoSplat's splat→mesh grid wants 1024 by default
@@ -2219,6 +1985,31 @@ Rectangle {
                     }
                 }
             }
+            Text {
+                visible: mgBackendCombo.remote
+                width: parent.width - 16
+                wrapMode: Text.Wrap
+                color: PropertiesPanelController.textColor
+                objectName: "imageTo3DCloudNotice"
+                text: mgBackendCombo.rodin
+                    ? (MeshGenController.rodinPersonal
+                        ? qsTr("Rodin · Personal key. Uploading to Hyper3D may spend credits, even if you stop locally.")
+                        : qsTr("Rodin · Public trial. Hyper3D applies usage and rate limits. Availability is not guaranteed."))
+                    : qsTr("Uploads the selected image to Meshy and spends account credits. Stopping locally may still incur charges.")
+            }
+            Loader {
+                id: mgCloudOptions
+                objectName: "imageTo3DCloudOptions"
+                visible: mgBackendCombo.remote
+                active: mgBackendCombo.remote
+                width: parent.width - 16
+                                source: "qrc:/AnimationControl/CloudProviderOptions.qml"
+                onLoaded: { item.providerId = Qt.binding(function() { return mgBackendCombo.backendId }); item.editable = Qt.binding(function() { return !MeshGenController.busy }) }
+            }
+            Column {
+                visible: !mgBackendCombo.remote && mgBackendCombo.backendId !== ""
+                width: parent.width
+                spacing: 6
             // TripoSplat: what to expect (it is a long CPU run) and where the
             // raw Gaussians go.
             Text {
@@ -2751,15 +2542,31 @@ Rectangle {
                 enabled: !MeshGenController.busy
             }
 
+            }
+
             // Step 2: generate from the selected image. Disabled until one is
             // picked (or while busy). Builds the per-step progress list from
             // the enabled stages before kicking off.
             InspectorButton {
-                text: "Generate 3D"
-                clickEnabled: !MeshGenController.busy
-                    && MeshGenController.selectedImagePath.length > 0
+                objectName: "imageTo3DGenerate"
+                text: mgBackendCombo.rodin ? qsTr("Generate with Rodin…")
+                    : mgBackendCombo.remote ? qsTr("Upload to Meshy and generate") : "Generate 3D"
+                clickEnabled: !MeshGenController.busy && mgBackendCombo.backendId !== ""
+                    && ImageSourceController.selectedImagePath.length > 0
                     && (!mgBackendCombo.t2Selected || mgBackendCombo.t2Ready)
+                    && !(mgBackendCombo.remote && mgCloudOptions.item && mgCloudOptions.item.error !== "")
                 onClicked: {
+                    if (mgBackendCombo.remote) {
+                        mgRoot.mgAiPending = false
+                        mgRoot.mgActiveIdx = 0
+                        mgRoot.mgActiveProgress = -1
+                        mgRoot.mgSteps = [{ key: "remote", label: mgBackendCombo.rodin ? "Rodin" : "Meshy" }]
+                        mgWarning.text = ""
+                        mgStatus.text = qsTr("Submitting image…")
+                        MeshGenController.generateSelected(0, false, 0, {backend: mgBackendCombo.backendId,
+                                                         provider_options: mgCloudOptions.item ? mgCloudOptions.item.values : ({})})
+                        return
+                    }
                     // Value-based, not positional: t2 covers BOTH trellis-cli
                     // families (TRELLIS.2 and Pixal3D), which share the sidecar
                     // path and so emit the same progress stages.
@@ -3026,6 +2833,14 @@ Rectangle {
                 function onStatusMessage(msg) { mgStatus.text = msg }
                 function onCompleted(result) {
                     mgRoot.mgActiveIdx = mgRoot.mgSteps.length   // all ✓
+                    if (result.rodinTaskId) {
+                        mgStatus.text = qsTr("Imported Rodin task %1 · %2").arg(result.rodinTaskId).arg(result.path)
+                        return
+                    }
+                    if (result.meshyTaskId) {
+                        mgStatus.text = qsTr("Imported Meshy task %1 · %2").arg(result.meshyTaskId).arg(result.path)
+                        return
+                    }
                     mgStatus.text = "Done: " + result.vertexCount + " verts, "
                         + result.triangleCount + " tris"
                         + (result.guideNote ? " — shape guide: " + result.guideNote : "")
@@ -3066,7 +2881,7 @@ Rectangle {
                         // stretch/blur) without the ~3× cost of all 6. The two
                         // poles (top/bottom) rarely help typical subjects.
                         MaterialEditorQML.generateMeshTextureMultiView(
-                            MeshGenController.caption, 512, 512, 0.9,
+                            ImageSourceController.caption, 512, 512, 0.9,
                             ["front", "back", "left", "right"],
                             "",                       // no photo pinning
                             mgPbr.checked)
@@ -6377,7 +6192,7 @@ Rectangle {
                         onClicked: { editToolsCol.softSelOn = !editToolsCol.softSelOn; EditModeController.softSelectionEnabled = editToolsCol.softSelOn }
                     }
                 }
-                Text { text: "Soft Selection"; font.pixelSize: 11; color: PropertiesPanelController.textColor; anchors.verticalCenter: parent.verticalCenter }
+                Text { text: "Soft Selection (proportional editing)"; font.pixelSize: 11; color: PropertiesPanelController.textColor; anchors.verticalCenter: parent.verticalCenter }
             }
 
             // Soft selection radius slider
@@ -13255,6 +13070,87 @@ Rectangle {
         id: nodeAnimComponent
 
         PaddedToolPanel { source: "qrc:/AnimationControl/NodeAnimationPanel.qml" }
+    }
+
+    // ---- DCC-parity tool sections (epic #821): one reusable file, one tool per instance ----
+    Component {
+        id: dccBooleanComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "boolean"
+        }
+    }
+
+    Component {
+        id: dccRemeshComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "remesh"
+        }
+    }
+
+    Component {
+        id: dccSculptComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "sculpt"
+        }
+    }
+
+    Component {
+        id: dccCurveComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "curve"
+        }
+    }
+
+    Component {
+        id: dccModelingComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "modeling"
+        }
+    }
+
+    Component {
+        id: dccPhysicsComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "physics"
+        }
+    }
+
+    Component {
+        id: dccCameraComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "camera"
+        }
+    }
+
+    Component {
+        id: dccBakeComponent
+
+        Loader {
+            width: parent ? parent.width : 300
+            source: "qrc:/AnimationControl/DccToolSection.qml"
+            onLoaded: item.tool = "bake"
+        }
     }
 
     // ---- Procedural generators content (#524) ----

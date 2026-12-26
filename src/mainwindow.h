@@ -138,16 +138,19 @@ private slots:
 
     void showAIModelSettings();
     void showMCPSettings();
-    void signInToQtMeshCloud();
-    void signOutOfQtMeshCloud();
     void uploadFilesToQtMeshCloud();
-    void showCloudProjectsDialog();
     QtMeshCloudSession* cloudSessionForToken(const QString& token);
     void showSendFeedbackDialog(const FeedbackPrefill& prefill = FeedbackPrefill{});
     bool startMCPServer(int port);
     void stopMCPServer();
 
 public slots:
+    // Called from qml/ToolRail.qml (the account menu): QML can only reach PUBLIC
+    // slots, and while these were private every account menu item was dead.
+    void signInToQtMeshCloud();
+    void signOutOfQtMeshCloud();
+    void showCloudProjectsDialog();
+    void showMarketplaceDialog();
     void setPlaying(bool playing);
     void appendConsoleLine(const QString& line);
 
@@ -160,6 +163,9 @@ public:
     /// Open viewports (per-viewport material preview menu: inherit-from-N).
     QList<EditorViewport*> editorViewports() const { return m_viewports; }
     Q_INVOKABLE void revealBottomTool(const QString& toolId);
+    // Called from EditorWindow.qml: must be public, QML cannot see private invokables.
+    Q_INVOKABLE void acceptColor(const QString& target, const QColor& color);
+    Q_INVOKABLE void createPrimitive(const QString& type, const QString& name);
 
 private:
     void createWorkspaceSwitch();
@@ -170,8 +176,6 @@ private:
     Studio::Session *m_studio = nullptr;
     bool confirmCanvasChanges();
     CanvasWorkspace* m_canvas = nullptr;
-    Q_INVOKABLE void acceptColor(const QString& target, const QColor& color);
-    Q_INVOKABLE void createPrimitive(const QString& type, const QString& name);
     void loadEditor();
     void syncViewports();
     void setViewportLayout(int count, bool stacked = false);
@@ -250,6 +254,8 @@ private:
                                     const QString& projectSlug = QString());
     void closeCloudProjectsQmlDialog();
     QObject* m_cloudProjectsWindow = nullptr;
+    QObject* m_marketplaceWindow = nullptr;
+    QQmlApplicationEngine* m_marketplaceEngine = nullptr;
     QQmlApplicationEngine* m_cloudProjectsEngine = nullptr;
 
 #ifdef ENABLE_AUTO_UPDATER

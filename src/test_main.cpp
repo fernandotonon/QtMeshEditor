@@ -123,7 +123,7 @@ int main(int argc, char **argv)
 
     // Canvas runs these operations in isolated subprocesses even when
     // BUILD_QT_MESH_EDITOR=OFF. Leave GoogleTest flags to GoogleTest.
-    if (argc > 1 && QStringList{"convert", "turntable", "optimize", "fix", "info"}
+    if (argc > 1 && QStringList{"convert", "turntable", "optimize", "fix", "info", "render-scene", "modeling", "mesh-compare"}
                         .contains(QString::fromLocal8Bit(argv[1]))) {
         QCoreApplication::setOrganizationName("QtMeshEditorTests");
         QCoreApplication::setApplicationName("CanvasCLI");

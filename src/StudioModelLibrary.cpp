@@ -1,4 +1,16 @@
 #include "StudioModelLibrary.h"
+#include "SentryReporter.h"
+#ifdef Q_OS_UNIX
+#include <signal.h>
+#include <unistd.h>
+#elif defined(Q_OS_WIN)
+#include <qt_windows.h>
+#endif
+#include "Studio/Speech.h"
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QStandardPaths>
+#include <QFile>
 #include "Studio/VideoModels.h"
 #include "Studio/Blender.h"
 #include "ModelDownloader.h"
@@ -151,10 +163,147 @@ void StudioModelLibrary::next()
     finish(tr("%1 files installed").arg(model->title), model->id);
 }
 
+void StudioModelLibrary::recordAction(const QString &action)
+{
+    static const QStringList actions{"subtitle.apply","recent.open","scene.edit","scene.conditioning","scene.frames"};
+    if (actions.contains(action)) SentryReporter::addBreadcrumb("ui.action","studio."+action);
+}
+
 void StudioModelLibrary::cancel()
 {
+    if (audioProcess) {
+        SentryReporter::addBreadcrumb("ui.action","studio.audio.cancel");
+#ifdef Q_OS_UNIX
+        const auto pid=static_cast<pid_t>(audioProcess->processId());
+        if (pid>0 && getpgid(pid)==pid) ::kill(-pid,SIGKILL);
+#endif
+        audioProcess->kill();
+        return;
+    }
     auto *downloads = ModelDownloader::instance();
     if (!downloading()) return;
     if (downloads->isDownloading() && downloads->currentModelName() == active) downloads->cancelDownload();
     else finish(tr("Download cancelled"));
+}
+
+QVariantList StudioModelLibrary::audioPacks() const
+{
+    QVariantList packs;
+    auto add = [&](const QString &id, const QString &title, bool supported = true) {
+        packs.append(QVariantMap{{"id", id}, {"title", title}, {"supported", supported},
+                                 {"installed", Studio::audioInstalled(id)}});
+    };
+    add("kokoro", tr("Kokoro 82M · voices · 354 MB · Apache 2.0"));
+#if defined(Q_OS_MACOS) && defined(Q_PROCESSOR_ARM_64)
+    constexpr bool mlx = true;
+#else
+    constexpr bool mlx = false;
+#endif
+    add("qwen3-tts", tr("Qwen3-TTS · Apple Silicon · 1.7 GB · Apache 2.0"), mlx);
+    add("whisper", tr("Whisper Tiny · subtitles · 78 MB · MIT"));
+    return packs;
+}
+
+void StudioModelLibrary::installAudio(const QString &id)
+{
+    if (downloading()) return;
+    for (const auto &item : audioPacks()) {
+        const auto pack = item.toMap();
+        if (pack["id"] != id || !pack["supported"].toBool() || pack["installed"].toBool()) continue;
+        SentryReporter::addBreadcrumb("ui.action","studio.audio.install."+id);
+        QStringList prefix;
+#ifdef Q_OS_WIN
+        auto python=QStandardPaths::findExecutable("python3.12.exe");
+        if (python.isEmpty()) python=QStandardPaths::findExecutable("python.exe");
+        prefix << "-X" << "qtmesh_wait_for_job";
+#else
+        const auto python = QStandardPaths::findExecutable("python3.12",
+            QProcessEnvironment::systemEnvironment().value("PATH").split(QDir::listSeparator())
+            + QStringList{"/opt/homebrew/bin", "/usr/local/bin"});
+#endif
+        if (python.isEmpty()) return finish(tr("Install Python 3.12 and add it to PATH first"));
+        auto files = new QTemporaryDir;
+        for (const auto &file : QDir(":/studio-audio").entryList(QDir::Files)) {
+            if (!files->isValid() || !QFile::copy(":/studio-audio/" + file, files->filePath(file))) {
+                delete files;
+                return finish(tr("Cannot prepare audio installer"));
+            }
+        }
+        runAudio(python, prefix + QStringList{"-I", files->filePath("studio_audio_install.py"), id, Studio::audioDirectory(id)}, true);
+        connect(audioProcess, &QObject::destroyed, [files] { delete files; });
+        return;
+    }
+}
+
+void StudioModelLibrary::transcribe(const QUrl &source, const QString &language)
+{
+    if (downloading()) return;
+    if (!source.isLocalFile() || !QFileInfo(source.toLocalFile()).isFile() ||
+        !Studio::audioInstalled("whisper") || !Studio::speechLanguages().contains(language))
+        return finish(tr("Select a local recording and install Whisper Tiny first"));
+    SentryReporter::addBreadcrumb("ui.action","studio.audio.transcribe");
+    runAudio(Studio::audioPython("whisper"), {"-I", Studio::audioDirectory("whisper") + "/studio_audio.py",
+                                             "transcribe", language, source.toLocalFile()}, false);
+}
+
+void StudioModelLibrary::runAudio(const QString &program, const QStringList &args, bool installing)
+{
+    auto *job = audioProcess = new QProcess(this);
+    active = message = installing ? tr("Installing audio pack…") : tr("Transcribing locally…");
+    emit changed();
+    if (installing) connect(job, &QProcess::readyReadStandardOutput, this, [this, job] {
+        message = QString::fromUtf8(job->readAllStandardOutput()).trimmed().section('\n', -1).left(110);
+        emit changed();
+    });
+    connect(job, &QProcess::errorOccurred, this, [this, job](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) return;
+        audioProcess = nullptr;
+        job->deleteLater();
+        finish(job->errorString());
+    });
+    connect(job, &QProcess::finished, this, [this, job, installing](int code, QProcess::ExitStatus status) {
+        audioProcess = nullptr;
+        job->deleteLater();
+#ifdef Q_OS_WIN
+        if (auto group=reinterpret_cast<HANDLE>(job->property("audioJob").toULongLong())) {
+            TerminateJobObject(group,1);
+        }
+#endif
+        if (status != QProcess::NormalExit) return finish(tr("Audio task interrupted"));
+        if (code) return finish(QString::fromUtf8(job->readAllStandardError()).trimmed().right(400));
+        if (installing) return finish(tr("Audio pack installed"));
+        const auto text = QString::fromUtf8(job->readAllStandardOutput()).trimmed();
+        if (text.isEmpty()) return finish(tr("No speech detected"));
+        finish(tr("Review transcript"));
+        emit transcript(text);
+    });
+#ifdef Q_OS_UNIX
+    job->setChildProcessModifier([job] {
+        if (setpgid(0,0)!=0) job->failChildProcessModifier("setpgid",errno);
+    });
+#elif defined(Q_OS_WIN)
+    // Hold the Python installer at stdin until its launcher and all future
+    // descendants are in a kill-on-close job. A failed assignment must not run pip.
+    if (installing) {
+        connect(job,&QProcess::started,job,[job] {
+            HANDLE group=CreateJobObjectW(nullptr,nullptr);
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+            limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            HANDLE process=OpenProcess(PROCESS_SET_QUOTA|PROCESS_TERMINATE,FALSE,DWORD(job->processId()));
+            const bool ready=group && process && SetInformationJobObject(group,JobObjectExtendedLimitInformation,
+                &limits,sizeof(limits)) && AssignProcessToJobObject(group,process);
+            if (process) CloseHandle(process);
+            if (!ready) {
+                if (group) CloseHandle(group);
+                job->kill();
+                return;
+            }
+            job->setProperty("audioJob",qulonglong(reinterpret_cast<quintptr>(group)));
+            QObject::connect(job,&QObject::destroyed,[group] { CloseHandle(group); });
+            job->write("start\n");
+            job->closeWriteChannel();
+        });
+    }
+#endif
+    job->start(program,args);
 }
