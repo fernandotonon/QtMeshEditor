@@ -994,6 +994,27 @@ Rectangle {
                 Component.onCompleted: content = latticeDeformComponent
             }
 
+            // ---- AI: Variations (#845/#848, Object mode) ----
+            CollapsibleSection {
+                title: "AI: Variations"
+                sectionVisible: root.modeToolSectionVisible(
+                    EditorModeController.ObjectMode,
+                    VariantsController.hasSelection && VariantsController.available)
+                expanded: false
+
+                Component.onCompleted: content = variantsComponent
+            }
+
+            // ---- Wrap to Target (#845/#849, Object mode) ----
+            CollapsibleSection {
+                title: "Wrap to Target"
+                sectionVisible: root.modeToolSectionVisible(
+                    EditorModeController.ObjectMode, WrapController.hasSelection)
+                expanded: false
+
+                Component.onCompleted: content = wrapToTargetComponent
+            }
+
             // ---- Explode / Join Parts (#859/#862, Object mode) ----
             CollapsibleSection {
                 title: "Explode / Join Parts"
@@ -9909,6 +9930,327 @@ Rectangle {
                 activeFocusOnPress: true
                 cursorVisible: false
                 persistentSelection: true
+            }
+        }
+    }
+
+    Component {
+        id: variantsComponent
+
+        Column {
+            id: variantsContent
+            width: parent ? parent.width : 200
+            padding: 8
+            spacing: 6
+            property int count: 4
+            property real strength: 0.4
+            property int steps: 25
+
+            Text {
+                width: parent.width - 16
+                wrapMode: Text.WordWrap
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+                text: "Generate variations of the selected mesh. Each variant keeps the pose and overall "
+                    + "shape but changes details. Variants appear next to the original (geometry only); "
+                    + "use Wrap to Target to give one the original's UVs, skin weights and rig."
+            }
+            Row {
+                spacing: 6
+                Text { text: "Variants:"; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                Slider {
+                    width: 100; from: 1; to: 12; stepSize: 1
+                    value: variantsContent.count
+                    onMoved: variantsContent.count = Math.round(value)
+                }
+                Text { text: variantsContent.count; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+            }
+            Row {
+                spacing: 6
+                Text { text: "Strength:"; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                Slider {
+                    width: 100; from: 0.2; to: 0.8; stepSize: 0.05
+                    value: variantsContent.strength
+                    onMoved: variantsContent.strength = value
+                }
+                Text {
+                    text: variantsContent.strength.toFixed(2) + (variantsContent.strength < 0.35 ? " subtle"
+                          : variantsContent.strength < 0.6 ? " clear" : " wild")
+                    color: PropertiesPanelController.textColor; font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+            Row {
+                spacing: 6
+                Text { text: "Seed:"; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                TextField {
+                    id: variantsSeed
+                    width: 80; height: 24
+                    text: "42"
+                    inputMethodHints: Qt.ImhDigitsOnly
+                    validator: IntValidator { bottom: 0; top: 2147483647 }
+                    font.pixelSize: 11
+                }
+            }
+
+            Row {
+                spacing: 6
+                Text { text: "Change:"; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                ThemedComboBox {
+                    id: variantsRegion
+                    width: 150
+                    model: ["Whole mesh", "Only the top 25% (head)", "Only the top 50%", "Only the bottom 50%", "Only the left half (-X)", "Only the right half (+X)", "Only the front half", "Only the back half"]
+                    property var specs: ["", "top:0.25", "top:0.5", "bottom:0.5", "left:0.5", "right:0.5", "front:0.5", "back:0.5"]
+                }
+            }
+            Rectangle {
+                id: variantsBtn
+                property bool clickEnabled: !VariantsController.busy
+                width: Math.min(parent ? parent.width - 16 : 200, variantsBtnLabel.implicitWidth + 20)
+                height: 26
+                radius: 3
+                opacity: clickEnabled ? 1.0 : 0.45
+                color: variantsBtnMa.containsMouse && clickEnabled
+                    ? PropertiesPanelController.highlightColor : PropertiesPanelController.headerColor
+                border.color: PropertiesPanelController.borderColor
+                border.width: 1
+                Text {
+                    id: variantsBtnLabel
+                    anchors.centerIn: parent
+                    text: "Generate Variants"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                }
+                MouseArea {
+                    id: variantsBtnMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: variantsBtn.clickEnabled
+                    cursorShape: variantsBtn.clickEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: {
+                        variantsFeedback.text = ""
+                        VariantsController.generate(variantsContent.count, variantsContent.strength,
+                                                    parseInt(variantsSeed.text || "42"), variantsContent.steps, 192,
+                                                    variantsRegion.specs[variantsRegion.currentIndex])
+                    }
+                }
+            }
+
+            Text {
+                width: parent.width - 16
+                wrapMode: Text.WordWrap
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+                text: "Enhance adds surface detail to a coarse or blobby mesh (DetailGen3D), guided by a front render of it. "
+                    + "The result is a new geometry-only mesh next to the original; the seed changes the detail."
+            }
+            Rectangle {
+                id: enhanceBtn
+                property bool clickEnabled: !VariantsController.busy
+                width: Math.min(parent ? parent.width - 16 : 200, enhanceBtnLabel.implicitWidth + 20)
+                height: 26
+                radius: 3
+                opacity: clickEnabled ? 1.0 : 0.45
+                color: enhanceBtnMa.containsMouse && clickEnabled
+                    ? PropertiesPanelController.highlightColor : PropertiesPanelController.headerColor
+                border.color: PropertiesPanelController.borderColor
+                border.width: 1
+                Text {
+                    id: enhanceBtnLabel
+                    anchors.centerIn: parent
+                    text: "Enhance Detail"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                }
+                MouseArea {
+                    id: enhanceBtnMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: enhanceBtn.clickEnabled
+                    cursorShape: enhanceBtn.clickEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: {
+                        variantsFeedback.text = ""
+                        VariantsController.enhance(parseInt(variantsSeed.text || "42"), 10, 256)
+                    }
+                }
+            }
+
+            Column {
+                visible: VariantsController.busy
+                width: parent.width - 16
+                spacing: 4
+                Text { text: VariantsController.progressLabel; color: PropertiesPanelController.textColor; font.pixelSize: 11 }
+                Rectangle {
+                    width: parent.width; height: 6; radius: 3
+                    color: PropertiesPanelController.headerColor
+                    Rectangle {
+                        width: parent.width * Math.max(0, Math.min(1, VariantsController.progressFraction))
+                        height: parent.height; radius: 3
+                        color: PropertiesPanelController.highlightColor
+                    }
+                }
+                Rectangle {
+                    width: variantsCancelLabel.implicitWidth + 14; height: 22; radius: 3
+                    color: PropertiesPanelController.headerColor
+                    border.color: PropertiesPanelController.borderColor
+                    Text { id: variantsCancelLabel; anchors.centerIn: parent; text: "Cancel"; color: PropertiesPanelController.textColor; font.pixelSize: 11 }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: VariantsController.cancel() }
+                }
+            }
+
+            Text {
+                id: variantsFeedback
+                width: parent.width - 16
+                wrapMode: Text.WordWrap
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+                text: ""
+            }
+
+            Connections {
+                target: VariantsController
+                function onFinished(status, isError) {
+                    variantsFeedback.color = isError ? toolColors.errorText : toolColors.readyText
+                    variantsFeedback.text = status
+                }
+            }
+        }
+    }
+
+    Component {
+        id: wrapToTargetComponent
+
+        Column {
+            id: wrapContent
+            width: parent ? parent.width : 200
+            padding: 8
+            spacing: 6
+            property int steps: 6
+
+            Text {
+                width: parent.width - 16
+                wrapMode: Text.WordWrap
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+                text: "Deform the selected mesh onto another mesh's surface. Topology, UVs, "
+                    + "materials and skin weights are kept, so a rigged character takes the "
+                    + "new shape and still animates. Undoable."
+            }
+            Text {
+                text: "Target mesh:"
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+            }
+            ThemedComboBox {
+                id: wrapTargetBox
+                width: parent.width - 16
+                model: WrapController.targetCandidates
+            }
+            Row {
+                spacing: 6
+                Text {
+                    text: "Detail steps:"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Slider {
+                    width: 100
+                    from: 2; to: 12; stepSize: 1
+                    value: wrapContent.steps
+                    onMoved: wrapContent.steps = Math.round(value)
+                }
+                Text {
+                    text: wrapContent.steps
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+            InspectorCheckBox {
+                id: wrapRigidBox
+                checked: true
+                text: "Align and scale to target first"
+            }
+
+            Rectangle {
+                id: wrapBtn
+                property bool clickEnabled: !WrapController.busy && wrapTargetBox.currentText !== ""
+                width: Math.min(parent ? parent.width - 16 : 200, wrapBtnLabel.implicitWidth + 20)
+                height: 26
+                radius: 3
+                opacity: clickEnabled ? 1.0 : 0.45
+                color: wrapBtnMa.containsMouse && clickEnabled
+                    ? PropertiesPanelController.highlightColor
+                    : PropertiesPanelController.headerColor
+                border.color: PropertiesPanelController.borderColor
+                border.width: 1
+                Text {
+                    id: wrapBtnLabel
+                    anchors.centerIn: parent
+                    text: "Wrap to Target"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                }
+                MouseArea {
+                    id: wrapBtnMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: wrapBtn.clickEnabled
+                    cursorShape: wrapBtn.clickEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: {
+                        wrapFeedback.color = PropertiesPanelController.textColor
+                        wrapFeedback.text = ""
+                        WrapController.wrapSelected(wrapTargetBox.currentText, wrapContent.steps, wrapRigidBox.checked)
+                    }
+                }
+            }
+
+            Row {
+                visible: WrapController.busy
+                spacing: 6
+                Text {
+                    text: "Wrapping… step " + WrapController.progress + " / " + WrapController.total
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Rectangle {
+                    width: wrapCancelLabel.implicitWidth + 14
+                    height: 22
+                    radius: 3
+                    color: PropertiesPanelController.headerColor
+                    border.color: PropertiesPanelController.borderColor
+                    Text {
+                        id: wrapCancelLabel
+                        anchors.centerIn: parent
+                        text: "Cancel"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 11
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: WrapController.cancel()
+                    }
+                }
+            }
+
+            Text {
+                id: wrapFeedback
+                width: parent.width - 16
+                wrapMode: Text.WordWrap
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+                text: ""
+            }
+
+            Connections {
+                target: WrapController
+                function onWrapFinished(status, isError) {
+                    wrapFeedback.color = isError ? toolColors.errorText : toolColors.readyText
+                    wrapFeedback.text = status
+                }
             }
         }
     }

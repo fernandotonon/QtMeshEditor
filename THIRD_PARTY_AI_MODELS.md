@@ -133,6 +133,31 @@ For a one-page overview of every model and what it does in the app, see
   `scripts/upload-triposr-models.sh`). First use downloads them; if ever absent the
   feature reports a clean "not yet hosted" state (no crash) — the RigNet precedent.
 
+## DetailGen3D — mesh detail enhancement (epic #845, Slice G #852)
+
+- **Model:** VAST-AI-Research *DetailGen3D: Generative 3D Geometry Enhancement via Data-Dependent Flow*
+  (arXiv 2411.16820), https://github.com/VAST-AI-Research/DetailGen3D — code **MIT**; weights
+  https://huggingface.co/VAST-AI/DetailGen3D — **MIT**. Built on TripoSG (same module layout); its own shape
+  VAE, 24-layer DiT and DINOv2-large image encoder. Exported by `scripts/export-detailgen3d-onnx.py` (offline dev
+  tool, not shipped) to five fp32 graphs (~3.6 GB), verified against PyTorch (relative max diff <= 4e-4).
+- **Use:** `qtmesh enhance`, MCP `enhance_mesh`, Inspector "Enhance Detail": coarse mesh + reference image to a
+  detailed mesh. Local only.
+- **Hosting:** `detailgen3d/*.onnx` + `LICENSE-DetailGen3D.txt` in the models repo (overrides
+  `QTMESH_DETAILGEN_MODEL_BASE_URL` / `ai/detailgenModelBaseUrl`, guard `QTMESH_DETAILGEN_NO_DOWNLOAD`), mirrored with
+  its model card to `fernandotonon/QtMeshEditor-detailgen3d-onnx` (`scripts/upload-detailgen3d-models.sh`).
+
+## TripoSG VAE encoder — mesh variants (epic #845, Slice A #846)
+
+- **Model:** the encoder half (`encoder.*` + `quant.*`, 125 tensors) of the TripoSG shape VAE, from the
+  checkpoint already used by the TripoSG backend: https://huggingface.co/VAST-AI/TripoSG — code and
+  weights **MIT** (VAST-AI-Research). Exported by `scripts/export-triposg-encoder-onnx.py` (offline dev tool,
+  not shipped) to `triposg_vae_encoder.onnx` (~110 MB, fp32, no new weights beyond the MIT checkpoint).
+- **Use:** encodes a surface point cloud of an existing mesh into the latent the flow model denoises
+  (`qtmesh variants`, MCP `generate_mesh_variants`, Inspector "AI: Variations"). Local only.
+- **Hosting:** `triposg/triposg_vae_encoder.onnx` in the models repo (same overrides as the other TripoSG
+  graphs: `QTMESH_TRIPOSG_MODEL_BASE_URL`, `QTMESH_TRIPOSG_NO_DOWNLOAD`). Hosted (also mirrored with its card to `fernandotonon/QtMeshEditor-triposg-vae-encoder-onnx`); sha256
+  `d17dd742d19da63d1260576b485779bd994c31fdf677545e462f84d6d1917926`.
+
 ## TripoSplat — image-to-3D Gaussian splats (native ONNX backend)
 
 - **Model:** VAST-AI TripoSplat — *"Generative 3D Gaussians with Learned

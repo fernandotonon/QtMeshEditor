@@ -110,6 +110,8 @@
 #include "GenericSeg/GenericSegmenter.h"
 #include "LatticeDeformer.h"
 #include "LatticeController.h"
+#include "MeshWrapScene.h"
+#include "ImageTo3D/MeshVariants.h"
 #include "SubMeshOps.h"
 #include "PartOpsMesh.h"
 #include "PartOpsScene.h"
@@ -1826,6 +1828,9 @@ int CLIPipeline::run(int argc, char* argv[])
     else if (cmd == "segment") rc = cmdSegment(argc, argv);
     else if (cmd == "submesh") rc = cmdSubmesh(argc, argv);
     else if (cmd == "lattice") rc = cmdLattice(argc, argv);
+    else if (cmd == "wrap") rc = cmdWrap(argc, argv);
+    else if (cmd == "variants") rc = cmdVariants(argc, argv);
+    else if (cmd == "enhance") rc = cmdEnhance(argc, argv);
     else if (cmd == "canvas-plan") {
         // Isolate model lifetime and GPU allocations from the editor chat session.
         QFile request;
@@ -16848,6 +16853,327 @@ int CLIPipeline::cmdSubmesh(int argc, char* argv[])
     } else {
         cliWrite(QString("Wrote %1 (%2 submeshes)\n").arg(QFileInfo(outputPath).fileName())
                      .arg(result->getMesh()->getNumSubMeshes()));
+    }
+    return 0;
+}
+
+int CLIPipeline::cmdWrap(int argc, char* argv[])
+{
+    // wrap <source> --target <target> -o <out> [--landmarks f.json] [--stiffness-steps N] [--no-rigid-align] [--json]
+    QString srcPath, tgtPath, outputPath, landmarksPath;
+    int steps = 6;
+    double endStiffness = 0.5;
+    bool rigid = true, jsonOutput = false;
+    auto usage = [&]() {
+        err() << "Usage: qtmesh wrap <source> --target <target mesh> -o <out> [--landmarks pairs.json]" << Qt::endl;
+        err() << "                   [--stiffness-steps N] [--final-stiffness S] [--no-rigid-align] [--json]" << Qt::endl;
+        err() << "--final-stiffness (default 0.5): raise (e.g. 5-20) to keep layered meshes (shirt under vest) from collapsing." << Qt::endl;
+        err() << "Deforms <source> onto the target surface keeping its topology, UVs and skin weights." << Qt::endl;
+        err() << "Landmarks: [{\"source\": vertexIndex, \"target\": [x,y,z]}, ...] (target in world space)." << Qt::endl;
+        return 2;
+    };
+    for (int i = 1; i < argc; ++i) {
+        const QString arg = QString::fromLocal8Bit(argv[i]);
+        if (arg == "wrap" || arg == "--cli") continue;
+        auto next = [&](QString& dst) { if (i + 1 >= argc) { err() << "Error: " << arg << " needs a value." << Qt::endl; return false; } dst = QString::fromLocal8Bit(argv[++i]); return true; };
+        if (arg == "--json") jsonOutput = true;
+        else if (arg == "--no-rigid-align") rigid = false;
+        else if (arg == "--target") { if (!next(tgtPath)) return 2; }
+        else if (arg == "-o" || arg == "--output") { if (!next(outputPath)) return 2; }
+        else if (arg == "--landmarks") { if (!next(landmarksPath)) return 2; }
+        else if (arg == "--final-stiffness") {
+            QString v; if (!next(v)) return 2;
+            bool ok = false; endStiffness = v.toDouble(&ok);
+            if (!ok || endStiffness < 0.1 || endStiffness > 50) { err() << "Error: --final-stiffness must be 0.1..50." << Qt::endl; return 2; }
+        }
+        else if (arg == "--stiffness-steps") {
+            QString v; if (!next(v)) return 2;
+            bool ok = false; steps = v.toInt(&ok);
+            if (!ok || steps < 1 || steps > 20) { err() << "Error: --stiffness-steps must be 1..20." << Qt::endl; return 2; }
+        }
+        else if (arg.startsWith('-')) { err() << "Error: unknown option " << arg << Qt::endl; return usage(); }
+        else if (srcPath.isEmpty()) srcPath = arg;
+        else { err() << "Error: unexpected argument " << arg << Qt::endl; return usage(); }
+    }
+    if (srcPath.isEmpty() || tgtPath.isEmpty() || outputPath.isEmpty()) return usage();
+    MeshWrap::Options opts;
+    opts.stiffnessSteps = steps;
+    opts.endStiffness = endStiffness;
+    opts.rigidAlign = rigid;
+    if (!landmarksPath.isEmpty()) {
+        QFile f(landmarksPath);
+        if (!f.open(QIODevice::ReadOnly)) { err() << "Error: cannot read " << landmarksPath << Qt::endl; return 1; }
+        std::string e;
+        if (!MeshWrap::parseLandmarksJson(f.readAll().toStdString(), opts.landmarks, e)) { err() << "Error: " << QString::fromStdString(e) << Qt::endl; return 2; }
+    }
+    for (const QString& p : {srcPath, tgtPath})
+        if (!QFileInfo::exists(p)) { err() << "Error: file not found: " << p << Qt::endl; return 1; }
+    if (!initOgreHeadless()) return 1;
+
+    auto importOne = [&](const QString& path) -> Ogre::Entity* {
+        std::set<Ogre::Entity*> before;
+        for (Ogre::Entity* e : Manager::getSingleton()->getEntities())
+            if (e && e->getMovableType() == "Entity") before.insert(e);
+        MeshImporterExporter::importer({QFileInfo(path).absoluteFilePath()});
+        for (Ogre::Entity* e : Manager::getSingleton()->getEntities())
+            if (e && e->getMovableType() == "Entity" && e->getMesh() && !before.count(e)) return e;
+        return nullptr;
+    };
+    Ogre::Entity* src = importOne(srcPath);
+    if (!src) { err() << "Error: failed to load " << srcPath << Qt::endl; return 1; }
+    Ogre::Entity* tgt = importOne(tgtPath);
+    if (!tgt) { err() << "Error: failed to load " << tgtPath << Qt::endl; return 1; }
+
+    MeshWrapScene::Report rep;
+    QString e;
+    if (!MeshWrapScene::wrapEntity(src, tgt, opts, /*undoable=*/false, &rep, &e)) { err() << "Error: " << e << Qt::endl; return 1; }
+
+    // The target was only a reference: leave it out of the exported scene.
+    if (Ogre::SceneNode* tn = tgt->getParentSceneNode()) tn->setVisible(false);
+    Ogre::SceneNode* node = src->getParentSceneNode();
+    if (!node || MeshImporterExporter::exporter(node, QFileInfo(outputPath).absoluteFilePath(), formatForExtension(outputPath)) != 0) {
+        err() << "Error: export failed for " << outputPath << Qt::endl;
+        return 1;
+    }
+    if (jsonOutput) {
+        QJsonObject root;
+        root["source"] = QFileInfo(srcPath).fileName(); root["target"] = QFileInfo(tgtPath).fileName();
+        root["output"] = QFileInfo(outputPath).absoluteFilePath();
+        root["vertices"] = rep.vertices; root["weldedVertices"] = rep.weldedVertices; root["divergedVertices"] = rep.divergedVertices;
+        root["meanResidualPct"] = rep.meanResidualPct; root["maxResidualPct"] = rep.maxResidualPct;
+        cliWrite(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented)));
+    } else {
+        cliWrite(QString("Wrapped %1 onto %2 (%3 verts, mean residual %4%, max %5%) → %6\n")
+                     .arg(QFileInfo(srcPath).fileName(), QFileInfo(tgtPath).fileName()).arg(rep.vertices)
+                     .arg(rep.meanResidualPct, 0, 'f', 3).arg(rep.maxResidualPct, 0, 'f', 3).arg(outputPath));
+    }
+    return 0;
+}
+
+int CLIPipeline::cmdVariants(int argc, char* argv[])
+{
+    // variants <model> -o <pattern> [--count N] [--strength S] [--seed N] [--steps N] [--resolution N]
+    //                  [--keep-topology] [--no-smooth] [--no-refine] [--json]
+    QString inputPath, outputPath, regionSpec, condPath;
+    MeshVariants::Options mo;
+    bool keepTopology = false, jsonOutput = false;
+    auto usage = [&]() {
+        err() << "Usage: qtmesh variants <model> -o <out.glb|out_%02d.glb> [--count N] [--strength 0.3..0.7]" << Qt::endl;
+        err() << "                       [--seed N] [--steps N] [--resolution N] [--keep-topology]" << Qt::endl;
+        err() << "                       [--no-smooth] [--no-refine] [--region SPEC] [--region-margin F] [--json]" << Qt::endl;
+        err() << "Generates N variations of an existing mesh (TripoSG VAE encode + partial re-noise + flow)." << Qt::endl;
+        err() << "--image ref.png [--guidance G] steers the result with a picture (a render or photo of what you want, seen from" << Qt::endl;
+        err() << "the subject's front; use --faces +z for a subject that faces +Z, e.g. Mixamo/glTF, default -z)." << Qt::endl;
+        err() << "--region limits the edit to part of the mesh (localized edit): SPEC is minx,miny,minz,maxx,maxy,maxz in the" << Qt::endl;
+        err() << "mesh's own coordinates, or top|bottom|left|right|front|back[:fraction] (e.g. top:0.25 = the head of a figure)." << Qt::endl;
+        err() << "--keep-topology wraps the ORIGINAL mesh onto each variant: same UVs, skin weights and rig." << Qt::endl;
+        return 2;
+    };
+    for (int i = 1; i < argc; ++i) {
+        const QString arg = QString::fromLocal8Bit(argv[i]);
+        if (arg == "variants" || arg == "--cli") continue;
+        auto next = [&](QString& dst) { if (i + 1 >= argc) { err() << "Error: " << arg << " needs a value." << Qt::endl; return false; } dst = QString::fromLocal8Bit(argv[++i]); return true; };
+        QString v;
+        bool ok = true;
+        if (arg == "--json") jsonOutput = true;
+        else if (arg == "--keep-topology") keepTopology = true;
+        else if (arg == "--no-smooth") mo.smooth = false;
+        else if (arg == "--no-refine") mo.refine = false;
+        else if (arg == "--region") { if (!next(regionSpec)) return 2; }
+        else if (arg == "--image") { if (!next(condPath)) return 2; }
+        else if (arg == "--guidance") { if (!next(v)) return 2; mo.guidance = v.toFloat(&ok); if (!ok || mo.guidance < 0.f || mo.guidance > 20.f) { err() << "Error: --guidance must be 0..20." << Qt::endl; return 2; } }
+        else if (arg == "--faces") { if (!next(v)) return 2; if (v != "+z" && v != "-z") { err() << "Error: --faces must be +z or -z." << Qt::endl; return 2; } mo.facesPlusZ = (v == "+z"); }
+        else if (arg == "--region-margin") { if (!next(v)) return 2; mo.regionMargin = v.toFloat(&ok); if (!ok || mo.regionMargin < 0.f || mo.regionMargin > 1.f) { err() << "Error: --region-margin must be 0..1." << Qt::endl; return 2; } }
+        else if (arg == "-o" || arg == "--output") { if (!next(outputPath)) return 2; }
+        else if (arg == "--count") { if (!next(v)) return 2; mo.count = v.toInt(&ok); if (!ok || mo.count < 1 || mo.count > 64) { err() << "Error: --count must be 1..64." << Qt::endl; return 2; } }
+        else if (arg == "--strength") { if (!next(v)) return 2; mo.strength = v.toFloat(&ok); if (!ok || !(mo.strength > 0.f && mo.strength <= 1.f)) { err() << "Error: --strength must be in (0, 1]." << Qt::endl; return 2; } }
+        else if (arg == "--seed") { if (!next(v)) return 2; mo.seed = v.toUInt(&ok); if (!ok) { err() << "Error: bad --seed." << Qt::endl; return 2; } }
+        else if (arg == "--steps") { if (!next(v)) return 2; mo.steps = v.toInt(&ok); if (!ok || mo.steps < 2 || mo.steps > 200) { err() << "Error: --steps must be 2..200." << Qt::endl; return 2; } }
+        else if (arg == "--resolution") { if (!next(v)) return 2; mo.resolution = v.toInt(&ok); if (!ok || mo.resolution < 32 || mo.resolution > 512) { err() << "Error: --resolution must be 32..512." << Qt::endl; return 2; } }
+        else if (arg.startsWith('-')) { err() << "Error: unknown option " << arg << Qt::endl; return usage(); }
+        else if (inputPath.isEmpty()) inputPath = arg;
+        else { err() << "Error: unexpected argument " << arg << Qt::endl; return usage(); }
+    }
+    if (inputPath.isEmpty() || outputPath.isEmpty()) return usage();
+    if (!QFileInfo::exists(inputPath)) { err() << "Error: file not found: " << inputPath << Qt::endl; return 1; }
+    if (!MeshGenPredictor::isAvailable()) { err() << "Error: variants need an ONNX build (rebuild with -DENABLE_ONNX=ON)." << Qt::endl; return 1; }
+
+    // Output naming: a printf pattern, or <stem>_NN.<ext>.
+    const QFileInfo outInfo(outputPath);
+    auto pathFor = [&](int k) {
+        if (outputPath.contains('%')) return QString::asprintf(outputPath.toLocal8Bit().constData(), k + 1);
+        if (mo.count == 1) return outputPath;
+        return outInfo.absolutePath() + "/" + outInfo.completeBaseName() + QString::asprintf("_%02d.", k + 1) + outInfo.suffix();
+    };
+
+    if (!initOgreHeadless()) return 1;
+    MeshImporterExporter::importer({QFileInfo(inputPath).absoluteFilePath()});
+    Ogre::Entity* entity = nullptr;
+    for (Ogre::Entity* e : Manager::getSingleton()->getEntities())
+        if (e && e->getMovableType() == "Entity" && e->getMesh()) { entity = e; break; }
+    if (!entity) { err() << "Error: failed to load " << inputPath << Qt::endl; return 1; }
+
+    MeshWrapScene::Job job;
+    QString e;
+    if (!MeshWrapScene::prepareSource(entity, job, &e)) { err() << "Error: " << e << Qt::endl; return 1; }
+    std::vector<int> srcIdx = job.srcF;
+    if (!regionSpec.isEmpty()) {
+        // prepareSource reads WORLD space; the region is given in the mesh's own (world) coordinates.
+        const QString re = MeshVariants::parseRegion(regionSpec, job.srcV, mo.regionBox);
+        if (!re.isEmpty()) { err() << "Error: " << re << Qt::endl; return 2; }
+    }
+
+    SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.variants"),
+        QStringLiteral("CLI count=%1 strength=%2 keepTopology=%3").arg(mo.count).arg(mo.strength).arg(keepTopology));
+
+    if (!TripoSGPredictor::encoderPresent()) TripoSGPredictor::ensureEncoderBlocking();
+    if (!TripoSGPredictor::modelsPresent(false)) TripoSGPredictor::ensureModelBlocking(false);
+
+    QImage cond;
+    if (!condPath.isEmpty()) {
+        cond = QImage(condPath);
+        if (cond.isNull()) { err() << "Error: cannot read --image " << condPath << Qt::endl; return 1; }
+        if (mo.guidance <= 0.f) mo.guidance = 7.0f;
+    }
+    QJsonArray written;
+    int lastVariant = -1;
+    const QString genErr = MeshVariants::generate(
+        job.srcV, srcIdx, mo, cond,
+        [&](int k, MeshGenPredictor::Result&& r) {
+            const QString outPath = QFileInfo(pathFor(k)).absoluteFilePath();
+            const QString fmt = formatForExtension(outPath);
+            QString we;
+            if (keepTopology) {
+                std::vector<int> vi(r.indices.begin(), r.indices.end());
+                MeshWrapScene::Job j = job;
+                j.tgtV = r.positions; j.tgtF = std::move(vi);
+                MeshWrap::Options wo;
+                const MeshWrap::Result wr = MeshWrapScene::compute(j, wo);
+                MeshWrapScene::Report rep;
+                if (!MeshWrapScene::commit(entity, j, wr, /*undoable=*/false, &rep, &we)) { err() << "Error: wrap failed: " << we << Qt::endl; return false; }
+                Ogre::SceneNode* node = entity->getParentSceneNode();
+                const int rc = node ? MeshImporterExporter::exporter(node, outPath, fmt) : 1;
+                MeshWrapScene::restore(entity, job, &we);
+                if (rc != 0) { err() << "Error: export failed for " << outPath << Qt::endl; return false; }
+            } else {
+                // The builder turns generations 180 degrees about Y; hand it the positions pre-turned so
+                // the variant lands where the source is (and at the source's size: nodeScale 1).
+                for (size_t v = 0; v + 2 < r.positions.size(); v += 3) { r.positions[v] = -r.positions[v]; r.positions[v+2] = -r.positions[v+2]; }
+                r.bakeTripoSROrientation = false;
+                r.nodeScale = 1.0f;
+                MeshGenBuilder::BuildOptions bo;
+                bo.textureDir = QFileInfo(outPath).absolutePath();
+                Ogre::SceneNode* node = MeshGenBuilder::buildSceneNode(r, QStringLiteral("qtmesh_variant"), bo);
+                if (!node || MeshImporterExporter::exporter(node, outPath, fmt) != 0) { err() << "Error: export failed for " << outPath << Qt::endl; return false; }
+            }
+            written.append(outPath);
+            cliWrite(QString("Variant %1/%2 -> %3\n").arg(k + 1).arg(mo.count).arg(outPath));
+            return true;
+        },
+        [&](int k, int n, MeshGenPredictor::Stage, int done, int total) {
+            if (k != lastVariant && total > 1) { lastVariant = k; err() << "variant " << (k + 1) << "/" << n << "..." << Qt::endl; }
+            Q_UNUSED(done);
+            return true;
+        });
+    if (!genErr.isEmpty()) { err() << "Error: " << genErr << Qt::endl; return 1; }
+    if (jsonOutput) {
+        QJsonObject root;
+        root["input"] = QFileInfo(inputPath).fileName();
+        root["count"] = mo.count; root["strength"] = double(mo.strength); root["seed"] = int(mo.seed);
+        root["keepTopology"] = keepTopology; root["outputs"] = written;
+        cliWrite(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented)));
+    }
+    return 0;
+}
+
+int CLIPipeline::cmdEnhance(int argc, char* argv[])
+{
+    // enhance <model> -o <out.glb> [--image ref.png] [--seed N] [--steps N] [--guidance G] [--resolution N]
+    //                [--smooth] [--no-refine] [--save-reference ref.png] [--json]
+    QString inputPath, outputPath, imagePath, saveRef;
+    MeshVariants::EnhanceOptions eo;
+    bool jsonOutput = false;
+    auto usage = [&]() {
+        err() << "Usage: qtmesh enhance <model> -o <out.glb> [--image ref.png] [--seed N] [--steps N] [--guidance G]" << Qt::endl;
+        err() << "                      [--resolution N] [--smooth] [--no-refine] [--faces +z|-z] [--save-reference ref.png] [--json]" << Qt::endl;
+        err() << "Adds surface detail to a coarse mesh (DetailGen3D, MIT). The reference image is a photo of the subject" << Qt::endl;
+        err() << "(isolated, seen from the same side as the mesh front); without --image a front render of the mesh is used." << Qt::endl;
+        err() << "Different --seed values give different detail." << Qt::endl;
+        return 2;
+    };
+    for (int i = 1; i < argc; ++i) {
+        const QString arg = QString::fromLocal8Bit(argv[i]);
+        if (arg == "enhance" || arg == "--cli") continue;
+        auto next = [&](QString& dst) { if (i + 1 >= argc) { err() << "Error: " << arg << " needs a value." << Qt::endl; return false; } dst = QString::fromLocal8Bit(argv[++i]); return true; };
+        QString v;
+        bool ok = true;
+        if (arg == "--json") jsonOutput = true;
+        else if (arg == "--smooth") eo.smooth = true;
+        else if (arg == "--faces") { if (!next(v)) return 2; if (v != "+z" && v != "-z") { err() << "Error: --faces must be +z or -z." << Qt::endl; return 2; } eo.facesPlusZ = (v == "+z"); }
+        else if (arg == "--no-refine") eo.refine = false;
+        else if (arg == "-o" || arg == "--output") { if (!next(outputPath)) return 2; }
+        else if (arg == "--image") { if (!next(imagePath)) return 2; }
+        else if (arg == "--save-reference") { if (!next(saveRef)) return 2; }
+        else if (arg == "--seed") { if (!next(v)) return 2; eo.seed = v.toUInt(&ok); if (!ok) { err() << "Error: bad --seed." << Qt::endl; return 2; } }
+        else if (arg == "--steps") { if (!next(v)) return 2; eo.steps = v.toInt(&ok); if (!ok || eo.steps < 1 || eo.steps > 100) { err() << "Error: --steps must be 1..100." << Qt::endl; return 2; } }
+        else if (arg == "--guidance") { if (!next(v)) return 2; eo.guidance = v.toFloat(&ok); if (!ok || eo.guidance < 0.f || eo.guidance > 20.f) { err() << "Error: --guidance must be 0..20." << Qt::endl; return 2; } }
+        else if (arg == "--resolution") { if (!next(v)) return 2; eo.resolution = v.toInt(&ok); if (!ok || eo.resolution < 64 || eo.resolution > 512) { err() << "Error: --resolution must be 64..512." << Qt::endl; return 2; } }
+        else if (arg.startsWith('-')) { err() << "Error: unknown option " << arg << Qt::endl; return usage(); }
+        else if (inputPath.isEmpty()) inputPath = arg;
+        else { err() << "Error: unexpected argument " << arg << Qt::endl; return usage(); }
+    }
+    if (inputPath.isEmpty() || outputPath.isEmpty()) return usage();
+    if (!QFileInfo::exists(inputPath)) { err() << "Error: file not found: " << inputPath << Qt::endl; return 1; }
+    if (!imagePath.isEmpty() && !QFileInfo::exists(imagePath)) { err() << "Error: image not found: " << imagePath << Qt::endl; return 1; }
+    if (!MeshGenPredictor::isAvailable()) { err() << "Error: enhance needs an ONNX build (rebuild with -DENABLE_ONNX=ON)." << Qt::endl; return 1; }
+
+    if (!initOgreHeadless()) return 1;
+    MeshImporterExporter::importer({QFileInfo(inputPath).absoluteFilePath()});
+    Ogre::Entity* entity = nullptr;
+    for (Ogre::Entity* e : Manager::getSingleton()->getEntities())
+        if (e && e->getMovableType() == "Entity" && e->getMesh()) { entity = e; break; }
+    if (!entity) { err() << "Error: failed to load " << inputPath << Qt::endl; return 1; }
+
+    MeshWrapScene::Job job;
+    QString e;
+    if (!MeshWrapScene::prepareSource(entity, job, &e)) { err() << "Error: " << e << Qt::endl; return 1; }
+
+    QImage ref;
+    if (!imagePath.isEmpty()) ref = QImage(imagePath);
+    else ref = MeshWrapScene::renderFrontView(entity, 512, &e, eo.facesPlusZ);
+    if (ref.isNull()) { err() << "Error: no reference image (" << (e.isEmpty() ? QStringLiteral("could not load it") : e) << ")." << Qt::endl; return 1; }
+    if (!saveRef.isEmpty()) ref.save(saveRef);
+
+    SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.enhance"),
+        QStringLiteral("CLI steps=%1 guidance=%2 image=%3").arg(eo.steps).arg(eo.guidance).arg(!imagePath.isEmpty()));
+
+    if (!TripoSGPredictor::detailModelsPresent()) TripoSGPredictor::ensureDetailModelsBlocking();
+    MeshGenPredictor::Result r;
+    int lastStage = -1;
+    const QString genErr = MeshVariants::enhance(job.srcV, job.srcF, eo, ref, r,
+        [&](int, int, MeshGenPredictor::Stage st, int, int) {
+            if (int(st) != lastStage) { lastStage = int(st); err() << "stage " << lastStage << "..." << Qt::endl; }
+            return true;
+        });
+    if (!genErr.isEmpty()) { err() << "Error: " << genErr << Qt::endl; return 1; }
+
+    const QString outPath = QFileInfo(outputPath).absoluteFilePath();
+    for (size_t v = 0; v + 2 < r.positions.size(); v += 3) { r.positions[v] = -r.positions[v]; r.positions[v+2] = -r.positions[v+2]; }
+    r.bakeTripoSROrientation = false;
+    r.nodeScale = 1.0f;
+    MeshGenBuilder::BuildOptions bo;
+    bo.textureDir = QFileInfo(outPath).absolutePath();
+    Ogre::SceneNode* node = MeshGenBuilder::buildSceneNode(r, QStringLiteral("qtmesh_enhanced"), bo);
+    if (!node || MeshImporterExporter::exporter(node, outPath, formatForExtension(outPath)) != 0) {
+        err() << "Error: export failed for " << outPath << Qt::endl; return 1;
+    }
+    cliWrite(QString("Enhanced -> %1 (%2 triangles)\n").arg(outPath).arg(r.triangleCount));
+    if (jsonOutput) {
+        QJsonObject root;
+        root["input"] = QFileInfo(inputPath).fileName();
+        root["output"] = outPath; root["triangles"] = int(r.triangleCount); root["seed"] = int(eo.seed);
+        root["steps"] = eo.steps; root["guidance"] = double(eo.guidance); root["referenceImage"] = imagePath.isEmpty() ? "render" : "photo";
+        cliWrite(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented)));
     }
     return 0;
 }

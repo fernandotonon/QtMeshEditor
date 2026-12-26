@@ -335,7 +335,7 @@ NricpResult fit(const std::vector<float>& tmplV, const std::vector<int>& tmplF,
             std::vector<Vec3> target(Nt);
             std::vector<int> cand;
             for (int i = 0; i < Nt; ++i) {
-                tree.nearestK(X[i], 4, cand);
+                tree.nearestK(X[i], std::max(1, opts.candidates), cand);
                 double bestD2 = std::numeric_limits<double>::max();
                 Vec3 bestP{0,0,0};
                 for (int cf : cand) {
@@ -415,8 +415,12 @@ NricpResult fit(const std::vector<float>& tmplV, const std::vector<int>& tmplF,
                 for (int i = 0; i < Nt; ++i) {
                     // recover current A_i row for this axis from X_i & vhat_i is
                     // non-trivial; a zero start with identity bias works well
-                    x[4*i+0] = 0; x[4*i+1] = 0; x[4*i+2] = 0; x[4*i+3] = X[i][axis];
-                    x[4*i+axis] = 1.0;   // identity-ish seed
+                    x[4*i+0] = 0; x[4*i+1] = 0; x[4*i+2] = 0;
+                    // Legacy seed ([I | X]) double-counts the position (A·v̂ = v̂ + X); the exact seed
+                    // [I | X - v̂] reproduces the current positions, so a fit that is already on the
+                    // target (wrap of a mesh onto itself) is a true fixed point of the solve.
+                    x[4*i+3] = opts.exactWarmStart ? X[i][axis] - vhat[i][axis] : X[i][axis];
+                    x[4*i+axis] = 1.0;
                 }
                 cgnr(A, b, x, opts.cgIters, opts.cgTol);
                 for (int i = 0; i < Nt; ++i) {

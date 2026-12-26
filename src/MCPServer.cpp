@@ -211,6 +211,8 @@
 #include "PartOpsMesh.h"
 #include "commands/SplitMeshCommand.h"
 #include "LatticeController.h"
+#include "MeshWrapScene.h"
+#include "ImageTo3D/MeshVariants.h"
 #include "LatticeDeformer.h"
 #include "EditableMesh.h"
 #include "commands/LatticeCommands.h"
@@ -776,6 +778,9 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("lattice_apply"), &MCPServer::toolLatticeApply},
         {QStringLiteral("lattice_cancel"), &MCPServer::toolLatticeCancel},
         {QStringLiteral("lattice_deform"), &MCPServer::toolLatticeDeform},
+        {QStringLiteral("wrap_mesh"), &MCPServer::toolWrapMesh},
+        {QStringLiteral("generate_mesh_variants"), &MCPServer::toolGenerateMeshVariants},
+        {QStringLiteral("enhance_mesh"), &MCPServer::toolEnhanceMesh},
         {QStringLiteral("explode_mesh_parts"), &MCPServer::toolExplodeMeshParts},
         {QStringLiteral("join_mesh_parts"), &MCPServer::toolJoinMeshParts},
         {QStringLiteral("generate_mesh_from_image"), &MCPServer::toolGenerateMeshFromImage},
@@ -997,6 +1002,9 @@ bool MCPServer::isHeavyTool(const QString &name)
         QStringLiteral("segment_mesh"),
         QStringLiteral("split_mesh_by_segments"),
         QStringLiteral("lattice_deform"),
+        QStringLiteral("wrap_mesh"),
+        QStringLiteral("generate_mesh_variants"),
+        QStringLiteral("enhance_mesh"),
         QStringLiteral("explode_mesh_parts"),
         QStringLiteral("join_mesh_parts"),
         QStringLiteral("add_arkit_blendshapes"),
@@ -1097,6 +1105,8 @@ QJsonObject MCPServer::callTool(const QString &name, const QJsonObject &args)
             {QStringLiteral("capture_face_from_video"), QStringLiteral("ai_assist")},
             {QStringLiteral("capture_body_from_video"), QStringLiteral("ai_assist")},
             {QStringLiteral("generate_mesh_from_image"), QStringLiteral("image_to_3d")},
+            {QStringLiteral("generate_mesh_variants"), QStringLiteral("image_to_3d")},
+            {QStringLiteral("enhance_mesh"), QStringLiteral("image_to_3d")},
             {QStringLiteral("generate_body_from_photo"), QStringLiteral("image_to_3d")},
             {QStringLiteral("generate_character"), QStringLiteral("image_to_3d")},
             {QStringLiteral("generate_pbr_maps"), QStringLiteral("pbr_synth")},
@@ -1142,7 +1152,7 @@ QJsonObject MCPServer::callTool(const QString &name, const QJsonObject &args)
         QStringLiteral("animate"), QStringLiteral("add_keyframe"), QStringLiteral("remove_keyframe"),
         QStringLiteral("merge_animations"), QStringLiteral("resample_animation"), QStringLiteral("simplify_animation"),
         QStringLiteral("bake_animation_fps"), QStringLiteral("motion_in_between"), QStringLiteral("generate_motion"),
-        QStringLiteral("adjust_arm_space"), QStringLiteral("segment_mesh"), QStringLiteral("generate_mesh_from_image"),
+        QStringLiteral("adjust_arm_space"), QStringLiteral("segment_mesh"), QStringLiteral("generate_mesh_from_image"), QStringLiteral("generate_mesh_variants"), QStringLiteral("enhance_mesh"),
         QStringLiteral("save_scene"), QStringLiteral("open_scene"), QStringLiteral("generate_lods"),
         QStringLiteral("generate_auto_lods"), QStringLiteral("remove_lods"), QStringLiteral("decimate_mesh"),
         QStringLiteral("delete_entity"), QStringLiteral("create_light"), QStringLiteral("delete_light"),
@@ -7678,6 +7688,207 @@ QJsonObject MCPServer::toolLatticeDeform(const QJsonObject &args)
             const QString fmt = CLIPipeline::formatForExtension(outputPath);
             if (!node || MeshImporterExporter::exporter(node, QFileInfo(outputPath).absoluteFilePath(), fmt) != 0)
                 return makeErrorResult("Error: deformed, but export to " + outputPath + " failed");
+            o["output"] = QFileInfo(outputPath).absoluteFilePath();
+        }
+        return makeSuccessResult(QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Indented)));
+    } catch (Ogre::Exception& e) {
+        return makeErrorResult(QString("Error: Ogre exception — %1").arg(e.getFullDescription().c_str()));
+    }
+}
+
+QJsonObject MCPServer::toolGenerateMeshVariants(const QJsonObject &args)
+{
+    // Slice B/C (#847/#848): N variations of an existing mesh (TripoSG SDEdit). Variants are added to the
+    // scene as siblings of the source, in a row; the source is never modified.
+    try {
+        Ogre::Entity* src = latticeTargetEntity(args.value("entity_name").toString());
+        if (!src) return makeErrorResult("Error: no mesh entity found (load or name one)");
+        if (src->hasSkeleton() == false && src->getMesh()->getNumSubMeshes() == 0) return makeErrorResult("Error: the mesh has no geometry");
+        if (args.value("keep_topology").toBool(false))
+            return makeErrorResult("Error: keep_topology is available from the CLI (qtmesh variants --keep-topology) and wrap_mesh; "
+                                   "run generate_mesh_variants first, then wrap_mesh onto the variant you like.");
+        MeshVariants::Options mo;
+        mo.count = std::clamp(args.value("count").toInt(4), 1, 16);
+        mo.strength = float(args.value("strength").toDouble(0.4));
+        if (!(mo.strength > 0.0f && mo.strength <= 1.0f)) return makeErrorResult("Error: strength must be in (0, 1]");
+        mo.seed = unsigned(args.value("seed").toInt(42));
+        mo.steps = std::clamp(args.value("steps").toInt(25), 2, 100);
+        mo.resolution = std::clamp(args.value("resolution").toInt(192), 64, 384);
+        mo.regionMargin = float(std::clamp(args.value("region_margin").toDouble(double(mo.regionMargin)), 0.0, 1.0));
+        mo.facesPlusZ = args.value("faces").toString() == QLatin1String("+z");
+        QImage cond;
+        const QString condPath = args.value("image_path").toString();
+        if (!condPath.isEmpty()) {
+            cond = QImage(condPath);
+            if (cond.isNull()) return makeErrorResult("Error: cannot read image_path: " + condPath);
+            mo.guidance = float(std::clamp(args.value("guidance").toDouble(7.0), 0.0, 20.0));
+        }
+
+        MeshWrapScene::Job job;
+        QString e;
+        if (!MeshWrapScene::prepareSource(src, job, &e)) return makeErrorResult("Error: " + e);
+        const QString regionSpec = args.value("region").toString();
+        if (!regionSpec.isEmpty()) {
+            const QString re = MeshVariants::parseRegion(regionSpec, job.srcV, mo.regionBox);
+            if (!re.isEmpty()) return makeErrorResult("Error: " + re);
+        }
+        if (!TripoSGPredictor::isAvailable())
+            return makeErrorResult("Error: mesh variants need an ONNX build (rebuild with -DENABLE_ONNX=ON)");
+        if (!TripoSGPredictor::encoderPresent()) TripoSGPredictor::ensureEncoderBlocking([this]() { return m_toolCancelRequested; });
+        if (!TripoSGPredictor::modelsPresent(false)) TripoSGPredictor::ensureModelBlocking(false, [this]() { return m_toolCancelRequested; });
+
+        float minX = 1e30f, maxX = -1e30f;
+        for (size_t i = 0; i + 2 < job.srcV.size(); i += 3) { minX = std::min(minX, job.srcV[i]); maxX = std::max(maxX, job.srcV[i]); }
+        const float pitch = std::max(0.01f, (maxX - minX) * 1.25f);
+        const QString baseName = QString::fromStdString(src->getName());
+        SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.variants"),
+            QStringLiteral("MCP count=%1 strength=%2").arg(mo.count).arg(mo.strength));
+
+        m_toolCancelRequested = false;
+        QJsonArray created;
+        const QString outputPath = args.value("output_path").toString();
+        const QString err = MeshVariants::generate(
+            job.srcV, job.srcF, mo, cond,
+            [&](int k, MeshGenPredictor::Result&& r) {
+                for (size_t v = 0; v + 2 < r.positions.size(); v += 3) { r.positions[v] = -r.positions[v]; r.positions[v+2] = -r.positions[v+2]; }
+                r.bakeTripoSROrientation = false;
+                r.nodeScale = 1.0f;
+                MeshGenBuilder::BuildOptions bo;
+                Ogre::SceneNode* node = MeshGenBuilder::buildSceneNode(
+                    r, QStringLiteral("%1_var%2").arg(baseName).arg(k + 1, 2, 10, QChar('0')), bo);
+                if (!node) return false;
+                node->translate(Ogre::Vector3(pitch * float(k + 1), 0, 0));
+                created.append(QString::fromStdString(node->getName()));
+                if (!outputPath.isEmpty()) {
+                    const QFileInfo oi(outputPath);
+                    const QString p = mo.count == 1 ? outputPath
+                        : oi.absolutePath() + "/" + oi.completeBaseName() + QString::asprintf("_%02d.", k + 1) + oi.suffix();
+                    MeshImporterExporter::exporter(node, QFileInfo(p).absoluteFilePath(), CLIPipeline::formatForExtension(p));
+                }
+                return true;
+            },
+            [&](int k, int n, MeshGenPredictor::Stage, int done, int total) {
+                emit toolProgress(QStringLiteral("generate_mesh_variants"),
+                                  QStringLiteral("variant %1/%2").arg(k + 1).arg(n), done, std::max(1, total));
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+                return !m_toolCancelRequested;
+            });
+        if (!err.isEmpty()) {
+            if (!created.isEmpty())
+                return makeErrorResult("Error: " + err + QString(" (%1 variant(s) were already added)").arg(created.size()));
+            return makeErrorResult("Error: " + err);
+        }
+        QJsonObject o;
+        o["source"] = baseName; o["variants"] = created;
+        o["strength"] = double(mo.strength); o["seed"] = int(mo.seed);
+        return makeSuccessResult(QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Indented)));
+    } catch (Ogre::Exception& ex) {
+        return makeErrorResult(QString("Error: Ogre exception — %1").arg(ex.getFullDescription().c_str()));
+    }
+}
+
+QJsonObject MCPServer::toolEnhanceMesh(const QJsonObject &args)
+{
+    // Slice G (#852): DetailGen3D — add surface detail to a coarse mesh, conditioned on a reference image.
+    try {
+        Ogre::Entity* src = latticeTargetEntity(args.value("entity_name").toString());
+        if (!src) return makeErrorResult("Error: no mesh entity found (load or name one)");
+        if (!TripoSGPredictor::isAvailable())
+            return makeErrorResult("Error: enhance needs an ONNX build (rebuild with -DENABLE_ONNX=ON)");
+        MeshVariants::EnhanceOptions eo;
+        eo.steps = std::clamp(args.value("steps").toInt(eo.steps), 1, 100);
+        eo.guidance = float(std::clamp(args.value("guidance").toDouble(double(eo.guidance)), 0.0, 20.0));
+        eo.seed = unsigned(args.value("seed").toInt(42));
+        eo.resolution = std::clamp(args.value("resolution").toInt(eo.resolution), 64, 512);
+        eo.facesPlusZ = args.value("faces").toString() == QLatin1String("+z");
+
+        MeshWrapScene::Job job;
+        QString e;
+        if (!MeshWrapScene::prepareSource(src, job, &e)) return makeErrorResult("Error: " + e);
+        QImage ref;
+        const QString imagePath = args.value("image_path").toString();
+        if (!imagePath.isEmpty()) {
+            ref = QImage(imagePath);
+            if (ref.isNull()) return makeErrorResult("Error: cannot read image_path: " + imagePath);
+        } else {
+            ref = MeshWrapScene::renderFrontView(src, 512, &e, eo.facesPlusZ);
+            if (ref.isNull()) return makeErrorResult("Error: no reference image and the front render failed: " + e);
+        }
+        if (!TripoSGPredictor::detailModelsPresent())
+            TripoSGPredictor::ensureDetailModelsBlocking([this]() { return m_toolCancelRequested; });
+        SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.enhance"),
+            QStringLiteral("MCP steps=%1 guidance=%2 image=%3").arg(eo.steps).arg(eo.guidance).arg(!imagePath.isEmpty()));
+
+        m_toolCancelRequested = false;
+        MeshGenPredictor::Result r;
+        const QString err = MeshVariants::enhance(job.srcV, job.srcF, eo, ref, r,
+            [&](int, int, MeshGenPredictor::Stage, int done, int total) {
+                emit toolProgress(QStringLiteral("enhance_mesh"), QStringLiteral("enhancing"), done, std::max(1, total));
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+                return !m_toolCancelRequested;
+            });
+        if (!err.isEmpty()) return makeErrorResult("Error: " + err);
+        for (size_t v = 0; v + 2 < r.positions.size(); v += 3) { r.positions[v] = -r.positions[v]; r.positions[v+2] = -r.positions[v+2]; }
+        r.bakeTripoSROrientation = false;
+        r.nodeScale = 1.0f;
+        const QString baseName = QString::fromStdString(src->getName());
+        Ogre::SceneNode* node = MeshGenBuilder::buildSceneNode(r, baseName + QStringLiteral("_enhanced"), {});
+        if (!node) return makeErrorResult("Error: could not build the enhanced mesh");
+        float minX = 1e30f, maxX = -1e30f;
+        for (size_t i = 0; i + 2 < job.srcV.size(); i += 3) { minX = std::min(minX, job.srcV[i]); maxX = std::max(maxX, job.srcV[i]); }
+        node->translate(Ogre::Vector3(std::max(0.01f, (maxX - minX) * 1.25f), 0, 0));
+        const QString outputPath = args.value("output_path").toString();
+        if (!outputPath.isEmpty())
+            MeshImporterExporter::exporter(node, QFileInfo(outputPath).absoluteFilePath(), CLIPipeline::formatForExtension(outputPath));
+        QJsonObject o;
+        o["source"] = baseName; o["node"] = QString::fromStdString(node->getName());
+        o["triangles"] = int(r.triangleCount); o["seed"] = int(eo.seed);
+        o["referenceImage"] = imagePath.isEmpty() ? "render of the mesh" : "image_path";
+        return makeSuccessResult(QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Indented)));
+    } catch (Ogre::Exception& ex) {
+        return makeErrorResult(QString("Error: Ogre exception — %1").arg(ex.getFullDescription().c_str()));
+    }
+}
+
+QJsonObject MCPServer::toolWrapMesh(const QJsonObject &args)
+{
+    // Slice D (#849): non-rigid wrap of SOURCE onto TARGET, topology/UVs/skin weights preserved.
+    try {
+        const QString srcName = args.value("source_entity").toString();
+        const QString tgtName = args.value("target_entity").toString();
+        if (srcName.isEmpty() || tgtName.isEmpty())
+            return makeErrorResult("Error: source_entity and target_entity are required");
+        Ogre::Entity* src = findEntityByName(srcName);
+        Ogre::Entity* tgt = findEntityByName(tgtName);
+        if (!src) return makeErrorResult("Error: source entity not found: " + srcName);
+        if (!tgt) return makeErrorResult("Error: target entity not found: " + tgtName);
+
+        MeshWrap::Options opts;
+        opts.stiffnessSteps = std::clamp(args.value("stiffness_steps").toInt(opts.stiffnessSteps), 1, 20);
+        opts.rigidAlign = args.value("rigid_align").toBool(true);
+        for (const QJsonValue& v : args.value("landmarks").toArray()) {
+            const QJsonObject o = v.toObject();
+            const QJsonArray t = o.value("target").toArray();
+            if (!o.value("source").isDouble() || t.size() != 3)
+                return makeErrorResult("Error: each landmark needs {source:int, target:[x,y,z]} (target in world space)");
+            opts.landmarks.push_back({o.value("source").toInt(-1), {float(t[0].toDouble()), float(t[1].toDouble()), float(t[2].toDouble())}});
+        }
+        SentryReporter::addBreadcrumb(QStringLiteral("ai.tool_call"), QStringLiteral("wrap_mesh"));
+        MeshWrapScene::Report rep;
+        QString err;
+        if (!MeshWrapScene::wrapEntity(src, tgt, opts, /*undoable=*/true, &rep, &err))
+            return makeErrorResult("Error: " + err);
+
+        QJsonObject o;
+        o["source"] = srcName; o["target"] = tgtName;
+        o["vertices"] = rep.vertices; o["weldedVertices"] = rep.weldedVertices;
+        o["meanResidualPct"] = rep.meanResidualPct; o["maxResidualPct"] = rep.maxResidualPct;
+        const QString outputPath = args.value("output_path").toString();
+        if (!outputPath.isEmpty()) {
+            Ogre::SceneNode* node = src->getParentSceneNode();
+            const QString fmt = CLIPipeline::formatForExtension(outputPath);
+            if (!node || MeshImporterExporter::exporter(node, QFileInfo(outputPath).absoluteFilePath(), fmt) != 0)
+                return makeErrorResult("Error: wrapped, but export to " + outputPath + " failed");
             o["output"] = QFileInfo(outputPath).absoluteFilePath();
         }
         return makeSuccessResult(QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Indented)));
@@ -14432,6 +14643,71 @@ QJsonArray MCPServer::buildToolsList()
             "Lattice deformer, ONE-SHOT: apply a saved lattice to a mesh without an "
             "interactive session (the `qtmesh lattice <mesh> --apply <lattice.json>` "
             "CLI). Undoable. Use this to replay the same bend on several assets.",
+            props
+        );
+    }
+
+    // generate_mesh_variants (#847/#848) — N variations of an existing mesh.
+    {
+        QJsonObject props;
+        props["entity_name"] = QJsonObject{{"type", "string"}, {"description", "Mesh to vary. Empty = the selected entity, else the first mesh."}};
+        props["count"] = QJsonObject{{"type", "integer"}, {"description", "Number of variants (1-16, default 4)."}};
+        props["strength"] = QJsonObject{{"type", "number"}, {"description", "0.3 subtle .. 0.5 clear .. 0.7 wild (default 0.4). 1 = ignore the source."}};
+        props["seed"] = QJsonObject{{"type", "integer"}, {"description", "Reproducible: same mesh + seed + strength gives the same variants."}};
+        props["steps"] = QJsonObject{{"type", "integer"}, {"description", "Flow steps (2-100, default 25). Only the final (1-strength) share is run per variant."}};
+        props["resolution"] = QJsonObject{{"type", "integer"}, {"description", "Surface grid resolution (64-384, default 192)."}};
+        props["region"] = QJsonObject{{"type", "string"}, {"description", "Localized edit: only regenerate part of the mesh. 'minx,miny,minz,maxx,maxy,maxz' in the mesh's world coordinates, or top|bottom|left|right|front|back[:fraction] (e.g. 'top:0.25' = the head of a figure). The rest is pinned to the source."}};
+        props["image_path"] = QJsonObject{{"type", "string"}, {"description", "Optional picture of the result you want (a photo or render seen from the subject's front); steers the variants (and the edited region). Pair with guidance."}};
+        props["guidance"] = QJsonObject{{"type", "number"}, {"description", "Image guidance (0-20, default 7 when image_path is given)."}};
+        props["faces"] = QJsonObject{{"type", "string"}, {"description", "'-z' (default, the editor's convention for generated meshes) or '+z' for a subject that faces +Z (Mixamo, most glTF). Only matters with image_path."}};
+        props["region_margin"] = QJsonObject{{"type", "number"}, {"description", "Region softness: extra margin as a fraction of the region's diagonal (0-1, default 0.15)."}};
+        props["output_path"] = QJsonObject{{"type", "string"}, {"description", "Optional: also export each variant (name_01.glb ... for count > 1)."}};
+        appendTool(
+            "generate_mesh_variants",
+            "AI variations of an EXISTING mesh (3D img2img): the mesh is encoded into TripoSG's latent space, partly "
+            "re-noised and denoised again, so each variant keeps the pose, size and overall shape but changes details. "
+            "Variants are added as geometry-only siblings in a row; the source is untouched. To give a variant the "
+            "source's UVs, skin weights and rig, follow with wrap_mesh (source onto variant). Needs the TripoSG models "
+            "(ONNX build); slow (minutes per variant on CPU).",
+            props
+        );
+    }
+
+    // enhance_mesh (#852) — DetailGen3D detail enhancement.
+    {
+        QJsonObject props;
+        props["entity_name"] = QJsonObject{{"type", "string"}, {"description", "Mesh to enhance. Empty = the selected entity, else the first mesh."}};
+        props["image_path"] = QJsonObject{{"type", "string"}, {"description", "Reference image (a photo of the subject, isolated, seen from the mesh front). Omit to use a front render of the mesh."}};
+        props["faces"] = QJsonObject{{"type", "string"}, {"description", "'-z' (default) or '+z': which way the subject faces in the editor (Mixamo / most glTF face +Z). Selects the side the automatic front render is taken from."}};
+        props["seed"] = QJsonObject{{"type", "integer"}, {"description", "Different seeds give different detail (default 42)."}};
+        props["steps"] = QJsonObject{{"type", "integer"}, {"description", "Flow steps (1-100, default 10)."}};
+        props["guidance"] = QJsonObject{{"type", "number"}, {"description", "Image guidance (0-20, default 4)."}};
+        props["resolution"] = QJsonObject{{"type", "integer"}, {"description", "Surface grid resolution (64-512, default 256)."}};
+        props["output_path"] = QJsonObject{{"type", "string"}, {"description", "Optional: also export the enhanced mesh."}};
+        appendTool(
+            "enhance_mesh",
+            "Add surface detail to a coarse or blobby mesh (DetailGen3D, MIT; built on TripoSG): fixes TripoSR blobbiness, "
+            "adds detail to photogrammetry or PS1 captures. The result is a new geometry-only node next to the source "
+            "(neutral clay; the source is untouched). Needs a reference image (a photo, or it renders one). Needs the "
+            "DetailGen3D models (ONNX build, ~3.6 GB first-use download); minutes on CPU.",
+            props
+        );
+    }
+
+    // wrap_mesh (#849) — non-rigid wrap, topology preserving.
+    {
+        QJsonObject props;
+        props["source_entity"] = QJsonObject{{"type", "string"}, {"description", "Entity to deform (keeps its topology, UVs, skin weights and rig)."}};
+        props["target_entity"] = QJsonObject{{"type", "string"}, {"description", "Entity whose surface the source is wrapped onto (unchanged)."}};
+        props["stiffness_steps"] = QJsonObject{{"type", "integer"}, {"description", "Annealing levels (1-20, default 6). More = tighter, slower."}};
+        props["rigid_align"] = QJsonObject{{"type", "boolean"}, {"description", "Pre-align centroid + scale first (default true). False when the meshes already overlap."}};
+        props["landmarks"] = QJsonObject{{"type", "array"}, {"description", "Optional anchors [{source: sourceVertexIndex, target: [x,y,z] world}] pinning features."}};
+        props["output_path"] = QJsonObject{{"type", "string"}, {"description", "Optional: export the wrapped source to this file."}};
+        appendTool(
+            "wrap_mesh",
+            "Non-rigid wrap (Amberg NRICP): deform the SOURCE mesh onto the TARGET surface while keeping the "
+            "source's exact topology, UVs, materials and skin weights (a rigged character takes a new shape and "
+            "still animates). Undoable. Offline, no models.",
             props
         );
     }
