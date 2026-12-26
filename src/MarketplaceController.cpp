@@ -268,13 +268,13 @@ void MarketplaceController::download(const QString& fileId)
     worker->start();
 }
 
-void MarketplaceController::cancelDownload()
+void MarketplaceController::cancelDownload() const
 {
     if (m_cancel)
         m_cancel->store(true);
 }
 
-void MarketplaceController::openInBrowser()
+void MarketplaceController::openInBrowser() const
 {
     const QString owner = m_detail.value(QStringLiteral("ownerSlug")).toString();
     const QString slug = m_detail.value(QStringLiteral("slug")).toString();

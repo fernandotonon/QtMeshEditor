@@ -139,6 +139,11 @@ public:
     /// Listing path with "..", ".", drive colons and empty segments removed, so
     /// it stays under the cache directory but keeps its subfolders.
     static QString safeRelativePath(const QString& name);
+    /// The listing file with this id, or nullptr.
+    static const File* fileById(const QList<File>& files, const QString& id);
+    /// Ids of companions the downloaded `file` (at `localPath`) refers to.
+    static QStringList referencedIds(const QList<File>& files, const File& file,
+                                     const QString& localPath, const QStringList& skipIds);
 
     /// License notice shown next to the download button.
     static QString attributionNotice(const Listing& listing);

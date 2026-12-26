@@ -168,10 +168,17 @@ int cmdInfo(const QStringList& args)
     return 0;
 }
 
-int cmdDownload(const QStringList& args)
-{
+struct DownloadArgs {
     QString ref, fileSel, dest, apiKey;
     bool json = false;
+    QString error;
+};
+
+DownloadArgs parseDownloadArgs(const QStringList& args)
+{
+    DownloadArgs d;
+    QString& ref = d.ref; QString& fileSel = d.fileSel; QString& dest = d.dest;
+    QString& apiKey = d.apiKey; bool& json = d.json;
     for (int i = 0; i < args.size(); ++i) {
         const QString& a = args.at(i);
         if (a == QLatin1String("--file") && i + 1 < args.size())
@@ -184,9 +191,38 @@ int cmdDownload(const QStringList& args)
             json = true;
         else if (!a.startsWith(QLatin1Char('-')) && ref.isEmpty())
             ref = a;
-        else
-            return usageError(QStringLiteral("unknown option: %1").arg(a));
+        else {
+            d.error = QStringLiteral("unknown option: %1").arg(a);
+            break;
+        }
     }
+    return d;
+}
+
+QString pickFileId(const MarketplaceClient::DetailResult& detail, const QString& fileSel)
+{
+    if (fileSel.isEmpty()) {
+        const auto candidates = MarketplaceClient::importableFiles(detail.files);
+        return candidates.isEmpty() ? QString() : candidates.first().id;
+    }
+    QString fileId;
+    for (const auto& f : detail.files) {
+        if (f.id == fileSel || f.name.compare(fileSel, Qt::CaseInsensitive) == 0)
+            fileId = f.id;
+    }
+    return fileId;
+}
+
+int cmdDownload(const QStringList& args)
+{
+    const DownloadArgs parsed = parseDownloadArgs(args);
+    if (!parsed.error.isEmpty())
+        return usageError(parsed.error);
+    const QString& ref = parsed.ref;
+    const QString& fileSel = parsed.fileSel;
+    const QString& dest = parsed.dest;
+    const QString& apiKey = parsed.apiKey;
+    const bool json = parsed.json;
     QString owner, slug;
     if (!splitRef(ref, &owner, &slug))
         return usageError(QStringLiteral("expected <owner>/<slug>"));
@@ -207,17 +243,7 @@ int cmdDownload(const QStringList& args)
     }
 
     // --file takes a file id or a name; default = the first importable file.
-    QString fileId;
-    const auto candidates = MarketplaceClient::importableFiles(detail.files);
-    if (fileSel.isEmpty()) {
-        if (!candidates.isEmpty())
-            fileId = candidates.first().id;
-    } else {
-        for (const auto& f : detail.files) {
-            if (f.id == fileSel || f.name.compare(fileSel, Qt::CaseInsensitive) == 0)
-                fileId = f.id;
-        }
-    }
+    const QString fileId = pickFileId(detail, fileSel);
     if (fileId.isEmpty()) {
         err() << (fileSel.isEmpty() ? "This listing has no importable model file.\n"
                                     : "No such file in this listing (use `marketplace info`).\n");

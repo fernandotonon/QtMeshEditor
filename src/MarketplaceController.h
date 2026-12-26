@@ -69,8 +69,8 @@ public:
     /// Downloads @p fileId (plus the textures/materials it needs) and, on
     /// success, emits assetReady() so the main window imports it.
     Q_INVOKABLE void download(const QString& fileId);
-    Q_INVOKABLE void cancelDownload();
-    Q_INVOKABLE void openInBrowser();
+    Q_INVOKABLE void cancelDownload() const;
+    Q_INVOKABLE void openInBrowser() const;
     Q_INVOKABLE void requestSignIn();
     Q_INVOKABLE QString thumbnailUrl(const QString& ownerSlug, const QString& slug) const;
     Q_INVOKABLE QString formatSize(qint64 bytes) const;

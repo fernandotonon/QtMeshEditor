@@ -333,7 +333,9 @@ QStringList MarketplaceClient::filesToFetch(const QList<File>& files, const QStr
             if (stemsRelated(modelStem, stemOf(f.name)))
                 matched << f.id;
         }
-        return !matched.isEmpty() ? matched : (fallbackAll ? every : QStringList());
+        if (!matched.isEmpty())
+            return matched;
+        return fallbackAll ? every : QStringList();
     };
 
     ids << pick(QStringLiteral("material"), true);
@@ -426,6 +428,29 @@ QString MarketplaceClient::safeFileName(const QString& name)
     if (out.isEmpty() || out == QLatin1String(".") || out == QLatin1String(".."))
         return QStringLiteral("asset.bin");
     return out;
+}
+
+const MarketplaceClient::File* MarketplaceClient::fileById(const QList<File>& files,
+                                                           const QString& id)
+{
+    for (const File& f : files) {
+        if (f.id == id)
+            return &f;
+    }
+    return nullptr;
+}
+
+QStringList MarketplaceClient::referencedIds(const QList<File>& files, const File& file,
+                                             const QString& localPath, const QStringList& skipIds)
+{
+    if (file.role == QLatin1String("texture"))
+        return {};
+    QFile fh(localPath);
+    if (!fh.open(QIODevice::ReadOnly))
+        return {};
+    // Only the model's header/JSON matters; the cap stops a hostile giant file.
+    const QByteArray bytes = fh.read(256LL * 1024 * 1024);
+    return idsForNames(files, referencedFileNames(bytes, file.extension), skipIds);
 }
 
 QString MarketplaceClient::safeRelativePath(const QString& name)
@@ -619,11 +644,7 @@ MarketplaceClient::DownloadResult MarketplaceClient::downloadAsset(const QString
     QStringList queue = ids;
     for (int i = 0; i < queue.size(); ++i) {
         const QString id = queue.at(i);
-        const File* file = nullptr;
-        for (const File& f : detail.files) {
-            if (f.id == id)
-                file = &f;
-        }
+        const File* file = fileById(detail.files, id);
         if (!file)
             continue;
         if (canceled && canceled->load()) {
@@ -650,15 +671,7 @@ MarketplaceClient::DownloadResult MarketplaceClient::downloadAsset(const QString
         if (id == mainFileId)
             out.localMainFile = local;
 
-        if (file->role == QLatin1String("texture"))
-            continue;
-        QFile fh(local);
-        if (!fh.open(QIODevice::ReadOnly))
-            continue;
-        // A model can be large; only its header/JSON is needed, but reading the
-        // file once keeps this simple (the cap stops a hostile giant text file).
-        const QByteArray bytes = fh.read(256LL * 1024 * 1024);
-        queue << idsForNames(detail.files, referencedFileNames(bytes, file->extension), queue);
+        queue << referencedIds(detail.files, *file, local, queue);
     }
 
     // Keep the licence with the files: a CC-BY asset used a year later still
