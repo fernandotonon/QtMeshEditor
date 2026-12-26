@@ -1,9 +1,13 @@
 #include "MeshWrapScene.h"
+#include "ModelTurntableRenderer.h"
 #include "EditableMesh.h"
 #include "UndoManager.h"
 #include "SentryReporter.h"
 #include "commands/LatticeCommands.h"
 
+#include <QPoint>
+#include <QVector>
+#include <cmath>
 #include <OgreEntity.h>
 #include <OgreMesh.h>
 #include <OgreSceneNode.h>
@@ -137,6 +141,51 @@ bool wrapEntity(Ogre::Entity* source, Ogre::Entity* target, const MeshWrap::Opti
     Job job;
     if (!prepare(source, target, job, error)) return false;
     return commit(source, job, compute(job, opts), undoable, report, error);
+}
+
+QImage renderFrontView(Ogre::Entity* entity, int size, QString* error, bool facesPlusZ)
+{
+    if (!entity) { if (error) *error = QStringLiteral("no entity"); return {}; }
+    const Ogre::AxisAlignedBox box = entity->getWorldBoundingBox(true);
+    if (box.isNull() || box.isInfinite()) { if (error) *error = QStringLiteral("the mesh has no bounds"); return {}; }
+    const Ogre::Vector3 center = box.getCenter();
+    const float radius = std::max(0.001f, box.getHalfSize().length());
+    const float fov = 30.0f;
+    const float dist = radius / std::sin(Ogre::Degree(fov * 0.5f).valueRadians()) * 1.05f;
+    QList<QImage> frames;
+    const bool ok = ModelTurntableRenderer::renderShots(
+        {entity}, size, size, /*studio=*/true, 1,
+        [&](int, ModelTurntableRenderer::CameraShot* s) {
+            // default: the editor front (-Z) looking toward +Z; facesPlusZ: from +Z looking toward -Z
+            s->position = center + Ogre::Vector3(0, 0, facesPlusZ ? dist : -dist);
+            s->orientation = facesPlusZ ? Ogre::Quaternion::IDENTITY : Ogre::Quaternion(Ogre::Degree(180), Ogre::Vector3::UNIT_Y);
+            s->fovYDegrees = fov;
+            s->nearClip = std::max(0.01f, dist - radius * 1.5f);
+            s->farClip = dist + radius * 3.0f;
+            return true;
+        },
+        &frames, error);
+    ModelTurntableRenderer::shutdown();   // leave no RTT/camera behind (the live viewport keeps rendering afterwards)
+    if (!ok || frames.isEmpty()) return {};
+    // The renderer clears to a dark grey; image-conditioned models expect the subject on white.
+    QImage img = frames.first().convertToFormat(QImage::Format_RGB888);
+    const QRgb bg = img.pixel(0, 0);
+    auto near = [&](QRgb p) { return std::abs(qRed(p) - qRed(bg)) < 4 && std::abs(qGreen(p) - qGreen(bg)) < 4 && std::abs(qBlue(p) - qBlue(bg)) < 4; };
+    QVector<QPoint> stack;
+    std::vector<char> seen(size_t(img.width()) * size_t(img.height()), 0);
+    for (int x = 0; x < img.width(); ++x) { stack.append({x, 0}); stack.append({x, img.height() - 1}); }
+    for (int y = 0; y < img.height(); ++y) { stack.append({0, y}); stack.append({img.width() - 1, y}); }
+    while (!stack.isEmpty()) {
+        const QPoint p = stack.takeLast();
+        if (p.x() < 0 || p.y() < 0 || p.x() >= img.width() || p.y() >= img.height()) continue;
+        char& vis = seen[size_t(p.y()) * size_t(img.width()) + size_t(p.x())];
+        if (vis || !near(img.pixel(p))) continue;
+        vis = 1;
+        img.setPixel(p, qRgb(255, 255, 255));
+        stack.append({p.x() + 1, p.y()}); stack.append({p.x() - 1, p.y()});
+        stack.append({p.x(), p.y() + 1}); stack.append({p.x(), p.y() - 1});
+    }
+    return img;
 }
 
 }  // namespace MeshWrapScene

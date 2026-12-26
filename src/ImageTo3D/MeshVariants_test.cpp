@@ -90,3 +90,119 @@ TEST(MeshVariants, GenerateRejectsBadOptionsBeforeTouchingModels)
     o.count = 2; o.strength = 0.0f;
     EXPECT_FALSE(MeshVariants::generate(v, f, o, QImage(), {}).isEmpty());
 }
+
+// ---- Slice G: DetailGen3D enhance ------------------------------------------------------------------
+
+TEST(MeshEnhance, SampleLatentIsDeterministicAndFollowsTheDistribution)
+{
+    std::vector<float> mean(2048 * 64, 0.5f), lv(2048 * 64, std::log(0.04f));   // sigma = 0.2
+    const auto a = MeshVariants::sampleLatent(mean, lv, 7);
+    const auto b = MeshVariants::sampleLatent(mean, lv, 7);
+    const auto c = MeshVariants::sampleLatent(mean, lv, 8);
+    EXPECT_EQ(a, b);
+    EXPECT_NE(a, c);
+    double m = 0, s = 0;
+    for (float x : a) m += x;
+    m /= a.size();
+    for (float x : a) s += (x - m) * (x - m);
+    s = std::sqrt(s / a.size());
+    EXPECT_NEAR(m, 0.5, 0.01);
+    EXPECT_NEAR(s, 0.2, 0.01);
+}
+
+TEST(MeshEnhance, SampleLatentWithZeroVarianceIsTheMean)
+{
+    std::vector<float> mean = {1, 2, 3, 4}, lv(4, -100.0f);   // clamped to -30: exp(-15) ~ 3e-7
+    const auto z = MeshVariants::sampleLatent(mean, lv, 1);
+    for (size_t i = 0; i < mean.size(); ++i) EXPECT_NEAR(z[i], mean[i], 1e-5f);
+    EXPECT_EQ(MeshVariants::sampleLatent(mean, {}, 1), mean);   // missing logvar: the mean itself
+}
+
+TEST(MeshEnhance, RejectsMissingImageAndBadStepsBeforeTouchingModels)
+{
+    std::vector<float> v; std::vector<int> f; box(v, f);
+    MeshGenPredictor::Result r;
+    MeshVariants::EnhanceOptions o;
+    EXPECT_FALSE(MeshVariants::enhance(v, f, o, QImage(), r).isEmpty());   // no reference image
+    QImage img(8, 8, QImage::Format_RGB888); img.fill(Qt::white);
+    o.steps = 0;
+    EXPECT_FALSE(MeshVariants::enhance(v, f, o, img, r).isEmpty());
+    EXPECT_FALSE(r.ok);
+}
+
+// ---- Slice H: localized edits ---------------------------------------------------------------------
+
+TEST(MeshRegion, ParsesBoxAndNamedSlabs)
+{
+    std::vector<float> v; std::vector<int> f; box(v, f);   // x 9..11, y 4.5..5.5, z -3.25..-2.75
+    std::vector<float> b;
+    EXPECT_TRUE(MeshVariants::parseRegion("9,4.5,-3.25,10,5,-3", v, b).isEmpty());
+    ASSERT_EQ(b.size(), 6u);
+    EXPECT_FLOAT_EQ(b[3], 10.0f);
+
+    EXPECT_TRUE(MeshVariants::parseRegion("top:0.25", v, b).isEmpty());
+    EXPECT_NEAR(b[1], 5.25f, 1e-5f);      // top quarter of the 1.0 tall box
+    EXPECT_NEAR(b[4], 5.5f, 1e-5f);
+    EXPECT_NEAR(b[0], 9.0f, 1e-5f);       // the other axes stay full
+
+    EXPECT_TRUE(MeshVariants::parseRegion("left", v, b).isEmpty());   // default 0.3, -X side
+    EXPECT_NEAR(b[3], 9.0f + 2.0f * 0.3f, 1e-5f);
+    EXPECT_TRUE(MeshVariants::parseRegion("front:1", v, b).isEmpty());
+}
+
+TEST(MeshRegion, RejectsBadSpecs)
+{
+    std::vector<float> v; std::vector<int> f; box(v, f);
+    std::vector<float> b;
+    EXPECT_FALSE(MeshVariants::parseRegion("", v, b).isEmpty());
+    EXPECT_FALSE(MeshVariants::parseRegion("middle", v, b).isEmpty());
+    EXPECT_FALSE(MeshVariants::parseRegion("top:0", v, b).isEmpty());
+    EXPECT_FALSE(MeshVariants::parseRegion("top:1.5", v, b).isEmpty());
+    EXPECT_FALSE(MeshVariants::parseRegion("1,2,3,4,5", v, b).isEmpty());
+    EXPECT_FALSE(MeshVariants::parseRegion("5,0,0,1,1,1", v, b).isEmpty());   // min above max
+    EXPECT_FALSE(MeshVariants::parseRegion("a,b,c,d,e,f", v, b).isEmpty());
+}
+
+TEST(MeshRegion, PinMaskFreesOnlyTheTokensInsideTheRegion)
+{
+    std::vector<float> v; std::vector<int> f; box(v, f);
+    const MeshVariants::Cloud c = MeshVariants::sampleSurface(v, f, 4096, 3);
+    const std::vector<float> q = MeshVariants::selectQueries(c, 256, 4);
+    std::vector<float> region;
+    ASSERT_TRUE(MeshVariants::parseRegion("top:0.25", v, region).isEmpty());
+    // the sampled points all lie ON the box surface, so a zero margin would exclude them by rounding
+    const float margin = 0.01f;
+    const float diag = std::sqrt((region[3]-region[0])*(region[3]-region[0]) + (region[4]-region[1])*(region[4]-region[1])
+                               + (region[5]-region[2])*(region[5]-region[2]));
+    const float m = margin * diag;
+    const std::vector<float> pin = MeshVariants::pinMaskForRegion(q, c.norm, region, margin);
+    ASSERT_EQ(pin.size(), 256u);
+    size_t freeCount = 0;
+    for (size_t i = 0; i < pin.size(); ++i) {
+        // map the query back to the source frame by hand and compare with the box
+        const float p[3] = {-q[i*6] / c.norm.scale + c.norm.center[0], q[i*6+1] / c.norm.scale + c.norm.center[1],
+                            -q[i*6+2] / c.norm.scale + c.norm.center[2]};
+        bool near = false, inside = true;
+        for (int a = 0; a < 3; ++a) {
+            near = near || std::abs(p[a] - (region[a] - m)) < 1e-3f || std::abs(p[a] - (region[a+3] + m)) < 1e-3f;
+            inside = inside && p[a] >= region[a] - m && p[a] <= region[a+3] + m;
+        }
+        if (near) continue;   // samples on the box faces: float rounding decides
+        EXPECT_EQ(pin[i] < 0.5f, inside) << "token " << i;
+        freeCount += pin[i] < 0.5f;
+    }
+    EXPECT_GT(freeCount, 0u);
+    EXPECT_LT(freeCount, pin.size());
+    // a margin frees more tokens, never fewer
+    const std::vector<float> wide = MeshVariants::pinMaskForRegion(q, c.norm, region, 0.5f);
+    size_t wideFree = 0; for (float x : wide) wideFree += x < 0.5f;
+    EXPECT_GE(wideFree, freeCount);
+}
+
+TEST(MeshRegion, GenerateRejectsAnEmptyRegionBeforeModels)
+{
+    std::vector<float> v; std::vector<int> f; box(v, f);
+    MeshVariants::Options o; o.count = 1;
+    o.regionBox = {1, 2, 3};   // wrong size
+    EXPECT_FALSE(MeshVariants::generate(v, f, o, QImage(), {}).isEmpty());
+}

@@ -50,7 +50,7 @@ bool VariantsController::hasSelection() const { return selectedEntity() != nullp
 bool VariantsController::available() const { return TripoSGPredictor::isAvailable(); }
 void VariantsController::cancel() { m_cancel = true; }
 
-void VariantsController::generate(int count, double strength, int seed, int steps, int resolution)
+void VariantsController::generate(int count, double strength, int seed, int steps, int resolution, const QString& region)
 {
     if (m_busy) return;
     Ogre::Entity* src = selectedEntity();
@@ -74,6 +74,10 @@ void VariantsController::generate(int count, double strength, int seed, int step
     mo.seed = unsigned(seed);
     mo.steps = qBound(2, steps, 100);
     mo.resolution = qBound(64, resolution, 384);
+    if (!region.isEmpty()) {
+        const QString re = MeshVariants::parseRegion(region, job->srcV, mo.regionBox);
+        if (!re.isEmpty()) { emit finished(re, true); return; }
+    }
 
     float minX = 1e30f, maxX = -1e30f;
     for (size_t i = 0; i + 2 < job->srcV.size(); i += 3) { minX = std::min(minX, job->srcV[i]); maxX = std::max(maxX, job->srcV[i]); }
@@ -119,6 +123,73 @@ void VariantsController::generate(int count, double strength, int seed, int step
             self->m_busy = false; self->m_label.clear(); emit self->busyChanged();
             if (!e.isEmpty()) emit self->finished(e == QLatin1String("cancelled") ? tr("Cancelled.") : e, e != QLatin1String("cancelled"));
             else emit self->finished(tr("Added %1 variant(s) next to the original. Use Wrap to Target to give one the original's rig.").arg(mo.count), false);
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void VariantsController::enhance(int seed, int steps, int resolution)
+{
+    if (m_busy) return;
+    Ogre::Entity* src = selectedEntity();
+    if (!src) { emit finished(tr("Select exactly one mesh."), true); return; }
+    if (!TripoSGPredictor::isAvailable()) { emit finished(tr("Enhance needs an ONNX build."), true); return; }
+
+    auto job = std::make_shared<MeshWrapScene::Job>();
+    QString err;
+    if (!MeshWrapScene::prepareSource(src, *job, &err)) { emit finished(err, true); return; }
+    // The reference render and the model downloads both need the main thread.
+    const QImage ref = MeshWrapScene::renderFrontView(src, 512, &err);
+    if (ref.isNull()) { emit finished(tr("Could not render a reference image: %1").arg(err), true); return; }
+    if (!TripoSGPredictor::detailModelsPresent()) TripoSGPredictor::ensureDetailModelsBlocking();
+    if (!TripoSGPredictor::detailModelsPresent()) {
+        emit finished(tr("The DetailGen3D models are not installed (they download on first use, about 3.6 GB)."), true);
+        return;
+    }
+
+    MeshVariants::EnhanceOptions eo;
+    eo.seed = unsigned(seed);
+    eo.steps = qBound(1, steps, 100);
+    eo.resolution = qBound(64, resolution, 512);
+
+    float minX = 1e30f, maxX = -1e30f;
+    for (size_t i = 0; i + 2 < job->srcV.size(); i += 3) { minX = std::min(minX, job->srcV[i]); maxX = std::max(maxX, job->srcV[i]); }
+    const float pitch = std::max(0.01f, (maxX - minX) * 1.25f);
+    const QString baseName = QString::fromStdString(src->getName());
+
+    m_cancel = false; m_busy = true; m_fraction = 0; m_label = tr("Encoding mesh…");
+    emit busyChanged();
+    SentryReporter::addBreadcrumb(QStringLiteral("ui.action"), QStringLiteral("Enhance steps=%1").arg(eo.steps));
+
+    QPointer<VariantsController> self(this);
+    std::thread([self, job, eo, baseName, pitch, ref]() {
+        auto res = std::make_shared<MeshGenPredictor::Result>();
+        const QString e = MeshVariants::enhance(
+            job->srcV, job->srcF, eo, ref, *res,
+            [&](int, int, MeshGenPredictor::Stage st, int done, int total) {
+                if (!self) return false;
+                const char* name = st == MeshGenPredictor::Stage::Encode ? "Encoding" : st == MeshGenPredictor::Stage::Denoise ? "Adding detail"
+                                 : st == MeshGenPredictor::Stage::Decode ? "Extracting surface" : "Refining";
+                const double f = double(done) / std::max(1, total);
+                const QString label = QObject::tr(name);
+                QMetaObject::invokeMethod(self, [self, f, label]() {
+                    if (!self) return;
+                    self->m_fraction = f; self->m_label = label; emit self->busyChanged(); }, Qt::QueuedConnection);
+                return !self->m_cancel.load();
+            });
+        if (!self) return;
+        if (e.isEmpty()) {
+            for (size_t v = 0; v + 2 < res->positions.size(); v += 3) { res->positions[v] = -res->positions[v]; res->positions[v+2] = -res->positions[v+2]; }
+            res->bakeTripoSROrientation = false;
+            res->nodeScale = 1.0f;
+        }
+        QMetaObject::invokeMethod(self, [self, e, res, baseName, pitch]() {
+            if (!self) return;
+            self->m_busy = false; self->m_label.clear(); emit self->busyChanged();
+            if (!e.isEmpty()) { emit self->finished(e == QLatin1String("cancelled") ? tr("Cancelled.") : e, e != QLatin1String("cancelled")); return; }
+            Ogre::SceneNode* node = MeshGenBuilder::buildSceneNode(*res, baseName + QStringLiteral("_enhanced"), {});
+            if (!node) { emit self->finished(tr("Could not build the enhanced mesh."), true); return; }
+            node->translate(Ogre::Vector3(pitch, 0, 0));
+            emit self->finished(tr("Added the enhanced mesh next to the original (geometry only)."), false);
         }, Qt::QueuedConnection);
     }).detach();
 }

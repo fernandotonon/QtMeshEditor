@@ -6,6 +6,7 @@
 // EditableMesh (only POSITION/NORMAL change: UVs, skin weights and rig are untouched).
 
 #include "MeshWrap.h"
+#include <QImage>
 #include <QString>
 
 #include <OgreMatrix4.h>
@@ -43,6 +44,10 @@ bool commit(Ogre::Entity* source, const Job& job, const MeshWrap::Result& r, boo
 // undoable=true pushes ONE command on the UndoManager (the Lattice bake command).
 bool wrapEntity(Ogre::Entity* source, Ogre::Entity* target, const MeshWrap::Options& opts,
                 bool undoable, Report* report, QString* error);
+
+// A reference image for DetailGen3D when no photo is supplied: the entity rendered from the editor's
+// front (-Z, the side the decoder frame calls +Z) on a white background. Needs a render context.
+QImage renderFrontView(Ogre::Entity* entity, int size, QString* error, bool facesPlusZ = false);
 
 }  // namespace MeshWrapScene
 #endif

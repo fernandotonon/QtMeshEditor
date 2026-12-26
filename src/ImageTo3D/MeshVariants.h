@@ -18,7 +18,8 @@ namespace MeshVariants {
 
 struct Normalization {
     float center[3] = {0, 0, 0};
-    float scale = 1.0f;          // p_d = rot180Y((p - center) * scale)
+    float scale = 1.0f;          // p_d = rot180Y((p - center) * scale)   (identity instead of rot180Y when !turn180)
+    bool turn180 = true;         // false for a subject that already faces +Z (Mixamo / glTF convention)
 };
 
 struct Cloud {
@@ -28,7 +29,7 @@ struct Cloud {
 
 // Area-weighted surface sample of `n` points. Fails (empty data) when there is no usable surface.
 Cloud sampleSurface(const std::vector<float>& positions, const std::vector<int>& indices,
-                    int n, unsigned seed, float fit = 0.95f);
+                    int n, unsigned seed, float fit = 0.95f, bool turn180 = true);
 
 // Upstream's query selection: random pool of 4*count rows, then greedy farthest-point sampling.
 // Returns count*6 floats (rows of `cloud`).
@@ -50,7 +51,24 @@ struct Options {
     int cloudPoints = 32768;
     bool smooth = true;
     bool refine = true;
+    // Localized edit (Slice H): only regenerate what lies inside this box (SOURCE frame: world positions of
+    // the source mesh, min then max). Latent tokens whose sample point is outside the box expanded by
+    // `regionMargin` * (box diagonal) are pinned to the source. Empty = the whole mesh (plain variants).
+    std::vector<float> regionBox;   // {minx,miny,minz,maxx,maxy,maxz}
+    float regionMargin = 0.15f;
+    // The model sees the subject from +Z. The editor's own convention (generated meshes) faces -Z, which is
+    // the default (the source is turned 180 degrees); set true for a subject that faces +Z (Mixamo, most glTF)
+    // so a conditioning image of its front matches.
+    bool facesPlusZ = false;
 };
+
+// 1 = pin, 0 = regenerate, one flag per query token. `queries` are decoder-frame rows (xyz + normal).
+std::vector<float> pinMaskForRegion(const std::vector<float>& queries, const Normalization& norm,
+                                    const std::vector<float>& regionBox, float margin);
+
+// "minx,miny,minz,maxx,maxy,maxz" or "top|bottom|left|right|front|back[:fraction]" (default 0.3 of that extent,
+// Y up, left/right = -X/+X, front/back = -Z/+Z) -> `box` in the source's own coordinates. Returns "" or an error.
+QString parseRegion(const QString& spec, const std::vector<float>& positions, std::vector<float>& box);
 
 // Called for each finished variant (positions already in the SOURCE frame). Return false to stop.
 using VariantFn = std::function<bool(int index, MeshGenPredictor::Result&& result)>;
@@ -62,6 +80,30 @@ using ProgressFn = std::function<bool(int, int, MeshGenPredictor::Stage, int, in
 QString generate(const std::vector<float>& positions, const std::vector<int>& indices,
                  const Options& opts, const QImage& condition,
                  const VariantFn& onVariant, const ProgressFn& progress = {});
+
+// ---- Slice G (#852): DetailGen3D "Enhance" -------------------------------------------------------------
+// Coarse mesh + a reference image -> a detail-enhanced mesh. The coarse mesh is encoded with
+// DetailGen3D's own VAE encoder, sampled (mean + exp(0.5 logvar) * eps) and the flow starts FROM THAT
+// LATENT (data-dependent flow, no noise); the 10-step DiT is conditioned on the image.
+struct EnhanceOptions {
+    int steps = 10;
+    float guidance = 4.0f;       // upstream default
+    unsigned seed = 42;          // different seeds = detail variants
+    int resolution = 256;
+    int cloudPoints = 20480;     // upstream samples 20480 points
+    bool smooth = false;         // the output is already detailed: do not blur it by default
+    bool refine = true;
+    bool facesPlusZ = false;     // see Options::facesPlusZ
+};
+
+// `condition` is required (a photo or a render of the mesh seen from the front). Positions come back in
+// the SOURCE frame. Returns "" on success, else an error.
+QString enhance(const std::vector<float>& positions, const std::vector<int>& indices,
+                const EnhanceOptions& opts, const QImage& condition,
+                MeshGenPredictor::Result& out, const ProgressFn& progress = {});
+
+// latent = mean + exp(0.5 * logvar) * eps, eps ~ N(0,1) from `seed` (upstream latent_dist.sample()).
+std::vector<float> sampleLatent(const std::vector<float>& mean, const std::vector<float>& logvar, unsigned seed);
 
 }  // namespace MeshVariants
 

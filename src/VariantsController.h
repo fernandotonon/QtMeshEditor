@@ -30,7 +30,9 @@ public:
     QString progressLabel() const { return m_label; }
     double progressFraction() const { return m_fraction; }
 
-    Q_INVOKABLE void generate(int count, double strength, int seed, int steps, int resolution);
+    Q_INVOKABLE void generate(int count, double strength, int seed, int steps, int resolution, const QString& region = QString());
+    // Slice G (#852): DetailGen3D detail enhancement of the selected mesh, conditioned on a front render.
+    Q_INVOKABLE void enhance(int seed, int steps, int resolution);
     Q_INVOKABLE void cancel();
 
 signals:

@@ -306,6 +306,7 @@ public:
     static int cmdLattice(int argc, char* argv[]);
     static int cmdWrap(int argc, char* argv[]);
     static int cmdVariants(int argc, char* argv[]);
+    static int cmdEnhance(int argc, char* argv[]);
     static int cmdSubmesh(int argc, char* argv[]);
 
     /// AI image-to-3D (epic #764, TripoSR via ONNX): generate a mesh from a

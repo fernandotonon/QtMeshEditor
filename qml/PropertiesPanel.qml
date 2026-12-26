@@ -9993,6 +9993,16 @@ Rectangle {
                 }
             }
 
+            Row {
+                spacing: 6
+                Text { text: "Change:"; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                ThemedComboBox {
+                    id: variantsRegion
+                    width: 150
+                    model: ["Whole mesh", "Only the top 25% (head)", "Only the top 50%", "Only the bottom 50%", "Only the left half (-X)", "Only the right half (+X)", "Only the front half", "Only the back half"]
+                    property var specs: ["", "top:0.25", "top:0.5", "bottom:0.5", "left:0.5", "right:0.5", "front:0.5", "back:0.5"]
+                }
+            }
             Rectangle {
                 id: variantsBtn
                 property bool clickEnabled: !VariantsController.busy
@@ -10020,7 +10030,47 @@ Rectangle {
                     onClicked: {
                         variantsFeedback.text = ""
                         VariantsController.generate(variantsContent.count, variantsContent.strength,
-                                                    parseInt(variantsSeed.text || "42"), variantsContent.steps, 192)
+                                                    parseInt(variantsSeed.text || "42"), variantsContent.steps, 192,
+                                                    variantsRegion.specs[variantsRegion.currentIndex])
+                    }
+                }
+            }
+
+            Text {
+                width: parent.width - 16
+                wrapMode: Text.WordWrap
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+                text: "Enhance adds surface detail to a coarse or blobby mesh (DetailGen3D), guided by a front render of it. "
+                    + "The result is a new geometry-only mesh next to the original; the seed changes the detail."
+            }
+            Rectangle {
+                id: enhanceBtn
+                property bool clickEnabled: !VariantsController.busy
+                width: Math.min(parent ? parent.width - 16 : 200, enhanceBtnLabel.implicitWidth + 20)
+                height: 26
+                radius: 3
+                opacity: clickEnabled ? 1.0 : 0.45
+                color: enhanceBtnMa.containsMouse && clickEnabled
+                    ? PropertiesPanelController.highlightColor : PropertiesPanelController.headerColor
+                border.color: PropertiesPanelController.borderColor
+                border.width: 1
+                Text {
+                    id: enhanceBtnLabel
+                    anchors.centerIn: parent
+                    text: "Enhance Detail"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                }
+                MouseArea {
+                    id: enhanceBtnMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: enhanceBtn.clickEnabled
+                    cursorShape: enhanceBtn.clickEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: {
+                        variantsFeedback.text = ""
+                        VariantsController.enhance(parseInt(variantsSeed.text || "42"), 10, 256)
                     }
                 }
             }
