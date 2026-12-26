@@ -445,6 +445,7 @@ TextMesh.cpp
 TextCLI.cpp
 SequenceCLI.cpp
 Cinematic.cpp
+RenderCore/Denoise.cpp
 MeshBoolean.cpp
 MeshBooleanOps.cpp
 MeshBooleanCLI.cpp
@@ -1669,6 +1670,24 @@ if(APPLE AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
                 target_link_libraries(${app} qtmesh_metal_trace)
             endif()
         endforeach()
+    endif()
+endif()
+
+# Intel Open Image Denoise (Apache-2.0) for traced frames. Optional: without it
+# the native a-trous filter (RenderCore/Denoise.cpp) is used.
+option(QTMESH_ENABLE_OIDN "Use Intel Open Image Denoise for traced frames when found" ON)
+if(QTMESH_ENABLE_OIDN)
+    find_package(OpenImageDenoise 2 CONFIG QUIET)
+    if(OpenImageDenoise_FOUND)
+        message(STATUS "Open Image Denoise ${OpenImageDenoise_VERSION}: traced-frame denoising enabled")
+        foreach(app IN ITEMS ${CMAKE_PROJECT_NAME} UnitTests)
+            if(TARGET ${app})
+                target_link_libraries(${app} OpenImageDenoise)
+                target_compile_definitions(${app} PRIVATE QTMESH_OIDN=1)
+            endif()
+        endforeach()
+    else()
+        message(STATUS "Open Image Denoise not found: traced frames use the a-trous denoiser")
     endif()
 endif()
 

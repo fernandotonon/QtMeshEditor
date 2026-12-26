@@ -27,6 +27,42 @@ optional targets are disabled.
   and fallback reason. The CPU snapshot includes BVH construction on CPU.
   GPU trace time includes scene packing, upload, acceleration and readback.
 
+## Supported hardware
+
+| Platform | Automatic device | Optional device | Denoise |
+|---|---|---|---|
+| macOS 11+, Apple silicon and AMD GPUs with Metal ray tracing | Metal | CPU | Open Image Denoise (CPU) when built with it, else a-trous |
+| macOS on GPUs without Metal ray tracing (and hosted CI VMs) | CPU | — | same |
+| Linux x86-64 / arm64 | CPU | Vulkan 1.2 ray queries (release builds): NVIDIA, AMD, Intel and Mesa llvmpipe | Open Image Denoise when the build found it, else a-trous |
+| Windows | CPU | Vulkan ray queries in builds with `QTMESH_ENABLE_VULKAN_TRACE` | a-trous (Open Image Denoise when built with it) |
+
+Vulkan is never chosen automatically: select it in **Trace device** or with
+`QTMESH_TRACE_BACKEND=vulkan`. A requested device that cannot start falls back
+to CPU and says why on stderr; the standalone test's `required` argument turns
+that into a failure, which CI checks on all three systems.
+
+### Denoising
+
+`look.traceDenoise` selects `filter` (the small joint bilateral filter, default
+and bit-identical to earlier renders), `atrous` (edge-avoiding a-trous wavelet
+filter, Dammertz et al. 2010, with an SVGF-style variance-scaled luminance stop
+and the first-hit albedo divided out so textures stay sharp), `oidn` (Intel Open
+Image Denoise with albedo and normal guides) or `auto`. Every method keeps
+surfaces apart and leaves one-ray mirrors sharp. Denoise.cpp is pure C++ with
+unit tests. Configure with `QTMESH_ENABLE_OIDN` (default ON) and an installed
+Open Image Denoise 2 (`brew install open-image-denoise`, or the SDK) to link it;
+release builds do not bundle it yet, so `auto` uses a-trous there.
+
+### Participating media
+
+The uniform `traceDensity`, the optional noise grid (`Volume.h`, `look.traceVolume`)
+and scattering solids share one transport on CPU and GPU: delta tracking against
+the global majorant for free flights, ratio tracking for shadow rays, isotropic
+phase. `traceVolumeBounces` lets a medium collision continue the path;
+`traceScatterSteps` turns the in-solid single scattering into a random walk.
+With bounces and steps at their defaults the estimators are the earlier ones.
+The grid buffer (binding 10) always carries a zeroed header when unused.
+
 ## Boundaries
 
 The Studio worker evaluates animation, lattice deformation, lights and materials
@@ -55,6 +91,26 @@ the native handle convention. OgreCapture reads the bound OpenGL target.
 DepthCapture converts normalized depth into positive view distances.
 A new adapter must handle row order, synchronization, reverse depth and
 multisampling before enabling masks, focus, shadows and conditioning passes.
+
+### Native viewport evaluation (Ogre 14.6.4)
+
+Ogre's Metal render system is not usable for the editor viewport yet. Its RTSS
+has GLSL and Cg program writers only (`Components/RTShaderSystem/src`), so every
+RTSS-generated material (all lit and PBR materials) and the embedded GLSL
+stylized shaders would fall back to Ogre's default Metal programs. Enabling it
+needs an RTSS Metal writer upstream first. D3D11 (HLSL through the unified
+shader macros) and Vulkan (GLSL through glslang) are supported by RTSS and are
+the realistic native paths on Windows and Linux; each still needs custom shader
+ports and the viewport tests listed below before it could become a default.
+OpenGL stays the default everywhere.
+
+### OptiX
+
+Not included. The OptiX SDK headers are under NVIDIA's proprietary SDK licence:
+redistributing a binary built with them requires binding every recipient to
+NVIDIA's terms and forbids use that would place it under an open-source licence,
+which does not fit how QtMesh is distributed. The vendor-neutral Vulkan ray
+query backend covers NVIDIA GPUs instead.
 
 The local Ogre SDK has GL and GL3+ plugins. The checked-out Ogre Metal
 implementation expects an NSWindow and attaches a view across its content.

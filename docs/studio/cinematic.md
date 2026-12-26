@@ -289,11 +289,15 @@ mirror only needs one ray and is never filtered, whatever the sample count. The 
 |---|---|---|
 | Renderer | `look.tracing` | `raster` (default), `reflections` or `path` |
 | Trace device | `look.traceBackend` | `auto` (default), `cpu`, `metal`, or experimental `vulkan` |
+| Denoise | `look.traceDenoise` | `filter` (default: small edge-aware filter), `auto` (best available), `atrous` (edge-avoiding wavelet filter with the albedo divided out, so textures stay sharp), `oidn` (Intel Open Image Denoise in builds that include it, else `atrous`), `off`. The CLI prints the method that ran as `QTMESH_TRACE_DENOISE` |
 | Adaptive sampling | `look.adaptiveSampling` | Stop at low luminance variance after at least 16 samples. May miss rare highlights |
 | Normal maps | `look.traceNormals` | Apply tangent-space normal maps using the triangle UV basis |
 | Sample emitters | `look.sampleEmitters` | Sample emissive triangles by area and brightness to light diffuse surfaces |
-| Volume density | `look.traceDensity` | 0–1 per scene unit. Single scattering between the camera and surfaces and on secondary hit segments |
-| Scatter distance | actor `scatterDistance` | 0–1 scene units. Single scattering inside closed, single-material meshes |
+| Volume density | `look.traceDensity` | 0–1 per scene unit. Uniform fog between the camera and surfaces and on secondary hit segments |
+| Volume bounces | `look.traceVolumeBounces` | 0–8, default 0. Scattering events per path in fog and noise volumes. 0 is single scattering; more lets light diffuse through thick media (path mode) |
+| Noise volume | `look.traceVolume` | Optional box of procedural fBm density added to the uniform fog: `min`, `max` (world corners), `resolution` (2–128 per axis, default 32), `density` (0–20, default 1), `coverage` (0–0.9, default 0.4: empty space between clouds), `frequency` (0.05–32, default 2: detail), `octaves` (1–6), `seed`, `fadeEdges` (default true). Path mode only |
+| Scatter distance | actor `scatterDistance` | 0–1 scene units. Scattering inside closed, single-material meshes |
+| Scatter steps | `look.traceScatterSteps` | 1–16, default 1. Random-walk events inside actors with a scatter distance. 1 is single scattering; more gives a softer, deeper look (skin, wax, marble) |
 | Samples | `look.raySamples` | 1–256 paths per pixel, default 4 |
 | Bounces | `look.rayBounces` | 1–8 secondary hits, default 2 |
 | Ray reflection | actor `rayReflection` | 0–1, default 0. A nonzero value opts the actor into hybrid reflections |
@@ -306,7 +310,11 @@ remain portable and fall back to CPU. Studio reports the device in render
 progress. The CLI prints `QTMESH_TRACE_BACKEND` on stderr. Set that environment
 variable to override the scene for one run.
 
-All five optional shading and sampling controls above default to off or zero.
+All the optional shading, sampling and medium controls above default to off,
+zero or one, which keeps existing scenes unchanged. Noise volumes use Woodcock
+delta tracking for free flights and ratio tracking for shadow rays, on CPU, Metal
+and Vulkan alike. Each extra scatter step or volume bounce adds rays: raise the
+sample count with them, and use **Denoise → Best available** for fewer samples.
 Start with one control at a time. Use path mode to evaluate scattering. Turn
 off post-process fog when judging traced volume density. Very small scatter
 distances relative to mesh size can absorb most of the transmitted light.

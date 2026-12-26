@@ -10,9 +10,16 @@ using namespace raytracing;
 #define INTERSECT(r) query.intersect(r,scene)
 #define SAMPLE(info,uv) texel(atlas,info,uv)
 #define SKY(dir) skyColor(dir,cam,env)
+#define VOLP device const float4 *vol,
+#define VOLA vol,
+#define OUTF thread float &
 #else
 #define uint4 uvec4
 #define uint2 uvec2
+#define uint3 uvec3
+#define VOLP
+#define VOLA
+#define OUTF inout float
 #define float4 vec4
 #define float3 vec3
 #define float2 vec2
@@ -30,7 +37,7 @@ using namespace raytracing;
 struct Surface { float4 base, emission; uint4 albedo, mr, normalMap; float4 medium; };
 struct Lamp { float4 color, position, direction, attenuation; };
 struct Camera { float4 origin, forward, right, up, sky; uint4 dims, mode; float4 medium; };
-struct Pixel { float4 color, normal; };
+struct Pixel { float4 color, normal, albedo; };
 #ifndef __METAL_VERSION__
 layout(local_size_x=8,local_size_y=8) in;
 layout(push_constant) uniform Parameters { Camera cam; };
@@ -43,6 +50,7 @@ layout(binding=6,std430) readonly buffer Texels { uint atlas[]; };
 layout(binding=7,std430) readonly buffer Environment { vec4 env[]; };
 layout(binding=8,std430) writeonly buffer Output { Pixel pixels[]; };
 layout(binding=9,std430) readonly buffer Positions { vec4 points[]; };
+layout(binding=10,std430) readonly buffer Volume { vec4 vol[]; };
 struct ray { vec3 origin; vec3 direction; float nearT; float farT; };
 struct Hit { uint type; uint primitive_id; vec2 triangle_barycentric_coord; float distance; };
 Hit intersectScene(ray r) {
@@ -66,6 +74,72 @@ float3 lobe(float3 axis,float power,RNG rng) {
     float c=pow(nextValue(rng),1.f/(power+1));
     float3 side=normalize(abs(axis.x)>abs(axis.z) ? float3(-axis.y,axis.x,0) : float3(0,-axis.z,axis.y));
     return axis*c+(side*cos(a)+cross(axis,side)*sin(a))*sqrt(max(0.f,1-c*c));
+}
+float3 sphereDir(RNG rng) {
+    float z=1-2*nextValue(rng), a=6.2831853f*nextValue(rng), s=sqrt(max(0.f,1-z*z));
+    return float3(s*cos(a),s*sin(a),z);
+}
+// Heterogeneous medium grid (RenderCore::VolumeGrid::pack layout). The header's
+// min.w is the density scale (0 = no grid) and max.w the grid majorant.
+float gridDensity(VOLP float3 p) {
+    float4 lo=vol[0], hi=vol[1];
+    if (lo.w<=0 || p.x<lo.x || p.y<lo.y || p.z<lo.z || p.x>hi.x || p.y>hi.y || p.z>hi.z) return 0;
+    float3 n=vol[2].xyz;
+    float3 u=(p-lo.xyz)/(hi.xyz-lo.xyz)*(n-1);
+    uint3 i0=min(uint3(u),uint3(n)-2u);
+    float3 f=u-float3(i0);
+    uint nx=uint(n.x), ny=uint(n.y);
+    float r=0;
+    for (uint c=0u;c<8u;++c) {
+        uint3 d=uint3(c&1u,(c>>1)&1u,(c>>2)&1u);
+        float3 w=mix(1-f,f,float3(d));
+        uint i=(i0.x+d.x)+nx*((i0.y+d.y)+ny*(i0.z+d.z));
+        r+=w.x*w.y*w.z*vol[3u+i/4u][i%4u];
+    }
+    return lo.w*r;
+}
+bool gridClip(VOLP float3 o,float3 d,OUTF t0,OUTF t1) {
+    float3 lo=vol[0].xyz, hi=vol[1].xyz;
+    for (int a=0;a<3;++a) {
+        if (abs(d[a])<1e-12f) {
+            if (o[a]<lo[a] || o[a]>hi[a]) return false;
+            continue;
+        }
+        float ta=(lo[a]-o[a])/d[a], tb=(hi[a]-o[a])/d[a];
+        t0=max(t0,min(ta,tb));
+        t1=min(t1,max(ta,tb));
+    }
+    return t0<t1;
+}
+// Analytic uniform part times ratio tracking through the grid box.
+float transmittanceT(VOLP float density,float3 o,float3 d,float dist,bool withUniform,RNG rng) {
+    float T=withUniform && density>0 ? exp(-density*dist) : 1.f;
+    if (vol[0].w<=0 || T<=0) return T;
+    float t0=0, t1=dist;
+    if (!gridClip(VOLA o,d,t0,t1)) return T;
+    float majorant=vol[1].w, t=t0;
+    for (int s=0;s<4096;++s) {
+        t+=-log(1-nextValue(rng))/majorant;
+        if (t>=t1) break;
+        T*=1-gridDensity(VOLA o+d*t)/majorant;
+        if (T<1e-5f) return 0;
+    }
+    return T;
+}
+// Distance to the next real collision in [0,limit), limit when none: analytic
+// for a uniform medium, Woodcock delta tracking with a grid.
+float freeFlightT(VOLP float density,float3 o,float3 d,float limit,RNG rng) {
+    if (vol[0].w<=0) {
+        float t=-log(1-nextValue(rng))/density;
+        return t<limit ? t : limit;
+    }
+    float majorant=density+vol[1].w, t=0;
+    for (int s=0;s<4096;++s) {
+        t+=-log(1-nextValue(rng))/majorant;
+        if (t>=limit) return limit;
+        if (nextValue(rng)*majorant<density+gridDensity(VOLA o+d*t)) return t;
+    }
+    return limit;
 }
 #ifdef __METAL_VERSION__
 float3 texel(device const uchar4 *atlas,uint4 info,float2 uv) {
@@ -115,12 +189,14 @@ kernel void traceScene(constant Camera &cam [[buffer(0)]],
                        device const float4 *env [[buffer(7)]],
                        device Pixel *pixels [[buffer(8)]],
                        device const float4 *points [[buffer(9)]],
+                       device const float4 *vol [[buffer(10)]],
                        uint2 p [[thread_position_in_grid]]) {
 #endif
     p.y+=cam.mode.z;
     uint index=p.y*cam.dims.x+p.x;
     pixels[index].color=float4(0);
     pixels[index].normal=float4(0,0,0,-1);
+    pixels[index].albedo=float4(0);
     float2 offset=(float2(p)+.5f-.5f*float2(cam.dims.xy))*cam.right.w;
     float3 aim=cam.forward.xyz+cam.right.xyz*offset.x-cam.up.xyz*offset.y;
     float scale=length(aim);
@@ -139,7 +215,7 @@ kernel void traceScene(constant Camera &cam [[buffer(0)]],
     if (!full && top.base.w<=0) return;
     uint rng=(index+1)*2654435761u;
     uint samples=!full && top.emission.w<=.001f && cam.dims.w==1 ? 1u : cam.dims.z;
-    float3 sum=float3(0), primaryNormal=float3(0);
+    float3 sum=float3(0), primaryNormal=float3(0), primaryAlbedo=float3(0);
     float mean=0,variance=0;
     uint taken=0;
     for (uint s=0;s<samples;++s) {
@@ -148,6 +224,7 @@ kernel void traceScene(constant Camera &cam [[buffer(0)]],
         ray r=primary;
         bool addEmission=true;
         float3 throughput=float3(1);
+        uint mediumBounces=uint(cam.medium.z);
         for (uint depth=0;depth<=cam.dims.w;++depth) {
             uint face=hit.primitive_id;
             uint4 ids=tri[face];
@@ -198,14 +275,18 @@ kernel void traceScene(constant Camera &cam [[buffer(0)]],
                 float3 mr=m.mr.y!=0u ? SAMPLE(m.mr,uv) : float3(0,m.emission.w,0);
                 float glossy=clamp(max(m.base.w,.04f+.96f*mr.z),0.f,1.f);
                 float3 diffuse=base*(1-glossy);
+                if (depth==0u) primaryAlbedo=base;  // denoiser guide (path mode)
                 float diffuseWeight=1;  // a solid exit also halves diffuse continuation
                 float density=cam.medium.x;
+                bool gridOn=vol[0].w>0;
+                bool scatterAir=false;
+                float3 scatterAt=float3(0);
                 // First integrate the path in air, then sample the interior
                 // of closed surfaces with a nonzero scattering distance.
                 for (int layer=0;layer<2;++layer) {
                     bool solid=layer==1;
                     float radius=m.medium.x;
-                    if (solid ? radius<=0 : density<=0) continue;
+                    if (solid ? radius<=0 : (density<=0 && !gridOn)) continue;
                     float3 start=solid ? point-n*(2*epsilon) : r.origin;
                     float limit=hit.distance;
                     if (solid) {
@@ -216,9 +297,28 @@ kernel void traceScene(constant Camera &cam [[buffer(0)]],
                         diffuseWeight=.5f;
                     }
                     float extinction=solid ? 1/radius : density;
-                    float t=-log(1-nextValue(rng))/extinction;
-                    if (t<limit) {
-                        float3 samplePoint=start+r.direction*t;
+                    // Air: with bounces left a collision scatters the path (delta
+                    // tracking); otherwise the historic single-scattering estimator.
+                    bool canScatter=!solid && mediumBounces>0u && depth<cam.dims.w;
+                    // Solids: a random walk, the first event along the view ray.
+                    uint steps=solid ? max(1u,uint(cam.medium.y)) : 1u;
+                    float3 walk=float3(1), p=start, w=r.direction;
+                    for (uint step=0u;step<steps;++step) {
+                        float t;
+                        if (step>0u) {
+                            w=sphereDir(rng);
+                            HIT wall=INTERSECT(ray(p,w,epsilon,1e7f));
+                            if (wall.type==MISS || tri[wall.primitive_id].w!=ids.w) break;
+                            t=-log(1-nextValue(rng))/extinction;
+                            if (t>=wall.distance) break;
+                            walk*=base;
+                        } else {
+                            t=solid ? -log(1-nextValue(rng))/extinction
+                                    : freeFlightT(VOLA density,start,r.direction,limit,rng);
+                            if (t>=limit) break;
+                        }
+                        float3 samplePoint=p+w*t;
+                        p=samplePoint;
                         for (uint j=0;j<cam.mode.y;++j) {
                             Lamp l=lamps[j];
                             bool directional=l.attenuation.x!=0;
@@ -241,11 +341,29 @@ kernel void traceScene(constant Camera &cam [[buffer(0)]],
                             if (occlusion.type!=MISS) continue;
                             float att=directional ? 1.f : max(.001f,l.position.w+dist*(l.direction.w+l.attenuation.w*dist));
                             float air=directional ? 0.f : dist-inside;
-                            sum+=throughput*(solid ? diffuse : float3(1))*l.color.xyz*
-                                 (cone*exp(-extinction*inside-density*air)/(12.5663706f*att));
+                            float shadow=gridOn ? exp(-extinction*inside)*
+                                transmittanceT(VOLA density,samplePoint+to*inside,to,dist-inside,!directional,rng)
+                                : exp(-extinction*inside-density*air);
+                            sum+=throughput*(solid ? diffuse*walk : float3(1))*l.color.xyz*(cone*shadow/(12.5663706f*att));
                         }
+                        if (canScatter) { scatterAir=true; scatterAt=samplePoint; }
                     }
-                    if (!solid) throughput*=exp(-density*limit);
+                    if (!solid && !canScatter)
+                        throughput*=gridOn ? transmittanceT(VOLA density,r.origin,r.direction,limit,true,rng)
+                                           : exp(-density*limit);
+                    if (scatterAir) break;
+                }
+                if (scatterAir) {
+                    --mediumBounces;
+                    dir=sphereDir(rng);
+                    r=ray(scatterAt,dir,epsilon,1e7f);
+                    hit=INTERSECT(r);
+                    addEmission=true;
+                    if (hit.type==MISS) {
+                        sum+=throughput*SKY(dir);
+                        break;
+                    }
+                    continue;
                 }
                 float rough=m.base.w>0 ? m.emission.w : mr.y;
                 float alpha=max(.03f,rough*rough), a2=alpha*alpha;
@@ -277,7 +395,7 @@ kernel void traceScene(constant Camera &cam [[buffer(0)]],
                                 float alignment=abs(dot(to,normalize(cross(e,f))));
                                 float power=dot(color,float3(.2126f,.7152f,.0722f));
                                 // Medium transmittance along the emitter segment, as for lamps.
-                                float transmittance=cam.medium.x>0 ? exp(-cam.medium.x*dist) : 1.f;
+                                float transmittance=transmittanceT(VOLA cam.medium.x,point,to,dist,true,rng);
                                 sum+=throughput*diffuse*color*(transmittance*dot(n,to)*alignment*total/(M_PI_F*dist*dist*power));
                             }
                         }
@@ -298,7 +416,7 @@ kernel void traceScene(constant Camera &cam [[buffer(0)]],
                         if (k<0) continue;
                         cone=min(1.f,k/max(.0001f,l.attenuation.y-l.attenuation.z));
                     }
-                    if (!directional && density>0) cone*=exp(-density*dist);
+                    if (density>0 || gridOn) cone*=transmittanceT(VOLA density,point,to,dist,!directional,rng);
                     HIT shadow=INTERSECT(ray(point,to,epsilon,dist));
                     if (shadow.type!=MISS && shadow.primitive_id!=face) continue;
                     float att=directional ? 1.f : max(.001f,l.position.w+dist*(l.direction.w+l.attenuation.w*dist));
@@ -339,5 +457,6 @@ kernel void traceScene(constant Camera &cam [[buffer(0)]],
     }
     pixels[index].color=float4(sum/float(taken),first.distance);
     pixels[index].normal=float4(primaryNormal,float(surface));
+    pixels[index].albedo=float4(primaryAlbedo,0);
 }
 )MSL"

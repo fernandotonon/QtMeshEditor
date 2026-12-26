@@ -58,6 +58,52 @@ double clipTime(double seconds, double offset, double length, bool loop)
     return loop && length > 0 ? std::fmod(local, length) : std::min(local, length);
 }
 
+// look.traceVolume: a box of procedural fBm density on top of traceDensity.
+// Validates every field; fills `grid` when given. Empty object/absent = no grid.
+QString parseTraceVolume(const QJsonValue &value, RenderCore::VolumeGrid *grid)
+{
+    if (value.isUndefined()) return {};
+    if (!value.isObject()) return "Invalid trace volume";
+    const auto v=value.toObject();
+    static const QStringList known{"min","max","resolution","density","frequency","octaves","coverage","seed","fadeEdges"};
+    for (auto it=v.begin();it!=v.end();++it)
+        if (!known.contains(it.key())) return "Unknown trace volume field: "+it.key();
+    float box[2][3];
+    for (int side=0;side<2;++side) {
+        const auto corner=v[side ? "max" : "min"].toArray();
+        if (corner.size()!=3) return "Invalid trace volume box";
+        for (int a=0;a<3;++a) {
+            if (!corner[a].isDouble() || std::abs(corner[a].toDouble())>10000) return "Invalid trace volume box";
+            box[side][a]=float(corner[a].toDouble());
+        }
+    }
+    for (int a=0;a<3;++a) if (!(box[1][a]-box[0][a]>1e-4f)) return "Invalid trace volume box";
+    int res[3]={32,32,32};
+    const auto r=v["resolution"];
+    if (r.isDouble()) res[0]=res[1]=res[2]=r.toInt();
+    else if (r.isArray() && r.toArray().size()==3) for (int a=0;a<3;++a) res[a]=r.toArray()[a].toInt();
+    else if (!r.isUndefined()) return "Invalid trace volume resolution";
+    for (int n:res) if (n<2 || n>RenderCore::VolumeGrid::kMaxResolution) return "Invalid trace volume resolution";
+    auto number=[&](const char *key,double fallback,double lo,double hi,double &out) {
+        out=v[key].toDouble(fallback);
+        return (v[key].isUndefined() || v[key].isDouble()) && out>=lo && out<=hi;
+    };
+    double density,frequency,octaves,coverage,seed;
+    if (!number("density",1,0,20,density) || !number("frequency",2,.05,32,frequency)
+        || !number("octaves",4,1,6,octaves) || !number("coverage",.4,0,.9,coverage)
+        || !number("seed",1,0,1e9,seed)) return "Invalid trace volume setting";
+    if (v.contains("fadeEdges") && !v["fadeEdges"].isBool()) return "Invalid trace volume setting";
+    if (!grid) return {};
+    for (int a=0;a<3;++a) { grid->min[a]=box[0][a]; grid->max[a]=box[1][a]; }
+    grid->nx=res[0]; grid->ny=res[1]; grid->nz=res[2];
+    grid->scale=float(density);
+    RenderCore::VolumeNoise noise;
+    noise.frequency=float(frequency); noise.octaves=int(octaves); noise.coverage=float(coverage);
+    noise.seed=uint32_t(seed); noise.fadeEdges=v["fadeEdges"].toBool(true);
+    RenderCore::fillNoise(*grid,noise);
+    return {};
+}
+
 QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
 {
     if (scene["version"].toInt() != 1) return "Unsupported qmscene version";
@@ -67,10 +113,19 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
         || (look.contains("tracing") && !look["tracing"].isString())) return "Invalid tracing mode";
     if (look.contains("traceBackend") && !QStringList{"auto","cpu","metal","vulkan"}.contains(look["traceBackend"].toString()))
         return "Invalid trace backend";
+    if (look.contains("traceDenoise") && !QStringList{"filter","auto","atrous","oidn","off"}.contains(look["traceDenoise"].toString()))
+        return "Invalid trace denoiser";
     for (auto key : {"raySamples","rayBounces"}) {
         int limit=QString(key)=="raySamples" ? 256 : 8;
         if (look.contains(key) && (look[key].toInt()<1 || look[key].toInt()>limit)) return "Invalid ray budget";
     }
+    if (look.contains("traceScatterSteps") && (!look["traceScatterSteps"].isDouble()
+            || look["traceScatterSteps"].toInt()<1 || look["traceScatterSteps"].toInt()>16))
+        return "Invalid scatter steps";
+    if (look.contains("traceVolumeBounces") && (!look["traceVolumeBounces"].isDouble()
+            || look["traceVolumeBounces"].toInt()<0 || look["traceVolumeBounces"].toInt()>8))
+        return "Invalid volume bounces";
+    if (const auto error=parseTraceVolume(look["traceVolume"],nullptr); !error.isEmpty()) return error;
     const QMap<QString,QPair<double,double>> ranges{
         {"exposure",{-3,3}}, {"warmth",{-1,1}}, {"saturation",{0,2}}, {"bloom",{0,3}},
         {"shadows",{0,1}}, {"occlusion",{0,1}}, {"fog",{0,.3}}, {"traceDensity",{0,1}}, {"aperture",{0,4}},
@@ -1321,6 +1376,10 @@ QString run(int argc, char **argv)
     rays.sampleLights=look["sampleEmitters"].toBool();
     rays.normalMaps=look["traceNormals"].toBool();
     rays.adaptive=look["adaptiveSampling"].toBool();
+    RenderCore::parseDenoiseMethod(look["traceDenoise"].toString("filter").toStdString(),rays.denoiseMethod);
+    rays.scatterSteps=look["traceScatterSteps"].toInt(1);
+    rays.volumeBounces=look["traceVolumeBounces"].toInt(0);
+    if (tracing=="path") parseTraceVolume(look["traceVolume"],&rays.volume);
     if (trace) rays.selectBackend(look["traceBackend"].toString("auto"));
     if (tracing=="path" && !environment.isEmpty())
         rays.setEnvironment(HDREnvironmentManager::getSingleton()->cubemap(),look["fill"].toDouble(.5));
