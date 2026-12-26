@@ -1,0 +1,20 @@
+cmake_minimum_required(VERSION 3.20)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(QtMeshVulkanTrace LANGUAGES CXX)
+endif()
+# Build-time headers and shader compiler only. Vulkan-Hpp loads the driver at runtime.
+find_path(QTMESH_VULKAN_INCLUDE vulkan/vulkan_raii.hpp HINTS "$ENV{VULKAN_SDK}/include" REQUIRED)
+find_program(QTMESH_GLSLANG NAMES glslangValidator glslang HINTS "$ENV{VULKAN_SDK}/bin" REQUIRED)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS TraceKernel.inc)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/TraceKernel.inc" kernel)
+string(REPLACE "R\"MSL(" "#version 460\n#extension GL_EXT_ray_query : require" kernel "${kernel}")
+string(REPLACE ")MSL\"" "" kernel "${kernel}")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/Trace.comp" "${kernel}")
+add_custom_command(OUTPUT TraceSpirv.h
+    COMMAND "${QTMESH_GLSLANG}" -V --target-env vulkan1.2 Trace.comp --vn qtmeshShader -o TraceSpirv.h
+    DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/Trace.comp" VERBATIM)
+add_library(qtmesh_vulkan_trace STATIC VulkanTrace.cpp TraceSpirv.h)
+target_compile_features(qtmesh_vulkan_trace PRIVATE cxx_std_17)
+target_include_directories(qtmesh_vulkan_trace PRIVATE "${QTMESH_VULKAN_INCLUDE}" "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_definitions(qtmesh_vulkan_trace PUBLIC QTMESH_VULKAN_TRACE=1)
+target_link_libraries(qtmesh_vulkan_trace PRIVATE ${CMAKE_DL_LIBS})

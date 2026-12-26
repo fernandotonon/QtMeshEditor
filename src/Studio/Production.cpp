@@ -44,12 +44,17 @@ void MediaProgress::consume(const QByteArray &bytes)
     static const QRegularExpression tilePattern("Wan VAE temporal tile (\\d+)/(\\d+):");
     static const QRegularExpression regionPattern("processing (\\d+) tiles");
     for (const auto &line : lines) {
+        if (cinematic && line.startsWith("QTMESH_TRACE_BACKEND ")) {
+            device=QString::fromUtf8(line.mid(sizeof("QTMESH_TRACE_BACKEND ")-1,100)).trimmed();
+            continue;
+        }
         if ((cinematic || blender) && line.startsWith("QTMESH_FRAME ")) {
             const auto parts = line.split(' ');
             const int frame = parts.value(1).toInt(), total = parts.value(2).toInt();
             if (frame <= lastFrame || frame > total) continue;
             lastFrame = frame;
-            report(QString(cinematic ? "Ogre • frame %1 of %2" : "Blender • frame %1 of %2").arg(frame).arg(total), double(frame) / total);
+            const QString engine=cinematic ? (device.isEmpty() ? QString("Ogre") : "Ogre + "+device) : QString("Blender");
+            report(QString("%1 • frame %2 of %3").arg(engine).arg(frame).arg(total), double(frame) / total);
             continue;
         }
         if (frames && line.startsWith("frame=")) {

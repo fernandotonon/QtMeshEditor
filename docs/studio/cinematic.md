@@ -277,7 +277,7 @@ influence is animated, while cage topology and the target shape stay fixed.
 Authored normals are preserved. Use either lattice or banner wind per actor.
 Vertex morph animation is unsupported on a deformed actor.
 
-### CPU ray tracing
+### Ray tracing
 
 In **Look… → Renderer**, choose **Ogre + ray reflections**, apply, then select
 a reflective actor. Try **Ray reflection** 0.5 and **Ray roughness** 0.04 for
@@ -288,19 +288,36 @@ mirror only needs one ray and is never filtered, whatever the sample count. The 
 | Setting | Scene field | Meaning |
 |---|---|---|
 | Renderer | `look.tracing` | `raster` (default), `reflections` or `path` |
+| Trace device | `look.traceBackend` | `auto` (default), `cpu`, `metal`, or experimental `vulkan` |
+| Adaptive sampling | `look.adaptiveSampling` | Stop at low luminance variance after at least 16 samples. May miss rare highlights |
+| Normal maps | `look.traceNormals` | Apply tangent-space normal maps using the triangle UV basis |
+| Sample emitters | `look.sampleEmitters` | Sample emissive triangles by area and brightness to light diffuse surfaces |
+| Volume density | `look.traceDensity` | 0–1 per scene unit. Single scattering between the camera and surfaces and on secondary hit segments |
+| Scatter distance | actor `scatterDistance` | 0–1 scene units. Single scattering inside closed, single-material meshes |
 | Samples | `look.raySamples` | 1–256 paths per pixel, default 4 |
 | Bounces | `look.rayBounces` | 1–8 secondary hits, default 2 |
 | Ray reflection | actor `rayReflection` | 0–1, default 0. A nonzero value opts the actor into hybrid reflections |
 | Ray roughness | actor `rayRoughness` | 0–1, default 0.15. Zero gives a sharp reflection |
 | Ray emission | actor `rayEmission` | 0–64 multiplier on existing emission in traced light, default 1 |
 
-Both modes require floating-point capture. The CPU takes an Ogre triangle
-snapshot per shutter sample and builds a bounding volume hierarchy. Rays
+Automatic selection tries Metal on supported Macs and otherwise uses CPU.
+Vulkan requires a build with ray queries enabled. Unsupported scene preferences
+remain portable and fall back to CPU. Studio reports the device in render
+progress. The CLI prints `QTMESH_TRACE_BACKEND` on stderr. Set that environment
+variable to override the scene for one run.
+
+All five optional shading and sampling controls above default to off or zero.
+Start with one control at a time. Use path mode to evaluate scattering. Turn
+off post-process fog when judging traced volume density. Very small scatter
+distances relative to mesh size can absorb most of the transmitted light.
+
+Both tracing modes require floating-point capture. The worker takes an Ogre
+triangle snapshot per shutter sample and updates an acceleration structure. Rays
 can hit objects behind the camera. The hybrid mode adds local reflected
 radiance to the existing Ogre image. Reduce the actor's environment
 reflections if both contributions together make the surface too bright.
 
-**CPU path tracing** is experimental. It shades mesh hits with direct lights,
+**Path tracing** is experimental. It shades mesh hits with direct lights,
 shadow rays, stochastic diffuse and glossy bounces, emission and an optional
 HDR environment. Start at low resolution with 16–32 samples. A small
 edge-aware filter reduces sampling noise. The worker still uses Ogre for
@@ -312,8 +329,10 @@ downsampling, so traced edges are antialiased like raster ones.
 
 The tracer handles opaque triangle lists. It approximates material response
 using vertex normals, base color and compatible packed maps. It does not
-reproduce tangent normal maps, transmission, transparency, particle sprites
-or all Blender shader nodes. Volumes are composited separately. Bright small
+reproduce refractive transmission, transparency, particle sprites or all
+Blender shader nodes. Scattering is isotropic and limited to a single event
+per segment. There is no multiple scattering or heterogeneous volume grid.
+The original volumetric post-process remains independent. Bright small
 emitters can cause noise, and the filter can soften fine detail. The full
 mode does not guarantee matching Cycles lighting or convergence. Use the
 hybrid mode for shots that rely on sparks or complex raster materials.

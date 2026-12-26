@@ -12,12 +12,15 @@
 #include <OgreHardwareVertexBuffer.h>
 #include <QImage>
 #include <QJsonObject>
+#include "RenderCore/TraceBackend.h"
+#include <stdexcept>
 #include <atomic>
 #include <array>
 #include <cmath>
 #include <system_error>
 #include <thread>
 #include <map>
+#include <tuple>
 #include <set>
 #include <cstring>
 #include <algorithm>
@@ -49,7 +52,8 @@ class TraceScene {
     struct Material {
         V base,emission;
         float reflectivity,roughness;
-        const Ogre::Image *albedo=nullptr,*packed=nullptr;
+        const Ogre::Image *albedo=nullptr,*packed=nullptr,*normalMap=nullptr;
+        float scatter=0;
     };
     struct Light {
         V color,position,direction;
@@ -167,10 +171,22 @@ class TraceScene {
             }
             auto mat=sub->getMaterial();
             if (!mat || !mat->getNumTechniques() || !mat->getTechnique(0)->getNumPasses()) return false;
+            // One record per (entity, material, UV availability): a closed mesh
+            // split across subentities that share a material stays one solid for
+            // scattering, whose boundary checks compare these indices (CPU and
+            // GPU). Texture maps need UVs, so a UV-less subentity keeps its own.
+            const auto key=std::make_tuple(static_cast<const void*>(mesh),static_cast<const void*>(mat.get()),uv.stride!=0);
+            if (auto known=materialIndex.find(key); known!=materialIndex.end()) {
+                faceMaterials.insert(faceMaterials.end(),count/3,known->second);
+                continue;
+            }
+            materialIndex[key]=uint32_t(materials.size());
             auto *pass=mat->getTechnique(0)->getPass(0);
             Material m{rgb(pass->getDiffuse()),rgb(pass->getSelfIllumination()),
                        float(spec["rayReflection"].toDouble()),float(spec["rayRoughness"].toDouble(.15))};
+            m.scatter=float(spec["scatterDistance"].toDouble());
             if (uv.stride) {
+                if (normalMaps) m.normalMap=texture(pass,"normal_map");
                 m.albedo=texture(pass,"diffuse_map");
                 if (!m.albedo) m.albedo=texture(pass,"albedo");
                 if (pass->getUserObjectBindings().getUserAny("qtme.packedCapture").has_value())
@@ -189,6 +205,34 @@ class TraceScene {
         };
         return rgb(image->getColourAt(coord(uv.x,image->getWidth()),coord(uv.y,image->getHeight()),0));
     }
+    V position(uint32_t id) const { return V(&positions[3*id]); }
+    std::vector<float> cumulative;
+    static float luminance(V c) { return c.dotProduct(V(.2126f,.7152f,.0722f)); }
+
+    // Pick a triangle by emitted power, then a uniform point on its surface.
+    // Diffuse continuation rays omit direct emission when using this estimator.
+    V emitter(V origin,V n,Random &rng) const {
+        const float target=rng.next()*cumulative.back();
+        const auto it=std::upper_bound(cumulative.begin(),cumulative.end(),target);
+        if (it==cumulative.end()) return V::ZERO;
+        const size_t face=it-cumulative.begin();
+        const auto i=indices.data()+face*3;
+        const V a=position(i[0]),e=position(i[1])-a,f=position(i[2])-a;
+        const float u=std::sqrt(rng.next()),v=rng.next();
+        V to=a+(e*(1-v)+f*v)*u-origin;
+        const float dist=to.normalise();
+        const float cosine=n.dotProduct(to);
+        if (dist<=2*eps || cosine<=0) return V::ZERO;
+        Hit blocker;
+        if (tree.intersect(vec(origin),vec(to),eps,dist-eps,blocker,int(face))) return V::ZERO;
+        const auto color=materials[faceMaterials[face]].emission;
+        const float alignment=std::abs(to.dotProduct(e.crossProduct(f).normalisedCopy()));
+        // The surface-to-emitter segment crosses the medium like a lamp's
+        // shadow ray, so it gets the same transmittance.
+        const float transmittance=density>0 ? std::exp(-density*dist) : 1.f;
+        return color*(transmittance*cosine*alignment*cumulative.back()/(3.14159265f*dist*dist*luminance(color)));
+    }
+
     V normalAt(const Hit &hit,V direction) const {
         auto i=indices.data()+hit.face*3;
         V n=vertices[i[0]].normal*(1-hit.u-hit.v)+vertices[i[1]].normal*hit.u+vertices[i[2]].normal*hit.v;
@@ -196,15 +240,66 @@ class TraceScene {
             const auto f=tree.faceNormal(hit.face);
             n=V(f.x,f.y,f.z);
         }
+        const auto *map=materials[faceMaterials[hit.face]].normalMap;
+        if (map) {
+            const auto uv=vertices[i[0]].uv;
+            const auto u=vertices[i[1]].uv-uv,v=vertices[i[2]].uv-uv;
+            const float det=u.x*v.y-u.y*v.x;
+            if (std::abs(det)>1e-8f) {
+                const V e=position(i[1])-position(i[0]),f=position(i[2])-position(i[0]);
+                V t=(e*v.y-f*u.y)/det;
+                t-=n*t.dotProduct(n);
+                if (t.normalise()>eps) {
+                    V b=n.crossProduct(t);
+                    if (b.dotProduct((f*u.x-e*v.x)/det)<0) b=-b;
+                    const V local=texel(map,uv+u*hit.u+v*hit.v)*2-V::UNIT_SCALE;
+                    const V mapped=t*local.x+b*local.y+n*local.z;
+                    if (mapped.squaredLength()>eps) n=mapped.normalisedCopy();
+                }
+            }
+        }
         return direction.dotProduct(n)>0 ? -n : n;
+    }
+
+    // Isotropic single scattering. For a closed solid, require an exit through
+    // the same material before tracing the remaining shadow segment in air.
+    V scattered(V point,int solid,float extinction) const {
+        V value=V::ZERO;
+        for (const auto &l:lights) {
+            V to=l.directional ? -l.direction : l.position-point;
+            const float dist=l.directional ? 1e7f : to.normalise();
+            if (!l.directional && (dist>l.range || dist<eps)) continue;
+            float cone=1;
+            if (l.outer>=-1)
+                cone=std::clamp((-to.dotProduct(l.direction)-l.outer)/std::max(.0001f,l.inner-l.outer),0.f,1.f);
+            if (!cone) continue;
+            Hit boundary;
+            float inside=0;
+            if (solid>=0) {
+                if (!tree.intersect(vec(point),vec(to),eps,dist,boundary)
+                    || int(faceMaterials[boundary.face])!=solid) continue;
+                inside=boundary.t;
+            }
+            if (tree.intersect(vec(point),vec(to),inside+eps,dist,boundary)) continue;
+            const float att=l.directional ? 1.f : std::max(.001f,l.constant+dist*(l.linear+l.quadratic*dist));
+            const float air=l.directional ? 0.f : dist-inside;
+            value+=l.color*(cone*std::exp(-extinction*inside-density*air)/(12.5663706f*att));
+        }
+        return value;
     }
 
     // Lambertian next-event estimation and stochastic glossy/diffuse paths.
     V radiance(V origin,V dir,Hit hit,int depth,Random &rng) const {
         V throughput=V::UNIT_SCALE,result=V::ZERO;
+        bool addEmission=true;
         for (int d=0;d<depth;++d) {
             const Material &m=materials[faceMaterials[hit.face]];
             const V n=normalAt(hit,dir);
+            if (density>0) {
+                const float t=-std::log(1-rng.next())/density;
+                if (t<hit.t) result+=throughput*scattered(origin+dir*t,-1,0);
+                throughput*=std::exp(-density*hit.t);
+            }
             origin+=dir*hit.t+n*eps;
             auto i=indices.data()+hit.face*3;
             const auto uv=vertices[i[0]].uv*(1-hit.u-hit.v)+vertices[i[1]].uv*hit.u+vertices[i[2]].uv*hit.v;
@@ -215,12 +310,27 @@ class TraceScene {
             }
             const auto mr=m.packed ? texel(m.packed,uv) : V(0,m.roughness,0);
             const float glossy=std::clamp(std::max(m.reflectivity,.04f+.96f*mr.z),0.f,1.f);
-            const V diffuse=base*(1-glossy);
+            V diffuse=base*(1-glossy);
+            float diffuseWeight=1;  // a solid exit also halves diffuse continuation
+            if (m.scatter>0) {
+                Hit exit;
+                const V start=origin-n*(2*eps);
+                if (tree.intersect(vec(start),vec(dir),eps,1e7f,exit,hit.face)
+                    && faceMaterials[exit.face]==faceMaterials[hit.face]) {
+                    const float t=-std::log(1-rng.next())*m.scatter;
+                    if (t<exit.t) result+=throughput*diffuse*scattered(start+dir*t,int(faceMaterials[hit.face]),1/m.scatter)*.5f;
+                    diffuse*=.5f;
+                    diffuseWeight=.5f;
+                }
+            }
             const float rough=m.reflectivity>0 ? m.roughness : mr.y;
             const float alpha=std::max(.03f,rough*rough);
             const V f0=V::UNIT_SCALE*(.04f*(1-mr.z))+base*mr.z;
             const float nv=std::max(.001f,-n.dotProduct(dir));
-            result+=throughput*m.emission;
+            if (addEmission) result+=throughput*m.emission;
+            addEmission=true;
+            if (!cumulative.empty() && glossy<1 && d+1<depth)
+                result+=throughput*diffuse*emitter(origin,n,rng);
             for (const auto &l:lights) {
                 V to=l.directional ? -l.direction : l.position-origin;
                 const float distance=l.directional ? 1e7f : to.normalise();
@@ -231,6 +341,7 @@ class TraceScene {
                     if (alignment<l.outer) continue;
                     cone=std::min(1.f,(alignment-l.outer)/std::max(.0001f,l.inner-l.outer));
                 }
+                if (!l.directional && density>0) cone*=std::exp(-density*distance);
                 const float cosine=n.dotProduct(to);
                 if (cosine<=0) continue;
                 Hit blocker;
@@ -254,8 +365,9 @@ class TraceScene {
                 if (dir.dotProduct(n)<=0) break;
                 throughput=throughput*(V::UNIT_SCALE*(1-mr.z)+base*mr.z);
             } else {
+                addEmission=cumulative.empty();
                 dir=rng.lobe(n,1);
-                throughput=throughput*base;
+                throughput=throughput*base*diffuseWeight;
             }
             const int previous=hit.face;
             if (!tree.intersect(vec(origin),vec(dir),eps,1e7f,hit,previous)) {
@@ -270,6 +382,7 @@ class TraceScene {
     // bind pose, and Ogre recomputes the software copy lazily per frame. Ask for
     // software animation once and refresh it so the snapshot reads this pose.
     std::set<Ogre::Entity*> softwareAnimated;
+    std::map<std::tuple<const void*,const void*,bool>,uint32_t> materialIndex;
     void refreshAnimation(Ogre::Entity *entity) {
         auto *states=entity->getAllAnimationStates();
         if (!states || !(entity->hasSkeleton() || entity->getMesh()->hasVertexAnimation())) return;
@@ -277,7 +390,91 @@ class TraceScene {
         states->_notifyDirty();
         entity->_updateAnimation();
     }
+    std::unique_ptr<RenderCore::Backend> accelerator;
+    RenderCore::Scene gpu;
+    std::map<const Ogre::Image*,RenderCore::UInt4> offsets;
+
+    RenderCore::UInt4 atlas(const Ogre::Image *image) {
+        if (!image) return {};
+        auto existing=offsets.find(image);
+        if (existing!=offsets.end()) return existing->second;
+        const uint32_t w=image->getWidth(),h=image->getHeight();
+        const size_t start=gpu.texels.size(),end=start+size_t(w)*h;
+        if (end>128*1024*1024 || !w || !h) throw std::runtime_error("Unsupported texture atlas size");
+        gpu.texels.resize(end);
+        Ogre::PixelUtil::bulkPixelConversion(image->getPixelBox(),
+            Ogre::PixelBox(w,h,1,Ogre::PF_BYTE_RGBA,gpu.texels.data()+start));
+        return offsets[image]={uint32_t(start),w,h,0};
+    }
+
+    RenderCore::Status dispatch(const ModelTurntableRenderer::CameraShot &eye,float pixel,
+                                int w,int h,bool full,int samples,int depth,
+                                const std::function<bool()> &cancelled,std::vector<Sample> &film) {
+        using namespace RenderCore;
+        auto pack=[](V v,float a) { return Float4{v.x,v.y,v.z,a}; };
+        gpu.vertices.clear();
+        gpu.vertices.reserve(indices.size());
+        for (size_t i:indices)
+            gpu.vertices.push_back({positions[3*i],positions[3*i+1],positions[3*i+2],0});
+        // The fourth position component is ignored by triangle intersection.
+        for (size_t i=0;i<cumulative.size();++i) gpu.vertices[3*i].w=cumulative[i];
+        gpu.normalsUV.clear();
+        for (auto &v:vertices) {
+            gpu.normalsUV.push_back(pack(v.normal,0));
+            gpu.normalsUV.push_back({v.uv.x,v.uv.y,0,0});
+        }
+        gpu.triangles.clear();
+        for (size_t i=0;i<indices.size();i+=3)
+            gpu.triangles.push_back({indices[i],indices[i+1],indices[i+2],faceMaterials[i/3]});
+        gpu.surfaces.clear();
+        for (auto &m:materials)
+            gpu.surfaces.push_back({pack(m.base,m.reflectivity),pack(m.emission,m.roughness),
+                                    atlas(m.albedo),atlas(m.packed),atlas(m.normalMap),{m.scatter,0,0,0}});
+        gpu.lights.clear();
+        for (auto &l:lights)
+            gpu.lights.push_back({pack(l.color,l.range),pack(l.position,l.constant),pack(l.direction,l.linear),
+                                  {l.directional?1.f:0.f,l.inner,l.outer,l.quadratic}});
+        const uint32_t width=hdr.getWidth();
+        if (width && gpu.environment.empty()) {
+            if (width>2048) throw std::runtime_error("Environment exceeds GPU atlas budget");
+            gpu.environment.reserve(6ull*width*width);
+            for (auto &face:faces) for (unsigned y=0;y<width;++y) for (unsigned x=0;x<width;++x)
+                gpu.environment.push_back(pack(rgb(face.getColourAt(x,y,0)),0));
+        }
+        RenderCore::Camera camera{pack(eye.position,eye.nearClip),
+            pack(eye.orientation*V::NEGATIVE_UNIT_Z,eye.farClip),pack(eye.orientation*V::UNIT_X,pixel),
+            pack(eye.orientation*V::UNIT_Y,float(cumulative.size())),pack(sky,skyScale),
+            {uint32_t(w),uint32_t(h),uint32_t(samples),uint32_t(depth)},
+            {(full?1u:0u)|(adaptive?2u:0u),uint32_t(lights.size()),0,width},{density,0,0,0}};
+        std::vector<Pixel> output;
+        std::string reason;
+        auto status=accelerator->trace(gpu,camera,output,cancelled,reason);
+        if (status==Status::Cancelled) return status;
+        if (status!=Status::Success || output.size()!=film.size()) throw std::runtime_error(reason);
+        for (size_t i=0;i<film.size();++i) {
+            auto c=output[i].colorDistance,n=output[i].normalSurface;
+            if (!std::isfinite(c.x+c.y+c.z+c.w+n.x+n.y+n.z+n.w) || n.w< -1 || n.w>=materials.size())
+                throw std::runtime_error("Invalid GPU sample");
+            // Same rule as the kernel's sample count: a one-bounce zero-roughness
+            // mirror is a single deterministic ray and must stay unfiltered.
+            const bool mirror=n.w>=0 && !full && materials[size_t(n.w)].roughness<=.001f && depth==1;
+            film[i]={{c.x,c.y,c.z},{n.x,n.y,n.z},c.w,int(n.w),!mirror && samples>1};
+        }
+        return status;
+    }
+    void buildTree() {
+        tree.build(positions.data(),int(vertices.size()),indices.data(),int(indices.size()));
+    }
 public:
+    float density=0;
+    bool adaptive=false,normalMaps=false,sampleLights=false;
+    void selectBackend(QString choice) {
+        const QString overrideName=qEnvironmentVariable("QTMESH_TRACE_BACKEND");
+        if (!overrideName.isEmpty()) choice=overrideName;
+        std::string reason;
+        accelerator=RenderCore::openBackend(choice.toStdString(),reason);
+        fprintf(stderr,"QTMESH_TRACE_BACKEND %s %s\n",accelerator?accelerator->name().c_str():"cpu",reason.c_str());
+    }
     void setEnvironment(const Ogre::TexturePtr &cube,float intensity) {
         if (!cube || cube->getNumFaces()!=6) return;
         cube->convertToImage(hdr);
@@ -288,13 +485,28 @@ public:
     template<class Actors>
     bool snapshot(const Actors &actors,Ogre::SceneManager *sm) {
         vertices.clear(); positions.clear(); indices.clear(); faceMaterials.clear(); materials.clear(); lights.clear();
+        materialIndex.clear();
         for (const auto &a:actors) for (auto *entity:a.meshes) {
             if (!entity->isVisible()) continue;
             refreshAnimation(entity);
             if (!addMesh(entity,a.spec)) return false;
         }
         if (indices.empty()) return false;
-        tree.build(positions.data(),int(vertices.size()),indices.data(),int(indices.size()));
+        cumulative.clear();
+        if (sampleLights) {
+            float total=0;
+            for (size_t face=0;face<faceMaterials.size();++face) {
+                const float power=luminance(materials[faceMaterials[face]].emission);
+                if (power>0) {
+                    auto i=indices.data()+face*3;
+                    V a=position(i[0]);
+                    total+=.5f*power*(position(i[1])-a).crossProduct(position(i[2])-a).length();
+                }
+                cumulative.push_back(total);
+            }
+            if (!(total>0) || !std::isfinite(total)) cumulative.clear();
+        }
+        if (!accelerator) buildTree();
         sky=rgb(sm->getAmbientLight());
         for (auto &item:sm->getMovableObjects("Light")) {
             auto *l=static_cast<Ogre::Light*>(item.second);
@@ -310,53 +522,79 @@ public:
     }
 
     bool render(QImage &frame,const ModelTurntableRenderer::CameraShot &eye,bool full,int samples,int depth,
-                const std::function<bool()> &cancelled) const {
+                const std::function<bool()> &cancelled) {
         const int w=frame.width(),h=frame.height(),stride=int(frame.bytesPerLine()/sizeof(float));
         auto *pixels=reinterpret_cast<float*>(frame.bits());
         const float pixel=2*std::tan(Ogre::Degree(eye.fovYDegrees*.5f).valueRadians())/h;
         std::vector<Sample> film(size_t(w)*h);
-        std::atomic<int> nextRow{0};
-        std::atomic<bool> stop{false};
-        auto work=[&] {
-            while (!stop) {
-                const int y=nextRow++;
-                if (y>=h) break;
-                if (y%16==0 && cancelled()) { stop=true; break; }
-                for (int x=0;x<w;++x) {
-                    V dir=eye.orientation*V((x+.5f-w*.5f)*pixel,(h*.5f-y-.5f)*pixel,-1);
-                    const float scale=dir.normalise();
-                    Hit hit;
-                    if (!tree.intersect(vec(eye.position),vec(dir),eye.nearClip*scale,eye.farClip*scale,hit)) continue;
-                    const auto &m=materials[faceMaterials[hit.face]];
-                    if (!full && m.reflectivity<=0) continue;
-                    Random rng{(uint32_t(y*w+x)+1)*2654435761u};
-                    V value=V::ZERO;
-                    const auto n=normalAt(hit,dir);
-                    const V mirror=dir.reflect(n), start=eye.position+dir*hit.t+n*eps;
-                    const int count=!full && m.roughness<=.001f && depth==1 ? 1 : samples;
-                    for (int s=0;s<count;++s) {
-                        if (full) value+=radiance(eye.position,dir,hit,depth+1,rng);
-                        else {
-                            const V r=m.roughness<=.001f ? mirror : rng.lobe(mirror,2.f/(m.roughness*m.roughness)-1);
-                            Hit reflected;
-                            if (r.dotProduct(n)>0 && tree.intersect(vec(start),vec(r),eps,1e7f,reflected,hit.face))
-                                value+=radiance(start,r,reflected,depth,rng)*m.reflectivity;
-                        }
-                    }
-                    film[y*w+x]={value/float(count),n,hit.t,int(faceMaterials[hit.face]),count>1};
-                }
+        if (accelerator) {
+            try {
+                if (dispatch(eye,pixel,w,h,full,samples,depth,cancelled,film)==RenderCore::Status::Cancelled)
+                    return false;
+            } catch (const std::exception &e) {
+                fprintf(stderr,"QTMESH_TRACE_BACKEND cpu fallback: %s\n",e.what());
+                accelerator.reset();
+                gpu={};
+                offsets.clear();
+                std::fill(film.begin(),film.end(),Sample{});
+                buildTree();
             }
-        };
-        std::vector<std::thread> workers;
-        const unsigned threads=std::clamp(std::thread::hardware_concurrency(),1u,12u);
-        try {
-            for (unsigned i=1;i<threads;++i) workers.emplace_back(work);
-        } catch (const std::system_error &) {
-            // Continue with the available workers on resource-constrained hosts.
         }
-        work();
-        for (auto &t:workers) t.join();
-        if (stop) return false;
+        if (!accelerator) {
+            std::atomic<int> nextRow{0};
+            std::atomic<bool> stop{false};
+            auto work=[&] {
+                while (!stop) {
+                    const int y=nextRow++;
+                    if (y>=h) break;
+                    if (y%16==0 && cancelled()) { stop=true; break; }
+                    for (int x=0;x<w;++x) {
+                        V dir=eye.orientation*V((x+.5f-w*.5f)*pixel,(h*.5f-y-.5f)*pixel,-1);
+                        const float scale=dir.normalise();
+                        Hit hit;
+                        if (!tree.intersect(vec(eye.position),vec(dir),eye.nearClip*scale,eye.farClip*scale,hit)) continue;
+                        const auto &m=materials[faceMaterials[hit.face]];
+                        if (!full && m.reflectivity<=0) continue;
+                        Random rng{(uint32_t(y*w+x)+1)*2654435761u};
+                        V value=V::ZERO;
+                        const auto n=normalAt(hit,dir);
+                        const V mirror=dir.reflect(n), start=eye.position+dir*hit.t+n*eps;
+                        const int count=!full && m.roughness<=.001f && depth==1 ? 1 : samples;
+                        float mean=0,variance=0;
+                        int taken=0;
+                        for (int s=0;s<count;++s) {
+                            const V before=value;
+                            if (full) value+=radiance(eye.position,dir,hit,depth+1,rng);
+                            else {
+                                const V r=m.roughness<=.001f ? mirror : rng.lobe(mirror,2.f/(m.roughness*m.roughness)-1);
+                                Hit reflected;
+                                if (r.dotProduct(n)>0 && tree.intersect(vec(start),vec(r),eps,1e7f,reflected,hit.face))
+                                    value+=radiance(start,r,reflected,depth,rng)*m.reflectivity;
+                            }
+                            ++taken;
+                            if (adaptive) {
+                                const float delta=(value-before).dotProduct(V(.2126f,.7152f,.0722f))-mean;
+                                mean+=delta/taken;
+                                variance+=delta*delta*(taken-1)/taken;
+                                const float tolerance=.002f+.02f*mean;
+                                if (taken>=16 && variance<tolerance*tolerance*taken*(taken-1)) break;
+                            }
+                        }
+                        film[y*w+x]={value/float(taken),n,hit.t,int(faceMaterials[hit.face]),count>1};
+                    }
+                }
+            };
+            std::vector<std::thread> workers;
+            const unsigned threads=std::clamp(std::thread::hardware_concurrency(),1u,12u);
+            try {
+                for (unsigned i=1;i<threads;++i) workers.emplace_back(work);
+            } catch (const std::system_error &) {
+                // Continue with the available workers on resource-constrained hosts.
+            }
+            work();
+            for (auto &t:workers) t.join();
+            if (stop) return false;
+        }
         // A small joint bilateral filter reduces noise without mixing adjacent
         // objects or smearing the raster pass. Preserve one-ray mirror detail:
         // a deterministic mirror has no noise, filtering would only blur it.

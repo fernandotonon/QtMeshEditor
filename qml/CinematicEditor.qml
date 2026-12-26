@@ -25,7 +25,83 @@ Window {
     title: (dirty ? "* " : "") + qsTr("QtMesh Cinematic") + (file.toString() ? " · " + file : "")
     width: 1030; height: 730
     minimumWidth: 810; minimumHeight: 590
-    SystemPalette { id: colors }
+    EditorPalette { id: colors }
+    // The look matches QtMesh Studio (qml/Studio/StudioWorkspace.qml): accent
+    // buttons, titled panels, themed fields and combo boxes.
+    component ActionButton: EditorButton {
+        focusPolicy: Qt.StrongFocus
+        accent: true
+    }
+    component TextLabel: Label {
+        textFormat: Text.PlainText
+        color: colors.text
+        font.pixelSize: 12
+    }
+    component Caption: TextLabel {
+        Layout.fillWidth: true
+        elide: Text.ElideRight
+    }
+    component Heading: Caption {
+        font.bold: true
+        font.pixelSize: 14
+        Layout.topMargin: 4
+    }
+    component Field: TextField {
+        Layout.minimumWidth: 0
+        implicitHeight: 29
+        selectByMouse: true
+        color: colors.text
+        placeholderTextColor: colors.placeholderText
+        background: Rectangle { color: colors.base; radius: 4; border.color: parent.activeFocus ? colors.accent : colors.mid }
+    }
+    component ValueSlider: Slider {
+        id: control
+        implicitHeight: 24
+        implicitWidth: 200
+        background: Rectangle {
+            x: control.leftPadding
+            y: control.topPadding + (control.availableHeight - height) / 2
+            width: control.availableWidth
+            height: 4
+            radius: 2
+            color: colors.mid
+            Rectangle {
+                width: control.visualPosition * parent.width
+                height: parent.height
+                radius: 2
+                color: control.enabled ? colors.accent : colors.placeholderText
+            }
+        }
+        handle: Rectangle {
+            x: control.leftPadding + control.visualPosition * (control.availableWidth - width)
+            y: control.topPadding + (control.availableHeight - height) / 2
+            width: 14; height: 14; radius: 7
+            color: control.pressed ? colors.light : colors.base
+            border.color: control.enabled ? colors.accent : colors.mid
+            border.width: 2
+        }
+    }
+    component Panel: Rectangle {
+        color: colors.alternateBase
+        radius: 6
+        border.color: colors.mid
+        clip: true
+    }
+    component Side: Panel {
+        default property alias controls: content.data
+        ScrollView {
+            anchors.fill: parent
+            anchors.margins: 10
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ColumnLayout {
+                id: content
+                width: parent.width
+                spacing: 7
+            }
+        }
+    }
     color: colors.window
     Component.onCompleted: if (initialFile.toString()) load(initialFile)
     onClosing: event => {
@@ -71,24 +147,24 @@ Window {
                 width: lookScroll.availableWidth - 14
                 spacing: 6
                 RowLayout {
-                    Label { text: qsTr("Presets"); font.bold: true }
-                    Button {
+                    TextLabel { text: qsTr("Presets"); font.bold: true }
+                    ActionButton {
                         text: qsTr("Clean")
                         onClicked: looks.draft = {}
                     }
-                    Button {
+                    ActionButton {
                         text: qsTr("Daylight")
                         onClicked: looks.draft = {environment:"overcast_outdoor.hdr", curve:"Reinhard",
                             fill:0.45, exposure:0.35, occlusion:0.65, shadows:0.4, fog:0.008, bloom:0.25}
                     }
-                    Button {
+                    ActionButton {
                         text: qsTr("Firelight")
                         objectName: "lookFirelight"
                         onClicked: looks.draft = {environment:"sunset_outdoor.hdr", curve:"ACES",
                             fill:0.55, exposure:0.18, warmth:0.52, saturation:1.13, bloom:0.85, fog:0.016,
                             aperture:1.3, occlusion:0.84, shadows:0.42}
                     }
-                    Button {
+                    ActionButton {
                         text: qsTr("Cinematic")
                         onClicked: looks.draft = {environment:"sunset_outdoor.hdr", curve:"ACES",
                             hdr:true, linearLight:true, ambientFill:true, contrast:1.08,
@@ -98,7 +174,7 @@ Window {
                     }
                 }
                 RowLayout {
-                    Label { text: qsTr("HDR environment") }
+                    TextLabel { text: qsTr("HDR environment") }
                     ThemedComboBox {
                         Layout.fillWidth: true
                         readonly property var files: ["","studio_neutral.hdr","overcast_outdoor.hdr",
@@ -117,13 +193,13 @@ Window {
                     }
                 }
                 RowLayout {
-                    Label { text: qsTr("Renderer") }
+                    TextLabel { text: qsTr("Renderer") }
                     ThemedComboBox {
                         id: renderMode
                         objectName: "cinematicTraceMode"
                         Layout.fillWidth: true
                         readonly property var modes: ["raster","reflections","path"]
-                        model: [qsTr("Ogre"),qsTr("Ogre + ray reflections"),qsTr("CPU path tracing · experimental")]
+                        model: [qsTr("Ogre"),qsTr("Ogre + ray reflections"),qsTr("Path tracing · experimental")]
                         currentIndex: modes.indexOf(looks.draft.tracing ?? "raster")
                         onActivated: i => looks.change(i===0 ? {tracing:"raster"} :
                             {tracing:modes[i],hdr:true,linearLight:true})
@@ -131,26 +207,68 @@ Window {
                 }
                 RowLayout {
                     visible: renderMode.currentIndex>0
-                    Label { text: qsTr("Samples") }
+                    TextLabel { text: qsTr("Trace device") }
+                    ThemedComboBox {
+                        objectName: "cinematicTraceDevice"
+                        Layout.fillWidth: true
+                        readonly property var devices: ["auto","cpu","metal","vulkan"]
+                        model: [qsTr("Automatic"), qsTr("CPU"), qsTr("Metal (macOS)"), qsTr("Vulkan (experimental)")]
+                        currentIndex: devices.indexOf(looks.draft.traceBackend ?? "auto")
+                        onActivated: i => looks.change({traceBackend:devices[i]})
+                    }
+                }
+                RowLayout {
+                    visible: renderMode.currentIndex>0
+                    TextLabel { text: qsTr("Samples") }
                     SpinBox {
                         from: 1; to: 256; editable: true
                         value: looks.draft.raySamples ?? 4
                         onValueModified: looks.change({raySamples:value})
                     }
-                    Label { text: qsTr("Bounces") }
+                    TextLabel { text: qsTr("Bounces") }
                     SpinBox {
                         from: 1; to: 8; editable: true
                         value: looks.draft.rayBounces ?? 2
                         onValueModified: looks.change({rayBounces:value})
                     }
                 }
-                Label {
+                RowLayout {
+                    visible: renderMode.currentIndex>0
+                    CheckBox {
+                        text: qsTr("Normal maps")
+                        checked: looks.draft.traceNormals ?? false
+                        onClicked: looks.change({traceNormals:checked})
+                    }
+                    CheckBox {
+                        text: qsTr("Sample emitters")
+                        checked: looks.draft.sampleEmitters ?? false
+                        onClicked: looks.change({sampleEmitters:checked})
+                    }
+                }
+                RowLayout {
+                    visible: renderMode.currentIndex===2
+                    TextLabel { text: qsTr("Volume density") }
+                    ValueSlider {
+                        Layout.fillWidth: true
+                        from: 0; to: 1; stepSize: .001
+                        value: looks.draft.traceDensity ?? 0
+                        onMoved: looks.change({traceDensity:value})
+                    }
+                    TextLabel { text: (looks.draft.traceDensity ?? 0).toFixed(3) }
+                }
+                CheckBox {
+                    visible: renderMode.currentIndex>0 && (looks.draft.raySamples ?? 4)>16
+                    text: qsTr("Adaptive sampling")
+                    checked: looks.draft.adaptiveSampling ?? false
+                    onClicked: looks.change({adaptiveSampling:checked})
+                }
+                TextLabel {
                     visible: renderMode.currentIndex>0
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     text: renderMode.currentIndex===1 ?
                           qsTr("Set Ray reflection on each reflective actor. Start with one bounce.") :
-                          qsTr("CPU rendering can be slow. Particle sprites and transparent materials are not traced.")
+                          qsTr("Unavailable devices fall back to CPU. Particle sprites and transparent materials are not traced.")
                 }
                 RowLayout {
                     CheckBox {
@@ -166,7 +284,7 @@ Window {
                         checked: looks.draft.linearLight ?? false
                         onClicked: looks.change({linearLight:checked, hdr:checked || !!looks.draft.hdr, contrast:checked ? looks.draft.contrast : 1, bounce:checked ? looks.draft.bounce : 0})
                     }
-                    Label { text: qsTr("Tone curve") }
+                    TextLabel { text: qsTr("Tone curve") }
                     ThemedComboBox {
                         model: ["Off","ACES","AgX","Reinhard"]
                         currentIndex: model.indexOf(looks.draft.curve ?? "Off")
@@ -194,8 +312,8 @@ Window {
                         Layout.fillWidth: true
                         enabled: ["contrast","bounce"].includes(modelData[0]) ? !!looks.draft.linearLight :
                                  !["fill","reflections"].includes(modelData[0]) || !!looks.draft.environment
-                        Label { text: modelData[1]; Layout.preferredWidth: 170 }
-                        Slider {
+                        TextLabel { text: modelData[1]; Layout.preferredWidth: 170 }
+                        ValueSlider {
                             id: amount
                             Layout.fillWidth: true
                             from: modelData[2]; to: modelData[3]
@@ -203,7 +321,7 @@ Window {
                             value: looks.draft[modelData[0]] ?? modelData[4]
                             onMoved: looks.change({[modelData[0]]:Number(value.toFixed(3))})
                         }
-                        Label {
+                        TextLabel {
                             Layout.preferredWidth: 58
                             text: amount.value.toFixed(modelData[0] === "fog" ? 3 : 2)
                         }
@@ -211,8 +329,8 @@ Window {
                 }
                 RowLayout {
                     enabled: (looks.draft.shadows ?? 0) > 0
-                    Label { text: qsTr("Shadow key angle"); Layout.preferredWidth: 170 }
-                    Slider {
+                    TextLabel { text: qsTr("Shadow key angle"); Layout.preferredWidth: 170 }
+                    ValueSlider {
                         id: keyAngle
                         Layout.fillWidth: true
                         from: -180; to: 180; stepSize: 1
@@ -220,10 +338,10 @@ Window {
                         value: Math.atan2(axis[0],axis[2]) * 180 / Math.PI
                         onMoved: looks.setKey(value)
                     }
-                    Label { Layout.preferredWidth: 58; text: Math.round(keyAngle.value) + "°" }
+                    TextLabel { Layout.preferredWidth: 58; text: Math.round(keyAngle.value) + "°" }
                 }
                 RowLayout {
-                    Label { text: qsTr("Focus distance") }
+                    TextLabel { text: qsTr("Focus distance") }
                     SpinBox {
                         from: 0; to: 1000000; editable: true
                         value: Math.round((looks.draft.focus ?? 0)*100)
@@ -232,14 +350,14 @@ Window {
                         validator: DoubleValidator { bottom: 0; top: 10000; decimals: 2; locale: "C" }
                         onValueModified: looks.change({focus:value/100})
                     }
-                    Label { text: qsTr("0 follows the camera target") }
+                    TextLabel { text: qsTr("0 follows the camera target") }
                 }
                 CheckBox {
                     text: qsTr("Volumetric fire and smoke")
                     checked: looks.draft.volumes ?? false
                     onClicked: looks.change({volumes:checked})
                 }
-                Label {
+                TextLabel {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     text: qsTr("Apply previews the current frame. Shadows add a pass per animated light. Motion blur uses three samples per frame.")
@@ -344,62 +462,62 @@ Window {
             root.render()
         }
         contentItem: ColumnLayout {
-            Label {
+            TextLabel {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 text: cage.grid ? qsTr("Custom cage · mesh space") :
                       qsTr("Chest expansion · use a black mask over rigid armor and white over flexible areas.")
             }
             RowLayout {
-                Button { text: qsTr("Import cage…"); onClicked: cageFile.open() }
-                Button {
+                ActionButton { text: qsTr("Import cage…"); onClicked: cageFile.open() }
+                ActionButton {
                     enabled: !!cage.grid
                     text: qsTr("Use chest preset")
                     onClicked: { cage.grid=null; cage.message="" }
                 }
             }
-            Label { visible: !!cage.message; text: cage.message; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+            TextLabel { visible: !!cage.message; text: cage.message; wrapMode: Text.WordWrap; Layout.fillWidth: true }
             GridLayout {
                 columns: 3
                 Layout.fillWidth: true
-                Label { text: qsTr("Strength") }
-                Slider { id: influence; Layout.fillWidth: true; from: 0; to: 1; stepSize: .01 }
-                Label { text: Math.round(influence.value*100)+"%" }
-                Label { text: qsTr("Breaths / sec") }
-                Slider { id: speed; Layout.fillWidth: true; from: 0; to: 5; stepSize: .01 }
-                Label { text: speed.value.toFixed(2) }
-                Label { text: qsTr("Phase") }
-                Slider { id: phase; Layout.fillWidth: true; from: 0; to: 360; stepSize: 1 }
-                Label { text: Math.round(phase.value)+"°" }
+                TextLabel { text: qsTr("Strength") }
+                ValueSlider { id: influence; Layout.fillWidth: true; from: 0; to: 1; stepSize: .01 }
+                TextLabel { text: Math.round(influence.value*100)+"%" }
+                TextLabel { text: qsTr("Breaths / sec") }
+                ValueSlider { id: speed; Layout.fillWidth: true; from: 0; to: 5; stepSize: .01 }
+                TextLabel { text: speed.value.toFixed(2) }
+                TextLabel { text: qsTr("Phase") }
+                ValueSlider { id: phase; Layout.fillWidth: true; from: 0; to: 360; stepSize: 1 }
+                TextLabel { text: Math.round(phase.value)+"°" }
             }
             RowLayout {
-                Button { text: qsTr("Mask…"); onClicked: latticePicker.open() }
-                Label {
+                ActionButton { text: qsTr("Mask…"); onClicked: latticePicker.open() }
+                TextLabel {
                     Layout.fillWidth: true
                     elide: Text.ElideMiddle
                     text: cage.maskPath.split("/").pop() || qsTr("No mask")
                 }
-                Button { text: qsTr("Clear"); enabled: !!cage.maskPath; onClicked: cage.maskPath="" }
+                ActionButton { text: qsTr("Clear"); enabled: !!cage.maskPath; onClicked: cage.maskPath="" }
             }
-            Label {
+            TextLabel {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 text: cage.keys.length ? qsTr("Keyframes override breathing. Remove all keys to resume the cycle.") :
                                         qsTr("Apply for a breathing cycle, or set two strength keys to animate manually.")
             }
             RowLayout {
-                Button { text: qsTr("Apply"); onClicked: cage.applyKeys(cage.keys) }
-                Button {
+                ActionButton { text: qsTr("Apply"); onClicked: cage.applyKeys(cage.keys) }
+                ActionButton {
                     text: qsTr("Key strength")
                     onClicked: cage.applyKeys(root.atFrame(cage.keys,{strength:influence.value}))
                 }
-                Button {
+                ActionButton {
                     text: qsTr("Delete key")
                     enabled: cage.keys.some(k=>k.frame===frame.value)
                     onClicked: cage.applyKeys(root.atFrame(cage.keys,null))
                 }
             }
-            Button {
+            ActionButton {
                 text: qsTr("Remove lattice")
                 enabled: !!root.actor.lattice
                 onClicked: {
@@ -443,22 +561,22 @@ Window {
         }
         contentItem: GridLayout {
             columns: 2
-            Label {
+            TextLabel {
                 Layout.columnSpan: 2
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 text: qsTr("Angles in degrees relative to the animation. Requires a Head bone.")
             }
-            Label { text: qsTr("Turn (yaw)") }
+            TextLabel { text: qsTr("Turn (yaw)") }
             SpinBox { id: yawAngle; from: -180; to: 180; editable: true }
-            Label { text: qsTr("Nod (pitch)") }
+            TextLabel { text: qsTr("Nod (pitch)") }
             SpinBox { id: pitchAngle; from: -180; to: 180; editable: true }
-            Label { text: qsTr("Tilt (roll)") }
+            TextLabel { text: qsTr("Tilt (roll)") }
             SpinBox { id: rollAngle; from: -180; to: 180; editable: true }
-            Label { text: qsTr("Spine twist") }
+            TextLabel { text: qsTr("Spine twist") }
             SpinBox { id: spineAngle; from: -180; to: 180; editable: true }
-            Label { text: qsTr("Breathing (whole shot)") }
-            Slider {
+            TextLabel { text: qsTr("Breathing (whole shot)") }
+            ValueSlider {
                 id: breath
                 from: 0; to: 5; stepSize: 0.1
                 ToolTip.visible: pressed || hovered
@@ -481,20 +599,20 @@ Window {
         }
         onOpened: refreshFields()
         contentItem: ColumnLayout {
-            ComboBox {
+            ThemedComboBox {
                 Layout.fillWidth: true
                 model: (root.scene.lightTracks ?? []).map((k,i)=>qsTr("Light %1").arg(i+1))
                     .concat((root.scene.lightTracks?.length ?? 0)<4 ? [qsTr("New light")] : [])
                 currentIndex: root.lamp
                 onActivated: i=>{root.lamp=i; lampEditor.refreshFields()}
             }
-            Label { text: qsTr("Direction to light · X, Y above horizon, Z") }
-            TextField { id: sun; Layout.fillWidth: true }
-            Label { text: qsTr("RGB intensity · 0 to 32 per channel") }
-            TextField { id: intensity; Layout.fillWidth: true }
-            Label { id: warning; Layout.fillWidth: true; wrapMode: Text.Wrap }
+            TextLabel { text: qsTr("Direction to light · X, Y above horizon, Z") }
+            Field { id: sun; Layout.fillWidth: true }
+            TextLabel { text: qsTr("RGB intensity · 0 to 32 per channel") }
+            Field { id: intensity; Layout.fillWidth: true }
+            TextLabel { id: warning; Layout.fillWidth: true; wrapMode: Text.Wrap }
             RowLayout {
-                Button {
+                ActionButton {
                     text: qsTr("Key light")
                     onClicked: {
                         const d=sun.text.split(",").map(Number), c=intensity.text.split(",").map(Number)
@@ -508,7 +626,7 @@ Window {
                         root.render()
                     }
                 }
-                Button {
+                ActionButton {
                     text: qsTr("Remove key")
                     enabled: root.lampKeys.some(k=>k.frame===frame.value)
                     onClicked: { root.setLampKeys(root.atFrame(root.lampKeys,null)); lampEditor.close() }
@@ -558,7 +676,11 @@ Window {
         if (playing) stopPlayback()
         lamp=Math.min(lamp, Math.max(0,(scene.lightTracks?.length ?? 0)-1))
     }
-    onVisibleChanged: if (!visible) stopPlayback()
+    onVisibleChanged: if (!visible) {
+        stopPlayback()
+        // Also end a single traced frame: the worker outlives the window otherwise.
+        DccToolsController.stopPreview(previewSession)
+    }
     function buffer(first) {
         const count = Math.min(120, frame.to-first+1)
         const draft = Object.assign({},scene,{_previewCount:count,_previewSession:previewSession,quality:"standard"})
@@ -599,11 +721,12 @@ Window {
     function render() {
         cacheKey=""
         stopPlayback()
-        if (busy) { pendingPreview=true; return }
+        // A newer request supersedes a running frame: stop it instead of waiting.
+        if (busy) { pendingPreview=true; DccToolsController.stopPreview(previewSession); return }
         pendingPreview=false
         const requested=frame.value
         busy = true; status.text = qsTr("Rendering frame %1…").arg(requested)
-        DccToolsController.previewScene(file, scene, frame.value, fps.value, function(url,error) {
+        DccToolsController.previewScene(file, Object.assign({},scene,{_previewSession:previewSession}), frame.value, fps.value, function(url,error) {
             root.busy = false
             if (root.pendingPreview || requested!==frame.value) return
             status.text = error
@@ -685,17 +808,17 @@ Window {
             } catch(e) { message = e.toString() }
         }
         contentItem: ColumnLayout {
-            Label { text: qsTr("Actor %1 · Camera %2").arg(root.actor.id ?? "").arg(root.scene.camera) }
-            TextField { id: brief; Layout.fillWidth: true; enabled: !direction.waiting; placeholderText: qsTr("Describe staging, timing and camera movement") }
-            Button { text: qsTr("Propose with GGUF…"); enabled: !!brief.text.trim() && !direction.waiting; onClicked: languageModel.open() }
+            TextLabel { text: qsTr("Actor %1 · Camera %2").arg(root.actor.id ?? "").arg(root.scene.camera) }
+            Field { id: brief; Layout.fillWidth: true; enabled: !direction.waiting; placeholderText: qsTr("Describe staging, timing and camera movement") }
+            ActionButton { text: qsTr("Propose with GGUF…"); enabled: !!brief.text.trim() && !direction.waiting; onClicked: languageModel.open() }
             ScrollView {
                 Layout.fillWidth: true; Layout.preferredHeight: 220
                 TextArea { id: proposal; objectName: "directionProposal"; textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap; enabled: !direction.waiting }
             }
-            Label { Layout.fillWidth: true; text: direction.message; wrapMode: Text.Wrap }
+            TextLabel { Layout.fillWidth: true; text: direction.message; wrapMode: Text.Wrap }
             RowLayout {
-                Button { text: qsTr("Discard"); enabled: !direction.waiting; onClicked: direction.close() }
-                Button { text: qsTr("Apply to unsaved scene"); enabled: !!proposal.text && !direction.waiting; onClicked: direction.apply() }
+                ActionButton { text: qsTr("Discard"); enabled: !direction.waiting; onClicked: direction.close() }
+                ActionButton { text: qsTr("Apply to unsaved scene"); enabled: !!proposal.text && !direction.waiting; onClicked: direction.apply() }
             }
         }
     }
@@ -732,12 +855,13 @@ Window {
         }
     }
     ColumnLayout {
-        anchors.fill: parent; anchors.margins: 16; spacing: 12
+        anchors.fill: parent; anchors.margins: 10; spacing: 8
         RowLayout {
-            Label { text: qsTr("Cinematic"); font.pixelSize: 20; font.bold: true }
-            Button { text: qsTr("Open…"); enabled: !root.dirty; onClicked: openFile.open() }
-            Button { text: qsTr("Save"); onClicked: root.file.toString() ? root.save(root.file) : destination.open() }
-            Button {
+            spacing: 6
+            Heading { text: "QtMesh Cinematic"; Layout.fillWidth: false; Layout.leftMargin: 4; Layout.rightMargin: 6; Layout.topMargin: 0 }
+            ActionButton { text: qsTr("Open…"); enabled: !root.dirty; onClicked: openFile.open() }
+            ActionButton { text: qsTr("Save"); onClicked: root.file.toString() ? root.save(root.file) : destination.open() }
+            ActionButton {
                 text: qsTr("Undo"); enabled: !!root.history.length
                 onClicked: {
                     root.future = root.future.concat([root.scene])
@@ -745,7 +869,7 @@ Window {
                     root.history = root.history.slice(0,-1); root.dirty = true; root.selected = 0
                 }
             }
-            Button {
+            ActionButton {
                 text: qsTr("Redo"); enabled: !!root.future.length
                 onClicked: {
                     root.history = root.history.concat([root.scene])
@@ -753,27 +877,28 @@ Window {
                     root.future = root.future.slice(0,-1); root.dirty = true; root.selected = 0
                 }
             }
-            Button {
+            ActionButton {
                 text: qsTr("Direct…")
                 enabled: !!root.actor.id
                 onClicked: { proposal.text = ""; direction.message = ""; direction.open() }
             }
             Item { Layout.fillWidth: true }
-            Label { text: qsTr("Frames") }
+            TextLabel { text: qsTr("Frames") }
             SpinBox { from: 1; to: 10000; editable: true; value: root.scene.frames ?? 120; onValueModified: root.edit({frames:value}) }
-            Label { text: qsTr("fps") }
+            TextLabel { text: qsTr("fps") }
             SpinBox { id: fps; from: 1; to: 240; editable: true; value: root.scene.fps ?? 24; onValueModified: root.edit({fps:value}) }
         }
         RowLayout {
-            Layout.fillHeight: true; spacing: 14
-            ColumnLayout {
-                Layout.preferredWidth: 274; Layout.maximumWidth: 310
+            Layout.fillWidth: true; Layout.fillHeight: true; spacing: 8
+            Side {
+                Layout.preferredWidth: 286; Layout.fillHeight: true
+                Heading { text: qsTr("Actors") }
                 RowLayout {
-                    Button { text: qsTr("Add model…"); onClicked: { asset.replace = false; asset.open() } }
-                    Button { text: qsTr("Relink…"); enabled: !!root.actor.id; onClicked: { asset.replace = true; asset.open() } }
+                    ActionButton { text: qsTr("Add model…"); onClicked: { asset.replace = false; asset.open() } }
+                    ActionButton { text: qsTr("Relink…"); enabled: !!root.actor.id; onClicked: { asset.replace = true; asset.open() } }
                 }
                 ListView {
-                    Layout.fillWidth: true; Layout.fillHeight: true; clip: true
+                    Layout.fillWidth: true; Layout.preferredHeight: Math.max(64, Math.min(150, contentHeight)); clip: true
                     model: root.scene.objects
                     delegate: ItemDelegate {
                         required property var modelData
@@ -781,12 +906,22 @@ Window {
                         width: ListView.view.width
                         highlighted: index === root.selected
                         text: modelData.id + " · " + modelData.asset.split("/").pop()
+                        implicitHeight: 28
+                        font.pixelSize: 12
+                        contentItem: TextLabel { text: parent.text; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
+                        background: Rectangle {
+                            radius: 4
+                            color: parent.highlighted ? colors.base : parent.hovered ? colors.light : "transparent"
+                            border.color: parent.highlighted ? colors.accent : "transparent"
+                        }
                         onClicked: root.selected = index
                     }
                 }
+                Heading { text: root.actor.id ? qsTr("Actor · %1").arg(root.actor.id) : qsTr("Actor") }
                 GridLayout {
+                    Layout.fillWidth: true; columnSpacing: 8; rowSpacing: 6
                     columns: 2; enabled: !!root.actor.id
-                    Label { text: qsTr("Material") }
+                    TextLabel { text: qsTr("Material") }
                     ThemedComboBox {
                         Layout.fillWidth: true
                         readonly property var modes: ["original","albedo","packedPbr","packedPbrNormal"]
@@ -794,11 +929,11 @@ Window {
                         currentIndex: modes.indexOf(root.actor.surfaceMode ?? "original")
                         onActivated: i => root.patch({surfaceMode:modes[i]})
                     }
-                    Label {
+                    TextLabel {
                         visible: reflectionLevel.visible
                         text: qsTr("Reflections")
                     }
-                    Slider {
+                    ValueSlider {
                         id: reflectionLevel
                         visible: (root.actor.surfaceMode ?? "").startsWith("packedPbr")
                         Layout.fillWidth: true
@@ -811,11 +946,11 @@ Window {
                             root.patch({reflections:value})
                         onMoved: if (!pressed) root.patch({reflections:value})
                     }
-                    Label {
+                    TextLabel {
                         visible: rayControl0.visible
                         text: qsTr("Ray reflection")
                     }
-                    Slider {
+                    ValueSlider {
                         id: rayControl0
                         visible: (root.scene.look?.tracing ?? "raster")!=="raster"
                         Layout.fillWidth: true
@@ -827,11 +962,11 @@ Window {
                         onPressedChanged: if (!pressed && enabled && value !== (root.actor.rayReflection ?? 0))
                             root.patch({rayReflection:value})
                     }
-                    Label {
+                    TextLabel {
                         visible: rayControl1.visible
                         text: qsTr("Ray roughness")
                     }
-                    Slider {
+                    ValueSlider {
                         id: rayControl1
                         visible: (root.scene.look?.tracing ?? "raster")!=="raster"
                         Layout.fillWidth: true
@@ -843,11 +978,11 @@ Window {
                         onPressedChanged: if (!pressed && enabled && value !== (root.actor.rayRoughness ?? .15))
                             root.patch({rayRoughness:value})
                     }
-                    Label {
+                    TextLabel {
                         visible: rayControl2.visible
                         text: qsTr("Ray emission")
                     }
-                    Slider {
+                    ValueSlider {
                         id: rayControl2
                         visible: (root.scene.look?.tracing ?? "raster")!=="raster"
                         Layout.fillWidth: true
@@ -859,8 +994,24 @@ Window {
                         onPressedChanged: if (!pressed && enabled && value !== (root.actor.rayEmission ?? 1))
                             root.patch({rayEmission:value})
                     }
-                    Label { text: qsTr("Surface polish") }
-                    Slider {
+                    TextLabel {
+                        visible: scatter.visible
+                        text: qsTr("Scatter distance")
+                    }
+                    ValueSlider {
+                        id: scatter
+                        visible: root.scene.look?.tracing==="path"
+                        Layout.fillWidth: true
+                        from: 0; to: 1; stepSize: .001
+                        value: root.actor.scatterDistance ?? 0
+                        ToolTip.visible: hovered || pressed
+                        ToolTip.text: qsTr("Closed meshes only · %1 scene units").arg(value.toFixed(3))
+                        onMoved: if (!pressed) root.patch({scatterDistance:value})
+                        onPressedChanged: if (!pressed && enabled && value !== (root.actor.scatterDistance ?? 0))
+                            root.patch({scatterDistance:value})
+                    }
+                    TextLabel { text: qsTr("Surface polish") }
+                    ValueSlider {
                         Layout.fillWidth: true
                         from: 0; to: 1; stepSize: 0.01
                         enabled: (root.actor.surfaceMode ?? "original") === "original"
@@ -871,22 +1022,22 @@ Window {
                             root.patch({polish:value})
                         onMoved: if (!pressed) root.patch({polish:value})
                     }
-                    Button { text: qsTr("Height map…"); onClicked: heightPicker.open() }
+                    ActionButton { text: qsTr("Height map…"); onClicked: heightPicker.open() }
                     RowLayout {
                         Layout.fillWidth: true
-                        Label {
+                        TextLabel {
                             Layout.fillWidth: true
                             elide: Text.ElideMiddle
                             text: root.actor.heightMap?.split("/").pop() || qsTr("None")
                         }
-                        Button {
+                        ActionButton {
                             visible: !!root.actor.heightMap
                             text: qsTr("Clear")
                             onClicked: root.patch({heightMap:"", displacement:0})
                         }
                     }
-                    Label { text: qsTr("Displacement") }
-                    Slider {
+                    TextLabel { text: qsTr("Displacement") }
+                    ValueSlider {
                         Layout.fillWidth: true
                         enabled: !!root.actor.heightMap
                         from: -0.1; to: 0.1; stepSize: 0.001
@@ -897,15 +1048,15 @@ Window {
                             root.patch({displacement:value})
                         onMoved: if (!pressed) root.patch({displacement:value})
                     }
-                    Label { text: qsTr("Deformation") }
-                    Button {
+                    TextLabel { text: qsTr("Deformation") }
+                    ActionButton {
                         objectName: "cinematicLattice"
                         text: root.actor.lattice ? qsTr("Edit lattice…") : qsTr("Animate lattice…")
                         enabled: !(root.actor.bannerWind>0) && !root.playing
                         onClicked: cage.open()
                     }
-                    Label { text: qsTr("Banner wind") }
-                    Slider {
+                    TextLabel { text: qsTr("Banner wind") }
+                    ValueSlider {
                         Layout.fillWidth: true
                         from: 0; to: 2; stepSize: 0.05
                         enabled: !root.actor.clip && !root.actor.lattice
@@ -916,46 +1067,54 @@ Window {
                             root.patch({bannerWind:value})
                         onMoved: if (!pressed) root.patch({bannerWind:value})
                     }
-                    Label { text: qsTr("Clip") }
+                    TextLabel { text: qsTr("Clip") }
                     ComboBox {
                         Layout.fillWidth: true
                         editable: true
+                        implicitHeight: 28
+                        background: Rectangle {
+                            implicitWidth: 120
+                            radius: 5
+                            color: colors.base
+                            border.color: parent.activeFocus || parent.hovered ? colors.accent : colors.mid
+                        }
                         model: [""].concat(DccToolsController.sceneClips(root.file,root.actor.asset ?? ""))
                         currentIndex: model.indexOf(root.actor.clip ?? "")
                         editText: root.actor.clip ?? ""
                         onActivated: root.patch({clip:currentText, bannerWind:0})
                         onAccepted: root.patch({clip:editText, bannerWind:0})
                     }
-                    Label { text: qsTr("Blend to") }
-                    TextField { Layout.fillWidth: true; text: root.actor.blendClip ?? ""; placeholderText: qsTr("Second clip"); onEditingFinished: root.patch({blendClip:text}) }
-                    Label { text: qsTr("Start (s)") }
-                    TextField { Layout.fillWidth: true; text: root.actor.blendStart ?? 0; validator: DoubleValidator {} onEditingFinished: root.patch({blendStart:Number(text)}) }
-                    Label { text: qsTr("Blend (s)") }
-                    TextField {
+                    TextLabel { text: qsTr("Blend to") }
+                    Field { Layout.fillWidth: true; text: root.actor.blendClip ?? ""; placeholderText: qsTr("Second clip"); onEditingFinished: root.patch({blendClip:text}) }
+                    TextLabel { text: qsTr("Start (s)") }
+                    Field { Layout.fillWidth: true; text: root.actor.blendStart ?? 0; validator: DoubleValidator {} onEditingFinished: root.patch({blendStart:Number(text)}) }
+                    TextLabel { text: qsTr("Blend (s)") }
+                    Field {
                         Layout.fillWidth: true
                         text: root.actor.blendSeconds ?? 0.3
                         validator: DoubleValidator { bottom: 0.001; top: 3600; locale: "C" }
                         onEditingFinished: if (acceptableInput) root.patch({blendSeconds:Number(text)})
                     }
-                    Label { text: qsTr("Parent") }
-                    ComboBox {
+                    TextLabel { text: qsTr("Parent") }
+                    ThemedComboBox {
                         Layout.fillWidth: true
                         model: ["—"].concat(root.scene.objects.slice(0,root.selected).map(o=>o.id))
                         currentIndex: Math.max(0,model.indexOf(root.actor.parent))
                         onActivated: i => root.patch({parent:i ? currentText : undefined, bone:undefined})
                     }
-                    Label { text: qsTr("Bone") }
-                    TextField { Layout.fillWidth: true; enabled: !!root.actor.parent; text: root.actor.bone ?? ""; onEditingFinished: root.patch({bone:text || undefined}) }
-                    Label { text: qsTr("Offset (s)") }
-                    TextField { Layout.fillWidth: true; text: root.actor.offset ?? 0; validator: DoubleValidator {} onEditingFinished: root.patch({offset:Number(text)}) }
+                    TextLabel { text: qsTr("Bone") }
+                    Field { Layout.fillWidth: true; enabled: !!root.actor.parent; text: root.actor.bone ?? ""; onEditingFinished: root.patch({bone:text || undefined}) }
+                    TextLabel { text: qsTr("Offset (s)") }
+                    Field { Layout.fillWidth: true; text: root.actor.offset ?? 0; validator: DoubleValidator {} onEditingFinished: root.patch({offset:Number(text)}) }
                 }
+                Heading { text: qsTr("Animation") }
                 RowLayout {
-                    Button {
+                    ActionButton {
                         text: qsTr("Key head turn…")
                         enabled: !!root.actor.id && !root.playing
                         onClicked: headEditor.open()
                     }
-                    Button {
+                    ActionButton {
                         text: qsTr("Delete turn")
                         enabled: (root.actor.headTurns ?? []).some(k=>k.frame===frame.value)
                         onClicked: {
@@ -967,14 +1126,14 @@ Window {
                 CheckBox { enabled: !!root.actor.id; text: qsTr("Loop clip"); checked: root.actor.loop ?? true; onClicked: root.patch({loop:checked}) }
                 CheckBox { enabled: !!root.actor.id; text: qsTr("Spark collider"); checked: root.actor.collider ?? false; onClicked: root.patch({collider:checked}) }
                 RowLayout {
-                    Button {
+                    ActionButton {
                         text: qsTr("Key transform")
                         enabled: !!root.actor.id
                         onClicked: root.patch({keys:root.atFrame(root.actor.keys,{
                             position:root.actor.position ?? [0,0,0],rotation:root.actor.rotation ?? [0,0,0],
                             scale:root.actor.scale ?? [1,1,1]})})
                     }
-                    Button {
+                    ActionButton {
                         text: qsTr("Delete key")
                         enabled: (root.actor.keys ?? []).some(k=>k.frame===frame.value)
                         onClicked: root.patch({keys:root.atFrame(root.actor.keys,null)})
@@ -985,8 +1144,8 @@ Window {
                     delegate: RowLayout {
                         required property string modelData
                         Layout.fillWidth: true
-                        Label { text: modelData; Layout.preferredWidth: 68 }
-                        TextField {
+                        TextLabel { text: modelData; Layout.preferredWidth: 68 }
+                        Field {
                             enabled: !!root.actor.id
                             Layout.fillWidth: true
                             text: (root.actor[modelData] ?? (modelData==="scale" ? [1,1,1] : [0,0,0])).join(", ")
@@ -999,33 +1158,162 @@ Window {
                     }
                 }
             }
-            ColumnLayout {
-                Layout.fillWidth: true
-                RowLayout {
-                    Button { text: qsTr("Look…"); enabled: !root.busy; onClicked: looks.open() }
-                    CheckBox { id: guides; text: qsTr("Thirds") }
-                    CheckBox {
-                        text: qsTr("Fine AA")
-                        checked: root.scene.quality === "fine"
-                        onClicked: root.edit({quality:checked ? "fine":"standard"})
+            Panel {
+                Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumWidth: 300
+                ColumnLayout {
+                    anchors.fill: parent; anchors.margins: 10; spacing: 7
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 6
+                        Heading { text: qsTr("Preview"); Layout.topMargin: 0 }
+                        CheckBox { id: guides; text: qsTr("Thirds") }
+                        CheckBox {
+                            text: qsTr("Fine AA")
+                            checked: root.scene.quality === "fine"
+                            onClicked: root.edit({quality:checked ? "fine":"standard"})
+                        }
+                        ActionButton { text: qsTr("Look…"); enabled: !root.busy; onClicked: looks.open() }
                     }
-                    Button {
-                        text: qsTr("Copy Editor lights")
-                        onClicked: root.edit({lights:DccToolsController.cinematicLights()})
-                    }
-                    Button {
-                        text: qsTr("Studio lights")
-                        enabled: !!root.scene.lights
-                        onClicked: root.edit({lights:undefined})
+                    Rectangle {
+                        Layout.fillHeight: true; Layout.fillWidth: true; color: "#14181d"; radius: 4; clip: true
+                        Image { id: preview; objectName:"cinematicImage"; anchors.fill: parent; fillMode: Image.PreserveAspectFit; cache: false }
+                        Item {
+                            anchors.centerIn: parent
+                            visible: guides.checked && preview.status === Image.Ready
+                            width: preview.paintedWidth; height: preview.paintedHeight
+                            Repeater {
+                                model: 4
+                                Rectangle {
+                                    required property int index
+                                    color: "#88ffffff"
+                                    x: index<2 ? parent.width*(index+1)/3 : 0
+                                    y: index<2 ? 0 : parent.height*(index-1)/3
+                                    width: index<2 ? 1 : parent.width
+                                    height: index<2 ? parent.height : 1
+                                }
+                            }
+                        }
+                        Rectangle {
+                            id: pathPad
+                            clip: true
+                            visible: showPath.checked
+                            anchors.fill: parent
+                            color: "#da111921"
+                            property real span: 12
+                            readonly property var keys: (root.camera.path ?? "").split(";").map(k=>{
+                                const pair=k.split(":"), parts=(pair[1]??"").split(">")
+                                return {time:Number(pair[0]),p:parts[0].split(",").map(Number),target:(parts[1]??"").split(",").map(Number)}
+                            })
+                            readonly property bool valid: keys.every(k=>Number.isFinite(k.time) && k.p.length===3 &&
+                                    k.target.length===3 && k.p.concat(k.target).every(Number.isFinite))
+                            function coord(x) { return x*Math.min(width,height)/span }
+                            function setKeys(items) {
+                                root.lens({path:items.map(k=>k.time+":"+k.p.join(",")+">"+k.target.join(",")).join(";")})
+                            }
+                            Canvas {
+                                id: plan
+                                anchors.fill: parent
+                                Connections {
+                                    target: pathPad
+                                    function onKeysChanged() { plan.requestPaint() }
+                                    function onSpanChanged() { plan.requestPaint() }
+                                }
+                                onPaint: {
+                                    const c=getContext("2d")
+                                    c.clearRect(0,0,width,height)
+                                    if (!pathPad.valid) return
+                                    c.lineWidth=2
+                                    for (const field of ["p","target"]) {
+                                        c.strokeStyle=field==="p" ? "#58b6ff" : "#ffa83b"
+                                        c.beginPath()
+                                        pathPad.keys.forEach((k,i)=>{
+                                            const x=width/2+pathPad.coord(k[field][0]), y=height/2+pathPad.coord(k[field][2])
+                                            if (!i) c.moveTo(x,y)
+                                            else c.lineTo(x,y)
+                                        })
+                                        c.stroke()
+                                    }
+                                }
+                            }
+                            Repeater {
+                                model: pathPad.valid ? pathPad.keys.length*2 : 0
+                                delegate: Rectangle {
+                                    id: handle
+                                    required property int index
+                                    readonly property int key: Math.floor(index/2)
+                                    readonly property string field: index%2 ? "target" : "p"
+                                    readonly property var point: pathPad.keys[key]?.[field] ?? [0,0,0]
+                                    property point shift: Qt.point(0,0)
+                                    x: pathPad.width/2+pathPad.coord(point[0])-7+shift.x
+                                    y: pathPad.height/2+pathPad.coord(point[2])-7+shift.y
+                                    width: 14; height: 14; radius: 7
+                                    color: index%2 ? "#ffa83b" : "#58b6ff"
+                                    border.color: "white"
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        property point start
+                                        onPressed: mouse=>{ start=mapToItem(pathPad,mouse.x,mouse.y) }
+                                        onPositionChanged: mouse=>{
+                                            if (!pressed) return
+                                            const now=mapToItem(pathPad,mouse.x,mouse.y)
+                                            handle.shift=Qt.point(now.x-start.x,now.y-start.y)
+                                        }
+                                        onCanceled: handle.shift=Qt.point(0,0)
+                                        onReleased: {
+                                            const list=JSON.parse(JSON.stringify(pathPad.keys))
+                                            const p=list[handle.key][handle.field]
+                                            p[0]=Number((p[0]+handle.shift.x/pathPad.coord(1)).toFixed(3))
+                                            p[2]=Number((p[2]+handle.shift.y/pathPad.coord(1)).toFixed(3))
+                                            frame.value=Math.round(list[handle.key].time*fps.value)
+                                            handle.shift=Qt.point(0,0)
+                                            pathPad.setKeys(list)
+                                        }
+                                    }
+                                }
+                            }
+                            RowLayout {
+                                anchors.top: parent.top; anchors.horizontalCenter: parent.horizontalCenter
+                                ActionButton {
+                                    text: qsTr("Key here")
+                                    enabled: pathPad.valid && !pathPad.keys.some(k=>Math.round(k.time*fps.value)===frame.value)
+                                    onClicked: {
+                                        const list=JSON.parse(JSON.stringify(pathPad.keys))
+                                        const t=frame.value/fps.value
+                                        const near=list.reduce((a,b)=>Math.abs(a.time-t)<Math.abs(b.time-t)?a:b)
+                                        list.push({time:Number(t.toFixed(6)),p:near.p,target:near.target})
+                                        pathPad.setKeys(list.sort((a,b)=>a.time-b.time))
+                                    }
+                                }
+                                ActionButton {
+                                    text: qsTr("Remove")
+                                    enabled: pathPad.valid && pathPad.keys.length>1 &&
+                                             pathPad.keys.some(k=>Math.round(k.time*fps.value)===frame.value)
+                                    onClicked: {
+                                        const list=pathPad.keys.slice()
+                                        list.splice(list.findIndex(k=>Math.round(k.time*fps.value)===frame.value),1)
+                                        pathPad.setKeys(list)
+                                    }
+                                }
+                                TextLabel { text: pathPad.valid ? qsTr("Blue camera / orange target") : qsTr("Check the path format"); color:"white" }
+                                ActionButton { text:"−"; onClicked:pathPad.span=Math.min(10000,pathPad.span*2) }
+                                ActionButton { text:"+"; onClicked:pathPad.span=Math.max(1,pathPad.span/2) }
+                            }
+                        }
+                        TextLabel { anchors.centerIn: parent; visible: !showPath.checked && !preview.source.toString(); text: qsTr("Add models and preview a frame"); color: "#cad4de" }
                     }
                 }
+            }
+            Side {
+                Layout.preferredWidth: 286; Layout.fillHeight: true
+                Heading { text: qsTr("Camera") }
                 RowLayout {
-                    ComboBox {
+                    Layout.fillWidth: true
+                    ThemedComboBox {
+                        Layout.fillWidth: true
                         model: root.scene.cameras.map(c=>c.id)
                         currentIndex: model.indexOf(root.scene.camera)
                         onActivated: root.edit({camera:currentText})
                     }
-                    Button {
+                    ActionButton {
                         text: qsTr("Add camera")
                         onClicked: {
                             let i = root.scene.cameras.length+1
@@ -1034,175 +1322,78 @@ Window {
                             root.edit({cameras:root.scene.cameras.concat([c]),camera:c.id})
                         }
                     }
-                    Label { text: qsTr("FOV") }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    TextLabel { text: qsTr("FOV") }
                     SpinBox { from: 2; to: 160; value: root.camera.fov ?? 45; onValueModified: root.lens({fov:value}) }
-                    ComboBox {
+                    ThemedComboBox {
+                        Layout.fillWidth: true
                         model: [qsTr("Smooth"),qsTr("Linear"),qsTr("Spline")]
                         currentIndex: root.camera.spline ? 2 : root.camera.linear ? 1 : 0
                         onActivated: i => root.lens({linear:i===1, spline:i===2})
                     }
                 }
                 RowLayout {
-                    CheckBox { id: showPath; text: qsTr("Path map") }
-                    Button { text: qsTr("Light keys…"); onClicked: lampEditor.open() }
-                    ComboBox {
+                    Layout.fillWidth: true
+                    ThemedComboBox {
                         Layout.fillWidth: true
                         model: [qsTr("No tracking")].concat(root.scene.objects.map(o=>o.id))
                         currentIndex: Math.max(0,model.indexOf(root.camera.track))
                         onActivated: i => root.lens({track:i ? currentText : undefined})
                     }
                 }
-                TextField {
+                Field {
                     Layout.fillWidth: true
                     text: root.camera.path ?? ""
                     placeholderText: qsTr("Seconds:x,y,z>target x,y,z · separate keys with ;")
                     onEditingFinished: root.lens({path:text})
                 }
-                Rectangle {
-                    Layout.fillHeight: true; Layout.fillWidth: true; color: "#14181d"
-                    Image { id: preview; objectName:"cinematicImage"; anchors.fill: parent; fillMode: Image.PreserveAspectFit; cache: false }
-                    Item {
-                        anchors.centerIn: parent
-                        visible: guides.checked && preview.status === Image.Ready
-                        width: preview.paintedWidth; height: preview.paintedHeight
-                        Repeater {
-                            model: 4
-                            Rectangle {
-                                required property int index
-                                color: "#88ffffff"
-                                x: index<2 ? parent.width*(index+1)/3 : 0
-                                y: index<2 ? 0 : parent.height*(index-1)/3
-                                width: index<2 ? 1 : parent.width
-                                height: index<2 ? parent.height : 1
-                            }
-                        }
-                    }
-                    Rectangle {
-                        id: pathPad
-                        clip: true
-                        visible: showPath.checked
-                        anchors.fill: parent
-                        color: "#da111921"
-                        property real span: 12
-                        readonly property var keys: (root.camera.path ?? "").split(";").map(k=>{
-                            const pair=k.split(":"), parts=(pair[1]??"").split(">")
-                            return {time:Number(pair[0]),p:parts[0].split(",").map(Number),target:(parts[1]??"").split(",").map(Number)}
-                        })
-                        readonly property bool valid: keys.every(k=>Number.isFinite(k.time) && k.p.length===3 &&
-                                k.target.length===3 && k.p.concat(k.target).every(Number.isFinite))
-                        function coord(x) { return x*Math.min(width,height)/span }
-                        function setKeys(items) {
-                            root.lens({path:items.map(k=>k.time+":"+k.p.join(",")+">"+k.target.join(",")).join(";")})
-                        }
-                        Canvas {
-                            id: plan
-                            anchors.fill: parent
-                            Connections {
-                                target: pathPad
-                                function onKeysChanged() { plan.requestPaint() }
-                                function onSpanChanged() { plan.requestPaint() }
-                            }
-                            onPaint: {
-                                const c=getContext("2d")
-                                c.clearRect(0,0,width,height)
-                                if (!pathPad.valid) return
-                                c.lineWidth=2
-                                for (const field of ["p","target"]) {
-                                    c.strokeStyle=field==="p" ? "#58b6ff" : "#ffa83b"
-                                    c.beginPath()
-                                    pathPad.keys.forEach((k,i)=>{
-                                        const x=width/2+pathPad.coord(k[field][0]), y=height/2+pathPad.coord(k[field][2])
-                                        if (!i) c.moveTo(x,y)
-                                        else c.lineTo(x,y)
-                                    })
-                                    c.stroke()
-                                }
-                            }
-                        }
-                        Repeater {
-                            model: pathPad.valid ? pathPad.keys.length*2 : 0
-                            delegate: Rectangle {
-                                id: handle
-                                required property int index
-                                readonly property int key: Math.floor(index/2)
-                                readonly property string field: index%2 ? "target" : "p"
-                                readonly property var point: pathPad.keys[key]?.[field] ?? [0,0,0]
-                                property point shift: Qt.point(0,0)
-                                x: pathPad.width/2+pathPad.coord(point[0])-7+shift.x
-                                y: pathPad.height/2+pathPad.coord(point[2])-7+shift.y
-                                width: 14; height: 14; radius: 7
-                                color: index%2 ? "#ffa83b" : "#58b6ff"
-                                border.color: "white"
-                                MouseArea {
-                                    anchors.fill: parent
-                                    property point start
-                                    onPressed: mouse=>{ start=mapToItem(pathPad,mouse.x,mouse.y) }
-                                    onPositionChanged: mouse=>{
-                                        if (!pressed) return
-                                        const now=mapToItem(pathPad,mouse.x,mouse.y)
-                                        handle.shift=Qt.point(now.x-start.x,now.y-start.y)
-                                    }
-                                    onCanceled: handle.shift=Qt.point(0,0)
-                                    onReleased: {
-                                        const list=JSON.parse(JSON.stringify(pathPad.keys))
-                                        const p=list[handle.key][handle.field]
-                                        p[0]=Number((p[0]+handle.shift.x/pathPad.coord(1)).toFixed(3))
-                                        p[2]=Number((p[2]+handle.shift.y/pathPad.coord(1)).toFixed(3))
-                                        frame.value=Math.round(list[handle.key].time*fps.value)
-                                        handle.shift=Qt.point(0,0)
-                                        pathPad.setKeys(list)
-                                    }
-                                }
-                            }
-                        }
-                        RowLayout {
-                            anchors.top: parent.top; anchors.horizontalCenter: parent.horizontalCenter
-                            Button {
-                                text: qsTr("Key here")
-                                enabled: pathPad.valid && !pathPad.keys.some(k=>Math.round(k.time*fps.value)===frame.value)
-                                onClicked: {
-                                    const list=JSON.parse(JSON.stringify(pathPad.keys))
-                                    const t=frame.value/fps.value
-                                    const near=list.reduce((a,b)=>Math.abs(a.time-t)<Math.abs(b.time-t)?a:b)
-                                    list.push({time:Number(t.toFixed(6)),p:near.p,target:near.target})
-                                    pathPad.setKeys(list.sort((a,b)=>a.time-b.time))
-                                }
-                            }
-                            Button {
-                                text: qsTr("Remove")
-                                enabled: pathPad.valid && pathPad.keys.length>1 &&
-                                         pathPad.keys.some(k=>Math.round(k.time*fps.value)===frame.value)
-                                onClicked: {
-                                    const list=pathPad.keys.slice()
-                                    list.splice(list.findIndex(k=>Math.round(k.time*fps.value)===frame.value),1)
-                                    pathPad.setKeys(list)
-                                }
-                            }
-                            Label { text: pathPad.valid ? qsTr("Blue camera / orange target") : qsTr("Check the path format"); color:"white" }
-                            Button { text:"−"; onClicked:pathPad.span=Math.min(10000,pathPad.span*2) }
-                            Button { text:"+"; onClicked:pathPad.span=Math.max(1,pathPad.span/2) }
-                        }
-                    }
-                    Label { anchors.centerIn: parent; visible: !showPath.checked && !preview.source.toString(); text: qsTr("Add models and preview a frame"); color: "#cad4de" }
+                RowLayout {
+                    Layout.fillWidth: true
+                    CheckBox { id: showPath; text: qsTr("Path map") }
                 }
                 RowLayout {
-                    Button {
+                    Layout.fillWidth: true
+                    ActionButton {
                         text: qsTr("Cut here")
                         onClicked: root.edit({cuts:root.atFrame(root.scene.cuts,{camera:root.scene.camera})})
                     }
-                    Button {
+                    ActionButton {
                         text: qsTr("Remove cut")
                         enabled: (root.scene.cuts ?? []).some(k=>k.frame===frame.value)
                         onClicked: root.edit({cuts:root.atFrame(root.scene.cuts,null)})
                     }
-                    Label { text: qsTr("Orbit °/s") }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    TextLabel { text: qsTr("Orbit °/s") }
                     SpinBox {
                         editable: true; from: -360; to: 360; value: root.camera.orbit ?? 0
                         onValueModified: root.lens({orbit:value})
                     }
                 }
+                Heading { text: qsTr("Lighting") }
                 RowLayout {
+                    Layout.fillWidth: true
+                    ActionButton { text: qsTr("Light keys…"); onClicked: lampEditor.open() }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    ActionButton {
+                        text: qsTr("Copy Editor lights")
+                        onClicked: root.edit({lights:DccToolsController.cinematicLights()})
+                    }
+                    ActionButton {
+                        text: qsTr("Studio lights")
+                        enabled: !!root.scene.lights
+                        onClicked: root.edit({lights:undefined})
+                    }
+                }
+                Heading { text: qsTr("Effects") }
+                GridLayout {
                     id: effects
+                    Layout.fillWidth: true; columns: 2; columnSpacing: 6; rowSpacing: 6
                     readonly property var hits: (root.scene.events ?? []).filter(k=>k.frame===frame.value)
                     readonly property var hit: hits[effectKey.currentIndex] ?? null
                     function update(value) {
@@ -1214,30 +1405,30 @@ Window {
                         } else if (value) list.push(value)
                         root.edit({events:list.sort((a,b)=>a.frame-b.frame)})
                     }
-                    ComboBox {
+                    ThemedComboBox {
                         id: effectKey
                         visible: effects.hits.length>0
-                        Layout.preferredWidth: 64
+                        Layout.fillWidth: true
                         model: effects.hits.map((k,i)=>String(i+1)).concat(["+"])
                         onModelChanged: currentIndex=0
                     }
-                    ComboBox {
+                    ThemedComboBox {
                         id: preset
                         model: ["impact","sparks","smoke","fire","dust","embers","emberField","magic","trail"]
                         currentIndex: model.indexOf(effects.hit?.type ?? "impact")
                     }
-                    ComboBox {
+                    ThemedComboBox {
                         id: emitter
                         model: [qsTr("World")].concat(root.scene.objects.map(o=>o.id))
                         currentIndex: Math.max(0,model.indexOf(effects.hit?.emitter))
                     }
-                    TextField {
+                    Field {
                         id: impact
                         Layout.fillWidth: true
                         placeholderText: qsTr("x,y,z")
                         text: effects.hit?.position.join(",") ?? ""
                     }
-                    Button {
+                    ActionButton {
                         text: qsTr("Set FX")
                         onClicked: {
                             const xyz = impact.text.split(",").map(Number)
@@ -1248,11 +1439,23 @@ Window {
                             else status.text = qsTr("Enter a position as x,y,z")
                         }
                     }
-                    Button {
+                    ActionButton {
                         text: qsTr("Clear FX")
                         enabled: !!effects.hit
                         onClicked: effects.update(null)
                     }
+                }
+            }
+        }
+        Panel {
+            Layout.fillWidth: true
+            implicitHeight: timeline.implicitHeight + 20
+            ColumnLayout {
+                id: timeline
+                anchors.fill: parent; anchors.margins: 10; spacing: 4
+                Heading {
+                    Layout.topMargin: 0
+                    text: qsTr("Timeline  ·  %1 frames  ·  %2 fps").arg(root.scene.frames ?? 120).arg(fps.value)
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -1271,7 +1474,7 @@ Window {
                             id: track
                             required property var modelData
                             Layout.fillWidth: true
-                            Label { Layout.preferredWidth: 80; elide: Text.ElideRight; text: track.modelData.name }
+                            TextLabel { Layout.preferredWidth: 80; elide: Text.ElideRight; text: track.modelData.name }
                             Rectangle {
                                 Layout.fillWidth: true
                                 implicitHeight: 18
@@ -1319,13 +1522,13 @@ Window {
                     }
                 }
                 RowLayout {
-                    Slider {
+                    ValueSlider {
                         Layout.fillWidth: true; from: 0; to: frame.to; stepSize: 1; value: frame.value
                         onMoved: { root.stopPlayback(); frame.value = Math.round(value) }
                         onPressedChanged: if (!pressed) root.render()
                     }
                     SpinBox { id: frame; objectName:"cinematicFrame"; editable:true; from:0; to: (root.scene.frames ?? 120)-1 }
-                    Button {
+                    ActionButton {
                         objectName: "cinematicPlay"
                         text: root.playing ? qsTr("Stop") : qsTr("Play")
                         enabled: root.playing || !root.busy
@@ -1335,10 +1538,10 @@ Window {
                             root.playFrom(frame.value===frame.to ? 0 : frame.value)
                         }
                     }
-                    Button { text: qsTr("Preview"); enabled: !root.busy; onClicked: root.render() }
+                    ActionButton { text: qsTr("Preview"); enabled: !root.busy; onClicked: root.render() }
                 }
             }
         }
-        Label { id: status; Layout.fillWidth: true; wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight }
+        Caption { id: status; Layout.fillWidth: true; wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight }
     }
 }

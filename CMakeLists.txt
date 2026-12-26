@@ -43,6 +43,16 @@ if(WIN32)
 endif()
 
 enable_language(CXX)
+# Metal tracing (src/RenderCore/MetalTrace.mm) is Objective-C++. The language must
+# be enabled here, at the top: enabled only in src/, the Makefile generator fails
+# with "CMAKE_OBJCXX_COMPILE_OBJECT not set" once a dependency adds its own
+# project() directory (llama.cpp does).
+if(APPLE AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    option(QTMESH_ENABLE_METAL_TRACE "Enable Metal ray tracing in Studio" ON)
+    if(QTMESH_ENABLE_METAL_TRACE AND NOT CMAKE_OSX_SYSROOT MATCHES "MacOSX10")
+        enable_language(OBJCXX)
+    endif()
+endif()
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 # Building directories
 if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_BUILD_TYPE STREQUAL "debug")

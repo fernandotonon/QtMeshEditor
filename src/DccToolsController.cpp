@@ -384,15 +384,15 @@ void DccToolsController::previewScene(const QUrl& file, const QJsonObject& doc, 
     const auto error = Cinematic::save(snapshot, resolveObjects(draft, QFileInfo(file.toLocalFile()).absoluteDir(), false));
     if (!error.isEmpty()) { done({}, error); return; }
     auto *worker = new QProcess(this);
+    // stopPreview() finds this editor window's workers by name and session.
+    worker->setObjectName(QStringLiteral("cinematicPreview"));
+    worker->setProperty("previewSession", session);
     connect(worker, &QProcess::errorOccurred, this, [done, worker](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
         done({}, worker->errorString());
         worker->deleteLater();
     });
     if (count>1) {
-        // stopPreview() finds buffering playback workers by name.
-        worker->setObjectName(QStringLiteral("cinematicPlayback"));
-        worker->setProperty("previewSession", session);
         worker->setReadChannel(QProcess::StandardError);
         connect(worker,&QProcess::readyReadStandardError,worker,[worker,callback,frame,path] {
             while (worker->canReadLine()) {
@@ -437,7 +437,7 @@ void DccToolsController::stopPreview(const QString& session)
     // so Stop must not wait for the next one: end the playback worker now.
     // Only the requesting editor's worker: other editor windows keep playing.
     if (session.isEmpty()) return;
-    for (auto *worker : findChildren<QProcess*>(QStringLiteral("cinematicPlayback"), Qt::FindDirectChildrenOnly))
+    for (auto *worker : findChildren<QProcess*>(QStringLiteral("cinematicPreview"), Qt::FindDirectChildrenOnly))
         if (worker->property("previewSession").toString() == session && worker->state() != QProcess::NotRunning)
             worker->kill();
 }

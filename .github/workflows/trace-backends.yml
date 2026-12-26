@@ -1,0 +1,42 @@
+name: Trace backends
+on:
+  pull_request:
+    paths:
+      - 'src/RenderCore/**'
+      - 'src/CinematicTrace.h'
+      - 'tests/trace_backend.cpp'
+      - '.github/workflows/trace-backends.yml'
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: c++ -std=c++17 tests/trace_backend.cpp -o smoke && ./smoke && ./smoke metal
+      - run: sudo apt-get update && sudo apt-get install -y libvulkan-dev glslang-tools mesa-vulkan-drivers vulkan-validationlayers
+      - run: |
+          set -o pipefail
+          cmake -S src/RenderCore -B build
+          cmake --build build
+          c++ -std=c++17 -DQTMESH_VULKAN_TRACE tests/trace_backend.cpp build/libqtmesh_vulkan_trace.a -ldl -o smoke
+          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation ./smoke vulkan required 2>&1 | tee validation.log
+          # A negated command does not trip errexit: fail explicitly on a validation error.
+          if grep -E "VUID-|Validation Error" validation.log; then exit 1; fi
+          VK_DRIVER_FILES=/nonexistent ./smoke vulkan
+  metal:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      # Hosted macOS runners are VMs without Metal ray tracing, so the kernel is
+      # compiled offline (catches shader errors anywhere) and the smoke run must
+      # either trace on Metal or report exactly that ray tracing is unsupported.
+      # Any other reason (kernel, pipeline or device failure) fails the job.
+      - run: |
+          set -o pipefail
+          python3 -c "import sys; s=open('src/RenderCore/TraceKernel.inc').read(); open('kernel.metal','w').write(s.split('R\"MSL(',1)[1].rsplit(')MSL\"',1)[0])"
+          xcrun -sdk macosx metal -std=metal3.0 -c kernel.metal -o kernel.air
+          clang++ -std=c++17 -DQTMESH_METAL_TRACE -fobjc-arc tests/trace_backend.cpp src/RenderCore/MetalTrace.mm -framework Metal -framework Foundation -o smoke
+          ./smoke metal | tee smoke.log
+          if grep -q '^Metal/' smoke.log; then exit 0; fi
+          grep -qx 'CPU fallback: Metal ray tracing is unavailable on this device' smoke.log

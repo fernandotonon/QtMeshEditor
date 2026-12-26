@@ -217,16 +217,7 @@ void OgreWidget::initOgreWindow(void)
 
     OgrePrimarySurface::ensure(Manager::getSingleton(), "EditorHidden");
 
-    // Get the parameters of the window QT created
-    const auto winHandle = Ogre::StringConverter::toString(winId());
-
-    Ogre::NameValuePairList params;
-
-    params["externalWindowHandle"] = winHandle;
-#ifdef Q_OS_MACOS
-    params["macAPI"] = "cocoa";
-    params["macAPICocoaUseNSView"] = "true";
-#endif
+    auto params=RenderCore::windowParameters(mOgreRoot->getRenderSystem(),*this);
 
     QSettings settings;
     const int requestedFsaa = settings.value(
