@@ -994,6 +994,16 @@ Rectangle {
                 Component.onCompleted: content = latticeDeformComponent
             }
 
+            // ---- Wrap to Target (#845/#849, Object mode) ----
+            CollapsibleSection {
+                title: "Wrap to Target"
+                sectionVisible: root.modeToolSectionVisible(
+                    EditorModeController.ObjectMode, WrapController.hasSelection)
+                expanded: false
+
+                Component.onCompleted: content = wrapToTargetComponent
+            }
+
             // ---- Explode / Join Parts (#859/#862, Object mode) ----
             CollapsibleSection {
                 title: "Explode / Join Parts"
@@ -9909,6 +9919,144 @@ Rectangle {
                 activeFocusOnPress: true
                 cursorVisible: false
                 persistentSelection: true
+            }
+        }
+    }
+
+    Component {
+        id: wrapToTargetComponent
+
+        Column {
+            id: wrapContent
+            width: parent ? parent.width : 200
+            padding: 8
+            spacing: 6
+            property int steps: 6
+
+            Text {
+                width: parent.width - 16
+                wrapMode: Text.WordWrap
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+                text: "Deform the selected mesh onto another mesh's surface. Topology, UVs, "
+                    + "materials and skin weights are kept, so a rigged character takes the "
+                    + "new shape and still animates. Undoable."
+            }
+            Text {
+                text: "Target mesh:"
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+            }
+            ThemedComboBox {
+                id: wrapTargetBox
+                width: parent.width - 16
+                model: WrapController.targetCandidates
+            }
+            Row {
+                spacing: 6
+                Text {
+                    text: "Detail steps:"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Slider {
+                    width: 100
+                    from: 2; to: 12; stepSize: 1
+                    value: wrapContent.steps
+                    onMoved: wrapContent.steps = Math.round(value)
+                }
+                Text {
+                    text: wrapContent.steps
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+            InspectorCheckBox {
+                id: wrapRigidBox
+                checked: true
+                text: "Align and scale to target first"
+            }
+
+            Rectangle {
+                id: wrapBtn
+                property bool clickEnabled: !WrapController.busy && wrapTargetBox.currentText !== ""
+                width: Math.min(parent ? parent.width - 16 : 200, wrapBtnLabel.implicitWidth + 20)
+                height: 26
+                radius: 3
+                opacity: clickEnabled ? 1.0 : 0.45
+                color: wrapBtnMa.containsMouse && clickEnabled
+                    ? PropertiesPanelController.highlightColor
+                    : PropertiesPanelController.headerColor
+                border.color: PropertiesPanelController.borderColor
+                border.width: 1
+                Text {
+                    id: wrapBtnLabel
+                    anchors.centerIn: parent
+                    text: "Wrap to Target"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                }
+                MouseArea {
+                    id: wrapBtnMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: wrapBtn.clickEnabled
+                    cursorShape: wrapBtn.clickEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: {
+                        wrapFeedback.color = PropertiesPanelController.textColor
+                        wrapFeedback.text = ""
+                        WrapController.wrapSelected(wrapTargetBox.currentText, wrapContent.steps, wrapRigidBox.checked)
+                    }
+                }
+            }
+
+            Row {
+                visible: WrapController.busy
+                spacing: 6
+                Text {
+                    text: "Wrapping… step " + WrapController.progress + " / " + WrapController.total
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Rectangle {
+                    width: wrapCancelLabel.implicitWidth + 14
+                    height: 22
+                    radius: 3
+                    color: PropertiesPanelController.headerColor
+                    border.color: PropertiesPanelController.borderColor
+                    Text {
+                        id: wrapCancelLabel
+                        anchors.centerIn: parent
+                        text: "Cancel"
+                        color: PropertiesPanelController.textColor
+                        font.pixelSize: 11
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: WrapController.cancel()
+                    }
+                }
+            }
+
+            Text {
+                id: wrapFeedback
+                width: parent.width - 16
+                wrapMode: Text.WordWrap
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+                text: ""
+            }
+
+            Connections {
+                target: WrapController
+                function onWrapFinished(status, isError) {
+                    wrapFeedback.color = isError ? toolColors.errorText : toolColors.readyText
+                    wrapFeedback.text = status
+                }
             }
         }
     }

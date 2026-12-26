@@ -109,6 +109,7 @@
 #include "GenericSeg/GenericSegmenter.h"
 #include "LatticeDeformer.h"
 #include "LatticeController.h"
+#include "MeshWrapScene.h"
 #include "SubMeshOps.h"
 #include "PartOpsMesh.h"
 #include "PartOpsScene.h"
@@ -1824,6 +1825,7 @@ int CLIPipeline::run(int argc, char* argv[])
     else if (cmd == "segment") rc = cmdSegment(argc, argv);
     else if (cmd == "submesh") rc = cmdSubmesh(argc, argv);
     else if (cmd == "lattice") rc = cmdLattice(argc, argv);
+    else if (cmd == "wrap") rc = cmdWrap(argc, argv);
     else if (cmd == "canvas-plan") {
         // Isolate model lifetime and GPU allocations from the editor chat session.
         QFile request;
@@ -16845,6 +16847,91 @@ int CLIPipeline::cmdSubmesh(int argc, char* argv[])
     } else {
         cliWrite(QString("Wrote %1 (%2 submeshes)\n").arg(QFileInfo(outputPath).fileName())
                      .arg(result->getMesh()->getNumSubMeshes()));
+    }
+    return 0;
+}
+
+int CLIPipeline::cmdWrap(int argc, char* argv[])
+{
+    // wrap <source> --target <target> -o <out> [--landmarks f.json] [--stiffness-steps N] [--no-rigid-align] [--json]
+    QString srcPath, tgtPath, outputPath, landmarksPath;
+    int steps = 6;
+    bool rigid = true, jsonOutput = false;
+    auto usage = [&]() {
+        err() << "Usage: qtmesh wrap <source> --target <target mesh> -o <out> [--landmarks pairs.json]" << Qt::endl;
+        err() << "                   [--stiffness-steps N] [--no-rigid-align] [--json]" << Qt::endl;
+        err() << "Deforms <source> onto the target surface keeping its topology, UVs and skin weights." << Qt::endl;
+        err() << "Landmarks: [{\"source\": vertexIndex, \"target\": [x,y,z]}, ...] (target in world space)." << Qt::endl;
+        return 2;
+    };
+    for (int i = 1; i < argc; ++i) {
+        const QString arg = QString::fromLocal8Bit(argv[i]);
+        if (arg == "wrap" || arg == "--cli") continue;
+        auto next = [&](QString& dst) { if (i + 1 >= argc) { err() << "Error: " << arg << " needs a value." << Qt::endl; return false; } dst = QString::fromLocal8Bit(argv[++i]); return true; };
+        if (arg == "--json") jsonOutput = true;
+        else if (arg == "--no-rigid-align") rigid = false;
+        else if (arg == "--target") { if (!next(tgtPath)) return 2; }
+        else if (arg == "-o" || arg == "--output") { if (!next(outputPath)) return 2; }
+        else if (arg == "--landmarks") { if (!next(landmarksPath)) return 2; }
+        else if (arg == "--stiffness-steps") {
+            QString v; if (!next(v)) return 2;
+            bool ok = false; steps = v.toInt(&ok);
+            if (!ok || steps < 1 || steps > 20) { err() << "Error: --stiffness-steps must be 1..20." << Qt::endl; return 2; }
+        }
+        else if (arg.startsWith('-')) { err() << "Error: unknown option " << arg << Qt::endl; return usage(); }
+        else if (srcPath.isEmpty()) srcPath = arg;
+        else { err() << "Error: unexpected argument " << arg << Qt::endl; return usage(); }
+    }
+    if (srcPath.isEmpty() || tgtPath.isEmpty() || outputPath.isEmpty()) return usage();
+    MeshWrap::Options opts;
+    opts.stiffnessSteps = steps;
+    opts.rigidAlign = rigid;
+    if (!landmarksPath.isEmpty()) {
+        QFile f(landmarksPath);
+        if (!f.open(QIODevice::ReadOnly)) { err() << "Error: cannot read " << landmarksPath << Qt::endl; return 1; }
+        std::string e;
+        if (!MeshWrap::parseLandmarksJson(f.readAll().toStdString(), opts.landmarks, e)) { err() << "Error: " << QString::fromStdString(e) << Qt::endl; return 2; }
+    }
+    for (const QString& p : {srcPath, tgtPath})
+        if (!QFileInfo::exists(p)) { err() << "Error: file not found: " << p << Qt::endl; return 1; }
+    if (!initOgreHeadless()) return 1;
+
+    auto importOne = [&](const QString& path) -> Ogre::Entity* {
+        std::set<Ogre::Entity*> before;
+        for (Ogre::Entity* e : Manager::getSingleton()->getEntities())
+            if (e && e->getMovableType() == "Entity") before.insert(e);
+        MeshImporterExporter::importer({QFileInfo(path).absoluteFilePath()});
+        for (Ogre::Entity* e : Manager::getSingleton()->getEntities())
+            if (e && e->getMovableType() == "Entity" && e->getMesh() && !before.count(e)) return e;
+        return nullptr;
+    };
+    Ogre::Entity* src = importOne(srcPath);
+    if (!src) { err() << "Error: failed to load " << srcPath << Qt::endl; return 1; }
+    Ogre::Entity* tgt = importOne(tgtPath);
+    if (!tgt) { err() << "Error: failed to load " << tgtPath << Qt::endl; return 1; }
+
+    MeshWrapScene::Report rep;
+    QString e;
+    if (!MeshWrapScene::wrapEntity(src, tgt, opts, /*undoable=*/false, &rep, &e)) { err() << "Error: " << e << Qt::endl; return 1; }
+
+    // The target was only a reference: leave it out of the exported scene.
+    if (Ogre::SceneNode* tn = tgt->getParentSceneNode()) tn->setVisible(false);
+    Ogre::SceneNode* node = src->getParentSceneNode();
+    if (!node || MeshImporterExporter::exporter(node, QFileInfo(outputPath).absoluteFilePath(), formatForExtension(outputPath)) != 0) {
+        err() << "Error: export failed for " << outputPath << Qt::endl;
+        return 1;
+    }
+    if (jsonOutput) {
+        QJsonObject root;
+        root["source"] = QFileInfo(srcPath).fileName(); root["target"] = QFileInfo(tgtPath).fileName();
+        root["output"] = QFileInfo(outputPath).absoluteFilePath();
+        root["vertices"] = rep.vertices; root["weldedVertices"] = rep.weldedVertices;
+        root["meanResidualPct"] = rep.meanResidualPct; root["maxResidualPct"] = rep.maxResidualPct;
+        cliWrite(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented)));
+    } else {
+        cliWrite(QString("Wrapped %1 onto %2 (%3 verts, mean residual %4%, max %5%) → %6\n")
+                     .arg(QFileInfo(srcPath).fileName(), QFileInfo(tgtPath).fileName()).arg(rep.vertices)
+                     .arg(rep.meanResidualPct, 0, 'f', 3).arg(rep.maxResidualPct, 0, 'f', 3).arg(outputPath));
     }
     return 0;
 }

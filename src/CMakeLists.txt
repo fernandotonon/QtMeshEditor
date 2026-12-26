@@ -420,6 +420,9 @@ PartOpsMesh.cpp
 PartOpsScene.cpp
 PartOpsController.cpp
 LatticeDeformer.cpp
+MeshWrap.cpp
+MeshWrapScene.cpp
+WrapController.cpp
 VertexShading.cpp
 VertexPaintOps.cpp
 VertexPalette.cpp
@@ -634,6 +637,9 @@ PartOpsController.h
 LatticeDeformer.h
 CinematicLattice.h
 CinematicTrace.h
+MeshWrap.h
+MeshWrapScene.h
+WrapController.h
 VertexShading.h
 VertexPaintOps.h
 VertexPalette.h

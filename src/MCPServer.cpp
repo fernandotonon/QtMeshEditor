@@ -211,6 +211,7 @@
 #include "PartOpsMesh.h"
 #include "commands/SplitMeshCommand.h"
 #include "LatticeController.h"
+#include "MeshWrapScene.h"
 #include "LatticeDeformer.h"
 #include "EditableMesh.h"
 #include "commands/LatticeCommands.h"
@@ -776,6 +777,7 @@ const QMap<QString, MCPServer::ToolHandler>& MCPServer::toolHandlers()
         {QStringLiteral("lattice_apply"), &MCPServer::toolLatticeApply},
         {QStringLiteral("lattice_cancel"), &MCPServer::toolLatticeCancel},
         {QStringLiteral("lattice_deform"), &MCPServer::toolLatticeDeform},
+        {QStringLiteral("wrap_mesh"), &MCPServer::toolWrapMesh},
         {QStringLiteral("explode_mesh_parts"), &MCPServer::toolExplodeMeshParts},
         {QStringLiteral("join_mesh_parts"), &MCPServer::toolJoinMeshParts},
         {QStringLiteral("generate_mesh_from_image"), &MCPServer::toolGenerateMeshFromImage},
@@ -997,6 +999,7 @@ bool MCPServer::isHeavyTool(const QString &name)
         QStringLiteral("segment_mesh"),
         QStringLiteral("split_mesh_by_segments"),
         QStringLiteral("lattice_deform"),
+        QStringLiteral("wrap_mesh"),
         QStringLiteral("explode_mesh_parts"),
         QStringLiteral("join_mesh_parts"),
         QStringLiteral("add_arkit_blendshapes"),
@@ -7678,6 +7681,53 @@ QJsonObject MCPServer::toolLatticeDeform(const QJsonObject &args)
             const QString fmt = CLIPipeline::formatForExtension(outputPath);
             if (!node || MeshImporterExporter::exporter(node, QFileInfo(outputPath).absoluteFilePath(), fmt) != 0)
                 return makeErrorResult("Error: deformed, but export to " + outputPath + " failed");
+            o["output"] = QFileInfo(outputPath).absoluteFilePath();
+        }
+        return makeSuccessResult(QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Indented)));
+    } catch (Ogre::Exception& e) {
+        return makeErrorResult(QString("Error: Ogre exception — %1").arg(e.getFullDescription().c_str()));
+    }
+}
+
+QJsonObject MCPServer::toolWrapMesh(const QJsonObject &args)
+{
+    // Slice D (#849): non-rigid wrap of SOURCE onto TARGET, topology/UVs/skin weights preserved.
+    try {
+        const QString srcName = args.value("source_entity").toString();
+        const QString tgtName = args.value("target_entity").toString();
+        if (srcName.isEmpty() || tgtName.isEmpty())
+            return makeErrorResult("Error: source_entity and target_entity are required");
+        Ogre::Entity* src = findEntityByName(srcName);
+        Ogre::Entity* tgt = findEntityByName(tgtName);
+        if (!src) return makeErrorResult("Error: source entity not found: " + srcName);
+        if (!tgt) return makeErrorResult("Error: target entity not found: " + tgtName);
+
+        MeshWrap::Options opts;
+        opts.stiffnessSteps = std::clamp(args.value("stiffness_steps").toInt(opts.stiffnessSteps), 1, 20);
+        opts.rigidAlign = args.value("rigid_align").toBool(true);
+        for (const QJsonValue& v : args.value("landmarks").toArray()) {
+            const QJsonObject o = v.toObject();
+            const QJsonArray t = o.value("target").toArray();
+            if (!o.value("source").isDouble() || t.size() != 3)
+                return makeErrorResult("Error: each landmark needs {source:int, target:[x,y,z]} (target in world space)");
+            opts.landmarks.push_back({o.value("source").toInt(-1), {float(t[0].toDouble()), float(t[1].toDouble()), float(t[2].toDouble())}});
+        }
+        SentryReporter::addBreadcrumb(QStringLiteral("ai.tool_call"), QStringLiteral("wrap_mesh"));
+        MeshWrapScene::Report rep;
+        QString err;
+        if (!MeshWrapScene::wrapEntity(src, tgt, opts, /*undoable=*/true, &rep, &err))
+            return makeErrorResult("Error: " + err);
+
+        QJsonObject o;
+        o["source"] = srcName; o["target"] = tgtName;
+        o["vertices"] = rep.vertices; o["weldedVertices"] = rep.weldedVertices;
+        o["meanResidualPct"] = rep.meanResidualPct; o["maxResidualPct"] = rep.maxResidualPct;
+        const QString outputPath = args.value("output_path").toString();
+        if (!outputPath.isEmpty()) {
+            Ogre::SceneNode* node = src->getParentSceneNode();
+            const QString fmt = CLIPipeline::formatForExtension(outputPath);
+            if (!node || MeshImporterExporter::exporter(node, QFileInfo(outputPath).absoluteFilePath(), fmt) != 0)
+                return makeErrorResult("Error: wrapped, but export to " + outputPath + " failed");
             o["output"] = QFileInfo(outputPath).absoluteFilePath();
         }
         return makeSuccessResult(QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Indented)));
@@ -14432,6 +14482,24 @@ QJsonArray MCPServer::buildToolsList()
             "Lattice deformer, ONE-SHOT: apply a saved lattice to a mesh without an "
             "interactive session (the `qtmesh lattice <mesh> --apply <lattice.json>` "
             "CLI). Undoable. Use this to replay the same bend on several assets.",
+            props
+        );
+    }
+
+    // wrap_mesh (#849) — non-rigid wrap, topology preserving.
+    {
+        QJsonObject props;
+        props["source_entity"] = QJsonObject{{"type", "string"}, {"description", "Entity to deform (keeps its topology, UVs, skin weights and rig)."}};
+        props["target_entity"] = QJsonObject{{"type", "string"}, {"description", "Entity whose surface the source is wrapped onto (unchanged)."}};
+        props["stiffness_steps"] = QJsonObject{{"type", "integer"}, {"description", "Annealing levels (1-20, default 6). More = tighter, slower."}};
+        props["rigid_align"] = QJsonObject{{"type", "boolean"}, {"description", "Pre-align centroid + scale first (default true). False when the meshes already overlap."}};
+        props["landmarks"] = QJsonObject{{"type", "array"}, {"description", "Optional anchors [{source: sourceVertexIndex, target: [x,y,z] world}] pinning features."}};
+        props["output_path"] = QJsonObject{{"type", "string"}, {"description", "Optional: export the wrapped source to this file."}};
+        appendTool(
+            "wrap_mesh",
+            "Non-rigid wrap (Amberg NRICP): deform the SOURCE mesh onto the TARGET surface while keeping the "
+            "source's exact topology, UVs, materials and skin weights (a rigged character takes a new shape and "
+            "still animates). Undoable. Offline, no models.",
             props
         );
     }

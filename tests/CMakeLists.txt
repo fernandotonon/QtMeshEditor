@@ -413,6 +413,9 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshLodController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/PartOpsController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/LatticeDeformer.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshWrap.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshWrapScene.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/WrapController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexShading.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPaintOps.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/VertexPalette.cpp

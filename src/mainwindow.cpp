@@ -113,6 +113,7 @@
 #include "MeshLodController.h"
 #include "MeshDecimatorController.h"
 #include "PartOpsController.h"
+#include "WrapController.h"
 #include "VertexPaintController.h"
 #include "LatticeController.h"
 #include "SculptController.h"
@@ -273,6 +274,11 @@ void registerEditorQmlTypes()
         "PropertiesPanel", 1, 0, "UvUnwrapController",
         [](QQmlEngine* engine, QJSEngine*) -> QObject* {
             return UvUnwrapController::qmlInstance(engine, nullptr);
+        });
+    qmlRegisterSingletonType<WrapController>(
+        "PropertiesPanel", 1, 0, "WrapController",
+        [](QQmlEngine* engine, QJSEngine*) -> QObject* {
+            return WrapController::qmlInstance(engine, nullptr);
         });
     qmlRegisterSingletonType<PartOpsController>(
         "PropertiesPanel", 1, 0, "PartOpsController",

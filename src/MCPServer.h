@@ -299,6 +299,7 @@ private:
     QJsonObject toolLatticeApply(const QJsonObject &args);
     QJsonObject toolLatticeCancel(const QJsonObject &args);
     QJsonObject toolLatticeDeform(const QJsonObject &args);
+    QJsonObject toolWrapMesh(const QJsonObject &args);
     QJsonObject toolExplodeMeshParts(const QJsonObject &args);   // #862/#864
     QJsonObject toolJoinMeshParts(const QJsonObject &args);      // #862/#864
     QJsonObject toolGenerateMeshFromImage(const QJsonObject &args);   // #764 image-to-3D
