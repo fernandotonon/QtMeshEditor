@@ -263,6 +263,10 @@ TEST(MarketplaceClient, CachePathsCannotEscapeTheRoot)
     EXPECT_EQ(MarketplaceClient::safeFileName("../../etc/passwd"), "passwd");
     EXPECT_EQ(MarketplaceClient::safeFileName("C:\\x\\y.glb"), "y.glb");
     EXPECT_EQ(MarketplaceClient::safeFileName(".."), "asset.bin");
+    EXPECT_EQ(MarketplaceClient::safeRelativePath("textures/a.png"), "textures/a.png");
+    EXPECT_EQ(MarketplaceClient::safeRelativePath("../../etc/passwd"), "etc/passwd");
+    EXPECT_EQ(MarketplaceClient::safeRelativePath("C:\\x\\y.glb"), "C/x/y.glb");
+    EXPECT_EQ(MarketplaceClient::safeRelativePath(".."), "asset.bin");
 }
 
 TEST(MarketplaceClient, AttributionNoticeFollowsTheLicense)
@@ -334,7 +338,7 @@ TEST(MarketplaceClient, DownloadWritesFilesAndAttributionSidecar)
     QFile main(r.localMainFile);
     ASSERT_TRUE(main.open(QIODevice::ReadOnly));
     EXPECT_EQ(main.readAll(), QByteArray("BYTES:f-model"));
-    EXPECT_TRUE(QFile::exists(r.directory + "/crate.png")); // leaf of textures/crate.png
+    EXPECT_TRUE(QFile::exists(r.directory + "/textures/crate.png")); // listing subfolder kept
     EXPECT_TRUE(QFile::exists(r.directory + "/crate.material"));
     EXPECT_FALSE(QFile::exists(r.directory + "/README.md"));
 

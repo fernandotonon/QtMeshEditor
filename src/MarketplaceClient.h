@@ -136,6 +136,9 @@ public:
 
     /// A file name safe to join under a cache folder (no separators, no "..").
     static QString safeFileName(const QString& name);
+    /// Listing path with "..", ".", drive colons and empty segments removed, so
+    /// it stays under the cache directory but keeps its subfolders.
+    static QString safeRelativePath(const QString& name);
 
     /// License notice shown next to the download button.
     static QString attributionNotice(const Listing& listing);

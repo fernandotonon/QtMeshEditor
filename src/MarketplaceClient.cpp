@@ -339,6 +339,7 @@ QStringList MarketplaceClient::filesToFetch(const QList<File>& files, const QStr
     ids << pick(QStringLiteral("material"), true);
     ids << pick(QStringLiteral("sidecar"), true);
     ids << pick(QStringLiteral("texture"), !embeds);
+    ids << pick(QStringLiteral("skeleton"), false);
     return ids;
 }
 
@@ -398,8 +399,10 @@ QStringList MarketplaceClient::idsForNames(const QList<File>& files, const QStri
     for (const File& f : files) {
         if (skipIds.contains(f.id) || ids.contains(f.id))
             continue;
-        if (f.role != QLatin1String("texture") && f.role != QLatin1String("material")
-            && f.role != QLatin1String("sidecar"))
+        // Anything the model names that is not itself a model: textures,
+        // materials, external glTF buffers (.bin), skeletons. Other models
+        // of a pack are never pulled in by reference.
+        if (f.role == QLatin1String("model") || f.role == QLatin1String("main"))
             continue;
         const QString leaf = safeFileName(f.name);
         for (const QString& n : names) {
@@ -423,6 +426,21 @@ QString MarketplaceClient::safeFileName(const QString& name)
     if (out.isEmpty() || out == QLatin1String(".") || out == QLatin1String(".."))
         return QStringLiteral("asset.bin");
     return out;
+}
+
+QString MarketplaceClient::safeRelativePath(const QString& name)
+{
+    QString n = name;
+    n.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    QStringList parts;
+    for (QString seg : n.split(QLatin1Char('/'), Qt::SkipEmptyParts)) {
+        seg.remove(QLatin1Char(':'));
+        seg = seg.trimmed();
+        if (seg.isEmpty() || seg == QLatin1String(".") || seg == QLatin1String(".."))
+            continue;
+        parts << seg;
+    }
+    return parts.isEmpty() ? QStringLiteral("asset.bin") : parts.join(QLatin1Char('/'));
 }
 
 QString MarketplaceClient::cacheRoot()
@@ -615,7 +633,11 @@ MarketplaceClient::DownloadResult MarketplaceClient::downloadAsset(const QString
         if (progress)
             progress(i + 1, int(queue.size()), file->name);
 
-        const QString local = dir + QLatin1Char('/') + safeFileName(file->name);
+        // Keep the listing's relative folders: a glTF naming "textures/a.png"
+        // only resolves when the file lands there (and two companions with the
+        // same leaf in different folders must not overwrite each other).
+        const QString local = dir + QLatin1Char('/') + safeRelativePath(file->name);
+        QDir().mkpath(QFileInfo(local).absolutePath());
         int status = 0;
         QString error;
         const QUrl url(downloadUrl(detail.listing.ownerSlug, detail.listing.slug, id));
