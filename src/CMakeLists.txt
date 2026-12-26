@@ -399,6 +399,9 @@ GamificationTypes.cpp
 GamificationEventQueue.cpp
 GamificationManager.cpp
 CloudProjectsController.cpp
+MarketplaceClient.cpp
+MarketplaceController.cpp
+MarketplaceCLI.cpp
 CloudDeepLink.cpp
 CloudUploadProgress.cpp
 CloudCLIPipeline.cpp
@@ -697,6 +700,9 @@ GamificationTypes.h
 GamificationEventQueue.h
 GamificationManager.h
 CloudProjectsController.h
+MarketplaceClient.h
+MarketplaceController.h
+MarketplaceCLI.h
 CloudDeepLink.h
 CloudUploadProgress.h
 CloudCLIPipeline.h

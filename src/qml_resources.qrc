@@ -154,6 +154,11 @@
     <file alias="CloudProjectsDialog.qml">../qml/CloudProjects/CloudProjectsDialog.qml</file>
     <file alias="qmldir">../qml/CloudProjects/qmldir</file>
   </qresource>
+  <qresource prefix="/Marketplace">
+    <file alias="EditorPalette.qml">../qml/EditorPalette.qml</file>
+    <file alias="MarketplaceDialog.qml">../qml/Marketplace/MarketplaceDialog.qml</file>
+    <file alias="qmldir">../qml/Marketplace/qmldir</file>
+  </qresource>
   <qresource prefix="/workflows">
     <file alias="Animated character - TRELLIS.qmcanvas">../resources/workflows/Animated character - TRELLIS.qmcanvas</file>
     <file alias="Game character.qmcanvas">../resources/workflows/Game character.qmcanvas</file>

@@ -45,6 +45,7 @@
 #include "CloudDeepLink.h"
 #include "AppLaunchHandler.h"
 #include "CloudProjectsController.h"
+#include "MarketplaceController.h"
 #include "CloudUploadPlanner.h"
 #include "CloudUploadProgress.h"
 #include "FeedbackDiagnostics.h"
@@ -643,6 +644,32 @@ MainWindow::MainWindow(QWindow* parent) :
                 signInToQtMeshCloud();
                 if (CloudCredentialStore::hasSession())
                     CloudProjectsController::instance()->refresh();
+            });
+    connect(MarketplaceController::instance(), &MarketplaceController::assetReady, this,
+            [this](const QString& localMainFile) {
+                m_cloudUploadProgress->finish(true, tr("Download complete"));
+                if (auto* window = qobject_cast<QQuickWindow*>(m_marketplaceWindow))
+                    window->close();
+                QTimer::singleShot(0, this, [this, localMainFile]() {
+                    importCloudDownloadedFile(localMainFile);
+                    QTimer::singleShot(3000, m_cloudUploadProgress, &CloudUploadProgress::hideProgress);
+                });
+            });
+    connect(MarketplaceController::instance(), &MarketplaceController::downloadProgress, this,
+            [this](int current, int total, const QString& fileName) {
+                if (m_cloudUploadProgress->isHidden())
+                    m_cloudUploadProgress->start(tr("Downloading from the Asset Library…"), qMax(total, 1));
+                m_cloudUploadProgress->updateProgress(current, qMax(total, 1), fileName);
+            });
+    connect(MarketplaceController::instance(), &MarketplaceController::downloadFailed, this,
+            [this](const QString&) {
+                m_cloudUploadProgress->finish(false, tr("Download failed"));
+                QTimer::singleShot(3000, m_cloudUploadProgress, &CloudUploadProgress::hideProgress);
+            });
+    connect(MarketplaceController::instance(), &MarketplaceController::signInRequired, this,
+            [this]() {
+                signInToQtMeshCloud();
+                emit MarketplaceController::instance()->signedInChanged();
             });
     connect(CloudProjectsController::instance(), &CloudProjectsController::uploadRequested,
             this, &MainWindow::uploadFilesToQtMeshCloud);
@@ -2620,6 +2647,59 @@ void MainWindow::showCloudProjectsDialog()
     }
 
     openCloudProjectsQmlDialog();
+}
+
+void MainWindow::showMarketplaceDialog()
+{
+    SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
+                                  QStringLiteral("Asset Library dialog requested"));
+
+    if (m_marketplaceWindow) {
+        if (auto* window = qobject_cast<QQuickWindow*>(m_marketplaceWindow)) {
+            QMetaObject::invokeMethod(window, "open");
+            return;
+        }
+    }
+
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+    auto* engine = new QQmlApplicationEngine(this);
+    m_marketplaceEngine = engine;
+    engine->addImportPath(QStringLiteral("qrc:/"));
+    engine->addImportPath(QLibraryInfo::path(QLibraryInfo::QmlImportsPath));
+
+    qmlRegisterSingletonType<PropertiesPanelController>(
+        "PropertiesPanel", 1, 0, "PropertiesPanelController",
+        [](QQmlEngine* eng, QJSEngine*) -> QObject* {
+            return PropertiesPanelController::qmlInstance(eng, nullptr);
+        });
+    qmlRegisterSingletonType<MarketplaceController>(
+        "Marketplace", 1, 0, "MarketplaceController",
+        [](QQmlEngine* eng, QJSEngine*) -> QObject* {
+            return MarketplaceController::qmlInstance(eng, nullptr);
+        });
+
+    connect(engine, &QQmlApplicationEngine::objectCreated, this,
+            [this, engine](QObject* obj, const QUrl&) {
+                if (!obj) {
+                    engine->deleteLater();
+                    m_marketplaceEngine = nullptr;
+                    return;
+                }
+                m_marketplaceWindow = obj;
+                if (auto* window = qobject_cast<QQuickWindow*>(obj)) {
+                    connect(window, &QQuickWindow::visibleChanged, this,
+                            [this, window, engine](bool visible) {
+                                if (visible || m_marketplaceWindow != window)
+                                    return;
+                                m_marketplaceWindow = nullptr;
+                                m_marketplaceEngine = nullptr;
+                                engine->deleteLater();
+                            });
+                    QMetaObject::invokeMethod(window, "open");
+                }
+            });
+
+    engine->load(QUrl(QStringLiteral("qrc:/Marketplace/MarketplaceDialog.qml")));
 }
 
 void MainWindow::openCloudProjectsQmlDialog(const QString& ownerSlug, const QString& projectSlug)

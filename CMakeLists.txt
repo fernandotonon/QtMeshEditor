@@ -203,6 +203,11 @@ if(ENABLE_LOCAL_LLM)
 
     # Enable Metal on macOS for GPU acceleration
     if(APPLE)
+        # ggml-metal's .m files are plain Objective-C. When something earlier
+        # (the OGRE SDK's CMake config on a fresh CI build) enables OBJCXX but
+        # not OBJC, CMake compiles every .m as Objective-C++, where
+        # `T* p = calloc(...)` is an error. Enabling OBJC pins .m to ObjC.
+        enable_language(OBJC)
         set(GGML_METAL ON CACHE BOOL "" FORCE)
         set(GGML_METAL_EMBED_LIBRARY ON CACHE BOOL "" FORCE)
         message(STATUS "Enabling Metal acceleration for llama.cpp on macOS")

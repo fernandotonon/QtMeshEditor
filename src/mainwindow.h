@@ -138,16 +138,19 @@ private slots:
 
     void showAIModelSettings();
     void showMCPSettings();
-    void signInToQtMeshCloud();
-    void signOutOfQtMeshCloud();
     void uploadFilesToQtMeshCloud();
-    void showCloudProjectsDialog();
     QtMeshCloudSession* cloudSessionForToken(const QString& token);
     void showSendFeedbackDialog(const FeedbackPrefill& prefill = FeedbackPrefill{});
     bool startMCPServer(int port);
     void stopMCPServer();
 
 public slots:
+    // Called from qml/ToolRail.qml (the account menu): QML can only reach PUBLIC
+    // slots, and while these were private every account menu item was dead.
+    void signInToQtMeshCloud();
+    void signOutOfQtMeshCloud();
+    void showCloudProjectsDialog();
+    void showMarketplaceDialog();
     void setPlaying(bool playing);
     void appendConsoleLine(const QString& line);
 
@@ -251,6 +254,8 @@ private:
                                     const QString& projectSlug = QString());
     void closeCloudProjectsQmlDialog();
     QObject* m_cloudProjectsWindow = nullptr;
+    QObject* m_marketplaceWindow = nullptr;
+    QQmlApplicationEngine* m_marketplaceEngine = nullptr;
     QQmlApplicationEngine* m_cloudProjectsEngine = nullptr;
 
 #ifdef ENABLE_AUTO_UPDATER
