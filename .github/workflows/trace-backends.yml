@@ -13,7 +13,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: c++ -std=c++17 tests/trace_backend.cpp -o smoke && ./smoke && ./smoke metal
+      - run: |
+          c++ -std=c++17 tests/trace_backend.cpp -o smoke && ./smoke && ./smoke metal
+          # Explicit selection of a backend this build lacks must fail, never pass silently.
+          if ./smoke vulkan required; then echo "vulkan required passed without Vulkan"; exit 1; fi
       - run: sudo apt-get update && sudo apt-get install -y libvulkan-dev glslang-tools mesa-vulkan-drivers vulkan-validationlayers
       - run: |
           set -o pipefail
@@ -24,6 +27,7 @@ jobs:
           # A negated command does not trip errexit: fail explicitly on a validation error.
           if grep -E "VUID-|Validation Error" validation.log; then exit 1; fi
           VK_DRIVER_FILES=/nonexistent ./smoke vulkan
+          if VK_DRIVER_FILES=/nonexistent ./smoke vulkan required; then echo "vulkan required passed without a driver"; exit 1; fi
   metal:
     runs-on: macos-15
     steps:
@@ -40,3 +44,20 @@ jobs:
           ./smoke metal | tee smoke.log
           if grep -q '^Metal/' smoke.log; then exit 0; fi
           grep -qx 'CPU fallback: Metal ray tracing is unavailable on this device' smoke.log
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # The CPU path, automatic selection and explicit-selection failures on
+      # Windows. GPU tracing there is the Vulkan backend (opt-in at build time).
+      - run: |
+          set -o pipefail
+          clang++ -std=c++17 tests/trace_backend.cpp -o smoke.exe
+          ./smoke.exe | tee auto.log
+          grep -q 'CPU fallback' auto.log
+          ./smoke.exe vulkan | tee vulkan.log
+          grep -q 'not compiled' vulkan.log
+          if ./smoke.exe vulkan required; then echo "vulkan required passed without Vulkan"; exit 1; fi
