@@ -335,6 +335,37 @@ void saveTextureAsImage(const Ogre::TexturePtr& tex, const QFileInfo& file)
     }
 }
 
+// Write the import-time bytes of an embedded texture next to `file` as an image the
+// exported model can reference. PNG/BMP/TGA bytes are written verbatim; anything else
+// (JPEG, WebP re-encodes...) is decoded and saved as PNG, matching exportTextureName.
+// Returns false when nothing was stashed for `name` or it could not be written.
+bool writeEmbeddedTexture(const std::string& name, const QFileInfo& file)
+{
+    if (name.empty())
+        return false;
+    const std::vector<uint8_t> bytes = EmbeddedTextureCache::retrieve(name);
+    if (bytes.empty())
+        return false;
+    const QString outPath = file.path() + "/"
+        + MeshImporterExporter::exportTextureName(QString::fromStdString(name));
+    QImage img;
+    if (!img.loadFromData(bytes.data(), static_cast<int>(bytes.size())))
+        return false;
+    if (outPath.endsWith(".png", Qt::CaseInsensitive)) {
+        QFile::remove(outPath);
+        QFile out(outPath);
+        // Verbatim when the stash already is a PNG (lossless, no re-encode).
+        if (bytes.size() > 8 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G'
+            && out.open(QIODevice::WriteOnly)) {
+            const qint64 n = out.write(reinterpret_cast<const char*>(bytes.data()),
+                                       static_cast<qint64>(bytes.size()));
+            out.close();
+            return n == static_cast<qint64>(bytes.size());
+        }
+    }
+    return img.save(outPath);
+}
+
 // Yield every CONTENT_NAMED texture referenced by a material into the
 // given functor. Flattens the technique → pass → TUS triple-loop so
 // the call site stays at one level of nesting.
@@ -346,7 +377,7 @@ void forEachNamedTexture(const Ogre::MaterialPtr& material, Fn&& fn)
             for (const auto& tus : pass->getTextureUnitStates()) {
                 if (tus->getContentType() != Ogre::TextureUnitState::CONTENT_NAMED)
                     continue;
-                fn(tus->_getTexturePtr());
+                fn(tus->_getTexturePtr(), tus->getTextureName());
             }
         }
     }
@@ -359,7 +390,14 @@ void MeshImporterExporter::clearLastImportError() { s_lastImportError.clear(); }
 
 void MeshImporterExporter::exportTextures(const Ogre::MaterialPtr& material, const QFileInfo& file)
 {
-    forEachNamedTexture(material, [&](const Ogre::TexturePtr& tex) {
+    forEachNamedTexture(material, [&](const Ogre::TexturePtr& tex, const std::string& name) {
+        // Textures embedded in the imported file (GLB/FBX) have no file on disk and
+        // their GPU copy can be unloaded/replaced after the viewport re-syncs the
+        // material, so the bytes stashed at import time are the reliable source.
+        // Without this the export wrote image URIs pointing at files that were
+        // never written (the model then reloaded untextured).
+        if (writeEmbeddedTexture(name, file))
+            return;
         if (isTextureSerializable(tex))
             saveTextureAsImage(tex, file);
     });
