@@ -148,7 +148,8 @@ def main():
             om, ol = sess("detailgen3d_vae_encoder.onnx").run(None, {"cloud": c[None], "queries": qq[None]})
             with torch.no_grad():
                 tm, tl = encw(torch.from_numpy(c)[None], torch.from_numpy(qq)[None])
-            chk(f"vae_encoder N={n}", om, tm.numpy(), 1e-3)
+            chk(f"vae_encoder mean N={n}", om, tm.numpy(), 1e-3)
+            chk(f"vae_encoder logvar N={n}", ol, tl.numpy(), 1e-3)
         chk("vae_latents", sess("detailgen3d_vae_latents.onnx").run(None, {"latents": z.numpy()})[0], kv.numpy())
         p2 = np.random.rand(1, 3000, 3).astype(np.float32) * 2 - 1
         with torch.no_grad():
@@ -158,6 +159,8 @@ def main():
         d = min(float(np.abs(got - ref).max()), float(np.abs(got + ref).max()))
         log("verify" if d < 1e-3 else "error", f"vae_decoder vs vae.decode (sign-agnostic): {d:.2e}; "
             f"sign = {'same' if np.abs(got-ref).max() < np.abs(got+ref).max() else 'negated'}")
+        if d >= 1e-3:
+            sys.exit(1)
 
         # Round trip: encode a radius-0.6 sphere, decode, zero crossing must sit at ~0.6.
         c = enc.sphere_cloud(20480, 0.6, 11)

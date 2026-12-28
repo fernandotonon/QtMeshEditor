@@ -123,10 +123,10 @@ TEST(MeshEnhance, RejectsMissingImageAndBadStepsBeforeTouchingModels)
     std::vector<float> v; std::vector<int> f; box(v, f);
     MeshGenPredictor::Result r;
     MeshVariants::EnhanceOptions o;
-    EXPECT_FALSE(MeshVariants::enhance(v, f, o, QImage(), r).isEmpty());   // no reference image
+    EXPECT_TRUE(MeshVariants::enhance(v, f, o, QImage(), r).contains("reference image"));
     QImage img(8, 8, QImage::Format_RGB888); img.fill(Qt::white);
     o.steps = 0;
-    EXPECT_FALSE(MeshVariants::enhance(v, f, o, img, r).isEmpty());
+    EXPECT_TRUE(MeshVariants::enhance(v, f, o, img, r).contains("steps"));
     EXPECT_FALSE(r.ok);
 }
 
@@ -204,5 +204,5 @@ TEST(MeshRegion, GenerateRejectsAnEmptyRegionBeforeModels)
     std::vector<float> v; std::vector<int> f; box(v, f);
     MeshVariants::Options o; o.count = 1;
     o.regionBox = {1, 2, 3};   // wrong size
-    EXPECT_FALSE(MeshVariants::generate(v, f, o, QImage(), {}).isEmpty());
+    EXPECT_TRUE(MeshVariants::generate(v, f, o, QImage(), {}).contains("region"));
 }

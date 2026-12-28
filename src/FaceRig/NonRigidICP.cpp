@@ -466,7 +466,8 @@ NricpResult fit(const std::vector<float>& tmplV, const std::vector<int>& tmplF,
                 const Vec3 cp = closestPointTriangle(X[i], utri[cf][0], utri[cf][1], utri[cf][2]);
                 best2 = vdot(vsub(X[i],cp), vsub(X[i],cp));
             }
-            d = std::sqrt(best2);
+            d = best2 == std::numeric_limits<double>::max() ? std::numeric_limits<double>::quiet_NaN()   // every candidate was NaN
+                                                              : std::sqrt(best2);
         }
         if (finite && std::isfinite(d)) {
             res.residual[i] = float(d);

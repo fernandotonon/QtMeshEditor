@@ -14,7 +14,7 @@ set -euo pipefail
 AGG="${AGG:-fernandotonon/QtMeshEditor-models}"
 DED="${DED:-fernandotonon/QtMeshEditor-triposg-vae-encoder-onnx}"
 ONNX="${ONNX:?set ONNX to the exported triposg_vae_encoder.onnx}"
-HFCLI="${HFCLI:-huggingface-cli}"
+HFCLI="${HFCLI:-$(command -v hf || command -v huggingface-cli || echo hf)}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CARD="$HERE/triposg_vae_encoder_model_card.md"
 LICENSE="$HERE/LICENSE-TripoSG.txt"

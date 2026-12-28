@@ -152,6 +152,7 @@ QString parseRegion(const QString& spec, const std::vector<float>& pos, std::vec
     const QStringList parts = s.split(':');
     const QString side = parts[0].toLower();
     float frac = 0.3f;
+    if (parts.size() > 2) return QStringLiteral("region has too many ':' parts (use side or side:fraction)");
     if (parts.size() == 2) { bool ok = false; frac = parts[1].toFloat(&ok); if (!ok) return QStringLiteral("bad fraction in region: %1").arg(parts[1]); }
     if (!(frac > 0.0f && frac <= 1.0f)) return QStringLiteral("region fraction must be in (0, 1]");
     box = {mn[0], mn[1], mn[2], mx[0], mx[1], mx[2]};
@@ -173,6 +174,8 @@ QString generate(const std::vector<float>& positions, const std::vector<int>& in
     // Option validation first: it must not depend on the build or on which models are installed.
     if (opts.count < 1 || opts.count > 64) return QStringLiteral("count must be 1..64");
     if (!(opts.strength > 0.0f && opts.strength <= 1.0f)) return QStringLiteral("strength must be in (0, 1]");
+    if (!opts.regionBox.empty() && opts.regionBox.size() != 6)
+        return QStringLiteral("region must be 6 numbers: min xyz then max xyz");
     if (!TripoSGPredictor::isAvailable())
         return QStringLiteral("Mesh variants need an ONNX build (rebuild with -DENABLE_ONNX=ON).");
     if (!TripoSGPredictor::modelsPresent(false) || !TripoSGPredictor::encoderPresent())
@@ -239,10 +242,11 @@ QString enhance(const std::vector<float>& positions, const std::vector<int>& ind
                 MeshGenPredictor::Result& out, const ProgressFn& progress)
 {
     using Stage = MeshGenPredictor::Stage;
-    if (!TripoSGPredictor::isAvailable())
-        return QStringLiteral("Enhance needs an ONNX build (rebuild with -DENABLE_ONNX=ON).");
+    // Option validation first: independent of the build and of which models are installed.
     if (condition.isNull()) return QStringLiteral("Enhance needs a reference image (a photo, or a render of the mesh from the front).");
     if (opts.steps < 1 || opts.steps > 100) return QStringLiteral("steps must be 1..100");
+    if (!TripoSGPredictor::isAvailable())
+        return QStringLiteral("Enhance needs an ONNX build (rebuild with -DENABLE_ONNX=ON).");
     if (!TripoSGPredictor::detailModelsPresent())
         return QStringLiteral("DetailGen3D models are not installed (ai_models/detailgen3d/). They download on first use; "
                               "if they are not hosted yet, export them with scripts/export-detailgen3d-onnx.py.");

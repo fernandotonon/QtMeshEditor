@@ -16953,7 +16953,7 @@ int CLIPipeline::cmdVariants(int argc, char* argv[])
     //                  [--keep-topology] [--no-smooth] [--no-refine] [--json]
     QString inputPath, outputPath, regionSpec, condPath;
     MeshVariants::Options mo;
-    bool keepTopology = false, jsonOutput = false;
+    bool keepTopology = false, jsonOutput = false, guidanceSet = false;
     auto usage = [&]() {
         err() << "Usage: qtmesh variants <model> -o <out.glb|out_%02d.glb> [--count N] [--strength 0.3..0.7]" << Qt::endl;
         err() << "                       [--seed N] [--steps N] [--resolution N] [--keep-topology]" << Qt::endl;
@@ -16978,7 +16978,7 @@ int CLIPipeline::cmdVariants(int argc, char* argv[])
         else if (arg == "--no-refine") mo.refine = false;
         else if (arg == "--region") { if (!next(regionSpec)) return 2; }
         else if (arg == "--image") { if (!next(condPath)) return 2; }
-        else if (arg == "--guidance") { if (!next(v)) return 2; mo.guidance = v.toFloat(&ok); if (!ok || mo.guidance < 0.f || mo.guidance > 20.f) { err() << "Error: --guidance must be 0..20." << Qt::endl; return 2; } }
+        else if (arg == "--guidance") { if (!next(v)) return 2; mo.guidance = v.toFloat(&ok); guidanceSet = true; if (!ok || mo.guidance < 0.f || mo.guidance > 20.f) { err() << "Error: --guidance must be 0..20." << Qt::endl; return 2; } }
         else if (arg == "--faces") { if (!next(v)) return 2; if (v != "+z" && v != "-z") { err() << "Error: --faces must be +z or -z." << Qt::endl; return 2; } mo.facesPlusZ = (v == "+z"); }
         else if (arg == "--region-margin") { if (!next(v)) return 2; mo.regionMargin = v.toFloat(&ok); if (!ok || mo.regionMargin < 0.f || mo.regionMargin > 1.f) { err() << "Error: --region-margin must be 0..1." << Qt::endl; return 2; } }
         else if (arg == "-o" || arg == "--output") { if (!next(outputPath)) return 2; }
@@ -17036,7 +17036,7 @@ int CLIPipeline::cmdVariants(int argc, char* argv[])
     if (!condPath.isEmpty()) {
         cond = QImage(condPath);
         if (cond.isNull()) { err() << "Error: cannot read --image " << condPath << Qt::endl; return 1; }
-        if (mo.guidance <= 0.f) mo.guidance = 7.0f;
+        if (!guidanceSet) mo.guidance = 7.0f;   // an explicit --guidance 0 is kept (image conditioning without CFG)
     }
     QJsonArray written;
     int lastVariant = -1;
@@ -17146,7 +17146,7 @@ int CLIPipeline::cmdEnhance(int argc, char* argv[])
     if (!imagePath.isEmpty()) ref = QImage(imagePath);
     else ref = MeshWrapScene::renderFrontView(entity, 512, &e, eo.facesPlusZ);
     if (ref.isNull()) { err() << "Error: no reference image (" << (e.isEmpty() ? QStringLiteral("could not load it") : e) << ")." << Qt::endl; return 1; }
-    if (!saveRef.isEmpty()) ref.save(saveRef);
+    if (!saveRef.isEmpty() && !ref.save(saveRef)) { err() << "Error: cannot write --save-reference " << saveRef << Qt::endl; return 1; }
 
     SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.enhance"),
         QStringLiteral("CLI steps=%1 guidance=%2 image=%3").arg(eo.steps).arg(eo.guidance).arg(!imagePath.isEmpty()));
@@ -17171,7 +17171,8 @@ int CLIPipeline::cmdEnhance(int argc, char* argv[])
     if (!node || MeshImporterExporter::exporter(node, outPath, formatForExtension(outPath)) != 0) {
         err() << "Error: export failed for " << outPath << Qt::endl; return 1;
     }
-    cliWrite(QString("Enhanced -> %1 (%2 triangles)\n").arg(outPath).arg(r.triangleCount));
+    if (jsonOutput) err() << "Enhanced -> " << outPath << " (" << r.triangleCount << " triangles)" << Qt::endl;   // keep stdout parseable
+    else cliWrite(QString("Enhanced -> %1 (%2 triangles)\n").arg(outPath).arg(r.triangleCount));
     if (jsonOutput) {
         QJsonObject root;
         root["input"] = QFileInfo(inputPath).fileName();

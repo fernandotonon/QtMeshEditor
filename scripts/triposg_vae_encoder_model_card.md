@@ -49,7 +49,7 @@ of the Inspector.
 | output | `logvar` | `[1, 2048, 64]` | latent log-variance |
 
 Farthest-point sampling is deliberately **outside** the graph: upstream's `torch_cluster.fps` has no
-ONNX lowering, so the caller picks the 2048 query rows. fp32, opset 17, about 110 MB.
+ONNX lowering, so the caller picks the 2048 query rows. fp32, opset 18, about 110 MB.
 
 ## Verification
 

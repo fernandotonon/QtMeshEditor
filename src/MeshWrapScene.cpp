@@ -1,6 +1,7 @@
 #include "MeshWrapScene.h"
 #include "ModelTurntableRenderer.h"
 #include "EditableMesh.h"
+#include "Manager.h"
 #include "UndoManager.h"
 #include "SentryReporter.h"
 #include "commands/LatticeCommands.h"
@@ -175,6 +176,12 @@ QImage renderFrontView(Ogre::Entity* entity, int size, QString* error, bool face
     const float fov = 30.0f;
     const float dist = radius / std::sin(Ogre::Degree(fov * 0.5f).valueRadians()) * 1.05f;
     QList<QImage> frames;
+    // renderShots draws the whole scene: hide every other mesh so a neighbour overlapping the subject from
+    // this camera does not end up in the reference image (restored right after).
+    std::vector<Ogre::Entity*> hidden;
+    if (Manager* mgr = Manager::getSingletonPtr())
+        for (Ogre::Entity* o : mgr->getEntities())
+            if (o && o != entity && o->getMovableType() == "Entity" && o->getVisible()) { o->setVisible(false); hidden.push_back(o); }
     const bool ok = ModelTurntableRenderer::renderShots(
         {entity}, size, size, /*studio=*/true, 1,
         [&](int, ModelTurntableRenderer::CameraShot* s) {
@@ -187,6 +194,7 @@ QImage renderFrontView(Ogre::Entity* entity, int size, QString* error, bool face
             return true;
         },
         &frames, error);
+    for (Ogre::Entity* o : hidden) o->setVisible(true);
     ModelTurntableRenderer::shutdown();   // leave no RTT/camera behind (the live viewport keeps rendering afterwards)
     if (!ok || frames.isEmpty()) return {};
     // The renderer clears to a dark grey; image-conditioned models expect the subject on white.

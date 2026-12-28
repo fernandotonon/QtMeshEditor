@@ -73,8 +73,10 @@ void VariantsController::generate(int count, double strength, int seed, int step
     auto abort = [&](const QString& msg) {
         m_busy = false; m_label.clear(); emit busyChanged(); emit finished(msg, true);
     };
-    if (!TripoSGPredictor::encoderPresent()) TripoSGPredictor::ensureEncoderBlocking();
-    if (!TripoSGPredictor::modelsPresent(false)) TripoSGPredictor::ensureModelBlocking(false);
+    const auto cancelled = [this]() { return m_cancel.load(); };   // Cancel must reach the downloads too
+    if (!TripoSGPredictor::encoderPresent()) TripoSGPredictor::ensureEncoderBlocking(cancelled);
+    if (!TripoSGPredictor::modelsPresent(false)) TripoSGPredictor::ensureModelBlocking(false, cancelled);
+    if (m_cancel) { abort(tr("Cancelled.")); return; }
     if (!TripoSGPredictor::encoderPresent() || !TripoSGPredictor::modelsPresent(false)) {
         abort(tr("TripoSG models (including the VAE encoder) are not installed."));
         return;
@@ -155,7 +157,8 @@ void VariantsController::enhance(int seed, int steps, int resolution)
     const QString baseName = QString::fromStdString(job->sourceName);
     m_cancel = false; m_busy = true; m_fraction = 0; m_label = tr("Preparing models…");
     emit busyChanged();
-    if (!TripoSGPredictor::detailModelsPresent()) TripoSGPredictor::ensureDetailModelsBlocking();
+    if (!TripoSGPredictor::detailModelsPresent()) TripoSGPredictor::ensureDetailModelsBlocking([this]() { return m_cancel.load(); });
+    if (m_cancel) { m_busy = false; m_label.clear(); emit busyChanged(); emit finished(tr("Cancelled."), false); return; }
     if (!TripoSGPredictor::detailModelsPresent()) {
         m_busy = false; m_label.clear(); emit busyChanged();
         emit finished(tr("The DetailGen3D models are not installed (they download on first use, about 3.6 GB)."), true);
@@ -201,6 +204,7 @@ void VariantsController::enhance(int seed, int steps, int resolution)
             if (!self) return;
             self->m_busy = false; self->m_label.clear(); emit self->busyChanged();
             if (!e.isEmpty()) { emit self->finished(e == QLatin1String("cancelled") ? tr("Cancelled.") : e, e != QLatin1String("cancelled")); return; }
+            if (self->m_cancel) { emit self->finished(tr("Cancelled."), false); return; }   // cancelled during the last chunk
             Ogre::SceneNode* node = MeshGenBuilder::buildSceneNode(*res, baseName + QStringLiteral("_enhanced"), {});
             if (!node) { emit self->finished(tr("Could not build the enhanced mesh."), true); return; }
             node->translate(Ogre::Vector3(pitch, 0, 0));

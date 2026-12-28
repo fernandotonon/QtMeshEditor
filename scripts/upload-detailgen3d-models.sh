@@ -11,7 +11,7 @@ set -euo pipefail
 AGG="${AGG:-fernandotonon/QtMeshEditor-models}"
 DED="${DED:-fernandotonon/QtMeshEditor-detailgen3d-onnx}"
 OUT_DIR="${OUT_DIR:?set OUT_DIR to the folder holding the exported graphs}"
-HFCLI="${HFCLI:-huggingface-cli}"
+HFCLI="${HFCLI:-$(command -v hf || command -v huggingface-cli || echo hf)}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 FILES="detailgen3d_image_encoder.onnx detailgen3d_dit_step.onnx detailgen3d_vae_encoder.onnx detailgen3d_vae_latents.onnx detailgen3d_vae_decoder.onnx"
 for f in $FILES; do [ -f "$OUT_DIR/$f" ] || { echo "ABORT: missing $OUT_DIR/$f"; exit 1; }; done

@@ -599,16 +599,30 @@ QString overwriteReason(const QString& tool, const QJsonObject& args,
         if (!byShape && !ambiguous) continue;
         const QString p = it.value().toVariant().toString();
         if (!p.isEmpty() && fileExists(p)) return QStringLiteral("overwrites existing file %1").arg(p);
-        // generate_mesh_variants writes <stem>_NN.<ext> per variant when count > 1 (not the path itself):
-        // check every generated name, not just the base.
-        if (!p.isEmpty() && tool == QLatin1String("generate_mesh_variants") && it.key() == QLatin1String("output_path")) {
-            const int count = std::clamp(args.value(QStringLiteral("count")).toInt(4), 1, 16);
-            if (count > 1) {
-                const QFileInfo oi(p);
-                for (int k = 1; k <= count; ++k) {
-                    const QString np = oi.absolutePath() + QLatin1Char('/') + oi.completeBaseName()
-                                     + QString::asprintf("_%02d.", k) + oi.suffix();
-                    if (fileExists(np)) return QStringLiteral("overwrites existing file %1").arg(np);
+        // The mesh exporters also write (or REMOVE, when the new node has no data) companion files next to
+        // the output, and generate_mesh_variants writes <stem>_NN.<ext> per variant when count > 1.
+        // Check every generated name and its companions, not just the requested path.
+        const bool meshWriter = tool == QLatin1String("generate_mesh_variants") || tool == QLatin1String("enhance_mesh")
+                             || tool == QLatin1String("wrap_mesh");
+        if (!p.isEmpty() && meshWriter && it.key() == QLatin1String("output_path")) {
+            QStringList targets;
+            const int count = tool == QLatin1String("generate_mesh_variants")
+                ? std::clamp(args.value(QStringLiteral("count")).toInt(4), 1, 16) : 1;
+            const QFileInfo oi(p);
+            if (count == 1) targets << p;
+            else for (int k = 1; k <= count; ++k)
+                targets << oi.absolutePath() + QLatin1Char('/') + oi.completeBaseName()
+                           + QString::asprintf("_%02d.", k) + oi.suffix();
+            static const QStringList companions = {
+                QStringLiteral(".nodeanim.json"), QStringLiteral(".poselib"), QStringLiteral(".lights.json"),
+                QStringLiteral(".generators.json"), QStringLiteral(".constraints.json"), QStringLiteral(".animgraph.json"),
+                QStringLiteral(".bonedisplay.json"), QStringLiteral(".shading.json"), QStringLiteral(".arkit.json")};
+            for (const QString& t : targets) {
+                if (fileExists(t)) return QStringLiteral("overwrites existing file %1").arg(t);
+                const QFileInfo ti(t);
+                for (const QString& c : companions) {
+                    const QString cp = ti.absolutePath() + QLatin1Char('/') + ti.completeBaseName() + c;
+                    if (fileExists(cp)) return QStringLiteral("overwrites existing companion file %1").arg(cp);
                 }
             }
         }
