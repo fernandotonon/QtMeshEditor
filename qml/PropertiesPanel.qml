@@ -289,6 +289,36 @@ Rectangle {
         }
     }
 
+    // Slider in the Inspector palette (the stock Slider renders in the default
+    // Qt Quick style and clashes with the panel).
+    component InspectorSlider: Slider {
+        id: isRoot
+        implicitHeight: 22
+        background: Rectangle {
+            x: isRoot.leftPadding
+            y: isRoot.topPadding + isRoot.availableHeight / 2 - height / 2
+            width: isRoot.availableWidth; height: 4; radius: 2
+            color: PropertiesPanelController.inputColor
+            border.color: PropertiesPanelController.borderColor
+            border.width: 1
+            Rectangle {
+                width: isRoot.visualPosition * parent.width
+                height: parent.height; radius: 2
+                color: PropertiesPanelController.highlightColor
+            }
+        }
+        handle: Rectangle {
+            x: isRoot.leftPadding + isRoot.visualPosition * (isRoot.availableWidth - width)
+            y: isRoot.topPadding + isRoot.availableHeight / 2 - height / 2
+            width: 12; height: 14; radius: 3
+            color: isRoot.pressed || isRoot.hovered ? PropertiesPanelController.highlightColor
+                                                    : PropertiesPanelController.headerColor
+            border.color: isRoot.activeFocus ? PropertiesPanelController.highlightColor
+                                             : PropertiesPanelController.borderColor
+            border.width: isRoot.activeFocus ? 2 : 1
+        }
+    }
+
     // A wrapping segmented picker: options flow onto new lines when the panel
     // is narrower than the row (5 skeleton types no longer clip at the edge).
     component RigSegments: Flow {
@@ -992,6 +1022,29 @@ Rectangle {
                 expanded: false
 
                 Component.onCompleted: content = latticeDeformComponent
+            }
+
+            // ---- AI: Variations (#845/#848, Object mode) ----
+            CollapsibleSection {
+                title: "AI: Variations"
+                sectionVisible: root.modeToolSectionVisible(
+                    EditorModeController.ObjectMode,
+                    (VariantsController.hasSelection && VariantsController.available)
+                    || VariantsController.busy || VariantsController.statusText !== "")
+                expanded: false
+
+                Component.onCompleted: content = variantsComponent
+            }
+
+            // ---- Wrap to Target (#845/#849, Object mode) ----
+            CollapsibleSection {
+                title: "Wrap to Target"
+                sectionVisible: root.modeToolSectionVisible(
+                    EditorModeController.ObjectMode,
+                    WrapController.hasSelection || WrapController.busy || WrapController.statusText !== "")
+                expanded: false
+
+                Component.onCompleted: content = wrapToTargetComponent
             }
 
             // ---- Explode / Join Parts (#859/#862, Object mode) ----
@@ -9113,11 +9166,11 @@ Rectangle {
                 visible: cfgShowSizeX || cfgShowSizeY || cfgShowSizeZ
                 spacing: 4; width: parent.width - 16
 
-                TransformField { visible: cfgShowSizeX; label: "X"; value: PropertiesPanelController.primSizeX; color: "#c04040"; step: 0.1
+                TransformField { visible: cfgShowSizeX; label: "X"; value: PropertiesPanelController.primSizeX; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 0.1
                     onNewValue: function(val) { PropertiesPanelController.primSizeX = val } }
-                TransformField { visible: cfgShowSizeY; label: "Y"; value: PropertiesPanelController.primSizeY; color: "#40c040"; step: 0.1
+                TransformField { visible: cfgShowSizeY; label: "Y"; value: PropertiesPanelController.primSizeY; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 0.1
                     onNewValue: function(val) { PropertiesPanelController.primSizeY = val } }
-                TransformField { visible: cfgShowSizeZ; label: "Z"; value: PropertiesPanelController.primSizeZ; color: "#4040c0"; step: 0.1
+                TransformField { visible: cfgShowSizeZ; label: "Z"; value: PropertiesPanelController.primSizeZ; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 0.1
                     onNewValue: function(val) { PropertiesPanelController.primSizeZ = val } }
             }
 
@@ -9138,11 +9191,11 @@ Rectangle {
                 visible: cfgShowRadius || cfgShowRadius2 || cfgShowHeight
                 spacing: 4; width: parent.width - 16
 
-                TransformField { visible: cfgShowRadius; label: (cfg.radiusLabel || "R").charAt(0); value: PropertiesPanelController.primRadius; color: "#c08040"; step: 0.1
+                TransformField { visible: cfgShowRadius; label: (cfg.radiusLabel || "R").charAt(0); value: PropertiesPanelController.primRadius; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 0.1
                     onNewValue: function(val) { PropertiesPanelController.primRadius = val } }
-                TransformField { visible: cfgShowRadius2; label: (cfg.radius2Label || "R2").charAt(0); value: PropertiesPanelController.primRadius2; color: "#c0a040"; step: 0.1
+                TransformField { visible: cfgShowRadius2; label: (cfg.radius2Label || "R2").charAt(0); value: PropertiesPanelController.primRadius2; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 0.1
                     onNewValue: function(val) { PropertiesPanelController.primRadius2 = val } }
-                TransformField { visible: cfgShowHeight; label: "H"; value: PropertiesPanelController.primHeight; color: "#40c0c0"; step: 0.1
+                TransformField { visible: cfgShowHeight; label: "H"; value: PropertiesPanelController.primHeight; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 0.1
                     onNewValue: function(val) { PropertiesPanelController.primHeight = val } }
             }
 
@@ -9157,11 +9210,11 @@ Rectangle {
                 visible: cfgShowSegX || cfgShowSegY || cfgShowSegZ
                 spacing: 4; width: parent.width - 16
 
-                TransformField { visible: cfgShowSegX; label: (cfg.segXLabel || "X").charAt(0); value: PropertiesPanelController.primSegX; color: "#808080"; step: 1
+                TransformField { visible: cfgShowSegX; label: (cfg.segXLabel || "X").charAt(0); value: PropertiesPanelController.primSegX; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 1
                     onNewValue: function(val) { PropertiesPanelController.primSegX = Math.max(1, Math.round(val)) } }
-                TransformField { visible: cfgShowSegY; label: (cfg.segYLabel || "Y").charAt(0); value: PropertiesPanelController.primSegY; color: "#808080"; step: 1
+                TransformField { visible: cfgShowSegY; label: (cfg.segYLabel || "Y").charAt(0); value: PropertiesPanelController.primSegY; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 1
                     onNewValue: function(val) { PropertiesPanelController.primSegY = Math.max(1, Math.round(val)) } }
-                TransformField { visible: cfgShowSegZ; label: (cfg.segZLabel || "Z").charAt(0); value: PropertiesPanelController.primSegZ; color: "#808080"; step: 1
+                TransformField { visible: cfgShowSegZ; label: (cfg.segZLabel || "Z").charAt(0); value: PropertiesPanelController.primSegZ; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 1
                     onNewValue: function(val) { PropertiesPanelController.primSegZ = Math.max(1, Math.round(val)) } }
             }
 
@@ -9176,9 +9229,9 @@ Rectangle {
                 visible: cfgShowUV
                 spacing: 4; width: parent.width - 16
 
-                TransformField { label: "U"; value: PropertiesPanelController.primUTile; color: "#c040c0"; step: 0.1
+                TransformField { label: "U"; value: PropertiesPanelController.primUTile; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 0.1
                     onNewValue: function(val) { PropertiesPanelController.primUTile = val } }
-                TransformField { label: "V"; value: PropertiesPanelController.primVTile; color: "#c040c0"; step: 0.1
+                TransformField { label: "V"; value: PropertiesPanelController.primVTile; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 0.1
                     onNewValue: function(val) { PropertiesPanelController.primVTile = val } }
             }
         }
@@ -9909,6 +9962,230 @@ Rectangle {
                 activeFocusOnPress: true
                 cursorVisible: false
                 persistentSelection: true
+            }
+        }
+    }
+
+    Component {
+        id: variantsComponent
+
+        Column {
+            id: variantsContent
+            width: parent ? parent.width : 200
+            padding: 8
+            spacing: 6
+            property int count: 4
+            property real strength: 0.4
+            property int steps: 25
+
+            Text {
+                width: parent.width - 16
+                wrapMode: Text.WordWrap
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+                text: "Generate variations of the selected mesh. Each variant keeps the pose and overall "
+                    + "shape but changes details. Variants appear next to the original (geometry only); "
+                    + "use Wrap to Target to give one the original's UVs, skin weights and rig."
+            }
+            Row {
+                spacing: 6
+                Text { text: "Variants:"; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                InspectorSlider {
+                    width: 100; from: 1; to: 12; stepSize: 1
+                    value: variantsContent.count
+                    onMoved: variantsContent.count = Math.round(value)
+                }
+                Text { text: variantsContent.count; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+            }
+            Row {
+                spacing: 6
+                Text { text: "Strength:"; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                InspectorSlider {
+                    width: 100; from: 0.2; to: 0.8; stepSize: 0.05
+                    value: variantsContent.strength
+                    onMoved: variantsContent.strength = value
+                }
+                Text {
+                    text: variantsContent.strength.toFixed(2) + (variantsContent.strength < 0.35 ? " subtle"
+                          : variantsContent.strength < 0.6 ? " clear" : " wild")
+                    color: PropertiesPanelController.textColor; font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+            Row {
+                spacing: 6
+                Text { text: "Seed:"; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                InspectorIntField {
+                    id: variantsSeed
+                    width: 90
+                    from: 0; to: 2147483647
+                    value: 42
+                    accessibleLabel: "Seed"
+                }
+            }
+
+            Row {
+                spacing: 6
+                Text { text: "Change:"; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                ThemedComboBox {
+                    id: variantsRegion
+                    width: 150
+                    model: ["Whole mesh", "Only the top 25% (head)", "Only the top 50%", "Only the bottom 50%", "Only the left half (-X)", "Only the right half (+X)", "Only the front half", "Only the back half"]
+                    property var specs: ["", "top:0.25", "top:0.5", "bottom:0.5", "left:0.5", "right:0.5", "front:0.5", "back:0.5"]
+                }
+            }
+            InspectorButton {
+                id: variantsBtn
+                text: "Generate Variants"
+                clickEnabled: !VariantsController.busy
+                onClicked: {
+                    VariantsController.clearStatus()
+                    variantsSeed.commit()
+                    VariantsController.generate(variantsContent.count, variantsContent.strength,
+                                                variantsSeed.value, variantsContent.steps, 192,
+                                                variantsRegion.specs[variantsRegion.currentIndex])
+                }
+            }
+
+            Text {
+                width: parent.width - 16
+                wrapMode: Text.WordWrap
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+                text: "Enhance adds surface detail to a coarse or blobby mesh (DetailGen3D), guided by a front render of it. "
+                    + "The result is a new geometry-only mesh next to the original; the seed changes the detail."
+            }
+            InspectorButton {
+                id: enhanceBtn
+                text: "Enhance Detail"
+                clickEnabled: !VariantsController.busy
+                onClicked: {
+                    VariantsController.clearStatus()
+                    variantsSeed.commit()
+                    VariantsController.enhance(variantsSeed.value, 10, 256)
+                }
+            }
+
+            Column {
+                visible: VariantsController.busy
+                width: parent.width - 16
+                spacing: 4
+                Text { text: VariantsController.progressLabel; color: PropertiesPanelController.textColor; font.pixelSize: 11 }
+                Rectangle {
+                    width: parent.width; height: 6; radius: 3
+                    color: PropertiesPanelController.inputColor
+                    border.color: PropertiesPanelController.borderColor
+                    Rectangle {
+                        width: parent.width * Math.max(0, Math.min(1, VariantsController.progressFraction))
+                        height: parent.height; radius: 3
+                        color: PropertiesPanelController.highlightColor
+                    }
+                }
+                InspectorButton {
+                    text: "Cancel"
+                    onClicked: VariantsController.cancel()
+                }
+            }
+
+            Text {
+                id: variantsFeedback
+                width: parent.width - 16
+                wrapMode: Text.WordWrap
+                color: VariantsController.statusIsError ? toolColors.errorText : toolColors.readyText
+                font.pixelSize: 11
+                text: VariantsController.statusText
+            }
+        }
+    }
+
+    Component {
+        id: wrapToTargetComponent
+
+        Column {
+            id: wrapContent
+            width: parent ? parent.width : 200
+            padding: 8
+            spacing: 6
+            property int steps: 6
+
+            Text {
+                width: parent.width - 16
+                wrapMode: Text.WordWrap
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+                text: "Deform the selected mesh onto another mesh's surface. Topology, UVs, "
+                    + "materials and skin weights are kept, so a rigged character takes the "
+                    + "new shape and still animates. Undoable."
+            }
+            Text {
+                text: "Target mesh:"
+                color: PropertiesPanelController.textColor
+                font.pixelSize: 11
+            }
+            ThemedComboBox {
+                id: wrapTargetBox
+                width: parent.width - 16
+                model: WrapController.targetCandidates
+            }
+            Row {
+                spacing: 6
+                Text {
+                    text: "Detail steps:"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                InspectorSlider {
+                    width: 100
+                    from: 2; to: 12; stepSize: 1
+                    value: wrapContent.steps
+                    onMoved: wrapContent.steps = Math.round(value)
+                }
+                Text {
+                    text: wrapContent.steps
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+            InspectorCheckBox {
+                id: wrapRigidBox
+                checked: true
+                text: "Align and scale to target first"
+            }
+
+            InspectorButton {
+                id: wrapBtn
+                text: "Wrap to Target"
+                clickEnabled: !WrapController.busy && wrapTargetBox.currentText !== ""
+                onClicked: {
+                    WrapController.clearStatus()
+                    WrapController.wrapSelected(wrapTargetBox.currentText, wrapContent.steps, wrapRigidBox.checked)
+                }
+            }
+
+            Row {
+                visible: WrapController.busy
+                spacing: 6
+                Text {
+                    text: "Wrapping… step " + WrapController.progress + " / " + WrapController.total
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                InspectorButton {
+                    text: "Cancel"
+                    onClicked: WrapController.cancel()
+                }
+            }
+
+            Text {
+                id: wrapFeedback
+                width: parent.width - 16
+                wrapMode: Text.WordWrap
+                color: WrapController.statusIsError ? toolColors.errorText : toolColors.readyText
+                font.pixelSize: 11
+                text: WrapController.statusText
             }
         }
     }

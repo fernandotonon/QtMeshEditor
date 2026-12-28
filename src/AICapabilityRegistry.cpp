@@ -1,6 +1,7 @@
 #include "AICapabilityRegistry.h"
 
 #include <QFileInfo>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <vector>
@@ -69,8 +70,8 @@ QHash<QString, QString> buildTaxonomy()
     add("rigging", {"auto_rig", "compute_skin_weights", "set_skinning_display", "remove_skeleton",
                     "add_arkit_blendshapes"});
     add("segmentation", {"segment_mesh", "split_mesh_by_segments", "explode_mesh_parts", "join_mesh_parts"});
-    add("mesh_deform", {"lattice_begin", "lattice_get", "lattice_set_points", "lattice_apply", "lattice_cancel", "lattice_deform"});
-    add("generation_3d", {"generate_mesh_from_image", "generate_reference_image", "batch_assets", "generate_body_from_photo", "generate_character"});
+    add("mesh_deform", {"lattice_begin", "lattice_get", "lattice_set_points", "lattice_apply", "lattice_cancel", "lattice_deform", "wrap_mesh"});
+    add("generation_3d", {"generate_mesh_from_image", "generate_mesh_variants", "enhance_mesh", "generate_reference_image", "batch_assets", "generate_body_from_photo", "generate_character"});
     add("animation", {"simulate_physics", "animate", "list_skeletal_animations", "get_animation_info", "set_animation_length",
                       "set_animation_time", "add_keyframe", "remove_keyframe", "play_animation",
                       "merge_animations", "resample_animation", "simplify_animation", "analyze_animation",
@@ -547,7 +548,7 @@ QString deleteReason(const QString& tool, const QJsonObject& args)
         {"cloud_delete_project", "project_id"}, {"ps1rip_clear", ""}, {"paint_delete_layer", "index"},
         {"paint_flatten", ""}, {"ungroup_node", "name"}, {"split_mesh_by_segments", "entity_name"},
         {"explode_mesh_parts", "entity_name"}, {"join_mesh_parts", ""}, {"decimate_mesh", "entity_name"},
-        {"retopologize", "entity_name"}, {"weld_vertices", "entity_name"}, {"lattice_deform", "entity_name"},
+        {"retopologize", "entity_name"}, {"weld_vertices", "entity_name"}, {"lattice_deform", "entity_name"}, {"wrap_mesh", "source_entity"},
         {"lattice_apply", ""}, {"remove_constraint", "id"},
     };
     const auto it = deletes.constFind(tool);
@@ -598,6 +599,33 @@ QString overwriteReason(const QString& tool, const QJsonObject& args,
         if (!byShape && !ambiguous) continue;
         const QString p = it.value().toVariant().toString();
         if (!p.isEmpty() && fileExists(p)) return QStringLiteral("overwrites existing file %1").arg(p);
+        // The mesh exporters also write (or REMOVE, when the new node has no data) companion files next to
+        // the output, and generate_mesh_variants writes <stem>_NN.<ext> per variant when count > 1.
+        // Check every generated name and its companions, not just the requested path.
+        const bool meshWriter = tool == QLatin1String("generate_mesh_variants") || tool == QLatin1String("enhance_mesh")
+                             || tool == QLatin1String("wrap_mesh");
+        if (!p.isEmpty() && meshWriter && it.key() == QLatin1String("output_path")) {
+            QStringList targets;
+            const int count = tool == QLatin1String("generate_mesh_variants")
+                ? std::clamp(args.value(QStringLiteral("count")).toInt(4), 1, 16) : 1;
+            const QFileInfo oi(p);
+            if (count == 1) targets << p;
+            else for (int k = 1; k <= count; ++k)
+                targets << oi.absolutePath() + QLatin1Char('/') + oi.completeBaseName()
+                           + QString::asprintf("_%02d.", k) + oi.suffix();
+            static const QStringList companions = {
+                QStringLiteral(".nodeanim.json"), QStringLiteral(".poselib"), QStringLiteral(".lights.json"),
+                QStringLiteral(".generators.json"), QStringLiteral(".constraints.json"), QStringLiteral(".animgraph.json"),
+                QStringLiteral(".bonedisplay.json"), QStringLiteral(".shading.json"), QStringLiteral(".arkit.json")};
+            for (const QString& t : targets) {
+                if (fileExists(t)) return QStringLiteral("overwrites existing file %1").arg(t);
+                const QFileInfo ti(t);
+                for (const QString& c : companions) {
+                    const QString cp = ti.absolutePath() + QLatin1Char('/') + ti.completeBaseName() + c;
+                    if (fileExists(cp)) return QStringLiteral("overwrites existing companion file %1").arg(cp);
+                }
+            }
+        }
     }
     return {};
 }

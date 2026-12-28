@@ -35,9 +35,20 @@ constexpr const char* kDitStepDataFile  = "triposg_dit_step.onnx.data";  // >2GB
 constexpr const char* kDitStepInt8File  = "triposg_dit_step_int8.onnx";
 constexpr const char* kVaeLatentsFile   = "triposg_vae_latents.onnx";
 constexpr const char* kVaeDecoderFile   = "triposg_vae_decoder.onnx";
+constexpr const char* kVaeEncoderFile   = "triposg_vae_encoder.onnx";
 constexpr const char* kDefaultModelBaseUrl =
     "https://huggingface.co/fernandotonon/QtMeshEditor-models/resolve/main/triposg/";
 constexpr const char* kBaseUrlSettingsKey = "ai/triposgModelBaseUrl";
+
+// DetailGen3D (Slice G): its own graph set under ai_models/detailgen3d/ (hosted under detailgen3d/).
+constexpr const char* kDetailImageEncoder = "detailgen3d_image_encoder.onnx";
+constexpr const char* kDetailDitStep      = "detailgen3d_dit_step.onnx";
+constexpr const char* kDetailVaeEncoder   = "detailgen3d_vae_encoder.onnx";
+constexpr const char* kDetailVaeLatents   = "detailgen3d_vae_latents.onnx";
+constexpr const char* kDetailVaeDecoder   = "detailgen3d_vae_decoder.onnx";
+constexpr const char* kDetailBaseUrl =
+    "https://huggingface.co/fernandotonon/QtMeshEditor-models/resolve/main/detailgen3d/";
+constexpr const char* kDetailBaseUrlKey = "ai/detailgenModelBaseUrl";
 
 // Query-point half-extent of the VAE's SDF field, measured from the reference
 // pipeline (docs/TRIPOSG_EXPORT_NOTES.md): bounds (−1.005, 1.005)³.
@@ -83,6 +94,26 @@ QString TripoSGPredictor::vaeDecoderPath()
     return QDir(modelDir()).filePath(QString::fromLatin1(kVaeDecoderFile));
 }
 
+QString TripoSGPredictor::vaeEncoderPath()
+{
+    return QDir(modelDir()).filePath(QString::fromLatin1(kVaeEncoderFile));
+}
+
+bool TripoSGPredictor::encoderPresent() { return QFileInfo::exists(vaeEncoderPath()); }
+
+QString TripoSGPredictor::detailPath(const char* fileName)
+{
+    return QDir(QDir(AppStorage::aiModelsRoot()).filePath(QStringLiteral("detailgen3d/")))
+        .filePath(QString::fromLatin1(fileName));
+}
+
+bool TripoSGPredictor::detailModelsPresent()
+{
+    for (const char* f : {kDetailImageEncoder, kDetailDitStep, kDetailVaeEncoder, kDetailVaeLatents, kDetailVaeDecoder})
+        if (!QFileInfo::exists(detailPath(f))) return false;
+    return true;
+}
+
 bool TripoSGPredictor::modelsPresent(bool int8Tier)
 {
     if (!QFileInfo::exists(imageEncoderPath())
@@ -104,6 +135,14 @@ bool TripoSGPredictor::modelsPresent(bool int8Tier)
 bool TripoSGPredictor::isAvailable() { return false; }
 
 QString TripoSGPredictor::ensureModelBlocking(bool, const std::function<bool()>&) { return {}; }
+QString TripoSGPredictor::ensureEncoderBlocking(const std::function<bool()>&) { return {}; }
+QString TripoSGPredictor::ensureDetailModelsBlocking(const std::function<bool()>&) { return {}; }
+bool TripoSGPredictor::encodeCloud(const std::vector<float>&, const std::vector<float>&, std::vector<float>&, QString* error,
+                                   bool, std::vector<float>*)
+{
+    if (error) *error = QStringLiteral("TripoSG was not built into this binary (rebuild with -DENABLE_ONNX=ON).");
+    return false;
+}
 
 MeshGenPredictor::Result TripoSGPredictor::predict(
     const QImage&, const Options&, const MeshGenPredictor::ProgressFn&)
@@ -116,6 +155,28 @@ MeshGenPredictor::Result TripoSGPredictor::predict(
 }
 
 #else // ENABLE_ONNX
+
+namespace {
+struct IoNames {
+    std::vector<Ort::AllocatedStringPtr> holders;
+    std::vector<const char*> in, out;
+};
+
+IoNames ioNames(Ort::Session& s, Ort::AllocatorWithDefaultOptions& alloc)
+{
+    IoNames n;
+    for (size_t i = 0; i < s.GetInputCount(); ++i) {
+        n.holders.push_back(s.GetInputNameAllocated(i, alloc));
+        n.in.push_back(n.holders.back().get());
+    }
+    for (size_t i = 0; i < s.GetOutputCount(); ++i) {
+        n.holders.push_back(s.GetOutputNameAllocated(i, alloc));
+        n.out.push_back(n.holders.back().get());
+    }
+    return n;
+}
+
+}
 
 bool TripoSGPredictor::isAvailable() { return true; }
 
@@ -191,6 +252,100 @@ QString TripoSGPredictor::ensureModelBlocking(bool int8Tier,
     return modelsPresent(int8Tier) ? imageEncoderPath() : QString();
 }
 
+QString TripoSGPredictor::ensureEncoderBlocking(const std::function<bool()>& cancelled)
+{
+    if (encoderPresent()) return vaeEncoderPath();
+    if (!qEnvironmentVariableIsEmpty("QTMESH_TRIPOSG_NO_DOWNLOAD")) return {};
+    QString base;
+    {
+        QSettings s;
+        base = s.value(QString::fromLatin1(kBaseUrlSettingsKey)).toString();
+        if (base.isEmpty()) {
+            const QByteArray env = qgetenv("QTMESH_TRIPOSG_MODEL_BASE_URL");
+            base = env.isEmpty() ? QString::fromLatin1(kDefaultModelBaseUrl) : QString::fromUtf8(env);
+        }
+    }
+    if (!base.endsWith('/')) base += '/';
+    QDir().mkpath(modelDir());
+    ModelFetch::Request req;
+    req.url = base + QString::fromLatin1(kVaeEncoderFile);
+    req.destination = vaeEncoderPath();
+    req.label = QStringLiteral("TripoSG VAE encoder");
+    req.timeoutMs = 1800000;
+    req.cancelled = cancelled;
+    return ModelFetch::ensureBlocking(req).ok && encoderPresent() ? vaeEncoderPath() : QString();
+}
+
+QString TripoSGPredictor::ensureDetailModelsBlocking(const std::function<bool()>& cancelled)
+{
+    if (detailModelsPresent()) return detailPath(kDetailImageEncoder);
+    if (!qEnvironmentVariableIsEmpty("QTMESH_DETAILGEN_NO_DOWNLOAD")) return {};
+    QString base = QSettings().value(QString::fromLatin1(kDetailBaseUrlKey)).toString();
+    if (base.isEmpty()) {
+        const QByteArray env = qgetenv("QTMESH_DETAILGEN_MODEL_BASE_URL");
+        base = env.isEmpty() ? QString::fromLatin1(kDetailBaseUrl) : QString::fromUtf8(env);
+    }
+    if (!base.endsWith('/')) base += '/';
+    QDir().mkpath(QFileInfo(detailPath(kDetailDitStep)).absolutePath());
+    for (const char* f : {kDetailVaeEncoder, kDetailVaeDecoder, kDetailVaeLatents, kDetailDitStep, kDetailImageEncoder}) {
+        if (cancelled && cancelled()) return {};
+        if (QFileInfo::exists(detailPath(f))) continue;
+        ModelFetch::Request req;
+        req.url = base + QString::fromLatin1(f);
+        req.destination = detailPath(f);
+        req.label = QStringLiteral("DetailGen3D %1").arg(QString::fromLatin1(f));
+        req.timeoutMs = 3600000;
+        req.cancelled = cancelled;
+        if (!ModelFetch::ensureBlocking(req).ok) return {};
+    }
+    return detailModelsPresent() ? detailPath(kDetailImageEncoder) : QString();
+}
+
+bool TripoSGPredictor::encodeCloud(const std::vector<float>& cloud, const std::vector<float>& queries,
+                                   std::vector<float>& meanLatent, QString* error,
+                                   bool detail, std::vector<float>* logvar)
+{
+    auto fail2 = [&](const QString& m) { if (error) *error = m; return false; };
+    const QString encPath = detail ? detailPath(kDetailVaeEncoder) : vaeEncoderPath();
+    if (!QFileInfo::exists(encPath)) return fail2(QStringLiteral("VAE encoder missing (%1).").arg(QFileInfo(encPath).fileName()));
+    if (cloud.size() < 6 * 1024 || cloud.size() % 6 != 0) return fail2(QStringLiteral("point cloud too small (need >= 1024 points)."));
+    if (queries.size() != size_t(2048) * 6) return fail2(QStringLiteral("encoder needs exactly 2048 query points."));
+    try {
+        Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "qtmesh_triposg_enc");
+        Ort::SessionOptions so;
+        OnnxRuntimeSettings::SessionConfig cfg;
+        cfg.appendGpu = false;   // cross-attention over N points: CPU is predictable, GPU graphs recompile per N
+        OnnxRuntimeSettings::configureSessionOptions(so, cfg);
+#ifdef _WIN32
+        const std::wstring p = encPath.toStdWString();
+#else
+        const std::string p = encPath.toStdString();
+#endif
+        Ort::Session sess(env, p.c_str(), so);
+        Ort::AllocatorWithDefaultOptions alloc;
+        Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        const int64_t cs[3] = {1, int64_t(cloud.size() / 6), 6};
+        const int64_t qs[3] = {1, 2048, 6};
+        Ort::Value ins[] = {
+            Ort::Value::CreateTensor<float>(mem, const_cast<float*>(cloud.data()), cloud.size(), cs, 3),
+            Ort::Value::CreateTensor<float>(mem, const_cast<float*>(queries.data()), queries.size(), qs, 3)};
+        IoNames io = ioNames(sess, alloc);
+        auto out = sess.Run(Ort::RunOptions{nullptr}, io.in.data(), ins, 2, io.out.data(), io.out.size());
+        const auto info = out[0].GetTensorTypeAndShapeInfo();
+        if (info.GetElementCount() != size_t(2048) * 64) return fail2(QStringLiteral("unexpected encoder output shape."));
+        const float* d = out[0].GetTensorData<float>();
+        meanLatent.assign(d, d + info.GetElementCount());
+        if (logvar && out.size() > 1) {
+            const float* lv = out[1].GetTensorData<float>();
+            logvar->assign(lv, lv + out[1].GetTensorTypeAndShapeInfo().GetElementCount());
+        }
+        for (float v : meanLatent) if (!std::isfinite(v)) return fail2(QStringLiteral("encoder produced non-finite values."));
+        return true;
+    } catch (const Ort::Exception& e) {
+        return fail2(QStringLiteral("TripoSG encoder ONNX error: %1").arg(QString::fromUtf8(e.what())));
+    }
+}
+
 namespace {
 
 MeshGenPredictor::Result fail(const QString& msg)
@@ -213,25 +368,6 @@ std::vector<float> sigmaSchedule(int steps)
     return sigmas;
 }
 
-struct IoNames {
-    std::vector<Ort::AllocatedStringPtr> holders;
-    std::vector<const char*> in, out;
-};
-
-IoNames ioNames(Ort::Session& s, Ort::AllocatorWithDefaultOptions& alloc)
-{
-    IoNames n;
-    for (size_t i = 0; i < s.GetInputCount(); ++i) {
-        n.holders.push_back(s.GetInputNameAllocated(i, alloc));
-        n.in.push_back(n.holders.back().get());
-    }
-    for (size_t i = 0; i < s.GetOutputCount(); ++i) {
-        n.holders.push_back(s.GetOutputNameAllocated(i, alloc));
-        n.out.push_back(n.holders.back().get());
-    }
-    return n;
-}
-
 } // namespace
 
 MeshGenPredictor::Result TripoSGPredictor::predict(
@@ -240,10 +376,20 @@ MeshGenPredictor::Result TripoSGPredictor::predict(
 {
     using Stage = MeshGenPredictor::Stage;
 
-    if (image.isNull())
+    const bool sdedit = !opts.initLatent.empty();
+    if (image.isNull() && !sdedit)
         return fail(QStringLiteral("TripoSG: input image is empty."));
-    if (!modelsPresent(opts.useInt8Dit))
-        return fail(QStringLiteral(
+    if (sdedit && opts.initLatent.size() != size_t(2048) * 64)
+        return fail(QStringLiteral("TripoSG: initLatent must hold 2048x64 values."));
+    const bool dg = opts.detailGen;
+    if (dg && !sdedit)
+        return fail(QStringLiteral("DetailGen3D needs the encoded coarse mesh (initLatent)."));
+    if (dg && image.isNull())
+        return fail(QStringLiteral("DetailGen3D needs a conditioning image."));
+    if (dg ? !detailModelsPresent() : !modelsPresent(opts.useInt8Dit))
+        return fail(dg ? QStringLiteral("DetailGen3D models unavailable (ai_models/detailgen3d/). They download on "
+                                        "first use; export them with scripts/export-detailgen3d-onnx.py if not hosted.")
+                       : QStringLiteral(
             "TripoSG models unavailable — they download on first use; if not "
             "hosted yet, export them with scripts/export-triposg-onnx.py and "
             "point QTMESH_TRIPOSG_MODEL_BASE_URL at them, or drop the files "
@@ -304,8 +450,11 @@ MeshGenPredictor::Result TripoSGPredictor::predict(
         // embedding is simply ZEROS of the same shape (upstream zeros_like).
         std::vector<float> cond;
         std::vector<int64_t> condShape;
-        {
-            Ort::Session imgEnc = open(imageEncoderPath());
+        if (image.isNull()) {   // SDEdit without a conditioning image: zero embeddings, no CFG
+            condShape = {1, 257, 1024};
+            cond.assign(size_t(257) * 1024, 0.0f);
+        } else {
+            Ort::Session imgEnc = open(dg ? detailPath(kDetailImageEncoder) : imageEncoderPath());
             // Input size comes from the graph itself (fallback 224 — the
             // BitImageProcessor's crop size; mean/std are baked in).
             int imgSize = 224;
@@ -359,7 +508,7 @@ MeshGenPredictor::Result TripoSGPredictor::predict(
         std::vector<int64_t> latShape;
         std::vector<float> latents;
         {
-            Ort::Session ditStep = open(ditStepPath(opts.useInt8Dit), ditOnGpu);
+            Ort::Session ditStep = open(dg ? detailPath(kDetailDitStep) : ditStepPath(opts.useInt8Dit), ditOnGpu);
             IoNames ditIo = ioNames(ditStep, alloc);
             {
                 // Same TypeInfo-lifetime rule as above.
@@ -386,11 +535,25 @@ MeshGenPredictor::Result TripoSGPredictor::predict(
             }
 
             const std::vector<float> sigmas = sigmaSchedule(steps);
-            const bool wantCfg = opts.guidanceScale > 0.0f;
+            const bool wantCfg = opts.guidanceScale > 0.0f && !image.isNull();
+
+            // SDEdit: x_σ = (1-σ)·z + σ·ε (TripoSG has no latent scaling factor), resume where
+            // the schedule's σ equals the requested strength.
+            int startStep = 0;
+            const std::vector<float> noise0 = latents;   // the initial epsilon (pinned tokens follow its path)
+            if (dg && latents.size() == opts.initLatent.size()) {
+                latents = opts.initLatent;   // data-dependent flow: start from the coarse latent, no noise
+            } else if (sdedit && latents.size() == opts.initLatent.size()) {
+                const float sg = std::clamp(opts.initStrength, 0.0f, 1.0f);
+                startStep = std::clamp(int(std::lround(float(steps) * (1.0f - sg))), 0, steps - 1);
+                const float sStart = sigmas[static_cast<size_t>(startStep)];
+                for (size_t k = 0; k < latents.size(); ++k)
+                    latents[k] = (1.0f - sStart) * opts.initLatent[k] + sStart * latents[k];
+            }
 
             std::vector<float> vPred(latCount), vUncond(latCount);
-            for (int i = 0; i < steps; ++i) {
-                if (progress && !progress(Stage::Denoise, i, steps))
+            for (int i = startStep; i < steps; ++i) {
+                if (progress && !progress(Stage::Denoise, i - startStep, steps - startStep))
                     return fail(QStringLiteral("cancelled"));
 
                 // One DiT evaluation for a given conditioning buffer. Contract:
@@ -440,12 +603,27 @@ MeshGenPredictor::Result TripoSGPredictor::predict(
                                    - sigmas[static_cast<size_t>(i) + 1];
                 for (size_t k = 0; k < latCount; ++k)
                     latents[k] += dSigma * vPred[k];
+
+                // Localized edit: tokens flagged in pinMask keep following the source's own noising path,
+                // so after the last step they equal the source latent and only the free tokens changed.
+                if (!opts.pinMask.empty() && sdedit && !dg && opts.initLatent.size() == latCount) {
+                    const float sn = sigmas[static_cast<size_t>(i) + 1];
+                    const size_t tokens = opts.pinMask.size();
+                    const size_t per = tokens ? latCount / tokens : 0;
+                    for (size_t t = 0; t < tokens && per; ++t) {
+                        if (opts.pinMask[t] < 0.5f) continue;
+                        for (size_t c2 = 0; c2 < per; ++c2) {
+                            const size_t k = t * per + c2;
+                            latents[k] = (1.0f - sn) * opts.initLatent[k] + sn * noise0[k];
+                        }
+                    }
+                }
             }
         }   // DiT session (the largest graph, 1.3-5.4 GB) released here
         // Conditioning buffers are only consumed by the DiT.
         std::vector<float>().swap(cond);
         std::vector<float>().swap(uncond);
-        if (progress && !progress(Stage::Denoise, steps, steps))
+        if (progress && !progress(Stage::Denoise, 1, 1))
             return fail(QStringLiteral("cancelled"));
 
         // ---- (3) VAE: precompute the latent kv-cache ONCE, then tile the ------
@@ -455,7 +633,7 @@ MeshGenPredictor::Result TripoSGPredictor::predict(
         std::vector<float> kvCache;
         std::vector<int64_t> kvShape;
         {
-            Ort::Session vaeLat = open(vaeLatentsPath());
+            Ort::Session vaeLat = open(dg ? detailPath(kDetailVaeLatents) : vaeLatentsPath());
             IoNames latIo = ioNames(vaeLat, alloc);
             Ort::Value latTensor = Ort::Value::CreateTensor<float>(
                 mem, latents.data(), latents.size(), latShape.data(),
@@ -477,7 +655,7 @@ MeshGenPredictor::Result TripoSGPredictor::predict(
         // QTMESH_TRIPOSG_COREML_DECODER=1 opts back in for experiments.
         const bool decOnGpu = gpuAvailable
             && qEnvironmentVariableIntValue("QTMESH_TRIPOSG_COREML_DECODER") == 1;
-        Ort::Session vaeDec = open(vaeDecoderPath(), decOnGpu);
+        Ort::Session vaeDec = open(dg ? detailPath(kDetailVaeDecoder) : vaeDecoderPath(), decOnGpu);
         IoNames vaeIo = ioNames(vaeDec, alloc);
         const size_t totalPts = static_cast<size_t>(res) * res * res;
         std::vector<float> field(totalPts, 0.0f);

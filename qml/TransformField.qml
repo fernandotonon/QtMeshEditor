@@ -7,6 +7,9 @@ Row {
     property string label: "X"
     property real value: 0
     property color color: "#c04040"
+    // Label text / focus ring; default to the axis-badge look (Transform XYZ).
+    property color labelTextColor: "white"
+    property color focusColor: color
     property real step: 0.1
     property int decimals: step >= 1 ? 0 : 3
     property int labelWidth: 16
@@ -20,12 +23,14 @@ Row {
         width: root.labelWidth
         height: 22
         color: root.color
+        border.color: PropertiesPanelController.borderColor
+        border.width: root.color === PropertiesPanelController.headerColor ? 1 : 0
         radius: 2
 
         Text {
             anchors.centerIn: parent
             text: root.label
-            color: "white"
+            color: root.labelTextColor
             font.pixelSize: 10
             font.bold: true
         }
@@ -38,7 +43,7 @@ Row {
             : Math.max(0, parent.width - root.labelWidth - root.spacing)
         height: 22
         color: PropertiesPanelController.inputColor
-        border.color: input.activeFocus ? root.color : PropertiesPanelController.borderColor
+        border.color: input.activeFocus ? root.focusColor : PropertiesPanelController.borderColor
         border.width: 1
         radius: 2
 

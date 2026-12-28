@@ -7,6 +7,7 @@
 #include <QString>
 
 #include <functional>
+#include <vector>
 
 // TripoSG single-image → 3D geometry backend (follow-up to epic #764).
 //
@@ -79,6 +80,20 @@ public:
         // process killed. 8192 keeps the transient under a few hundred MB.
         // predict() clamps to this cap regardless of what the caller passes.
         int  chunkPoints = 8192;
+        // SDEdit (epic #845, variants): when `initLatent` holds a [2048,64] latent (the VAE encoding of
+        // an existing mesh), the flow starts from x = (1-σ)·z + σ·ε with σ = initStrength and resumes
+        // the Euler loop at the matching step instead of at pure noise. An EMPTY `image` is allowed in
+        // that mode: the DiT is then fed zero conditioning and guidance is forced to 0.
+        std::vector<float> initLatent;
+        float initStrength = 0.5f;
+        // DetailGen3D (epic #845 Slice G): use the DetailGen3D graph set (own image encoder, DiT, VAE)
+        // instead of TripoSG's. The flow then starts from `initLatent` itself, with NO re-noising
+        // (data-dependent flow: coarse latent -> detailed latent); initStrength is ignored.
+        bool detailGen = false;
+        // Localized edit (epic #845 Slice H): one flag per latent token (2048); 1 = PIN the token to the
+        // source latent's own forward path (x_sigma = (1-sigma) z + sigma eps, re-applied after every
+        // step, RePaint style), 0 = let it be regenerated. Only used together with `initLatent`.
+        std::vector<float> pinMask;
     };
 
     // True only when built with ENABLE_ONNX.
@@ -89,6 +104,21 @@ public:
     static QString ditStepPath(bool int8Tier = false);
     static QString vaeLatentsPath();
     static QString vaeDecoderPath();
+    static QString vaeEncoderPath();             // triposg_vae_encoder.onnx (variants, #846)
+    static bool encoderPresent();
+    // DetailGen3D graph set (ai_models/detailgen3d/): image encoder, DiT step, VAE encoder/latents/decoder.
+    static QString detailPath(const char* fileName);
+    static bool detailModelsPresent();
+    static QString ensureDetailModelsBlocking(const std::function<bool()>& cancelled = {});
+    // Download the encoder graph if missing (same hosting/overrides as the others). Empty on failure.
+    static QString ensureEncoderBlocking(const std::function<bool()>& cancelled = {});
+    // Encode a surface cloud ([N,6]: xyz in the decoder frame + unit normals) into the mean latent
+    // [2048*64]. `queries` = the [2048,6] farthest-point subset (MeshVariants::selectQueries).
+    // `detail` selects DetailGen3D's encoder; `logvar` (optional) receives the [2048*64] log-variance
+    // so the caller can sample mean + exp(0.5*logvar)*eps like upstream's latent_dist.sample().
+    static bool encodeCloud(const std::vector<float>& cloud, const std::vector<float>& queries,
+                            std::vector<float>& meanLatent, QString* error = nullptr,
+                            bool detail = false, std::vector<float>* logvar = nullptr);
 
     // True when every graph of the chosen DiT tier exists on disk (for the
     // fp32 tier this includes the .onnx.data external-weights sidecar).

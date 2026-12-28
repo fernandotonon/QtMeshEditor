@@ -335,7 +335,7 @@ NricpResult fit(const std::vector<float>& tmplV, const std::vector<int>& tmplF,
             std::vector<Vec3> target(Nt);
             std::vector<int> cand;
             for (int i = 0; i < Nt; ++i) {
-                tree.nearestK(X[i], 4, cand);
+                tree.nearestK(X[i], std::max(1, opts.candidates), cand);
                 double bestD2 = std::numeric_limits<double>::max();
                 Vec3 bestP{0,0,0};
                 for (int cf : cand) {
@@ -415,8 +415,12 @@ NricpResult fit(const std::vector<float>& tmplV, const std::vector<int>& tmplF,
                 for (int i = 0; i < Nt; ++i) {
                     // recover current A_i row for this axis from X_i & vhat_i is
                     // non-trivial; a zero start with identity bias works well
-                    x[4*i+0] = 0; x[4*i+1] = 0; x[4*i+2] = 0; x[4*i+3] = X[i][axis];
-                    x[4*i+axis] = 1.0;   // identity-ish seed
+                    x[4*i+0] = 0; x[4*i+1] = 0; x[4*i+2] = 0;
+                    // Legacy seed ([I | X]) double-counts the position (A·v̂ = v̂ + X); the exact seed
+                    // [I | X - v̂] reproduces the current positions, so a fit that is already on the
+                    // target (wrap of a mesh onto itself) is a true fixed point of the solve.
+                    x[4*i+3] = opts.exactWarmStart ? X[i][axis] - vhat[i][axis] : X[i][axis];
+                    x[4*i+axis] = 1.0;
                 }
                 cgnr(A, b, x, opts.cgIters, opts.cgTol);
                 for (int i = 0; i < Nt; ++i) {
@@ -443,14 +447,27 @@ NricpResult fit(const std::vector<float>& tmplV, const std::vector<int>& tmplF,
     res.residual.resize(Nt);
     double sum = 0, mx2 = 0;
     int finiteCount = 0, divergedCount = 0;
+    std::vector<int> resCand;
     for (int i = 0; i < Nt; ++i) {
         const bool finite = std::isfinite(X[i][0]) && std::isfinite(X[i][1]) &&
                             std::isfinite(X[i][2]);
         double d = 0.0;
         if (finite) {
-            const int cf = tree.nearest(X[i]);
-            const Vec3 cp = closestPointTriangle(X[i], utri[cf][0], utri[cf][1], utri[cf][2]);
-            d = std::sqrt(vdot(vsub(X[i],cp), vsub(X[i],cp)));
+            // Same candidate refinement as the fit: the centroid-nearest triangle alone overstates the
+            // distance next to large/sliver triangles (a perfectly fitted mesh would report a residual).
+            tree.nearestK(X[i], std::max(1, opts.candidates), resCand);
+            double best2 = std::numeric_limits<double>::max();
+            for (int cf : resCand) {
+                const Vec3 cp = closestPointTriangle(X[i], utri[cf][0], utri[cf][1], utri[cf][2]);
+                best2 = std::min(best2, vdot(vsub(X[i],cp), vsub(X[i],cp)));
+            }
+            if (resCand.empty()) {
+                const int cf = tree.nearest(X[i]);
+                const Vec3 cp = closestPointTriangle(X[i], utri[cf][0], utri[cf][1], utri[cf][2]);
+                best2 = vdot(vsub(X[i],cp), vsub(X[i],cp));
+            }
+            d = best2 == std::numeric_limits<double>::max() ? std::numeric_limits<double>::quiet_NaN()   // every candidate was NaN
+                                                              : std::sqrt(best2);
         }
         if (finite && std::isfinite(d)) {
             res.residual[i] = float(d);

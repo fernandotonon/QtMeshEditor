@@ -5258,6 +5258,8 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
                     QObject::tr("Export failed"),
                     msg,
                     FeedbackReportHelper::exportFailurePrefill(_format, msg, QString::number(result)));
+                delete scene;
+                return -1;   // callers (CLI/MCP) must see that nothing was written
             }
             else
             {

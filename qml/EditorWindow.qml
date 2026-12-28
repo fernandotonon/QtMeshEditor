@@ -62,13 +62,77 @@ Rectangle {
         popupType: Popup.Window
         anchors.centerIn: parent
         modal: true
+        padding: 14
+        // Explicit size: a Window popup does not grow to fit its content, which cut the field.
+        width: 380
+        height: implicitHeaderHeight + implicitContentHeight + implicitFooterHeight + topPadding + bottomPadding + 16
         standardButtons: Dialog.Ok | Dialog.Cancel
         onAccepted: editorHost.createPrimitive(typeName, primitiveName.text.trim())
+        palette.window: colors.window
+        palette.windowText: colors.text
+        palette.text: colors.text
+        palette.base: colors.base
+        palette.button: colors.window
+        palette.buttonText: colors.text
+        palette.highlight: colors.highlight
+        palette.highlightedText: colors.highlightedText
+        background: Rectangle {
+            color: colors.window
+            radius: 6
+            border.color: colors.mid
+        }
+        header: Label {
+            text: primitive.title
+            color: colors.text
+            font.pixelSize: 13
+            font.bold: true
+            leftPadding: 14
+            topPadding: 12
+            bottomPadding: 2
+        }
+        footer: DialogButtonBox {
+            standardButtons: primitive.standardButtons
+            alignment: Qt.AlignRight
+            spacing: 6
+            padding: 10
+            background: Item {}
+            delegate: Button {
+                id: dlgBtn
+                implicitHeight: 26
+                implicitWidth: Math.max(72, contentItem.implicitWidth + 24)
+                font.pixelSize: 11
+                hoverEnabled: true
+                highlighted: DialogButtonBox.buttonRole === DialogButtonBox.AcceptRole
+                contentItem: Text {
+                    text: dlgBtn.text
+                    font: dlgBtn.font
+                    color: colors.text
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+                background: OptionBackground {
+                    focused: dlgBtn.hovered || dlgBtn.visualFocus || dlgBtn.highlighted
+                    selected: dlgBtn.down
+                }
+            }
+        }
         TextField {
             id: primitiveName
-            width: 275
+            width: primitive.availableWidth
+            implicitHeight: 30
+            font.pixelSize: 12
             placeholderText: primitive.typeName
+            color: colors.text
+            placeholderTextColor: colors.placeholderText
+            selectionColor: colors.highlight
+            selectedTextColor: colors.highlightedText
             onAccepted: primitive.accept()
+            background: Rectangle {
+                color: colors.base
+                radius: 4
+                border.color: primitiveName.activeFocus ? colors.accent : colors.mid
+                border.width: primitiveName.activeFocus ? 2 : 1
+            }
         }
     }
     Instantiator {
