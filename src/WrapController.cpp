@@ -30,6 +30,9 @@ void WrapController::kill() { delete m_pSingleton; m_pSingleton = nullptr; }
 
 WrapController::WrapController() : QObject(nullptr)
 {
+    connect(this, &WrapController::wrapFinished, this, [this](const QString& t, bool err) {
+        m_statusText = t; m_statusIsError = err; emit statusChanged();
+    });
     if (auto* sel = SelectionSet::getSingleton())
         connect(sel, &SelectionSet::selectionChanged, this, &WrapController::selectionChanged);
     if (auto* mgr = Manager::getSingletonPtr()) {
@@ -64,6 +67,7 @@ QStringList WrapController::targetCandidates() const
 }
 
 void WrapController::cancel() { m_cancel = true; }
+void WrapController::clearStatus() { if (m_statusText.isEmpty()) return; m_statusText.clear(); m_statusIsError = false; emit statusChanged(); }
 
 void WrapController::wrapSelected(const QString& targetName, int steps, bool rigidAlign)
 {

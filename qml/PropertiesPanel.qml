@@ -1029,7 +1029,8 @@ Rectangle {
                 title: "AI: Variations"
                 sectionVisible: root.modeToolSectionVisible(
                     EditorModeController.ObjectMode,
-                    VariantsController.hasSelection && VariantsController.available)
+                    (VariantsController.hasSelection && VariantsController.available)
+                    || VariantsController.busy || VariantsController.statusText !== "")
                 expanded: false
 
                 Component.onCompleted: content = variantsComponent
@@ -1039,7 +1040,8 @@ Rectangle {
             CollapsibleSection {
                 title: "Wrap to Target"
                 sectionVisible: root.modeToolSectionVisible(
-                    EditorModeController.ObjectMode, WrapController.hasSelection)
+                    EditorModeController.ObjectMode,
+                    WrapController.hasSelection || WrapController.busy || WrapController.statusText !== "")
                 expanded: false
 
                 Component.onCompleted: content = wrapToTargetComponent
@@ -10037,7 +10039,7 @@ Rectangle {
                 text: "Generate Variants"
                 clickEnabled: !VariantsController.busy
                 onClicked: {
-                    variantsFeedback.text = ""
+                    VariantsController.clearStatus()
                     variantsSeed.commit()
                     VariantsController.generate(variantsContent.count, variantsContent.strength,
                                                 variantsSeed.value, variantsContent.steps, 192,
@@ -10058,7 +10060,7 @@ Rectangle {
                 text: "Enhance Detail"
                 clickEnabled: !VariantsController.busy
                 onClicked: {
-                    variantsFeedback.text = ""
+                    VariantsController.clearStatus()
                     variantsSeed.commit()
                     VariantsController.enhance(variantsSeed.value, 10, 256)
                 }
@@ -10089,17 +10091,9 @@ Rectangle {
                 id: variantsFeedback
                 width: parent.width - 16
                 wrapMode: Text.WordWrap
-                color: PropertiesPanelController.textColor
+                color: VariantsController.statusIsError ? toolColors.errorText : toolColors.readyText
                 font.pixelSize: 11
-                text: ""
-            }
-
-            Connections {
-                target: VariantsController
-                function onFinished(status, isError) {
-                    variantsFeedback.color = isError ? toolColors.errorText : toolColors.readyText
-                    variantsFeedback.text = status
-                }
+                text: VariantsController.statusText
             }
         }
     }
@@ -10165,8 +10159,7 @@ Rectangle {
                 text: "Wrap to Target"
                 clickEnabled: !WrapController.busy && wrapTargetBox.currentText !== ""
                 onClicked: {
-                    wrapFeedback.color = PropertiesPanelController.textColor
-                    wrapFeedback.text = ""
+                    WrapController.clearStatus()
                     WrapController.wrapSelected(wrapTargetBox.currentText, wrapContent.steps, wrapRigidBox.checked)
                 }
             }
@@ -10190,17 +10183,9 @@ Rectangle {
                 id: wrapFeedback
                 width: parent.width - 16
                 wrapMode: Text.WordWrap
-                color: PropertiesPanelController.textColor
+                color: WrapController.statusIsError ? toolColors.errorText : toolColors.readyText
                 font.pixelSize: 11
-                text: ""
-            }
-
-            Connections {
-                target: WrapController
-                function onWrapFinished(status, isError) {
-                    wrapFeedback.color = isError ? toolColors.errorText : toolColors.readyText
-                    wrapFeedback.text = status
-                }
+                text: WrapController.statusText
             }
         }
     }

@@ -16871,7 +16871,7 @@ int CLIPipeline::cmdWrap(int argc, char* argv[])
     };
     for (int i = 1; i < argc; ++i) {
         const QString arg = QString::fromLocal8Bit(argv[i]);
-        if (arg == "wrap" || arg == "--cli") continue;
+        if (arg == "wrap" || arg == "--cli" || arg == "--verbose" || arg == "--no-telemetry") continue;
         auto next = [&](QString& dst) { if (i + 1 >= argc) { err() << "Error: " << arg << " needs a value." << Qt::endl; return false; } dst = QString::fromLocal8Bit(argv[++i]); return true; };
         if (arg == "--json") jsonOutput = true;
         else if (arg == "--no-rigid-align") rigid = false;
@@ -16968,7 +16968,7 @@ int CLIPipeline::cmdVariants(int argc, char* argv[])
     };
     for (int i = 1; i < argc; ++i) {
         const QString arg = QString::fromLocal8Bit(argv[i]);
-        if (arg == "variants" || arg == "--cli") continue;
+        if (arg == "variants" || arg == "--cli" || arg == "--verbose" || arg == "--no-telemetry") continue;
         auto next = [&](QString& dst) { if (i + 1 >= argc) { err() << "Error: " << arg << " needs a value." << Qt::endl; return false; } dst = QString::fromLocal8Bit(argv[++i]); return true; };
         QString v;
         bool ok = true;
@@ -16995,10 +16995,16 @@ int CLIPipeline::cmdVariants(int argc, char* argv[])
     if (!QFileInfo::exists(inputPath)) { err() << "Error: file not found: " << inputPath << Qt::endl; return 1; }
     if (!MeshGenPredictor::isAvailable()) { err() << "Error: variants need an ONNX build (rebuild with -DENABLE_ONNX=ON)." << Qt::endl; return 1; }
 
-    // Output naming: a printf pattern, or <stem>_NN.<ext>.
+    // Output naming: a printf pattern, or <stem>_NN.<ext>. The pattern is user input handed to snprintf:
+    // accept exactly one integer conversion (%% is a literal percent) before any model work.
+    const bool usePattern = turntableUsesFrameSequencePattern(outputPath);
+    if (usePattern) {
+        QString patternError;
+        if (!validateTurntableSequencePattern(outputPath, &patternError)) { err() << "Error: " << patternError << Qt::endl; return 2; }
+    }
     const QFileInfo outInfo(outputPath);
     auto pathFor = [&](int k) {
-        if (outputPath.contains('%')) return QString::asprintf(outputPath.toLocal8Bit().constData(), k + 1);
+        if (usePattern) return QString::asprintf(outputPath.toLocal8Bit().constData(), k + 1);
         if (mo.count == 1) return outputPath;
         return outInfo.absolutePath() + "/" + outInfo.completeBaseName() + QString::asprintf("_%02d.", k + 1) + outInfo.suffix();
     };
@@ -17064,7 +17070,8 @@ int CLIPipeline::cmdVariants(int argc, char* argv[])
                 if (!node || MeshImporterExporter::exporter(node, outPath, fmt) != 0) { err() << "Error: export failed for " << outPath << Qt::endl; return false; }
             }
             written.append(outPath);
-            cliWrite(QString("Variant %1/%2 -> %3\n").arg(k + 1).arg(mo.count).arg(outPath));
+            if (jsonOutput) err() << "Variant " << (k + 1) << "/" << mo.count << " -> " << outPath << Qt::endl;   // keep stdout parseable
+            else cliWrite(QString("Variant %1/%2 -> %3\n").arg(k + 1).arg(mo.count).arg(outPath));
             return true;
         },
         [&](int k, int n, MeshGenPredictor::Stage, int done, int total) {
@@ -17076,7 +17083,7 @@ int CLIPipeline::cmdVariants(int argc, char* argv[])
     if (jsonOutput) {
         QJsonObject root;
         root["input"] = QFileInfo(inputPath).fileName();
-        root["count"] = mo.count; root["strength"] = double(mo.strength); root["seed"] = int(mo.seed);
+        root["count"] = mo.count; root["strength"] = double(mo.strength); root["seed"] = qint64(mo.seed);
         root["keepTopology"] = keepTopology; root["outputs"] = written;
         cliWrite(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented)));
     }
@@ -17100,7 +17107,7 @@ int CLIPipeline::cmdEnhance(int argc, char* argv[])
     };
     for (int i = 1; i < argc; ++i) {
         const QString arg = QString::fromLocal8Bit(argv[i]);
-        if (arg == "enhance" || arg == "--cli") continue;
+        if (arg == "enhance" || arg == "--cli" || arg == "--verbose" || arg == "--no-telemetry") continue;
         auto next = [&](QString& dst) { if (i + 1 >= argc) { err() << "Error: " << arg << " needs a value." << Qt::endl; return false; } dst = QString::fromLocal8Bit(argv[++i]); return true; };
         QString v;
         bool ok = true;
@@ -17168,7 +17175,7 @@ int CLIPipeline::cmdEnhance(int argc, char* argv[])
     if (jsonOutput) {
         QJsonObject root;
         root["input"] = QFileInfo(inputPath).fileName();
-        root["output"] = outPath; root["triangles"] = int(r.triangleCount); root["seed"] = int(eo.seed);
+        root["output"] = outPath; root["triangles"] = int(r.triangleCount); root["seed"] = qint64(eo.seed);
         root["steps"] = eo.steps; root["guidance"] = double(eo.guidance); root["referenceImage"] = imagePath.isEmpty() ? "render" : "photo";
         cliWrite(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented)));
     }

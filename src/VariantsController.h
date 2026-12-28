@@ -19,6 +19,9 @@ class VariantsController : public QObject
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString progressLabel READ progressLabel NOTIFY busyChanged)
     Q_PROPERTY(double progressFraction READ progressFraction NOTIFY busyChanged)
+    // Last completion message, kept here (not in the lazily-loaded QML) so it survives a collapsed section.
+    Q_PROPERTY(QString statusText READ statusText NOTIFY statusChanged)
+    Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY statusChanged)
 public:
     static VariantsController* instance();
     static VariantsController* qmlInstance(QQmlEngine* engine, QJSEngine* scriptEngine);
@@ -34,16 +37,22 @@ public:
     // Slice G (#852): DetailGen3D detail enhancement of the selected mesh, conditioned on a front render.
     Q_INVOKABLE void enhance(int seed, int steps, int resolution);
     Q_INVOKABLE void cancel();
+    Q_INVOKABLE void clearStatus();
+    QString statusText() const { return m_statusText; }
+    bool statusIsError() const { return m_statusIsError; }
 
 signals:
     void selectionChanged();
     void busyChanged();
     void finished(const QString& status, bool isError);
+    void statusChanged();
 
 private:
     VariantsController();
     static VariantsController* m_pSingleton;
     bool m_busy = false;
+    QString m_statusText;
+    bool m_statusIsError = false;
     QString m_label;
     double m_fraction = 0.0;
     std::atomic<bool> m_cancel{false};

@@ -7711,7 +7711,7 @@ QJsonObject MCPServer::toolGenerateMeshVariants(const QJsonObject &args)
         mo.count = std::clamp(args.value("count").toInt(4), 1, 16);
         mo.strength = float(args.value("strength").toDouble(0.4));
         if (!(mo.strength > 0.0f && mo.strength <= 1.0f)) return makeErrorResult("Error: strength must be in (0, 1]");
-        mo.seed = unsigned(args.value("seed").toInt(42));
+        mo.seed = unsigned(qint64(args.value("seed").toDouble(42)));
         mo.steps = std::clamp(args.value("steps").toInt(25), 2, 100);
         mo.resolution = std::clamp(args.value("resolution").toInt(192), 64, 384);
         mo.regionMargin = float(std::clamp(args.value("region_margin").toDouble(double(mo.regionMargin)), 0.0, 1.0));
@@ -7734,18 +7734,25 @@ QJsonObject MCPServer::toolGenerateMeshVariants(const QJsonObject &args)
         }
         if (!TripoSGPredictor::isAvailable())
             return makeErrorResult("Error: mesh variants need an ONNX build (rebuild with -DENABLE_ONNX=ON)");
+        // A Stop that was requested for an earlier tool must not cancel this run's own downloads.
+        m_toolCancelRequested = false;
+        // The waits below pump events (the source can be deleted meanwhile): use only copied source data after them.
+        const QString baseName = QString::fromStdString(job.sourceName);
         if (!TripoSGPredictor::encoderPresent()) TripoSGPredictor::ensureEncoderBlocking([this]() { return m_toolCancelRequested; });
+        if (m_toolCancelRequested) return makeErrorResult("Error: cancelled");
         if (!TripoSGPredictor::modelsPresent(false)) TripoSGPredictor::ensureModelBlocking(false, [this]() { return m_toolCancelRequested; });
+        if (m_toolCancelRequested) return makeErrorResult("Error: cancelled");
+        if (!TripoSGPredictor::encoderPresent() || !TripoSGPredictor::modelsPresent(false))
+            return makeErrorResult("Error: the TripoSG models (including the VAE encoder) are not installed");
 
         float minX = 1e30f, maxX = -1e30f;
         for (size_t i = 0; i + 2 < job.srcV.size(); i += 3) { minX = std::min(minX, job.srcV[i]); maxX = std::max(maxX, job.srcV[i]); }
         const float pitch = std::max(0.01f, (maxX - minX) * 1.25f);
-        const QString baseName = QString::fromStdString(src->getName());
         SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.variants"),
             QStringLiteral("MCP count=%1 strength=%2").arg(mo.count).arg(mo.strength));
 
-        m_toolCancelRequested = false;
         QJsonArray created;
+        QString exportError;
         const QString outputPath = args.value("output_path").toString();
         const QString err = MeshVariants::generate(
             job.srcV, job.srcF, mo, cond,
@@ -7763,7 +7770,10 @@ QJsonObject MCPServer::toolGenerateMeshVariants(const QJsonObject &args)
                     const QFileInfo oi(outputPath);
                     const QString p = mo.count == 1 ? outputPath
                         : oi.absolutePath() + "/" + oi.completeBaseName() + QString::asprintf("_%02d.", k + 1) + oi.suffix();
-                    MeshImporterExporter::exporter(node, QFileInfo(p).absoluteFilePath(), CLIPipeline::formatForExtension(p));
+                    if (MeshImporterExporter::exporter(node, QFileInfo(p).absoluteFilePath(), CLIPipeline::formatForExtension(p)) != 0) {
+                        exportError = QFileInfo(p).absoluteFilePath();
+                        return false;
+                    }
                 }
                 return true;
             },
@@ -7773,6 +7783,9 @@ QJsonObject MCPServer::toolGenerateMeshVariants(const QJsonObject &args)
                 QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
                 return !m_toolCancelRequested;
             });
+        if (!exportError.isEmpty())
+            return makeErrorResult("Error: export to " + exportError + " failed"
+                                   + QString(" (%1 variant(s) were already added to the scene)").arg(created.size()));
         if (!err.isEmpty()) {
             if (!created.isEmpty())
                 return makeErrorResult("Error: " + err + QString(" (%1 variant(s) were already added)").arg(created.size()));
@@ -7780,7 +7793,7 @@ QJsonObject MCPServer::toolGenerateMeshVariants(const QJsonObject &args)
         }
         QJsonObject o;
         o["source"] = baseName; o["variants"] = created;
-        o["strength"] = double(mo.strength); o["seed"] = int(mo.seed);
+        o["strength"] = double(mo.strength); o["seed"] = qint64(mo.seed);
         return makeSuccessResult(QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Indented)));
     } catch (Ogre::Exception& ex) {
         return makeErrorResult(QString("Error: Ogre exception — %1").arg(ex.getFullDescription().c_str()));
@@ -7798,7 +7811,7 @@ QJsonObject MCPServer::toolEnhanceMesh(const QJsonObject &args)
         MeshVariants::EnhanceOptions eo;
         eo.steps = std::clamp(args.value("steps").toInt(eo.steps), 1, 100);
         eo.guidance = float(std::clamp(args.value("guidance").toDouble(double(eo.guidance)), 0.0, 20.0));
-        eo.seed = unsigned(args.value("seed").toInt(42));
+        eo.seed = unsigned(qint64(args.value("seed").toDouble(42)));
         eo.resolution = std::clamp(args.value("resolution").toInt(eo.resolution), 64, 512);
         eo.facesPlusZ = args.value("faces").toString() == QLatin1String("+z");
 
@@ -7814,12 +7827,16 @@ QJsonObject MCPServer::toolEnhanceMesh(const QJsonObject &args)
             ref = MeshWrapScene::renderFrontView(src, 512, &e, eo.facesPlusZ);
             if (ref.isNull()) return makeErrorResult("Error: no reference image and the front render failed: " + e);
         }
+        m_toolCancelRequested = false;   // a stale Stop must not cancel this run's own download
+        const QString baseName = QString::fromStdString(job.sourceName);   // the wait pumps events: no entity access after it
         if (!TripoSGPredictor::detailModelsPresent())
             TripoSGPredictor::ensureDetailModelsBlocking([this]() { return m_toolCancelRequested; });
+        if (m_toolCancelRequested) return makeErrorResult("Error: cancelled");
+        if (!TripoSGPredictor::detailModelsPresent())
+            return makeErrorResult("Error: the DetailGen3D models are not installed");
         SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.enhance"),
             QStringLiteral("MCP steps=%1 guidance=%2 image=%3").arg(eo.steps).arg(eo.guidance).arg(!imagePath.isEmpty()));
 
-        m_toolCancelRequested = false;
         MeshGenPredictor::Result r;
         const QString err = MeshVariants::enhance(job.srcV, job.srcF, eo, ref, r,
             [&](int, int, MeshGenPredictor::Stage, int done, int total) {
@@ -7831,18 +7848,19 @@ QJsonObject MCPServer::toolEnhanceMesh(const QJsonObject &args)
         for (size_t v = 0; v + 2 < r.positions.size(); v += 3) { r.positions[v] = -r.positions[v]; r.positions[v+2] = -r.positions[v+2]; }
         r.bakeTripoSROrientation = false;
         r.nodeScale = 1.0f;
-        const QString baseName = QString::fromStdString(src->getName());
         Ogre::SceneNode* node = MeshGenBuilder::buildSceneNode(r, baseName + QStringLiteral("_enhanced"), {});
         if (!node) return makeErrorResult("Error: could not build the enhanced mesh");
         float minX = 1e30f, maxX = -1e30f;
         for (size_t i = 0; i + 2 < job.srcV.size(); i += 3) { minX = std::min(minX, job.srcV[i]); maxX = std::max(maxX, job.srcV[i]); }
         node->translate(Ogre::Vector3(std::max(0.01f, (maxX - minX) * 1.25f), 0, 0));
         const QString outputPath = args.value("output_path").toString();
-        if (!outputPath.isEmpty())
-            MeshImporterExporter::exporter(node, QFileInfo(outputPath).absoluteFilePath(), CLIPipeline::formatForExtension(outputPath));
+        if (!outputPath.isEmpty() &&
+            MeshImporterExporter::exporter(node, QFileInfo(outputPath).absoluteFilePath(), CLIPipeline::formatForExtension(outputPath)) != 0)
+            return makeErrorResult("Error: the enhanced mesh was added to the scene as " + QString::fromStdString(node->getName())
+                                   + ", but export to " + outputPath + " failed");
         QJsonObject o;
         o["source"] = baseName; o["node"] = QString::fromStdString(node->getName());
-        o["triangles"] = int(r.triangleCount); o["seed"] = int(eo.seed);
+        o["triangles"] = int(r.triangleCount); o["seed"] = qint64(eo.seed);
         o["referenceImage"] = imagePath.isEmpty() ? "render of the mesh" : "image_path";
         return makeSuccessResult(QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Indented)));
     } catch (Ogre::Exception& ex) {
@@ -7876,8 +7894,24 @@ QJsonObject MCPServer::toolWrapMesh(const QJsonObject &args)
         SentryReporter::addBreadcrumb(QStringLiteral("ai.tool_call"), QStringLiteral("wrap_mesh"));
         MeshWrapScene::Report rep;
         QString err;
-        if (!MeshWrapScene::wrapEntity(src, tgt, opts, /*undoable=*/true, &rep, &err))
+        // prepare -> compute (pumps events, observes Stop) -> re-resolve the source by NAME -> commit.
+        // The pump lets the user delete or edit the source meanwhile, so no raw pointer survives the fit
+        // (commit also rejects a source whose geometry changed).
+        MeshWrapScene::Job job;
+        if (!MeshWrapScene::prepare(src, tgt, job, &err)) return makeErrorResult("Error: " + err);
+        m_toolCancelRequested = false;
+        opts.progress = [this](int done, int total) {
+            emit toolProgress(QStringLiteral("wrap_mesh"), QStringLiteral("wrapping"), done, std::max(1, total));
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            return !m_toolCancelRequested;
+        };
+        const MeshWrap::Result wr = MeshWrapScene::compute(job, opts);
+        if (m_toolCancelRequested) return makeErrorResult("Error: cancelled — nothing was applied");
+        Ogre::Entity* srcNow = findEntityByName(QString::fromStdString(job.sourceName));
+        if (!srcNow) return makeErrorResult("Error: the source mesh was removed while wrapping — nothing was applied");
+        if (!MeshWrapScene::commit(srcNow, job, wr, /*undoable=*/true, &rep, &err))
             return makeErrorResult("Error: " + err);
+        src = srcNow;
 
         QJsonObject o;
         o["source"] = srcName; o["target"] = tgtName;
@@ -14654,7 +14688,7 @@ QJsonArray MCPServer::buildToolsList()
         props["count"] = QJsonObject{{"type", "integer"}, {"description", "Number of variants (1-16, default 4)."}};
         props["strength"] = QJsonObject{{"type", "number"}, {"description", "0.3 subtle .. 0.5 clear .. 0.7 wild (default 0.4). 1 = ignore the source."}};
         props["seed"] = QJsonObject{{"type", "integer"}, {"description", "Reproducible: same mesh + seed + strength gives the same variants."}};
-        props["steps"] = QJsonObject{{"type", "integer"}, {"description", "Flow steps (2-100, default 25). Only the final (1-strength) share is run per variant."}};
+        props["steps"] = QJsonObject{{"type", "integer"}, {"description", "Flow steps (2-100, default 25). Only the final `strength` share of the schedule is run per variant (strength 0.4 runs ~40% of the steps)."}};
         props["resolution"] = QJsonObject{{"type", "integer"}, {"description", "Surface grid resolution (64-384, default 192)."}};
         props["region"] = QJsonObject{{"type", "string"}, {"description", "Localized edit: only regenerate part of the mesh. 'minx,miny,minz,maxx,maxy,maxz' in the mesh's world coordinates, or top|bottom|left|right|front|back[:fraction] (e.g. 'top:0.25' = the head of a figure). The rest is pinned to the source."}};
         props["image_path"] = QJsonObject{{"type", "string"}, {"description", "Optional picture of the result you want (a photo or render seen from the subject's front); steers the variants (and the edited region). Pair with guidance."}};

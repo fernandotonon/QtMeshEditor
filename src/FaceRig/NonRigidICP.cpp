@@ -447,14 +447,26 @@ NricpResult fit(const std::vector<float>& tmplV, const std::vector<int>& tmplF,
     res.residual.resize(Nt);
     double sum = 0, mx2 = 0;
     int finiteCount = 0, divergedCount = 0;
+    std::vector<int> resCand;
     for (int i = 0; i < Nt; ++i) {
         const bool finite = std::isfinite(X[i][0]) && std::isfinite(X[i][1]) &&
                             std::isfinite(X[i][2]);
         double d = 0.0;
         if (finite) {
-            const int cf = tree.nearest(X[i]);
-            const Vec3 cp = closestPointTriangle(X[i], utri[cf][0], utri[cf][1], utri[cf][2]);
-            d = std::sqrt(vdot(vsub(X[i],cp), vsub(X[i],cp)));
+            // Same candidate refinement as the fit: the centroid-nearest triangle alone overstates the
+            // distance next to large/sliver triangles (a perfectly fitted mesh would report a residual).
+            tree.nearestK(X[i], std::max(1, opts.candidates), resCand);
+            double best2 = std::numeric_limits<double>::max();
+            for (int cf : resCand) {
+                const Vec3 cp = closestPointTriangle(X[i], utri[cf][0], utri[cf][1], utri[cf][2]);
+                best2 = std::min(best2, vdot(vsub(X[i],cp), vsub(X[i],cp)));
+            }
+            if (resCand.empty()) {
+                const int cf = tree.nearest(X[i]);
+                const Vec3 cp = closestPointTriangle(X[i], utri[cf][0], utri[cf][1], utri[cf][2]);
+                best2 = vdot(vsub(X[i],cp), vsub(X[i],cp));
+            }
+            d = std::sqrt(best2);
         }
         if (finite && std::isfinite(d)) {
             res.residual[i] = float(d);

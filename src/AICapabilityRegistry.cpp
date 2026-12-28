@@ -1,6 +1,7 @@
 #include "AICapabilityRegistry.h"
 
 #include <QFileInfo>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <vector>
@@ -598,6 +599,19 @@ QString overwriteReason(const QString& tool, const QJsonObject& args,
         if (!byShape && !ambiguous) continue;
         const QString p = it.value().toVariant().toString();
         if (!p.isEmpty() && fileExists(p)) return QStringLiteral("overwrites existing file %1").arg(p);
+        // generate_mesh_variants writes <stem>_NN.<ext> per variant when count > 1 (not the path itself):
+        // check every generated name, not just the base.
+        if (!p.isEmpty() && tool == QLatin1String("generate_mesh_variants") && it.key() == QLatin1String("output_path")) {
+            const int count = std::clamp(args.value(QStringLiteral("count")).toInt(4), 1, 16);
+            if (count > 1) {
+                const QFileInfo oi(p);
+                for (int k = 1; k <= count; ++k) {
+                    const QString np = oi.absolutePath() + QLatin1Char('/') + oi.completeBaseName()
+                                     + QString::asprintf("_%02d.", k) + oi.suffix();
+                    if (fileExists(np)) return QStringLiteral("overwrites existing file %1").arg(np);
+                }
+            }
+        }
     }
     return {};
 }

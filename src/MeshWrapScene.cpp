@@ -103,6 +103,28 @@ bool commit(Ogre::Entity* source, const Job& job, const MeshWrap::Result& r, boo
     if (!r.ok) return fail(QString::fromStdString(r.error));
     if (!source || source->getName() != job.sourceName || source->getMesh().get() != job.meshIdentity)
         return fail(QStringLiteral("the source mesh changed while wrapping — nothing was applied"));
+    // An in-place edit (lattice, sculpt, vertex move) keeps the entity and mesh identity, so compare the
+    // live geometry and placement with what was prepared: applying a stale fit would overwrite the edit,
+    // and its undo would restore the pre-edit state.
+    {
+        const Ogre::Matrix4 nowWorld = worldOf(source);
+        for (int r0 = 0; r0 < 4; ++r0)
+            for (int c0 = 0; c0 < 4; ++c0)
+                if (std::fabs(nowWorld[r0][c0] - job.sourceWorld[r0][c0]) > 1e-5f)
+                    return fail(QStringLiteral("the source mesh moved while wrapping — nothing was applied"));
+        EditableMesh live;
+        if (!live.loadFromEntity(source))
+            return fail(QStringLiteral("could not re-read the source mesh — nothing was applied"));
+        const auto& subs = live.subMeshes();
+        bool same = subs.size() == job.rest.size();
+        for (size_t si = 0; same && si < subs.size(); ++si) {
+            same = subs[si].vertices.size() == job.rest[si].size();
+            for (size_t vi = 0; same && vi < subs[si].vertices.size(); ++vi)
+                same = (subs[si].vertices[vi].position - job.rest[si][vi]).squaredLength() < 1e-12f;
+        }
+        if (!same)
+            return fail(QStringLiteral("the source mesh was edited while wrapping — nothing was applied"));
+    }
     const Ogre::Matrix4 inv = job.sourceWorld.inverse();
     LatticeCmd::Positions rest = job.rest, restNormals = job.restNormals, wrapped;
     size_t k = 0;

@@ -34,6 +34,9 @@ void VariantsController::kill() { delete m_pSingleton; m_pSingleton = nullptr; }
 
 VariantsController::VariantsController() : QObject(nullptr)
 {
+    connect(this, &VariantsController::finished, this, [this](const QString& t, bool err) {
+        m_statusText = t; m_statusIsError = err; emit statusChanged();
+    });
     if (auto* sel = SelectionSet::getSingleton())
         connect(sel, &SelectionSet::selectionChanged, this, &VariantsController::selectionChanged);
 }
@@ -49,6 +52,7 @@ static Ogre::Entity* selectedEntity()
 bool VariantsController::hasSelection() const { return selectedEntity() != nullptr; }
 bool VariantsController::available() const { return TripoSGPredictor::isAvailable(); }
 void VariantsController::cancel() { m_cancel = true; }
+void VariantsController::clearStatus() { if (m_statusText.isEmpty()) return; m_statusText.clear(); m_statusIsError = false; emit statusChanged(); }
 
 void VariantsController::generate(int count, double strength, int seed, int steps, int resolution, const QString& region)
 {
@@ -60,11 +64,19 @@ void VariantsController::generate(int count, double strength, int seed, int step
     auto job = std::make_shared<MeshWrapScene::Job>();
     QString err;
     if (!MeshWrapScene::prepareSource(src, *job, &err)) { emit finished(err, true); return; }
-    // Model downloads need the main thread (ModelDownloader lives here).
+    // Model downloads need the main thread (ModelDownloader lives here) and pump events, so mark the
+    // controller busy first (a second click must not start another run) and use only copied source data
+    // afterwards (the entity can be deleted while a download runs).
+    const QString baseName = QString::fromStdString(job->sourceName);
+    m_cancel = false; m_busy = true; m_fraction = 0; m_label = tr("Preparing models…");
+    emit busyChanged();
+    auto abort = [&](const QString& msg) {
+        m_busy = false; m_label.clear(); emit busyChanged(); emit finished(msg, true);
+    };
     if (!TripoSGPredictor::encoderPresent()) TripoSGPredictor::ensureEncoderBlocking();
     if (!TripoSGPredictor::modelsPresent(false)) TripoSGPredictor::ensureModelBlocking(false);
     if (!TripoSGPredictor::encoderPresent() || !TripoSGPredictor::modelsPresent(false)) {
-        emit finished(tr("TripoSG models (including the VAE encoder) are not installed."), true);
+        abort(tr("TripoSG models (including the VAE encoder) are not installed."));
         return;
     }
 
@@ -76,15 +88,14 @@ void VariantsController::generate(int count, double strength, int seed, int step
     mo.resolution = qBound(64, resolution, 384);
     if (!region.isEmpty()) {
         const QString re = MeshVariants::parseRegion(region, job->srcV, mo.regionBox);
-        if (!re.isEmpty()) { emit finished(re, true); return; }
+        if (!re.isEmpty()) { abort(re); return; }
     }
 
     float minX = 1e30f, maxX = -1e30f;
     for (size_t i = 0; i + 2 < job->srcV.size(); i += 3) { minX = std::min(minX, job->srcV[i]); maxX = std::max(maxX, job->srcV[i]); }
     const float pitch = std::max(0.01f, (maxX - minX) * 1.25f);
-    const QString baseName = QString::fromStdString(src->getName());
 
-    m_cancel = false; m_busy = true; m_fraction = 0; m_label = tr("Encoding mesh…");
+    m_label = tr("Encoding mesh…");
     emit busyChanged();
     SentryReporter::addBreadcrumb(QStringLiteral("ui.action"),
         QStringLiteral("Variants count=%1 strength=%2").arg(mo.count).arg(mo.strength));
@@ -137,11 +148,16 @@ void VariantsController::enhance(int seed, int steps, int resolution)
     auto job = std::make_shared<MeshWrapScene::Job>();
     QString err;
     if (!MeshWrapScene::prepareSource(src, *job, &err)) { emit finished(err, true); return; }
-    // The reference render and the model downloads both need the main thread.
+    // The reference render and the model downloads both need the main thread. Downloads pump events,
+    // so mark busy first and use only copied source data afterwards.
     const QImage ref = MeshWrapScene::renderFrontView(src, 512, &err);
     if (ref.isNull()) { emit finished(tr("Could not render a reference image: %1").arg(err), true); return; }
+    const QString baseName = QString::fromStdString(job->sourceName);
+    m_cancel = false; m_busy = true; m_fraction = 0; m_label = tr("Preparing models…");
+    emit busyChanged();
     if (!TripoSGPredictor::detailModelsPresent()) TripoSGPredictor::ensureDetailModelsBlocking();
     if (!TripoSGPredictor::detailModelsPresent()) {
+        m_busy = false; m_label.clear(); emit busyChanged();
         emit finished(tr("The DetailGen3D models are not installed (they download on first use, about 3.6 GB)."), true);
         return;
     }
@@ -154,9 +170,8 @@ void VariantsController::enhance(int seed, int steps, int resolution)
     float minX = 1e30f, maxX = -1e30f;
     for (size_t i = 0; i + 2 < job->srcV.size(); i += 3) { minX = std::min(minX, job->srcV[i]); maxX = std::max(maxX, job->srcV[i]); }
     const float pitch = std::max(0.01f, (maxX - minX) * 1.25f);
-    const QString baseName = QString::fromStdString(src->getName());
 
-    m_cancel = false; m_busy = true; m_fraction = 0; m_label = tr("Encoding mesh…");
+    m_label = tr("Encoding mesh…");
     emit busyChanged();
     SentryReporter::addBreadcrumb(QStringLiteral("ui.action"), QStringLiteral("Enhance steps=%1").arg(eo.steps));
 

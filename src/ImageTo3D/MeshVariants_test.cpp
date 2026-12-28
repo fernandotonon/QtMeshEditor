@@ -86,9 +86,9 @@ TEST(MeshVariants, GenerateRejectsBadOptionsBeforeTouchingModels)
 {
     std::vector<float> v; std::vector<int> f; box(v, f);
     MeshVariants::Options o; o.count = 0;
-    EXPECT_FALSE(MeshVariants::generate(v, f, o, QImage(), {}).isEmpty());
+    EXPECT_TRUE(MeshVariants::generate(v, f, o, QImage(), {}).contains("count"));
     o.count = 2; o.strength = 0.0f;
-    EXPECT_FALSE(MeshVariants::generate(v, f, o, QImage(), {}).isEmpty());
+    EXPECT_TRUE(MeshVariants::generate(v, f, o, QImage(), {}).contains("strength"));
 }
 
 // ---- Slice G: DetailGen3D enhance ------------------------------------------------------------------

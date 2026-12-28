@@ -170,10 +170,11 @@ QString generate(const std::vector<float>& positions, const std::vector<int>& in
                  const VariantFn& onVariant, const ProgressFn& progress)
 {
     using Stage = MeshGenPredictor::Stage;
-    if (!TripoSGPredictor::isAvailable())
-        return QStringLiteral("Mesh variants need an ONNX build (rebuild with -DENABLE_ONNX=ON).");
+    // Option validation first: it must not depend on the build or on which models are installed.
     if (opts.count < 1 || opts.count > 64) return QStringLiteral("count must be 1..64");
     if (!(opts.strength > 0.0f && opts.strength <= 1.0f)) return QStringLiteral("strength must be in (0, 1]");
+    if (!TripoSGPredictor::isAvailable())
+        return QStringLiteral("Mesh variants need an ONNX build (rebuild with -DENABLE_ONNX=ON).");
     if (!TripoSGPredictor::modelsPresent(false) || !TripoSGPredictor::encoderPresent())
         return QStringLiteral("TripoSG models (including triposg_vae_encoder.onnx) are not installed. "
                               "They download on first use; if the encoder is not hosted yet, export it with "
