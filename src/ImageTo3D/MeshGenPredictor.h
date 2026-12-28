@@ -245,6 +245,10 @@ public:
         float   guideRayReach = 0.08f;
         bool    guideKeepPlacement = true;
         QString guideEncoderPath;
+        // Localized edit (TRELLIS.2, trellis.cpp runtime): the guide mesh is the SOURCE, only this
+        // region is regenerated from the image. See Trellis2Predictor::Options::editRegion.
+        QString editRegion;
+        float   editMargin = 0.0f;
         // TRELLIS.2 / Pixal3D: build the guide with TripoSG from the same image
         // first (ShapeGuide::kTripoSGGuideId; overrides guidePositions/Indices).
         // Needs ENABLE_ONNX and the TripoSG models already on disk (callers run

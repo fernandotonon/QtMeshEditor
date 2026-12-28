@@ -3563,6 +3563,13 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
                                            .arg(QLatin1String(key)));
         }
     }
+    if (args.contains("edit_margin")) {
+        const QJsonValue v = args.value("edit_margin");
+        if (!v.isDouble() || v.toDouble() < 0.0 || v.toDouble() > 0.5)
+            return makeErrorResult(QStringLiteral("'edit_margin' must be a number in [0, 0.5]."));
+    }
+    if (!args.value("edit_region").toString().trimmed().isEmpty() && guideSpec.isEmpty())
+        return makeErrorResult(QStringLiteral("'edit_region' edits the mesh given as 'guide'."));
     if (guideSpec.isEmpty() && args.value("bake_onto_guide").toBool())
         return makeErrorResult("'bake_onto_guide' needs 'guide'.");
     // Resolve the guide BEFORE a prompt image is generated (minutes of work),
@@ -3926,7 +3933,19 @@ QJsonObject MCPServer::toolGenerateMeshFromImage(const QJsonObject &args)
                     return makeErrorResult("guide 'triposg': TripoSG models unavailable.");
             }
             opts.guideRayReach = static_cast<float>(args.value("guide_reach").toDouble(0.08));
-            if (opts.guideStrength > 0.0f) {
+            const QString editRegion = args.value("edit_region").toString().trimmed();
+            if (!editRegion.isEmpty()) {
+                if (tripoSGGuide || opts.bakeOntoGuide)
+                    return makeErrorResult("'edit_region' edits the mesh given as 'guide' (a mesh file or scene mesh, "
+                                           "not 'triposg', without bake_onto_guide).");
+                std::vector<float> regionBox;
+                const QString rerr = MeshVariants::parseRegion(editRegion, opts.guidePositions, regionBox);
+                if (!rerr.isEmpty())
+                    return makeErrorResult(QStringLiteral("edit_region: %1").arg(rerr));
+                opts.editRegion = editRegion;
+                opts.editMargin = std::clamp(static_cast<float>(args.value("edit_margin").toDouble(0.0)), 0.0f, 0.5f);
+            }
+            if (opts.guideStrength > 0.0f || !opts.editRegion.isEmpty()) {
                 // Stop must reach the (first-use, ~240 MB) encoder download.
                 m_toolCancelRequested = false;
                 opts.guideEncoderPath = ShapeGuide::ensureEncoderBlocking(
@@ -14812,6 +14831,13 @@ QJsonArray MCPServer::buildToolsList()
                 "0..1 (default 0.33): share of the sparse-structure steps the guide replaces. "
                 "~0.3 = the image leads and the guide fixes size/placement; 0.5+ follows the "
                 "guide closely but fights an image that disagrees; 0 = guide only used for the bake."}};
+            props["edit_region"] = QJsonObject{{"type", "string"}, {"description",
+                "Localized edit (trellis2 on the trellis.cpp runtime, geometry only): treat 'guide' (a mesh file or scene "
+                "mesh) as the SOURCE and regenerate only this region from the image, keeping the rest of the mesh. "
+                "'minx,miny,minz,maxx,maxy,maxz' or top|bottom|left|right|front|back[:fraction] (Y up, front = -Z). "
+                "Needs the shape-guide encoder and shape_enc.gguf in the trellis model directory."}};
+            props["edit_margin"] = QJsonObject{{"type", "number"}, {"description",
+                "0..0.5 (default 0): grow the regenerated region by this fraction of the object."}};
             props["bake_onto_guide"] = QJsonObject{{"type", "boolean"}, {"description",
                 "Bake the generation's textures (and detail normal map) onto the guide mesh itself, "
                 "keeping its low-poly topology, size and placement."}};

@@ -102,6 +102,26 @@ TEST(ShapeGuide, GridFrameIsZUpAndFillsTheExtent)
     for (int k = 0; k < 3; ++k) EXPECT_FLOAT_EQ(back[k], e[k]);
 }
 
+TEST(ShapeGuide, EditFrameMatchesTrellisMeshNormalisation)
+{
+    // A localized edit hands trellis-cli the guide as the OBJ (gx, gz, -gy) of its grid-frame
+    // mesh at extent 1.0. trellis normalises a mesh as (v - centre) * s, then (x, y, z) -> (x, -z, y):
+    // for that OBJ the result must be the grid-frame guide again, whatever the guide's placement.
+    ShapeGuide::Mesh m;
+    m.positions = {10, 0, 0, 12, 0, 0, 12, 4, 0, 10, 4, 1};
+    m.indices = {0, 1, 2, 0, 2, 3};
+    const ShapeGuide::GridPlacement p = ShapeGuide::placementFor(m, 1.0f);
+    const ShapeGuide::Mesh g = ShapeGuide::toGrid(m, p);
+    float mn[3], mx[3];
+    bounds(g, mn, mx);
+    EXPECT_NEAR(std::max({mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]}), 1.0f, 1e-5f);
+    for (size_t v = 0; v + 2 < g.positions.size(); v += 3) {
+        const float s[3] = {g.positions[v], g.positions[v + 2], -g.positions[v + 1]};   // the OBJ vertex
+        const float back[3] = {s[0], -s[2], s[1]};                                       // trellis axis swap
+        for (int k = 0; k < 3; ++k) EXPECT_NEAR(back[k], g.positions[v + k], 1e-6f);
+    }
+}
+
 TEST(ShapeGuide, VoxelizedSurfaceIsHollowAndCoversTheFaces)
 {
     const ShapeGuide::Mesh m = ShapeGuide::preset(QStringLiteral("bus"));

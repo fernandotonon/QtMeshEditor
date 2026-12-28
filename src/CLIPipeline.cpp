@@ -14186,6 +14186,8 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
     QString guideSpec;          // --guide preset|mesh file|scene mesh
     float guideStrength = 0.33f;
     bool guideStrengthSet = false;
+    QString editRegion;         // --edit-region SPEC (with --guide: the guide is the mesh being edited)
+    float editMargin = 0.0f;    // --edit-margin F
     bool bakeOntoGuide = false;
     float guideReach = 0.08f;
     bool listGuides = false;
@@ -14353,6 +14355,24 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                 return 2;
             }
             (arg == "--guide" ? guideSpec : exportGuide) = QString::fromLocal8Bit(argv[++i]);
+            continue;
+        }
+        if (arg == "--edit-region") {
+            if (i + 1 >= argc) {
+                err() << "Error: --edit-region requires a region (box or side[:fraction])." << Qt::endl;
+                return 2;
+            }
+            editRegion = QString::fromLocal8Bit(argv[++i]);
+            continue;
+        }
+        if (arg == "--edit-margin") {
+            bool ok = false;
+            const float v = i + 1 < argc ? QString::fromLocal8Bit(argv[++i]).toFloat(&ok) : 0.0f;
+            if (!ok || v < 0.0f || v > 0.5f) {
+                err() << "Error: --edit-margin must be a number in [0, 0.5]." << Qt::endl;
+                return 2;
+            }
+            editMargin = v;
             continue;
         }
         if (arg == "--guide-strength" || arg == "--guide-reach") {
@@ -14585,6 +14605,11 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         cliWrite(QStringLiteral("Wrote shape guide '%1': %2\n").arg(exportGuide, outputPath));
         return 0;
     }
+    if (!editRegion.isEmpty() && (guideSpec.isEmpty() || ShapeGuide::isTripoSGGuide(guideSpec) || bakeOntoGuide)) {
+        err() << "Error: --edit-region edits the mesh given with --guide (a mesh file or scene mesh; not 'triposg',"
+                 " not --bake-onto-guide)." << Qt::endl;
+        return 2;
+    }
     if (guideSpec.isEmpty() && (bakeOntoGuide || guideStrengthSet)) {
         err() << "Error: --bake-onto-guide / --guide-strength need --guide." << Qt::endl;
         return 2;
@@ -14699,6 +14724,7 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
                  " [--texture-supersample 1|2] [--tex-res 512|1024] [--no-source]"
                  " [--pixal-fov DEG] [--no-naf]"
                  " [--guide ID|triposg|mesh] [--guide-strength 0.33] [--bake-onto-guide] [--guide-reach 0.08]"
+                 " [--edit-region top:0.25|minx,miny,minz,maxx,maxy,maxz [--edit-margin 0..0.5]]"
               << Qt::endl;
         err() << "       qtmesh generate3d --prompt \"a goblin warrior\" -o out.glb "
                  "[--image-model FLUX.2-klein-4B] [...same options]" << Qt::endl;
@@ -15035,7 +15061,17 @@ int CLIPipeline::cmdGenerate3d(int argc, char* argv[])
         opts.guideStrength = guideStrength;
         opts.bakeOntoGuide = bakeOntoGuide;
         opts.guideRayReach = guideReach;
-        if (guideStrength > 0.0f) {
+        if (!editRegion.isEmpty()) {
+            std::vector<float> regionBox;
+            const QString rerr = MeshVariants::parseRegion(editRegion, opts.guidePositions, regionBox);
+            if (!rerr.isEmpty()) {
+                err() << "Error: --edit-region: " << rerr << Qt::endl;
+                return 2;
+            }
+            opts.editRegion = editRegion;
+            opts.editMargin = editMargin;
+        }
+        if (guideStrength > 0.0f || !editRegion.isEmpty()) {
             opts.guideEncoderPath = ShapeGuide::ensureEncoderBlocking(&gerr);
             if (opts.guideEncoderPath.isEmpty())
                 err() << "Warning: shape-guide encoder unavailable (" << gerr

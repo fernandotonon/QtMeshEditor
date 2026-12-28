@@ -602,13 +602,13 @@ bool encode(const std::vector<uint8_t>& occ, const QString& modelFile,
 #endif // ENABLE_ONNX
 
 bool writeControlLatent(const Mesh& editorMesh, const QString& modelFile,
-                        const QString& outPath, QString* error)
+                        const QString& outPath, QString* error, float extent)
 {
     if (editorMesh.empty()) {
         if (error) *error = QStringLiteral("the shape guide has no triangles");
         return false;
     }
-    const Mesh g = toGrid(editorMesh, placementFor(editorMesh));
+    const Mesh g = toGrid(editorMesh, placementFor(editorMesh, extent));
     std::vector<float> latent;
     if (!encode(voxelizeSurface(g), modelFile, latent, error))
         return false;

@@ -127,8 +127,10 @@ QString ensureEncoderBlocking(QString* error = nullptr,
 bool encode(const std::vector<uint8_t>& occupancy64, const QString& modelFile,
             std::vector<float>& latent, QString* error = nullptr);
 // Convenience: editor-frame guide -> latent file for `--ss-control`.
+// `extent` = how much of the [-0.5,0.5] cube the guide spans (0.95 for a shape guide; a localized
+// edit uses 1.0 so the latent grid lines up with trellis-cli's own mesh normalisation).
 bool writeControlLatent(const Mesh& editorMesh, const QString& modelFile,
-                        const QString& outPath, QString* error = nullptr);
+                        const QString& outPath, QString* error = nullptr, float extent = 0.95f);
 
 } // namespace ShapeGuide
 

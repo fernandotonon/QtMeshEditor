@@ -117,6 +117,14 @@ public:
         // Encoder graph (ShapeGuide::ensureEncoderBlocking, resolved on the
         // MAIN thread by the caller). Empty = use the file if it is installed.
         QString guideEncoderPath;
+        // ---- localized edit (trellis-cli --edit-mesh, #853) --------------------------
+        // With a guide mesh set, a non-empty region turns the guide into the SOURCE of
+        // an edit: everything outside the region stays as the guide, the region is
+        // regenerated from the image. "minx,miny,minz,maxx,maxy,maxz" or
+        // "top|bottom|left|right|front|back[:fraction]" in the guide's (editor) frame.
+        // Geometry only, 512 structure; needs shape_enc.gguf (trellis.cpp only).
+        QString editRegion;
+        float   editMargin = 0.0f;   // grow the free region, fraction of the object (0..0.5)
     };
 
     // Compiled in unconditionally (no ONNX needed). What actually gates the

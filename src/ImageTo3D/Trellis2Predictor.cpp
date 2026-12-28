@@ -5,6 +5,7 @@
 #include "Trellis2Bake.h"
 #include "Trellis2Interchange.h"
 #include "ShapeGuide.h"
+#include "MeshVariants.h"
 
 #include <QCoreApplication>
 #include <QThread>
@@ -18,6 +19,7 @@
 #include <QProcessEnvironment>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QTextStream>
 #include <QTemporaryDir>
 #include "AppStorage.h"
 
@@ -451,6 +453,11 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
     QString warning;
     QString guideNote;
     const bool guideWanted = opts.guideIndices.size() >= 3 && opts.guidePositions.size() >= 9;
+    // Localized edit (#853): the guide mesh is the source, the region is what changes.
+    const bool editing = guideWanted && !opts.editRegion.trimmed().isEmpty();
+    ShapeGuide::GridPlacement editPlacement;
+    if (editing && kind != RuntimeKind::TrellisCpp)
+        return failResult(QStringLiteral("trellis2: localized edit needs the trellis.cpp runtime."));
     bool matteReady = inputHasMatte;
     if (!inputHasMatte && opts.removeBackground && !mockRun) {
         if (!report(Stage::Encode, 0, 1))
@@ -576,6 +583,14 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
         res = 512;
     else if (presetName == QLatin1String("high"))
         res = 1536;
+    if (editing) {
+        res = 512;   // the edit runs on the light structure path
+        if (!QFileInfo::exists(QDir(models).filePath(QStringLiteral("shape_enc.gguf"))))
+            return failResult(QStringLiteral(
+                "trellis2: localized edit needs shape_enc.gguf (the shape encoder) in %1. Convert it from "
+                "microsoft/TRELLIS.2-4B with the trellis.cpp tools/convert.py (shape_enc) and place it there.")
+                                  .arg(models));
+    }
     QString models2 = models;
     // Flow-weight filename prefix, mirroring trellis-cli's own
     // `FP = pix ? "/pixal3d_" : "/"` (src/trellis_cli.cpp): the two families
@@ -714,7 +729,63 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
     // (the --ss-control flag of the trellis.cpp fork pinned in cmake/TrellisCpp.cmake). A guide that cannot be encoded
     // is reported and the generation continues unguided.
     bool guideControlUsed = false;
-    if (guideWanted && opts.guideStrength > 0.0f) {
+    if (editing) {
+        // The guide mesh is the source being edited. trellis-cli normalises it as
+        // (v - centre) * s, then (x, y, z) -> (x, -z, y); the shape-guide grid is
+        // (-X, Z, Y) of the editor frame, so the OBJ handed over is the grid-frame
+        // guide mapped back through that normalisation: (gx, gz, -gy). The extent is
+        // 1.0 so both frames agree on the cube the 16^3 latent tokens tile.
+        ShapeGuide::Mesh gm;
+        gm.positions = opts.guidePositions;
+        gm.indices = opts.guideIndices;
+        std::vector<float> box;
+        const QString regionErr = MeshVariants::parseRegion(opts.editRegion, gm.positions, box);
+        if (!regionErr.isEmpty() || box.size() != 6)
+            return failResult(QStringLiteral("trellis2: edit region: %1").arg(regionErr));
+        editPlacement = ShapeGuide::placementFor(gm, 1.0f);
+        const ShapeGuide::Mesh g = ShapeGuide::toGrid(gm, editPlacement);
+        const QString objPath = QDir(tmp.path()).filePath(QStringLiteral("edit_source.obj"));
+        {
+            QFile f(objPath);
+            if (!f.open(QIODevice::WriteOnly | QIODevice::Text))
+                return failResult(QStringLiteral("trellis2: cannot write %1").arg(objPath));
+            QTextStream ts(&f);
+            ts.setRealNumberPrecision(9);
+            for (size_t v = 0; v + 2 < g.positions.size(); v += 3)
+                ts << "v " << g.positions[v] << ' ' << g.positions[v + 2] << ' ' << -g.positions[v + 1] << '\n';
+            for (size_t i = 0; i + 2 < g.indices.size(); i += 3)
+                ts << "f " << g.indices[i] + 1 << ' ' << g.indices[i + 1] + 1 << ' ' << g.indices[i + 2] + 1 << '\n';
+        }
+        // The region box (editor frame) through the same placement and axis maps.
+        float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+        for (int c = 0; c < 8; ++c) {
+            const float e[3] = {(c & 1) ? box[3] : box[0], (c & 2) ? box[4] : box[1], (c & 4) ? box[5] : box[2]};
+            const float d[3] = {e[0] - editPlacement.centre[0], e[1] - editPlacement.centre[1],
+                                e[2] - editPlacement.centre[2]};
+            float gv[3];
+            ShapeGuide::editorToGridDir(d, gv);
+            const float s[3] = {gv[0] * editPlacement.scale, gv[2] * editPlacement.scale, -gv[1] * editPlacement.scale};
+            for (int a = 0; a < 3; ++a) { lo[a] = std::min(lo[a], s[a]); hi[a] = std::max(hi[a], s[a]); }
+        }
+        const QString latentPath = QDir(tmp.path()).filePath(QStringLiteral("edit.ss"));
+        QString gerr;
+        if (opts.guideEncoderPath.isEmpty()) {
+            gerr = QStringLiteral("the shape-guide encoder is not installed or failed verification");
+        } else if (ShapeGuide::writeControlLatent(gm, opts.guideEncoderPath, latentPath, &gerr, 1.0f)) {
+            args << QStringLiteral("--edit-mesh") << objPath
+                 << QStringLiteral("--edit-region")
+                 << QStringLiteral("%1,%2,%3,%4,%5,%6").arg(lo[0], 0, 'g', 9).arg(lo[1], 0, 'g', 9)
+                        .arg(lo[2], 0, 'g', 9).arg(hi[0], 0, 'g', 9).arg(hi[1], 0, 'g', 9).arg(hi[2], 0, 'g', 9)
+                 << QStringLiteral("--edit-margin") << QString::number(std::clamp(opts.editMargin, 0.0f, 0.5f))
+                 << QStringLiteral("--ss-control") << latentPath
+                 << QStringLiteral("--no-texture");
+            guideControlUsed = true;
+            guideNote += QStringLiteral("localized edit of the source mesh (%1)").arg(opts.editRegion);
+        }
+        if (!guideControlUsed)
+            return failResult(QStringLiteral("trellis2: localized edit needs the shape-guide encoder: %1").arg(gerr));
+    }
+    if (!editing && guideWanted && opts.guideStrength > 0.0f) {
         const QString latentPath = QDir(tmp.path()).filePath(QStringLiteral("guide.ss"));
         // Only the path ShapeGuide::ensureEncoderBlocking handed over: it
         // applies the digest policy, and an empty path means the cached file
@@ -1280,7 +1351,9 @@ MeshGenPredictor::Result Trellis2Predictor::predict(
     // Hand the baked guide back in its own coordinates. Positions are still in
     // the grid frame here (the callers rotate grid -> editor), so undo the fit
     // and the placement in grid terms: p' = R(editor) = (p - off)/fit/scale + R(centre).
-    if (bakeOnGuide && opts.guideKeepPlacement && guidePlacement.scale > 0.0f) {
+    if (editing && editPlacement.scale > 0.0f)
+        guidePlacement = editPlacement;   // grid frame at extent 1.0 -> back to the source's own units
+    if ((editing || bakeOnGuide) && opts.guideKeepPlacement && guidePlacement.scale > 0.0f) {
         r.nodeScale = 1.0f;   // already in the guide's own units
         float rc[3];
         ShapeGuide::editorToGridDir(guidePlacement.centre, rc);

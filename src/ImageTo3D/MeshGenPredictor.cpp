@@ -169,6 +169,8 @@ MeshGenPredictor::Result predictTrellis2(
     t2.bakeOntoGuide      = opts.bakeOntoGuide;
     t2.guideRayReach      = opts.guideRayReach;
     t2.guideKeepPlacement = opts.guideKeepPlacement;
+    t2.editRegion         = opts.editRegion;
+    t2.editMargin         = opts.editMargin;
     t2.guideEncoderPath   = opts.guideEncoderPath;
     MeshGenPredictor::Result r = Trellis2Predictor::predict(image, t2, progress);
     // TRELLIS.2 decodes in a Z-up frame — in the viewer's Y-up world the

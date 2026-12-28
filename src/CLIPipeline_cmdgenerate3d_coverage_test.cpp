@@ -172,3 +172,30 @@ TEST(CLIPipelineCmdGenerate3dCoverageTest, AllNewFlagsValidNonexistentFileReturn
                                  "--resolution", "128",
                                  "-o", "out.glb"}));
 }
+
+// ---------------------------------------------------------------------------
+// Localized edit (--edit-region / --edit-margin, #853).
+// ---------------------------------------------------------------------------
+
+TEST(CLIPipelineCmdGenerate3dCoverageTest, EditMarginMustBeInRange)
+{
+    EXPECT_EQ(2, callGenerate3d({"generate3d", nonexistentInput(), "--edit-margin", "0.9"}));
+    EXPECT_EQ(2, callGenerate3d({"generate3d", nonexistentInput(), "--edit-margin", "-0.1"}));
+    EXPECT_EQ(2, callGenerate3d({"generate3d", nonexistentInput(), "--edit-margin", "abc"}));
+}
+
+TEST(CLIPipelineCmdGenerate3dCoverageTest, EditRegionNeedsAValue)
+{
+    EXPECT_EQ(2, callGenerate3d({"generate3d", nonexistentInput(), "--edit-region"}));
+}
+
+TEST(CLIPipelineCmdGenerate3dCoverageTest, EditRegionNeedsAGuideMesh)
+{
+    // The guide is the mesh being edited: without one, or with the TripoSG generator
+    // or a bake-onto-guide request, the combination is refused before any work.
+    EXPECT_EQ(2, callGenerate3d({"generate3d", nonexistentInput(), "--edit-region", "top:0.25"}));
+    EXPECT_EQ(2, callGenerate3d({"generate3d", nonexistentInput(), "--guide", "triposg",
+                                 "--edit-region", "top:0.25"}));
+    EXPECT_EQ(2, callGenerate3d({"generate3d", nonexistentInput(), "--guide", "house",
+                                 "--bake-onto-guide", "--edit-region", "top:0.25"}));
+}
