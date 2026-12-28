@@ -246,6 +246,20 @@ TEST(StudioSpeech, PausedLineIsVoicedPerPhraseAndJoinedWithSilence)
     EXPECT_TRUE(joined.join(' ').contains("concat=n=3:v=0:a=1"));
 }
 
+TEST(StudioSpeech, SpeaksEveryLanguageOfTheGameAndNeverOffersQwenForPolishOrTurkish)
+{
+    const auto list = speechLanguages();
+    for (const auto *language : {"en-US", "pt-BR", "de", "ru", "fr", "pl", "tr", "es", "it"})
+        EXPECT_TRUE(list.contains(language)) << language;
+    for (const auto *language : {"pl", "tr"})
+        for (const auto &choice : narratorChoices(language))
+            EXPECT_FALSE(choice.toMap()["provider"].toString().startsWith("qwen")) << language;
+    for (const auto *language : {"de", "fr", "ru"}) {
+        EXPECT_FALSE(narratorSampleSentence(language).isEmpty()) << language;
+        EXPECT_FALSE(narratorChoices(language).isEmpty()) << language; // eSpeak NG at least
+    }
+}
+
 TEST(StudioSpeech, NarratorSampleIsResolvedFromTheProjectAndRequiresItsTranscript)
 {
     QTemporaryDir dir;

@@ -13,7 +13,11 @@ namespace Studio {
 using namespace QtMesh;
 
 namespace {
-const QMap<QString, QString> languages{{"en-US", "en-us"}, {"pt-BR", "pt-br"}, {"it", "it"}, {"es", "es"}};
+// Studio language -> eSpeak NG voice.
+const QMap<QString, QString> languages{{"en-US", "en-us"}, {"pt-BR", "pt-br"}, {"it", "it"}, {"es", "es"},
+                                       {"de", "de"}, {"fr", "fr-fr"}, {"ru", "ru"}, {"pl", "pl"}, {"tr", "tr"}};
+// Qwen3-TTS speaks these; Polish and Turkish fall back to Kokoro, the Mac or eSpeak NG.
+bool qwenSpeaks(const QString &language) { return language != "pl" && language != "tr"; }
 
 struct Voice {
     QString provider, language, id, label, argument;
@@ -86,11 +90,12 @@ QList<Voice> installedVoices()
     // One voice cloned from the language's narrator sample: the same voice on every line.
     if (audioInstalled("qwen3-tts-1.7b-base"))
         for (const auto &language : languages.keys())
-            result.append({"qwen3-tts-1.7b-base", language, "sample", "Qwen3 1.7B · Narrator sample", "sample"});
+            if (qwenSpeaks(language))
+                result.append({"qwen3-tts-1.7b-base", language, "sample", "Qwen3 1.7B · Narrator sample", "sample"});
     for (const auto &[pack, prefix] : {std::pair{"qwen3-tts-1.7b", "Qwen3 1.7B · "}, std::pair{"qwen3-tts", "Qwen3 · "}}) {
         if (!audioInstalled(pack)) continue;
         for (const auto &language : languages.keys())
-            for (const QString &name : QStringList{"Ryan", "Aiden", "Vivian", "Serena", "Uncle_Fu",
+            if (qwenSpeaks(language)) for (const QString &name : QStringList{"Ryan", "Aiden", "Vivian", "Serena", "Uncle_Fu",
                                                   "Eric", "Dylan", "Ono_Anna", "Sohee"})
                 result.append({pack, language, name, prefix + name, name});
     }
@@ -99,7 +104,7 @@ QList<Voice> installedVoices()
             {"en-US", {"af_heart", "af_bella", "af_nicole", "am_fenrir", "am_michael", "am_onyx",
                        "bf_emma", "bm_george", "bm_fable"}},
             {"pt-BR", {"pf_dora", "pm_alex", "pm_santa"}},
-            {"it", {"if_sara", "im_nicola"}}, {"es", {"ef_dora", "em_alex", "em_santa"}}
+            {"it", {"if_sara", "im_nicola"}}, {"es", {"ef_dora", "em_alex", "em_santa"}}, {"fr", {"ff_siwis"}}
         };
         for (auto it = presets.cbegin(); it != presets.cend(); ++it) {
             for (const auto &id : it.value()) {
@@ -224,7 +229,10 @@ QString narratorSampleSentence(const QString &language)
         {"en-US", "Long ago, beyond the ash mountains, the clans gathered beneath one crown, and swore to stand together."},
         {"pt-BR", "Há muito tempo, além das montanhas de cinza, os clãs se reuniram sob uma só coroa e juraram ficar unidos."},
         {"es", "Hace mucho tiempo, más allá de las montañas de ceniza, los clanes se reunieron bajo una sola corona."},
-        {"it", "Molto tempo fa, oltre le montagne di cenere, i clan si riunirono sotto un'unica corona."}};
+        {"it", "Molto tempo fa, oltre le montagne di cenere, i clan si riunirono sotto un'unica corona."},
+        {"de", "Vor langer Zeit, jenseits der Aschenberge, versammelten sich die Clans unter einer Krone und schworen, zusammenzustehen."},
+        {"fr", "Il y a bien longtemps, au-delà des montagnes de cendre, les clans se réunirent sous une seule couronne et jurèrent de rester unis."},
+        {"ru", "Давным-давно, за пепельными горами, кланы собрались под одной короной и поклялись стоять вместе."}};
     return sentences.value(language);
 }
 
@@ -261,6 +269,8 @@ QJsonObject speakerSettings(const QJsonObject &doc, const QString &language, con
         const auto person = item.toObject();
         if (person["id"].toString() != character) continue;
         const auto override = person["voices"].toObject()[language].toObject();
+        // The cloned voice needs the narrator's sample; without one the character keeps the narrator voice.
+        if (override["provider"].toString() == "qwen3-tts-1.7b-base" && !voice.contains("sample")) return voice;
         for (const auto *key : {"provider", "voice", "speed"})
             if (override.contains(key)) voice[key] = override[key];
         return voice;

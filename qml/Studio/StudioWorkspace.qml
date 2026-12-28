@@ -61,7 +61,7 @@ Rectangle {
         [qsTr("Square"), 1080, 1080, 30]
     ]
     readonly property var motions: ["Fit", "Push in", "Pull out"]
-    readonly property var locales: ["en-US", "pt-BR", "es", "it"]
+    readonly property var locales: ["en-US", "pt-BR", "de", "ru", "fr", "pl", "tr", "es", "it"]
     readonly property var audioPacks: studioModels.audioPacks
     readonly property bool hasWhisper: audioPacks.some(pack => pack.id === "whisper" && pack.installed)
     readonly property var voiceChoices: opened && audioPacks.length ? session.voices(language) : []
@@ -1296,7 +1296,10 @@ Rectangle {
                         ActionButton {
                             text: qsTr("Play sample")
                             enabled: !!root.narrator.sample && !!voicePlayer.item
-                            onClicked: voicePlayer.item.play(root.session.url(root.narrator.sample))
+                            onClicked: {
+                                studioModels.recordAction("narrator.sample_play")
+                                voicePlayer.item.play(root.session.url(root.narrator.sample))
+                            }
                         }
                     }
                     Notes {
@@ -1322,7 +1325,10 @@ Rectangle {
                     ActionButton {
                         Layout.fillWidth: true
                         text: qsTr("Use a recording…")
-                        onClicked: soundtrack.pick("sample")
+                        onClicked: {
+                            studioModels.recordAction("narrator.sample_recording")
+                            soundtrack.pick("sample")
+                        }
                     }
                     Notes {
                         text: root.narrator.sampleText ?? ""
@@ -1391,14 +1397,17 @@ Rectangle {
                     visible: speaker.personIndex >= 0
                     readonly property var personData: root.cast[speaker.personIndex]
                     readonly property var saved: personData?.voices?.[root.language]
-                    readonly property int choice: saved ? root.voiceChoices.findIndex(v =>
+                    // The cloned voice needs the narrator's sample, so it is offered only once one exists.
+                    readonly property var choices: root.voiceChoices.filter(v =>
+                        v.provider !== "qwen3-tts-1.7b-base" || !!root.narrator.sample)
+                    readonly property int choice: saved ? choices.findIndex(v =>
                         v.voice === saved.voice && v.provider === saved.provider) + 1 : 0
-                    model: [qsTr("Match narrator")].concat(root.voiceChoices.map(v => v.label))
+                    model: [qsTr("Match narrator")].concat(choices.map(v => v.label))
                     displayText: saved && choice === 0 ? qsTr("Voice unavailable") : model[choice]
                     Binding on currentIndex { value: characterVoice.choice; delayed: true }
                     onActivated: i => {
                         let voices = Object.assign({}, personData.voices)
-                        const v = root.voiceChoices[i-1]
+                        const v = characterVoice.choices[i-1]
                         if (v) voices[root.language] = {provider:v.provider, voice:v.voice}
                         else delete voices[root.language]
                         session.edit("characters", speaker.personIndex, {voices: voices})

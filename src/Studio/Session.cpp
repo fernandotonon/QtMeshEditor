@@ -240,8 +240,22 @@ QVariantMap Session::narrator(const QString &language) const
 
 void Session::openSample(const QUrl &file) const
 {
-    if (samples && file.isLocalFile() && QFileInfo(file.toLocalFile()).absolutePath() == samples->path())
-        QDesktopServices::openUrl(file);
+    if (!file.isLocalFile()) return;
+    const QFileInfo info(file.toLocalFile());
+    const auto folder = info.absoluteDir().canonicalPath();
+    bool allowed = samples && info.absolutePath() == samples->path();
+    // Narrator samples: the project's voices folder, or a recording a narrator uses.
+    if (!allowed && !path.isEmpty())
+        allowed = info.isFile() && folder == QDir(path + ".media/voices").canonicalPath();
+    if (!allowed && info.isFile()) {
+        const auto narrators = document["tracks"].toObject()["narrators"].toObject();
+        for (const auto &value : narrators) {
+            const auto sample = value.toObject()["sample"].toString();
+            if (!sample.isEmpty() && QFileInfo(QtMesh::resolve(path, sample)).canonicalFilePath()
+                                         == info.canonicalFilePath()) allowed = true;
+        }
+    }
+    if (allowed) QDesktopServices::openUrl(file);
 }
 
 void Session::previewVoice(const QString &language, const QString &text, QString character, QString direction)
@@ -280,8 +294,15 @@ void Session::createNarratorSample(const QString &language, const QString &speak
                 if (!cancelled) notify(text, value);
             }, Qt::QueuedConnection);
         });
+        // Qwen's speakers are English or Chinese: ask for native pronunciation, or every
+        // cloned line inherits the accent of the sample.
+        static const QMap<QString, QString> native{{"pt-BR", "Brazilian Portuguese"}, {"es", "Spanish"},
+            {"it", "Italian"}, {"de", "German"}, {"fr", "French"}, {"ru", "Russian"}};
+        auto direction = description.trimmed();
+        if (native.contains(language))
+            direction = QString("Native %1 speaker with a standard %1 accent. ").arg(native.value(language)) + direction;
         const QJsonObject voice{{"provider", "qwen3-tts-1.7b"}, {"voice", speaker}, {"language", language},
-                                {"speed", 100}, {"direction", description.trimmed()}};
+                                {"speed", 100}, {"direction", direction}};
         const auto error = synthesize(voice, sentence, file, execution, localProviders(renderer));
         QMetaObject::invokeMethod(this, [this, error, language, speaker, description, sentence, file] {
             const bool aborted = cancelled;
@@ -301,7 +322,9 @@ void Session::createNarratorSample(const QString &language, const QString &speak
             narrator["sampleDirection"] = description.trimmed();
             narrators[language] = narrator;
             tracks["narrators"] = narrators;
-            edit("", 0, QJsonObject{{"tracks", tracks}});
+            auto next = document;
+            next["tracks"] = tracks;
+            if (!commit(next)) return; // commit() already reported why the project was not saved
             notify("Narrator sample ready");
             emit voiceReady(QUrl::fromLocalFile(file));
         }, Qt::QueuedConnection);

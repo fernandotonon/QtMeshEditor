@@ -2,6 +2,13 @@
 
 The optional [Kokoro ONNX runtime](https://github.com/thewh1teagle/kokoro-onnx) runs in a dedicated process. No model or Python environment ships with Studio. Check the [model card](https://huggingface.co/hexgrad/Kokoro-82M), [voices](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md) and runtime dependency licenses before distribution.
 
+## Languages
+
+Studio narrates English (US), Brazilian Portuguese, German, Russian, French, Polish, Turkish,
+Spanish and Italian. Qwen3-TTS speaks all of them except Polish and Turkish, where Studio offers
+Kokoro, the Mac's own voices or eSpeak NG instead. Kokoro has English, Portuguese, Spanish,
+Italian and French voices.
+
 ## Install through AI Model Settings
 
 In **QtMesh Models**, select **Install** beside each desired Studio audio pack. The installer
@@ -59,6 +66,9 @@ a different speaker. For one voice across a film, choose **Qwen3 1.7B · Narrato
 * Measured on the six lines of a test film with Qwen's speaker encoder (1.0 = same voice): per-line directions
   0.949 for the least similar pair of lines, one narrator description 0.970, narrator sample 0.980.
 * Takes use fixed seeds, so exporting again gives the same narration.
+* Create one sample per language. Cloning an English sample into German, French or Russian
+  keeps the voice but also its English accent; **Create sample** asks for native pronunciation
+  in the sample's language, and the cloned lines keep it.
 
 ## Directing a line
 

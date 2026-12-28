@@ -165,7 +165,7 @@ void StudioModelLibrary::next()
 
 void StudioModelLibrary::recordAction(const QString &action)
 {
-    static const QStringList actions{"subtitle.apply","recent.open","scene.edit","scene.conditioning","scene.frames","narrator.sample"};
+    static const QStringList actions{"subtitle.apply","recent.open","scene.edit","scene.conditioning","scene.frames","narrator.sample","narrator.sample_play","narrator.sample_recording"};
     if (actions.contains(action)) SentryReporter::addBreadcrumb("ui.action","studio."+action);
 }
 

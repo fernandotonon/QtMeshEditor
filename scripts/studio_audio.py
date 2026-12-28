@@ -8,7 +8,8 @@ os.environ["TRANSFORMERS_OFFLINE"] = "1"
 root = Path(__file__).resolve().parent
 
 
-LANGUAGES = {"en-US": "english", "pt-BR": "portuguese", "es": "spanish", "it": "italian"}
+LANGUAGES = {"en-US": "english", "pt-BR": "portuguese", "es": "spanish", "it": "italian",
+             "de": "german", "fr": "french", "ru": "russian"}
 
 
 def speak_takes(make, text, output, retries):

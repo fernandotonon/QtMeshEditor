@@ -117,14 +117,17 @@ float transmittanceT(VOLP float density,float3 o,float3 d,float dist,bool withUn
     if (vol[0].w<=0 || T<=0) return T;
     float t0=0, t1=dist;
     if (!gridClip(VOLA o,d,t0,t1)) return T;
-    float majorant=vol[1].w, t=t0;
+    float majorant=vol[1].w, t=t0, sum=0;
     for (int s=0;s<4096;++s) {
         t+=-log(1-nextValue(rng))/majorant;
-        if (t>=t1) break;
-        T*=1-gridDensity(VOLA o+d*t)/majorant;
+        if (t>=t1) return T;
+        float sigma=gridDensity(VOLA o+d*t);
+        sum+=sigma;
+        T*=1-sigma/majorant;
         if (T<1e-5f) return 0;
     }
-    return T;
+    // Budget exhausted before t1: attenuate the rest by the mean density seen so far.
+    return T*exp(-sum/4096.f*(t1-t));
 }
 // Distance to the next real collision in [0,limit), limit when none. The
 // uniform part is sampled analytically; the grid by Woodcock delta tracking

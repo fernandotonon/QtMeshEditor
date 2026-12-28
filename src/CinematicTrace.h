@@ -311,15 +311,20 @@ class TraceScene {
         float t0=0, t1=dist;
         if (!volume.clip(o3,d3,t0,t1)) return T;
         const float majorant=volume.majorant();
-        float t=t0;
-        for (int step=0;step<4096;++step) {
+        float t=t0, sum=0;
+        int steps=0;
+        for (;steps<4096;++steps) {
             t+=-std::log(1-rng.next())/majorant;
-            if (t>=t1) break;
+            if (t>=t1) return T;
             const V p=o+d*t;
-            T*=1-volume.density(p.x,p.y,p.z)/majorant;
+            const float sigma=volume.density(p.x,p.y,p.z);
+            sum+=sigma;
+            T*=1-sigma/majorant;
             if (T<1e-5f) return 0;
         }
-        return T;
+        // Budget exhausted before t1: attenuate the rest by the mean density seen so far
+        // rather than reporting the partial estimate as the whole segment.
+        return T*std::exp(-sum/float(steps)*(t1-t));
     }
 
     // Isotropic scattering toward the lights. For a closed solid, require an exit

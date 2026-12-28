@@ -341,7 +341,10 @@ reproduce refractive transmission, transparency or all Blender shader
 nodes. Particle sprites (sparks, embers, fire, smoke) are drawn by Ogre and
 kept: each shutter sample renders once more with the sprites hidden, and the
 difference between the two frames is added over the traced image, so sprites
-stay occluded by geometry. They are not lit by the tracer and do not appear
+stay occluded by geometry. This is exact for additive effects (sparks, embers,
+fire); alpha-blended smoke and dust are approximated, since the difference is
+taken against the raster background: smoke over a surface the tracer lights
+much more brightly than raster hides it a little less than it should. They are not lit by the tracer and do not appear
 in traced reflections or volumes. Scattering is isotropic. By default it is a single
 event per segment; raise **Volume bounces** or **Scatter steps** for multiple
 scattering, and use **Noise volume** for a procedural density grid (one box per

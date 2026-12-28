@@ -299,8 +299,11 @@ QString localize(const QJsonObject &doc, const QString &document, const QDir &fo
                 } else if (!QFileInfo(input).isFile()) {
                     return QString("Missing recording in shot %1").arg(index);
                 }
+                // Decode past the longest overrun that may be fitted, so a longer line
+                // is still measured whole and rejected instead of silently cut.
                 const auto error = ffmpeg(exec, {"-protocol_whitelist", "file", "-i", input, "-t",
-                    QString::number(seconds + 1), "-ac", "1", "-ar", "48000", "-f", "s16le", stem + ".pcm"});
+                    QString::number(seconds * 1.15 + 1, 'f', 3), "-ac", "1", "-ar", "48000", "-f", "s16le",
+                    stem + ".pcm"});
                 if (!error.isEmpty()) return error;
                 QFile pcm(stem + ".pcm");
                 if (!pcm.open(QIODevice::ReadOnly)) return pcm.errorString();
@@ -308,7 +311,9 @@ QString localize(const QJsonObject &doc, const QString &document, const QDir &fo
                 if (pcm.size() > room && room > 0 && pcm.size() <= room * 115 / 100) {
                     // Expressive voices vary in length from take to take. A small
                     // overrun is tempo-fitted (pitch kept) instead of failing.
-                    const double tempo = double(pcm.size()) / double(room - 9600);
+                    // Aim slightly short of the room (at most 0.1 s, never more than a tenth of it).
+                    const qint64 margin = std::min<qint64>(9600, room / 10) & ~qint64(1);
+                    const double tempo = double(pcm.size()) / double(room - margin);
                     exec.progress(QString("%1 • fitting line %2 to the shot (%3% faster)")
                                   .arg(language).arg(index).arg(qRound((tempo - 1) * 100)));
                     pcm.close();
@@ -319,7 +324,7 @@ QString localize(const QJsonObject &doc, const QString &document, const QDir &fo
                     pcm.setFileName(fitted);
                     if (!pcm.open(QIODevice::ReadOnly)) return pcm.errorString();
                     // The tempo filter may pad a few milliseconds; that tail is silence.
-                    if (pcm.size() > room && pcm.size() <= room + 9600) {
+                    if (pcm.size() > room && pcm.size() <= room + margin + 9600) {
                         samples += pcm.read(room & ~qint64(1));
                         if (!recording.isEmpty()) break;
                         continue;
