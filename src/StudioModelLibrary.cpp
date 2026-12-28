@@ -250,10 +250,11 @@ void StudioModelLibrary::runAudio(const QString &program, const QStringList &arg
 {
     auto *job = audioProcess = new QProcess(this);
     active = message = installing ? tr("Installing audio pack…") : tr("Transcribing locally…");
+    emit statusChanged();
     emit changed();
     if (installing) connect(job, &QProcess::readyReadStandardOutput, this, [this, job] {
         message = QString::fromUtf8(job->readAllStandardOutput()).trimmed().section('\n', -1).left(110);
-        emit changed();
+        emit statusChanged();
     });
     connect(job, &QProcess::errorOccurred, this, [this, job](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) return;

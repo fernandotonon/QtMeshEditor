@@ -275,27 +275,31 @@ class TraceScene {
 
     // Participating medium: the uniform scene density plus the optional grid.
     bool mediumActive() const { return density>0 || !volume.empty(); }
-    float densityAt(V p) const { return density+volume.density(p.x,p.y,p.z); }
     static V sphere(Random &rng) {
         const float z=1-2*rng.next(), a=6.2831853f*rng.next(), r=std::sqrt(std::max(0.f,1-z*z));
         return V(r*std::cos(a),r*std::sin(a),z);
     }
     // Distance to the next real collision in [0,limit), or limit when none.
-    // Uniform media sample it analytically (one random number, as before);
-    // with a grid, Woodcock delta tracking against the global majorant.
+    // The uniform part is sampled analytically (one random number, as before);
+    // the grid by Woodcock delta tracking inside its box only, and the nearer
+    // collision wins (independent media). An exhausted budget inside the box
+    // means an optically thick medium: collide there instead of escaping.
     float freeFlight(V o,V d,float limit,Random &rng) const {
-        if (volume.empty()) {
-            const float t=-std::log(1-rng.next())/density;
-            return t<limit ? t : limit;
-        }
-        const float majorant=density+volume.majorant();
-        float t=0;
+        float best=limit;
+        if (density>0) best=std::min(limit,-std::log(1-rng.next())/density);
+        if (volume.empty()) return best;
+        const float o3[3]={o.x,o.y,o.z}, d3[3]={d.x,d.y,d.z};
+        float t0=0, t1=best;
+        if (!volume.clip(o3,d3,t0,t1)) return best;
+        const float majorant=volume.majorant();
+        float t=t0;
         for (int step=0;step<4096;++step) {
             t+=-std::log(1-rng.next())/majorant;
-            if (t>=limit) return limit;
-            if (rng.next()*majorant<densityAt(o+d*t)) return t;
+            if (t>=t1) return best;
+            const V p=o+d*t;
+            if (rng.next()*majorant<volume.density(p.x,p.y,p.z)) return t;
         }
-        return limit;
+        return t;
     }
     // Transmittance over [0,dist]: analytic for the uniform part, ratio
     // tracking through the grid box. `uniform` false skips the uniform part
@@ -349,6 +353,49 @@ class TraceScene {
         return value;
     }
 
+    // One medium segment of a path, up to the surface `hit`. Per segment, one of
+    // two unbiased estimators. If the path may still scatter, a real collision
+    // scatters it (delta tracking: no collision means full weight to the
+    // surface). Otherwise the historic estimator: light the collision point and
+    // continue to the surface weighted by the transmittance.
+    enum class Segment { Surface, Scattered, Escaped };
+    Segment mediumSegment(V &origin,V &dir,Hit &hit,V &throughput,V &result,bool canScatter,Random &rng) const {
+        const float t=freeFlight(origin,dir,hit.t,rng);
+        if (t<hit.t) {
+            result+=throughput*scattered(origin+dir*t,-1,0,rng);
+            if (canScatter) {
+                origin+=dir*t;
+                dir=sphere(rng);
+                if (tree.intersect(vec(origin),vec(dir),eps,1e7f,hit)) return Segment::Scattered;
+                // Still inside the medium: the sky arrives through what remains of it.
+                result+=throughput*environment(dir)*transmittance(origin,dir,1e7f,rng);
+                return Segment::Escaped;
+            }
+        }
+        if (!canScatter) throughput*=transmittance(origin,dir,hit.t,rng);
+        return Segment::Surface;
+    }
+
+    // Random walk inside a closed scattering solid, after the first event at p
+    // (which follows the view ray: the historic single scattering). Later events
+    // scatter isotropically and lose the base colour each time. Returns the
+    // light gathered by those later events, before the caller's weights.
+    V solidWalk(V p,int solid,float scatter,V base,Random &rng) const {
+        V walk=V::UNIT_SCALE, sum=V::ZERO;
+        for (int step=1;step<scatterSteps;++step) {
+            const V w=sphere(rng);
+            Hit boundary;
+            if (!tree.intersect(vec(p),vec(w),eps,1e7f,boundary)
+                || int(faceMaterials[boundary.face])!=solid) break;
+            const float s=-std::log(1-rng.next())*scatter;
+            if (s>=boundary.t) break;
+            p+=w*s;
+            walk=walk*base;
+            sum+=walk*scattered(p,solid,1/scatter,rng);
+        }
+        return sum;
+    }
+
     // Lambertian next-event estimation and stochastic glossy/diffuse paths.
     V radiance(V origin,V dir,Hit hit,int depth,Random &rng) const {
         V throughput=V::UNIT_SCALE,result=V::ZERO;
@@ -356,28 +403,14 @@ class TraceScene {
         int mediumBounces=volumeBounces;
         for (int d=0;d<depth;++d) {
             if (mediumActive()) {
-                // Per segment, one of two unbiased estimators. If the path may
-                // still scatter, a real collision scatters it (delta tracking:
-                // no collision means full weight to the surface). Otherwise the
-                // historic estimator: light the collision point and continue to
-                // the surface weighted by the transmittance.
-                const bool canScatter=mediumBounces>0 && d+1<depth;
-                const float t=freeFlight(origin,dir,hit.t,rng);
-                if (t<hit.t) {
-                    result+=throughput*scattered(origin+dir*t,-1,0,rng);
-                    if (canScatter) {
-                        --mediumBounces;
-                        origin+=dir*t;
-                        dir=sphere(rng);
-                        addEmission=true;
-                        if (!tree.intersect(vec(origin),vec(dir),eps,1e7f,hit)) {
-                            result+=throughput*environment(dir);
-                            break;
-                        }
-                        continue;
-                    }
+                const auto segment=mediumSegment(origin,dir,hit,throughput,result,
+                                                 mediumBounces>0 && d+1<depth,rng);
+                if (segment!=Segment::Surface) {
+                    --mediumBounces;
+                    addEmission=true;
+                    if (segment==Segment::Escaped) break;
+                    continue;
                 }
-                if (!canScatter) throughput*=transmittance(origin,dir,hit.t,rng);
             }
             const Material &m=materials[faceMaterials[hit.face]];
             const V n=normalAt(hit,dir);
@@ -396,22 +429,10 @@ class TraceScene {
                     const int solid=int(faceMaterials[hit.face]);
                     const float t=-std::log(1-rng.next())*m.scatter;
                     if (t<exit.t) {
-                        // Random walk: the first event follows the view ray (the
-                        // historic single scattering), later ones scatter isotropically
-                        // and lose the base colour at each event.
-                        V p=start+dir*t, walk=V::UNIT_SCALE;
-                        result+=throughput*diffuse*scattered(p,solid,1/m.scatter,rng)*.5f;
-                        for (int step=1;step<scatterSteps;++step) {
-                            const V w=sphere(rng);
-                            Hit boundary;
-                            if (!tree.intersect(vec(p),vec(w),eps,1e7f,boundary)
-                                || int(faceMaterials[boundary.face])!=solid) break;
-                            const float s=-std::log(1-rng.next())*m.scatter;
-                            if (s>=boundary.t) break;
-                            p+=w*s;
-                            walk=walk*base;
-                            result+=throughput*diffuse*walk*scattered(p,solid,1/m.scatter,rng)*.5f;
-                        }
+                        const V p=start+dir*t;
+                        const V first=scattered(p,solid,1/m.scatter,rng);  // sequenced: both draw from rng
+                        const V rest=solidWalk(p,solid,m.scatter,base,rng);
+                        result+=throughput*diffuse*(first+rest)*.5f;
                     }
                     diffuse*=.5f;
                     diffuseWeight=.5f;

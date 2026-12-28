@@ -55,7 +55,11 @@ jobs:
       # Windows. GPU tracing there is the Vulkan backend (opt-in at build time).
       - run: |
           set -o pipefail
-          clang++ -std=c++17 tests/trace_backend.cpp -o smoke.exe
+          # The runner's LLVM can trail the MSVC STL it uses (STL1000: "expected
+          # Clang 22"). This smoke test only needs <functional>/<string>/<vector>,
+          # so allow the mismatch instead of failing before any check runs.
+          clang++ --version
+          clang++ -std=c++17 -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH tests/trace_backend.cpp -o smoke.exe
           ./smoke.exe | tee auto.log
           grep -q 'CPU fallback' auto.log
           ./smoke.exe vulkan | tee vulkan.log

@@ -115,8 +115,11 @@ QJsonObject videoParameters(const VideoModel &model, const QJsonObject &options)
                                   "overexposure, flicker, warped faces, deformed hands, duplicate limbs, text, watermark");
     QJsonArray files;
     for (const auto &weight : model.weights) files.append(weight.filename);
+    int defaultSteps = 12;
+    if (detail) defaultSteps = 36;
+    else if (size == 640) defaultSteps = 20;
     return {{"width", width}, {"height", height}, {"frames", frames}, {"fps", 24},
-            {"seed", generation["seed"].toInt(42)}, {"steps", generation["steps"].toInt(detail ? 36 : size == 640 ? 20 : 12)},
+            {"seed", generation["seed"].toInt(42)}, {"steps", generation["steps"].toInt(defaultSteps)},
             {"size", size}, {"anchor", anchor}, {"lowMemory", wan && generation["lowMemory"].toBool(true)},
             {"negativePrompt", negative}, {"compressionQuality", 98},
             {"tileSize", tiled ? QString("%1x%2").arg(tile(width)).arg(tile(height)) : QString()}, {"temporalTileFrames", wan ? 1 : 0},

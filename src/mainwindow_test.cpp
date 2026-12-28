@@ -1009,7 +1009,9 @@ TEST_F(MainWindowTest, ModelSettingsListsStudioDownloads)
     for (const auto &id : {"wan2.2-5b", "ltx-2.3", "minimax-h3"}) {
         auto *button = editorItem(content, QStringLiteral("downloadVideo-") + id);
         ASSERT_NE(button, nullptr);
-        EXPECT_TRUE(button->isVisible());
+        // StackLayout shows the selected tab on its next polish, which a slow
+        // headless display may not have run yet.
+        EXPECT_TRUE(QTest::qWaitFor([&] { return button->isVisible(); }, 3000));
         EXPECT_FALSE(button->property("text").toString().isEmpty());
     }
     QMetaObject::invokeMethod(dialog, "close");

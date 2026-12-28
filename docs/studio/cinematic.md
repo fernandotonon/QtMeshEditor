@@ -338,9 +338,10 @@ downsampling, so traced edges are antialiased like raster ones.
 The tracer handles opaque triangle lists. It approximates material response
 using vertex normals, base color and compatible packed maps. It does not
 reproduce refractive transmission, transparency, particle sprites or all
-Blender shader nodes. Scattering is isotropic and limited to a single event
-per segment. There is no multiple scattering or heterogeneous volume grid.
-The original volumetric post-process remains independent. Bright small
+Blender shader nodes. Scattering is isotropic. By default it is a single
+event per segment; raise **Volume bounces** or **Scatter steps** for multiple
+scattering, and use **Noise volume** for a procedural density grid (one box per
+scene, no imported volume files). The original volumetric post-process remains independent. Bright small
 emitters can cause noise, and the filter can soften fine detail. The full
 mode does not guarantee matching Cycles lighting or convergence. Use the
 hybrid mode for shots that rely on sparks or complex raster materials.

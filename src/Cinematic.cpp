@@ -58,8 +58,46 @@ double clipTime(double seconds, double offset, double length, bool loop)
     return loop && length > 0 ? std::fmod(local, length) : std::min(local, length);
 }
 
+namespace {
+// A JSON number that is a whole value within [lo,hi] (toInt() would turn 2.5 into 0).
+bool wholeIn(const QJsonValue &value, int lo, int hi)
+{
+    const double d=value.toDouble(-1e300);
+    return value.isDouble() && d==std::floor(d) && d>=lo && d<=hi;
+}
+
+bool parseVolumeBox(const QJsonObject &v, float box[2][3])
+{
+    for (int side=0;side<2;++side) {
+        const auto corner=v[side ? "max" : "min"].toArray();
+        if (corner.size()!=3) return false;
+        for (int a=0;a<3;++a) {
+            if (!corner[a].isDouble() || std::abs(corner[a].toDouble())>10000) return false;
+            box[side][a]=float(corner[a].toDouble());
+        }
+    }
+    for (int a=0;a<3;++a)
+        if (!(box[1][a]-box[0][a]>1e-4f)) return false;
+    return true;
+}
+
+bool parseVolumeResolution(const QJsonValue &r, int res[3])
+{
+    constexpr int hi=RenderCore::VolumeGrid::kMaxResolution;
+    if (r.isUndefined()) { res[0]=res[1]=res[2]=32; return true; }
+    if (wholeIn(r,2,hi)) { res[0]=res[1]=res[2]=r.toInt(); return true; }
+    const auto list=r.toArray();
+    if (!r.isArray() || list.size()!=3) return false;
+    for (int a=0;a<3;++a) {
+        if (!wholeIn(list[a],2,hi)) return false;
+        res[a]=list[a].toInt();
+    }
+    return true;
+}
+}
+
 // look.traceVolume: a box of procedural fBm density on top of traceDensity.
-// Validates every field; fills `grid` when given. Empty object/absent = no grid.
+// Validates every field; fills `grid` when given. Absent = no grid.
 QString parseTraceVolume(const QJsonValue &value, RenderCore::VolumeGrid *grid)
 {
     if (value.isUndefined()) return {};
@@ -69,36 +107,27 @@ QString parseTraceVolume(const QJsonValue &value, RenderCore::VolumeGrid *grid)
     for (auto it=v.begin();it!=v.end();++it)
         if (!known.contains(it.key())) return "Unknown trace volume field: "+it.key();
     float box[2][3];
-    for (int side=0;side<2;++side) {
-        const auto corner=v[side ? "max" : "min"].toArray();
-        if (corner.size()!=3) return "Invalid trace volume box";
-        for (int a=0;a<3;++a) {
-            if (!corner[a].isDouble() || std::abs(corner[a].toDouble())>10000) return "Invalid trace volume box";
-            box[side][a]=float(corner[a].toDouble());
-        }
-    }
-    for (int a=0;a<3;++a) if (!(box[1][a]-box[0][a]>1e-4f)) return "Invalid trace volume box";
-    int res[3]={32,32,32};
-    const auto r=v["resolution"];
-    if (r.isDouble()) res[0]=res[1]=res[2]=r.toInt();
-    else if (r.isArray() && r.toArray().size()==3) for (int a=0;a<3;++a) res[a]=r.toArray()[a].toInt();
-    else if (!r.isUndefined()) return "Invalid trace volume resolution";
-    for (int n:res) if (n<2 || n>RenderCore::VolumeGrid::kMaxResolution) return "Invalid trace volume resolution";
-    auto number=[&](const char *key,double fallback,double lo,double hi,double &out) {
+    if (!parseVolumeBox(v,box)) return "Invalid trace volume box";
+    int res[3];
+    if (!parseVolumeResolution(v["resolution"],res)) return "Invalid trace volume resolution";
+    auto number=[&v](const char *key,double fallback,double lo,double hi,double &out) {
         out=v[key].toDouble(fallback);
         return (v[key].isUndefined() || v[key].isDouble()) && out>=lo && out<=hi;
     };
-    double density,frequency,octaves,coverage,seed;
+    double density;
+    double frequency;
+    double coverage;
+    double seed;
     if (!number("density",1,0,20,density) || !number("frequency",2,.05,32,frequency)
-        || !number("octaves",4,1,6,octaves) || !number("coverage",.4,0,.9,coverage)
-        || !number("seed",1,0,1e9,seed)) return "Invalid trace volume setting";
-    if (v.contains("fadeEdges") && !v["fadeEdges"].isBool()) return "Invalid trace volume setting";
+        || !number("coverage",.4,0,.9,coverage) || !number("seed",1,0,1e9,seed)
+        || (v.contains("octaves") && !wholeIn(v["octaves"],1,6))
+        || (v.contains("fadeEdges") && !v["fadeEdges"].isBool())) return "Invalid trace volume setting";
     if (!grid) return {};
     for (int a=0;a<3;++a) { grid->min[a]=box[0][a]; grid->max[a]=box[1][a]; }
     grid->nx=res[0]; grid->ny=res[1]; grid->nz=res[2];
     grid->scale=float(density);
     RenderCore::VolumeNoise noise;
-    noise.frequency=float(frequency); noise.octaves=int(octaves); noise.coverage=float(coverage);
+    noise.frequency=float(frequency); noise.octaves=v["octaves"].toInt(4); noise.coverage=float(coverage);
     noise.seed=uint32_t(seed); noise.fadeEdges=v["fadeEdges"].toBool(true);
     RenderCore::fillNoise(*grid,noise);
     return {};
@@ -119,11 +148,9 @@ QString validate(const QJsonObject &scene, const QString &path, bool checkFiles)
         int limit=QString(key)=="raySamples" ? 256 : 8;
         if (look.contains(key) && (look[key].toInt()<1 || look[key].toInt()>limit)) return "Invalid ray budget";
     }
-    if (look.contains("traceScatterSteps") && (!look["traceScatterSteps"].isDouble()
-            || look["traceScatterSteps"].toInt()<1 || look["traceScatterSteps"].toInt()>16))
+    if (look.contains("traceScatterSteps") && !wholeIn(look["traceScatterSteps"],1,16))
         return "Invalid scatter steps";
-    if (look.contains("traceVolumeBounces") && (!look["traceVolumeBounces"].isDouble()
-            || look["traceVolumeBounces"].toInt()<0 || look["traceVolumeBounces"].toInt()>8))
+    if (look.contains("traceVolumeBounces") && !wholeIn(look["traceVolumeBounces"],0,8))
         return "Invalid volume bounces";
     if (const auto error=parseTraceVolume(look["traceVolume"],nullptr); !error.isEmpty()) return error;
     const QMap<QString,QPair<double,double>> ranges{

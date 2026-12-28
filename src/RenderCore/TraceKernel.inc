@@ -126,20 +126,24 @@ float transmittanceT(VOLP float density,float3 o,float3 d,float dist,bool withUn
     }
     return T;
 }
-// Distance to the next real collision in [0,limit), limit when none: analytic
-// for a uniform medium, Woodcock delta tracking with a grid.
+// Distance to the next real collision in [0,limit), limit when none. The
+// uniform part is sampled analytically; the grid by Woodcock delta tracking
+// inside its box only, and the nearer of the two collisions wins (the media
+// are independent). An exhausted budget inside the box means an optically
+// thick medium: collide there rather than let the ray escape.
 float freeFlightT(VOLP float density,float3 o,float3 d,float limit,RNG rng) {
-    if (vol[0].w<=0) {
-        float t=-log(1-nextValue(rng))/density;
-        return t<limit ? t : limit;
-    }
-    float majorant=density+vol[1].w, t=0;
+    float best=limit;
+    if (density>0) best=min(limit,-log(1-nextValue(rng))/density);
+    if (vol[0].w<=0) return best;
+    float t0=0, t1=best;
+    if (!gridClip(VOLA o,d,t0,t1)) return best;
+    float majorant=vol[1].w, t=t0;
     for (int s=0;s<4096;++s) {
         t+=-log(1-nextValue(rng))/majorant;
-        if (t>=limit) return limit;
-        if (nextValue(rng)*majorant<density+gridDensity(VOLA o+d*t)) return t;
+        if (t>=t1) return best;
+        if (nextValue(rng)*majorant<gridDensity(VOLA o+d*t)) return t;
     }
-    return limit;
+    return t;
 }
 #ifdef __METAL_VERSION__
 float3 texel(device const uchar4 *atlas,uint4 info,float2 uv) {
@@ -360,7 +364,8 @@ kernel void traceScene(constant Camera &cam [[buffer(0)]],
                     hit=INTERSECT(r);
                     addEmission=true;
                     if (hit.type==MISS) {
-                        sum+=throughput*SKY(dir);
+                        // Still inside the medium: the sky arrives through what remains of it.
+                        sum+=throughput*SKY(dir)*transmittanceT(VOLA cam.medium.x,scatterAt,dir,1e7f,true,rng);
                         break;
                     }
                     continue;

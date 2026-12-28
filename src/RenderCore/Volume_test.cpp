@@ -2,9 +2,11 @@
 #include "Cinematic.h"
 #include <QJsonArray>
 #include <QJsonObject>
+#include <cmath>
 #include <gtest/gtest.h>
 
 using RenderCore::VolumeGrid;
+using RenderCore::VolumeNoise;
 
 namespace {
 VolumeGrid ramp()
@@ -85,6 +87,27 @@ TEST(RenderCoreVolume, NoiseIsDeterministicBoundedAndFadesAtTheBox)
     EXPECT_NE(a.values,b.values);
 }
 
+TEST(RenderCoreVolume, NoiseFarFromTheOriginStaysFinite)
+{
+    // Lattice coordinates are box-relative: a tiny box far out at high
+    // frequency must not overflow the integer lattice.
+    VolumeGrid grid;
+    for (int a=0;a<3;++a) { grid.min[a]=9999.f; grid.max[a]=9999.001f; }
+    grid.nx=grid.ny=grid.nz=8;
+    grid.scale=1;
+    VolumeNoise noise;
+    noise.frequency=32;
+    noise.octaves=6;
+    noise.coverage=0;
+    noise.fadeEdges=false;
+    RenderCore::fillNoise(grid,noise);
+    float lo=1, hi=0;
+    for (float v:grid.values) { ASSERT_TRUE(std::isfinite(v)); lo=std::min(lo,v); hi=std::max(hi,v); }
+    EXPECT_GE(lo,0.f);
+    EXPECT_LE(hi,1.f);
+    EXPECT_GT(hi,lo) << "the noise still varies across the box";
+}
+
 TEST(RenderCoreVolume, SceneTraceVolumeIsValidatedAndBuilt)
 {
     const QJsonObject good{{"min",QJsonArray{-1,0,-1}},{"max",QJsonArray{1,2,1}},{"resolution",16},
@@ -107,7 +130,15 @@ TEST(RenderCoreVolume, SceneTraceVolumeIsValidatedAndBuilt)
     // The look passes; the bare test scene then fails later, on its missing objects.
     const auto accepted=Cinematic::validate(look({{"traceScatterSteps",8},{"traceVolumeBounces",3},{"traceVolume",good}}),{},false);
     EXPECT_FALSE(accepted.contains("Invalid") || accepted.contains("Unknown")) << accepted.toStdString();
-    EXPECT_FALSE(Cinematic::validate(look({{"traceScatterSteps",0}}),{},false).isEmpty());
-    EXPECT_FALSE(Cinematic::validate(look({{"traceVolumeBounces",9}}),{},false).isEmpty());
-    EXPECT_FALSE(Cinematic::validate(look({{"traceVolume",QJsonObject{{"min",QJsonArray{0,0,0}}}}}),{},false).isEmpty());
+    auto error=[&look](const char *key,const QJsonValue &value) {
+        return Cinematic::validate(look({{key,value}}),{},false).toStdString();
+    };
+    EXPECT_EQ(error("traceScatterSteps",0),"Invalid scatter steps");
+    EXPECT_EQ(error("traceScatterSteps",2.5),"Invalid scatter steps") << "fractional values are not truncated";
+    EXPECT_EQ(error("traceVolumeBounces",9),"Invalid volume bounces");
+    EXPECT_EQ(error("traceVolumeBounces",2.5),"Invalid volume bounces");
+    EXPECT_EQ(error("traceVolumeBounces",-0.5),"Invalid volume bounces");
+    EXPECT_EQ(error("traceVolume",QJsonObject{{"min",QJsonArray{0,0,0}}}),"Invalid trace volume box");
+    EXPECT_EQ(error("traceVolume",QJsonObject{{"min",QJsonArray{0,0,0}},{"max",QJsonArray{1,1,1}},{"octaves",2.5}}),
+              "Invalid trace volume setting");
 }

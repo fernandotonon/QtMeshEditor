@@ -67,7 +67,9 @@ struct VolumeGrid {
         out[1]={max[0],max[1],max[2],majorant()};
         out[2]={float(nx),float(ny),float(nz),0};
         out.resize(3+(values.size()+3)/4,Float4{0,0,0,0});
-        for (size_t i=0;i<values.size();++i) (&out[3+i/4].x)[i%4]=values[i];
+        auto at=[this](size_t i) { return i<values.size() ? values[i] : 0.f; };
+        for (size_t i=0;i<values.size();i+=4)
+            out[3+i/4]={at(i),at(i+1),at(i+2),at(i+3)};
     }
 };
 
@@ -98,7 +100,26 @@ inline float valueNoise(float x,float y,float z,uint32_t seed) {
 }
 }
 
-// Fill `grid` (box and resolution already set) with soft fBm clouds.
+namespace detail {
+// fBm of value noise at a box-relative lattice point.
+inline float fbm(const float p[3],int octaves,uint32_t seed) {
+    float sum=0, amp=.5f, norm=0, f=1;
+    for (int o=0;o<octaves;++o) {
+        sum+=amp*valueNoise(p[0]*f,p[1]*f,p[2]*f,seed+uint32_t(o)*101u);
+        norm+=amp; amp*=.5f; f*=2.03f;
+    }
+    return sum/norm;
+}
+// Smooth taper to zero over the outer 15% of the box along one axis.
+inline float edgeFade(float u) {
+    const float d=std::min(u,1-u)/.15f;
+    return d>=1 ? 1.f : d*d*(3-2*d);
+}
+}
+
+// Fill `grid` (box and resolution already set) with soft fBm clouds. Lattice
+// coordinates are relative to the box corner, so they stay small (at most
+// frequency x 2.03^5 cells) wherever the box sits in the world.
 inline void fillNoise(VolumeGrid &grid,const VolumeNoise &noise) {
     const int n[3]={grid.nx,grid.ny,grid.nz};
     const float extent=std::max({grid.max[0]-grid.min[0],grid.max[1]-grid.min[1],grid.max[2]-grid.min[2]});
@@ -106,24 +127,16 @@ inline void fillNoise(VolumeGrid &grid,const VolumeNoise &noise) {
     grid.peak=0;
     const int octaves=std::clamp(noise.octaves,1,6);
     const float coverage=std::clamp(noise.coverage,0.f,.9f);
-    for (int z=0;z<n[2];++z) for (int y=0;y<n[1];++y) for (int x=0;x<n[0];++x) {
-        const int idx[3]={x,y,z};
+    for (size_t i=0;i<grid.values.size();++i) {
+        const int idx[3]={int(i%size_t(n[0])),int(i/size_t(n[0])%size_t(n[1])),int(i/(size_t(n[0])*size_t(n[1])))};
         float p[3], edge=1;
         for (int a=0;a<3;++a) {
             const float u=n[a]>1 ? float(idx[a])/float(n[a]-1) : .5f;
-            p[a]=(grid.min[a]+u*(grid.max[a]-grid.min[a]))/std::max(1e-6f,extent)*noise.frequency;
-            if (noise.fadeEdges) {
-                const float d=std::min(u,1-u)/.15f;
-                edge*=d>=1 ? 1.f : d*d*(3-2*d);
-            }
+            p[a]=u*(grid.max[a]-grid.min[a])/std::max(1e-6f,extent)*noise.frequency;
+            if (noise.fadeEdges) edge*=detail::edgeFade(u);
         }
-        float sum=0, amp=.5f, norm=0, f=1;
-        for (int o=0;o<octaves;++o) {
-            sum+=amp*detail::valueNoise(p[0]*f,p[1]*f,p[2]*f,noise.seed+uint32_t(o)*101u);
-            norm+=amp; amp*=.5f; f*=2.03f;
-        }
-        const float v=std::clamp((sum/norm-coverage)/(1-coverage),0.f,1.f)*edge;
-        grid.values[size_t(x)+size_t(n[0])*(size_t(y)+size_t(n[1])*size_t(z))]=v;
+        const float v=std::clamp((detail::fbm(p,octaves,noise.seed)-coverage)/(1-coverage),0.f,1.f)*edge;
+        grid.values[i]=v;
         grid.peak=std::max(grid.peak,v);
     }
 }

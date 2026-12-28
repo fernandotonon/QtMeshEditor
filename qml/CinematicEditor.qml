@@ -320,6 +320,7 @@ Window {
                                     Layout.preferredWidth: 96
                                     // Tenths of a scene unit.
                                     value: Math.round(((looks.draft.traceVolume ?? {})[key] ?? [0,0,0])[index]*10)
+                                    validator: DoubleValidator { bottom: -10000; top: 10000; decimals: 1; locale: "C" }
                                     textFromValue: v => (v/10).toFixed(1)
                                     valueFromText: t => Math.round(parseFloat(t)*10)
                                     onValueModified: {

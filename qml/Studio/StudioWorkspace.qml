@@ -928,6 +928,8 @@ Rectangle {
                     placeholderText: qsTr("Describe the scene, action and camera movement")
                     text: shot?.prompt ?? ""
                     onEditingFinished: root.edit({prompt: text})
+                    // An uncommitted edit during an install means a different take than the one requested.
+                    onTextChanged: if (root.pendingTake && text !== (shot?.prompt ?? "")) root.pendingTake = ""
                 }
                 Caption {
                     visible: root.neural
@@ -1112,6 +1114,7 @@ Rectangle {
                         text: shot?.negativePrompt ?? ""
                         placeholderText: qsTr("Negative prompt")
                         onEditingFinished: root.edit({negativePrompt: text})
+                        onTextChanged: if (root.pendingTake && text !== (shot?.negativePrompt ?? "")) root.pendingTake = ""
                     }
                     RowLayout {
                         Caption { text: qsTr("Steps") }
