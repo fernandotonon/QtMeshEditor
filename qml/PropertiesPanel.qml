@@ -289,6 +289,36 @@ Rectangle {
         }
     }
 
+    // Slider in the Inspector palette (the stock Slider renders in the default
+    // Qt Quick style and clashes with the panel).
+    component InspectorSlider: Slider {
+        id: isRoot
+        implicitHeight: 22
+        background: Rectangle {
+            x: isRoot.leftPadding
+            y: isRoot.topPadding + isRoot.availableHeight / 2 - height / 2
+            width: isRoot.availableWidth; height: 4; radius: 2
+            color: PropertiesPanelController.inputColor
+            border.color: PropertiesPanelController.borderColor
+            border.width: 1
+            Rectangle {
+                width: isRoot.visualPosition * parent.width
+                height: parent.height; radius: 2
+                color: PropertiesPanelController.highlightColor
+            }
+        }
+        handle: Rectangle {
+            x: isRoot.leftPadding + isRoot.visualPosition * (isRoot.availableWidth - width)
+            y: isRoot.topPadding + isRoot.availableHeight / 2 - height / 2
+            width: 12; height: 14; radius: 3
+            color: isRoot.pressed || isRoot.hovered ? PropertiesPanelController.highlightColor
+                                                    : PropertiesPanelController.headerColor
+            border.color: isRoot.activeFocus ? PropertiesPanelController.highlightColor
+                                             : PropertiesPanelController.borderColor
+            border.width: isRoot.activeFocus ? 2 : 1
+        }
+    }
+
     // A wrapping segmented picker: options flow onto new lines when the panel
     // is narrower than the row (5 skeleton types no longer clip at the edge).
     component RigSegments: Flow {
@@ -9134,11 +9164,11 @@ Rectangle {
                 visible: cfgShowSizeX || cfgShowSizeY || cfgShowSizeZ
                 spacing: 4; width: parent.width - 16
 
-                TransformField { visible: cfgShowSizeX; label: "X"; value: PropertiesPanelController.primSizeX; color: "#c04040"; step: 0.1
+                TransformField { visible: cfgShowSizeX; label: "X"; value: PropertiesPanelController.primSizeX; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 0.1
                     onNewValue: function(val) { PropertiesPanelController.primSizeX = val } }
-                TransformField { visible: cfgShowSizeY; label: "Y"; value: PropertiesPanelController.primSizeY; color: "#40c040"; step: 0.1
+                TransformField { visible: cfgShowSizeY; label: "Y"; value: PropertiesPanelController.primSizeY; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 0.1
                     onNewValue: function(val) { PropertiesPanelController.primSizeY = val } }
-                TransformField { visible: cfgShowSizeZ; label: "Z"; value: PropertiesPanelController.primSizeZ; color: "#4040c0"; step: 0.1
+                TransformField { visible: cfgShowSizeZ; label: "Z"; value: PropertiesPanelController.primSizeZ; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 0.1
                     onNewValue: function(val) { PropertiesPanelController.primSizeZ = val } }
             }
 
@@ -9159,11 +9189,11 @@ Rectangle {
                 visible: cfgShowRadius || cfgShowRadius2 || cfgShowHeight
                 spacing: 4; width: parent.width - 16
 
-                TransformField { visible: cfgShowRadius; label: (cfg.radiusLabel || "R").charAt(0); value: PropertiesPanelController.primRadius; color: "#c08040"; step: 0.1
+                TransformField { visible: cfgShowRadius; label: (cfg.radiusLabel || "R").charAt(0); value: PropertiesPanelController.primRadius; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 0.1
                     onNewValue: function(val) { PropertiesPanelController.primRadius = val } }
-                TransformField { visible: cfgShowRadius2; label: (cfg.radius2Label || "R2").charAt(0); value: PropertiesPanelController.primRadius2; color: "#c0a040"; step: 0.1
+                TransformField { visible: cfgShowRadius2; label: (cfg.radius2Label || "R2").charAt(0); value: PropertiesPanelController.primRadius2; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 0.1
                     onNewValue: function(val) { PropertiesPanelController.primRadius2 = val } }
-                TransformField { visible: cfgShowHeight; label: "H"; value: PropertiesPanelController.primHeight; color: "#40c0c0"; step: 0.1
+                TransformField { visible: cfgShowHeight; label: "H"; value: PropertiesPanelController.primHeight; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 0.1
                     onNewValue: function(val) { PropertiesPanelController.primHeight = val } }
             }
 
@@ -9178,11 +9208,11 @@ Rectangle {
                 visible: cfgShowSegX || cfgShowSegY || cfgShowSegZ
                 spacing: 4; width: parent.width - 16
 
-                TransformField { visible: cfgShowSegX; label: (cfg.segXLabel || "X").charAt(0); value: PropertiesPanelController.primSegX; color: "#808080"; step: 1
+                TransformField { visible: cfgShowSegX; label: (cfg.segXLabel || "X").charAt(0); value: PropertiesPanelController.primSegX; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 1
                     onNewValue: function(val) { PropertiesPanelController.primSegX = Math.max(1, Math.round(val)) } }
-                TransformField { visible: cfgShowSegY; label: (cfg.segYLabel || "Y").charAt(0); value: PropertiesPanelController.primSegY; color: "#808080"; step: 1
+                TransformField { visible: cfgShowSegY; label: (cfg.segYLabel || "Y").charAt(0); value: PropertiesPanelController.primSegY; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 1
                     onNewValue: function(val) { PropertiesPanelController.primSegY = Math.max(1, Math.round(val)) } }
-                TransformField { visible: cfgShowSegZ; label: (cfg.segZLabel || "Z").charAt(0); value: PropertiesPanelController.primSegZ; color: "#808080"; step: 1
+                TransformField { visible: cfgShowSegZ; label: (cfg.segZLabel || "Z").charAt(0); value: PropertiesPanelController.primSegZ; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 1
                     onNewValue: function(val) { PropertiesPanelController.primSegZ = Math.max(1, Math.round(val)) } }
             }
 
@@ -9197,9 +9227,9 @@ Rectangle {
                 visible: cfgShowUV
                 spacing: 4; width: parent.width - 16
 
-                TransformField { label: "U"; value: PropertiesPanelController.primUTile; color: "#c040c0"; step: 0.1
+                TransformField { label: "U"; value: PropertiesPanelController.primUTile; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 0.1
                     onNewValue: function(val) { PropertiesPanelController.primUTile = val } }
-                TransformField { label: "V"; value: PropertiesPanelController.primVTile; color: "#c040c0"; step: 0.1
+                TransformField { label: "V"; value: PropertiesPanelController.primVTile; color: PropertiesPanelController.headerColor; labelTextColor: PropertiesPanelController.textColor; focusColor: PropertiesPanelController.highlightColor; step: 0.1
                     onNewValue: function(val) { PropertiesPanelController.primVTile = val } }
             }
         }
@@ -9958,7 +9988,7 @@ Rectangle {
             Row {
                 spacing: 6
                 Text { text: "Variants:"; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
-                Slider {
+                InspectorSlider {
                     width: 100; from: 1; to: 12; stepSize: 1
                     value: variantsContent.count
                     onMoved: variantsContent.count = Math.round(value)
@@ -9968,7 +9998,7 @@ Rectangle {
             Row {
                 spacing: 6
                 Text { text: "Strength:"; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
-                Slider {
+                InspectorSlider {
                     width: 100; from: 0.2; to: 0.8; stepSize: 0.05
                     value: variantsContent.strength
                     onMoved: variantsContent.strength = value
@@ -9983,13 +10013,12 @@ Rectangle {
             Row {
                 spacing: 6
                 Text { text: "Seed:"; color: PropertiesPanelController.textColor; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
-                TextField {
+                InspectorIntField {
                     id: variantsSeed
-                    width: 80; height: 24
-                    text: "42"
-                    inputMethodHints: Qt.ImhDigitsOnly
-                    validator: IntValidator { bottom: 0; top: 2147483647 }
-                    font.pixelSize: 11
+                    width: 90
+                    from: 0; to: 2147483647
+                    value: 42
+                    accessibleLabel: "Seed"
                 }
             }
 
@@ -10003,36 +10032,16 @@ Rectangle {
                     property var specs: ["", "top:0.25", "top:0.5", "bottom:0.5", "left:0.5", "right:0.5", "front:0.5", "back:0.5"]
                 }
             }
-            Rectangle {
+            InspectorButton {
                 id: variantsBtn
-                property bool clickEnabled: !VariantsController.busy
-                width: Math.min(parent ? parent.width - 16 : 200, variantsBtnLabel.implicitWidth + 20)
-                height: 26
-                radius: 3
-                opacity: clickEnabled ? 1.0 : 0.45
-                color: variantsBtnMa.containsMouse && clickEnabled
-                    ? PropertiesPanelController.highlightColor : PropertiesPanelController.headerColor
-                border.color: PropertiesPanelController.borderColor
-                border.width: 1
-                Text {
-                    id: variantsBtnLabel
-                    anchors.centerIn: parent
-                    text: "Generate Variants"
-                    color: PropertiesPanelController.textColor
-                    font.pixelSize: 11
-                }
-                MouseArea {
-                    id: variantsBtnMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    enabled: variantsBtn.clickEnabled
-                    cursorShape: variantsBtn.clickEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: {
-                        variantsFeedback.text = ""
-                        VariantsController.generate(variantsContent.count, variantsContent.strength,
-                                                    parseInt(variantsSeed.text || "42"), variantsContent.steps, 192,
-                                                    variantsRegion.specs[variantsRegion.currentIndex])
-                    }
+                text: "Generate Variants"
+                clickEnabled: !VariantsController.busy
+                onClicked: {
+                    variantsFeedback.text = ""
+                    variantsSeed.commit()
+                    VariantsController.generate(variantsContent.count, variantsContent.strength,
+                                                variantsSeed.value, variantsContent.steps, 192,
+                                                variantsRegion.specs[variantsRegion.currentIndex])
                 }
             }
 
@@ -10044,34 +10053,14 @@ Rectangle {
                 text: "Enhance adds surface detail to a coarse or blobby mesh (DetailGen3D), guided by a front render of it. "
                     + "The result is a new geometry-only mesh next to the original; the seed changes the detail."
             }
-            Rectangle {
+            InspectorButton {
                 id: enhanceBtn
-                property bool clickEnabled: !VariantsController.busy
-                width: Math.min(parent ? parent.width - 16 : 200, enhanceBtnLabel.implicitWidth + 20)
-                height: 26
-                radius: 3
-                opacity: clickEnabled ? 1.0 : 0.45
-                color: enhanceBtnMa.containsMouse && clickEnabled
-                    ? PropertiesPanelController.highlightColor : PropertiesPanelController.headerColor
-                border.color: PropertiesPanelController.borderColor
-                border.width: 1
-                Text {
-                    id: enhanceBtnLabel
-                    anchors.centerIn: parent
-                    text: "Enhance Detail"
-                    color: PropertiesPanelController.textColor
-                    font.pixelSize: 11
-                }
-                MouseArea {
-                    id: enhanceBtnMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    enabled: enhanceBtn.clickEnabled
-                    cursorShape: enhanceBtn.clickEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: {
-                        variantsFeedback.text = ""
-                        VariantsController.enhance(parseInt(variantsSeed.text || "42"), 10, 256)
-                    }
+                text: "Enhance Detail"
+                clickEnabled: !VariantsController.busy
+                onClicked: {
+                    variantsFeedback.text = ""
+                    variantsSeed.commit()
+                    VariantsController.enhance(variantsSeed.value, 10, 256)
                 }
             }
 
@@ -10082,19 +10071,17 @@ Rectangle {
                 Text { text: VariantsController.progressLabel; color: PropertiesPanelController.textColor; font.pixelSize: 11 }
                 Rectangle {
                     width: parent.width; height: 6; radius: 3
-                    color: PropertiesPanelController.headerColor
+                    color: PropertiesPanelController.inputColor
+                    border.color: PropertiesPanelController.borderColor
                     Rectangle {
                         width: parent.width * Math.max(0, Math.min(1, VariantsController.progressFraction))
                         height: parent.height; radius: 3
                         color: PropertiesPanelController.highlightColor
                     }
                 }
-                Rectangle {
-                    width: variantsCancelLabel.implicitWidth + 14; height: 22; radius: 3
-                    color: PropertiesPanelController.headerColor
-                    border.color: PropertiesPanelController.borderColor
-                    Text { id: variantsCancelLabel; anchors.centerIn: parent; text: "Cancel"; color: PropertiesPanelController.textColor; font.pixelSize: 11 }
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: VariantsController.cancel() }
+                InspectorButton {
+                    text: "Cancel"
+                    onClicked: VariantsController.cancel()
                 }
             }
 
@@ -10154,7 +10141,7 @@ Rectangle {
                     font.pixelSize: 11
                     anchors.verticalCenter: parent.verticalCenter
                 }
-                Slider {
+                InspectorSlider {
                     width: 100
                     from: 2; to: 12; stepSize: 1
                     value: wrapContent.steps
@@ -10173,36 +10160,14 @@ Rectangle {
                 text: "Align and scale to target first"
             }
 
-            Rectangle {
+            InspectorButton {
                 id: wrapBtn
-                property bool clickEnabled: !WrapController.busy && wrapTargetBox.currentText !== ""
-                width: Math.min(parent ? parent.width - 16 : 200, wrapBtnLabel.implicitWidth + 20)
-                height: 26
-                radius: 3
-                opacity: clickEnabled ? 1.0 : 0.45
-                color: wrapBtnMa.containsMouse && clickEnabled
-                    ? PropertiesPanelController.highlightColor
-                    : PropertiesPanelController.headerColor
-                border.color: PropertiesPanelController.borderColor
-                border.width: 1
-                Text {
-                    id: wrapBtnLabel
-                    anchors.centerIn: parent
-                    text: "Wrap to Target"
-                    color: PropertiesPanelController.textColor
-                    font.pixelSize: 11
-                }
-                MouseArea {
-                    id: wrapBtnMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    enabled: wrapBtn.clickEnabled
-                    cursorShape: wrapBtn.clickEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: {
-                        wrapFeedback.color = PropertiesPanelController.textColor
-                        wrapFeedback.text = ""
-                        WrapController.wrapSelected(wrapTargetBox.currentText, wrapContent.steps, wrapRigidBox.checked)
-                    }
+                text: "Wrap to Target"
+                clickEnabled: !WrapController.busy && wrapTargetBox.currentText !== ""
+                onClicked: {
+                    wrapFeedback.color = PropertiesPanelController.textColor
+                    wrapFeedback.text = ""
+                    WrapController.wrapSelected(wrapTargetBox.currentText, wrapContent.steps, wrapRigidBox.checked)
                 }
             }
 
@@ -10215,24 +10180,9 @@ Rectangle {
                     font.pixelSize: 11
                     anchors.verticalCenter: parent.verticalCenter
                 }
-                Rectangle {
-                    width: wrapCancelLabel.implicitWidth + 14
-                    height: 22
-                    radius: 3
-                    color: PropertiesPanelController.headerColor
-                    border.color: PropertiesPanelController.borderColor
-                    Text {
-                        id: wrapCancelLabel
-                        anchors.centerIn: parent
-                        text: "Cancel"
-                        color: PropertiesPanelController.textColor
-                        font.pixelSize: 11
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: WrapController.cancel()
-                    }
+                InspectorButton {
+                    text: "Cancel"
+                    onClicked: WrapController.cancel()
                 }
             }
 
