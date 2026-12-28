@@ -1432,7 +1432,19 @@ QString run(int argc, char **argv)
     }
     if (look["ambientFill"].toBool()) RTShaderHelper::invalidateShadergenScheme();
     const int shadowCount=tracing!="path" && grade.shadows>0 ? std::max(1,int(lamps.size())) : 0;
-    const int passes = samples + layers + shadowCount;
+    // The path tracer replaces every pixel, so particle sprites would vanish.
+    // Each shutter sample gets a preceding pass with the sprites hidden; the
+    // difference between the two Ogre frames is added back over the trace.
+    const int stride = tracing=="path" && !events.isEmpty() ? 2 : 1;
+    const int passes = samples*stride + layers + shadowCount;
+    // Shutter sample of a pass (negative: layer or shadow pass) and whether it
+    // is the sprite-free base pass of that sample.
+    auto slot=[passes,samples,stride](int index, bool *base) {
+        const int raw=index%passes-(passes-samples*stride);
+        if (base) *base = raw>=0 && stride==2 && raw%2==0;
+        return raw<0 ? raw : raw/stride;
+    };
+    QImage spriteBase;
     Conditioning conditioning;
     std::vector<ShadowMap> maps(shadowCount);
     View eye;
@@ -1455,7 +1467,8 @@ QString run(int argc, char **argv)
                 sm->setAmbientLight(sm->getAmbientLight() + ambient);
             }
             const int i = index/passes;
-            const int sample = index%passes-(passes-samples);
+            bool basePass=false;
+            const int sample = slot(index,&basePass);
             const bool lightPass = sample < -layers;
             if (auxiliary) {
                 for (int a=0;a<layers;++a)
@@ -1508,6 +1521,7 @@ QString run(int argc, char **argv)
                             for (auto *mesh:a.meshes)
                                 event.colliders.append(mesh->getWorldBoundingBox(true));
                 event.sample(start+i, fps, shot->position);
+                if (basePass) event.sparks->setVisible(false);
             }
             for (const auto &a : stage.actors)
                 if (a.spec["id"] == camera["track"]) target = a.root->_getDerivedPosition();
@@ -1537,7 +1551,8 @@ QString run(int argc, char **argv)
             return true;
         }, &unused, &error, [&](int index, const QImage &frame) {
             const int i = index/passes;
-            const int sample = index%passes-(passes-samples);
+            bool basePass=false;
+            const int sample = slot(index,&basePass);
             if (sample<0 && sample>=-layers) {
                 if (!conditioning.layer(sample+layers,w,h,readDepth(w,h,factor,eye))) {
                     error="Cannot read instance depth"; return false;
@@ -1549,7 +1564,7 @@ QString run(int argc, char **argv)
                 shadow.depth=readDepth(w,h,factor,shadow.light);
                 return true;
             }
-            if (auxiliary && sample==0 && !conditioning.save(dir,start+i,fps,w,h,eye,stage,
+            if (auxiliary && sample==0 && !basePass && !conditioning.save(dir,start+i,fps,w,h,eye,stage,
                     readDepth(w,h,factor,eye),camera["id"].toString())) {
                 error="Cannot write conditioning passes"; return false;
             }
@@ -1561,6 +1576,8 @@ QString run(int argc, char **argv)
             }
             QImage source=frame;
             if (linear) Look::decode(source);
+            if (basePass) { spriteBase=std::move(source); return true; }
+            const QImage sprites=stride==2 ? Look::spriteLayer(source,spriteBase) : QImage();
             // Trace at the capture resolution so fine quality supersamples the
             // traced pixels too, then downscale the combined image.
             if (trace) {
@@ -1578,6 +1595,7 @@ QString run(int argc, char **argv)
                 }
                 if (qEnvironmentVariableIsSet("QTMESH_TRACE_PROFILE"))
                     fprintf(stderr,"Snapshot %lld ms, trace and filter %lld ms\n", (long long)prep,(long long)profile.elapsed());
+                Look::addSprites(source,sprites);
             }
             QImage result = factor == 1 ? std::move(source) : source.scaled(w,h,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
             if (samples>1) {
