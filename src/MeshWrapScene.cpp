@@ -200,7 +200,7 @@ QImage renderFrontView(Ogre::Entity* entity, int size, QString* error, bool face
     // The renderer clears to a dark grey; image-conditioned models expect the subject on white.
     QImage img = frames.first().convertToFormat(QImage::Format_RGB888);
     const QRgb bg = img.pixel(0, 0);
-    auto near = [&](QRgb p) { return std::abs(qRed(p) - qRed(bg)) < 4 && std::abs(qGreen(p) - qGreen(bg)) < 4 && std::abs(qBlue(p) - qBlue(bg)) < 4; };
+    auto isBackground = [&](QRgb p) { return std::abs(qRed(p) - qRed(bg)) < 4 && std::abs(qGreen(p) - qGreen(bg)) < 4 && std::abs(qBlue(p) - qBlue(bg)) < 4; };
     QVector<QPoint> stack;
     std::vector<char> seen(size_t(img.width()) * size_t(img.height()), 0);
     for (int x = 0; x < img.width(); ++x) { stack.append({x, 0}); stack.append({x, img.height() - 1}); }
@@ -209,7 +209,7 @@ QImage renderFrontView(Ogre::Entity* entity, int size, QString* error, bool face
         const QPoint p = stack.takeLast();
         if (p.x() < 0 || p.y() < 0 || p.x() >= img.width() || p.y() >= img.height()) continue;
         char& vis = seen[size_t(p.y()) * size_t(img.width()) + size_t(p.x())];
-        if (vis || !near(img.pixel(p))) continue;
+        if (vis || !isBackground(img.pixel(p))) continue;
         vis = 1;
         img.setPixel(p, qRgb(255, 255, 255));
         stack.append({p.x() + 1, p.y()}); stack.append({p.x() - 1, p.y()});
