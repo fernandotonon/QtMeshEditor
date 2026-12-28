@@ -2301,6 +2301,7 @@ Rectangle {
                 }
                 InspectorComboBox {
                     id: mgGuide
+                    onCurrentIndexChanged: if (currentIndex === 0 || currentIndex === 3) mgEditRegion.currentIndex = 0
                     width: 190
                     enabled: !MeshGenController.busy
                     model: ["None", "Selected mesh in scene", "Mesh file…",
@@ -2348,9 +2349,44 @@ Rectangle {
                 wrapMode: Text.WordWrap
                 width: parent.width - 16
             }
+            // Localized edit (#853): the guide mesh becomes the SOURCE, only this part is
+            // regenerated from the image and the rest of the mesh is kept as it is.
             Row {
                 spacing: 6
-                visible: mgBackendCombo.t2Selected && mgGuide.active
+                visible: mgBackendCombo.t2Selected && mgGuide.active && !mgGuide.isTripoSG
+                Text {
+                    text: "Change only"
+                    color: PropertiesPanelController.textColor
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                InspectorComboBox {
+                    id: mgEditRegion
+                    width: 190
+                    enabled: !MeshGenController.busy
+                    model: ["Nothing (generate a new shape)", "Top quarter (head)", "Top half",
+                            "Bottom half", "Left half", "Right half", "Front half", "Back half"]
+                    currentIndex: 0
+                    readonly property var specs: ["", "top:0.25", "top:0.5", "bottom:0.5",
+                                                  "left:0.5", "right:0.5", "front:0.5", "back:0.5"]
+                    readonly property string spec: specs[currentIndex]
+                    readonly property bool active: currentIndex > 0
+                }
+            }
+            Text {
+                visible: mgBackendCombo.t2Selected && mgGuide.active && !mgGuide.isTripoSG && mgEditRegion.active
+                text: "  The rest of the guide mesh is kept as it is (geometry only, no textures, 512 structure); "
+                      + "the image should show the mesh with the changed part. Needs shape_enc.gguf in the "
+                      + "TRELLIS.2 model folder. The model may refuse to remove a whole part."
+                color: PropertiesPanelController.textColor
+                opacity: 0.7
+                font.pixelSize: 10
+                wrapMode: Text.WordWrap
+                width: parent.width - 16
+            }
+            Row {
+                spacing: 6
+                visible: mgBackendCombo.t2Selected && mgGuide.active && !mgEditRegion.active
                 Text {
                     text: "Guide strength " + mgGuideStrength.value.toFixed(2)
                     color: PropertiesPanelController.textColor
@@ -2428,13 +2464,13 @@ Rectangle {
                 // Needs the texture bake: without it the guide mesh would come
                 // back untextured.
                 readonly property bool effective: checked && usable && mgBake.checked
-                visible: mgBackendCombo.t2Selected && mgGuide.active
+                visible: mgBackendCombo.t2Selected && mgGuide.active && !mgEditRegion.active
                 text: "Bake onto the guide (keep its low-poly mesh)"
                 checked: false
                 enabled: !MeshGenController.busy && mgBake.checked && usable
             }
             Text {
-                visible: mgBackendCombo.t2Selected && mgGuide.active
+                visible: mgBackendCombo.t2Selected && mgGuide.active && !mgEditRegion.active
                 text: mgBakeOnGuide.usable
                       ? (mgBakeOnGuide.checked
                          ? "The result is the guide mesh itself: the strength only changes the texture."
@@ -2720,7 +2756,9 @@ Rectangle {
                         if (mgGuide.active && mgGuide.spec.length > 0) {
                             genOptions["guide"] = mgGuide.spec
                             genOptions["guide_strength"] = mgGuideStrength.value
-                            genOptions["bake_onto_guide"] = mgBakeOnGuide.effective
+                            genOptions["bake_onto_guide"] = mgBakeOnGuide.effective && !mgEditRegion.active
+                            if (mgEditRegion.active && !mgGuide.isTripoSG)
+                                genOptions["edit_region"] = mgEditRegion.spec
                         }
                     }
                     genOptions["matting"] = mgBestMatte.checked ? "best" : "fast"

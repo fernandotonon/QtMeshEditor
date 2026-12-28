@@ -17,6 +17,7 @@
 #include "TripoSplatPredictor.h"
 #include "Trellis2Predictor.h"
 #include "ShapeGuide.h"
+#include "MeshVariants.h"
 #include "ShapeGuideScene.h"
 #include "SelectionSet.h"
 #include <OgreEntity.h>
@@ -606,6 +607,9 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
     const float guideReach = options.contains(QLatin1String("guide_reach"))
         ? std::clamp(options.value(QLatin1String("guide_reach")).toFloat(), 0.0f, 1.0f)
         : 0.08f;
+    // Localized edit: the guide mesh is the source, only this region is regenerated.
+    const QString editRegion = options.value(QLatin1String("edit_region")).toString().trimmed();
+    const float editMargin = std::clamp(options.value(QLatin1String("edit_margin")).toFloat(), 0.0f, 0.5f);
     QString guideEncoder;
     const bool guideFromTripoSG = useT2 && ShapeGuide::isTripoSGGuide(guideSpec);
     if (useT2 && !guideSpec.isEmpty() && guideSpec != QLatin1String("none")) {
@@ -643,7 +647,17 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
             emit error(tr("Shape guide: %1").arg(gerr));
             return;
         }
-        if (guideStrength > 0.0f) {
+        if (!editRegion.isEmpty()) {
+            std::vector<float> regionBox;
+            const QString rerr = MeshVariants::parseRegion(editRegion, guide->positions, regionBox);
+            if (!rerr.isEmpty() || guideFromTripoSG || bakeOntoGuide) {
+                setBusy(false);
+                emit error(tr("Edit region: %1").arg(rerr.isEmpty()
+                    ? tr("edits the guide mesh itself (not TripoSG, no bake onto the guide)") : rerr));
+                return;
+            }
+        }
+        if (guideStrength > 0.0f || !editRegion.isEmpty()) {
             emit statusMessage(tr("Checking shape-guide encoder…"));
             guideEncoder = ShapeGuide::ensureEncoderBlocking(
                 &gerr, [this]() { return m_cancel.load(); });
@@ -659,7 +673,8 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
         SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.shape_guide"),
             QStringLiteral("gui guide=%1 strength=%2 bake=%3 tris=%4")
                 .arg(guideSpec.startsWith('/') ? QStringLiteral("file") : guideSpec)
-                .arg(guideStrength).arg(bakeOntoGuide).arg(guide->indices.size() / 3));
+                .arg(guideStrength).arg(bakeOntoGuide).arg(guide->indices.size() / 3)
+                + (editRegion.isEmpty() ? QString() : QStringLiteral(" edit=%1").arg(editRegion)));
     }
 
     SentryReporter::addBreadcrumb(QStringLiteral("ai.assist.image_to_3d"),
@@ -690,7 +705,7 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
                                      t2TargetTrisStrict, t2MaxTexture,
                                      t2Supersample, wantClean, wantPartUv,
                                      guide, guideStrength, bakeOntoGuide,
-                                     guideReach, guideEncoder, guideFromTripoSG,
+                                     editRegion, editMargin, guideReach, guideEncoder, guideFromTripoSG,
                                      imageStem = fi.completeBaseName()]() {
         auto post = [this](const QString& stage, int done, int total) {
             QMetaObject::invokeMethod(this, "progress", Qt::QueuedConnection,
@@ -795,6 +810,8 @@ void MeshGenController::generate(const QString& imagePath, int resolution,
                 opts.bakeOntoGuide = bakeOntoGuide;
                 opts.guideRayReach = guideReach;
                 opts.guideEncoderPath = guideEncoder;
+                opts.editRegion = editRegion;
+                opts.editMargin = editMargin;
             }
         }
 
