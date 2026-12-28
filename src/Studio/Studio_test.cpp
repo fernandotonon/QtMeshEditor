@@ -197,6 +197,75 @@ TEST(StudioSpeech, ChoosesVoicePerLanguageAndRejectsInvalidOptions)
     EXPECT_EQ(calls, 1);
 }
 
+TEST(StudioSpeech, PauseMarksSplitTheLineAndNeverReachSubtitles)
+{
+    auto parts = speechParts("Rukhar had a choice. [pause 0.8] Run, [PAUSE 0.35s] or defend the forge.");
+    ASSERT_EQ(parts.size(), 3);
+    EXPECT_EQ(parts[0].text, "Rukhar had a choice.");
+    EXPECT_DOUBLE_EQ(parts[0].pauseAfter, .8);
+    EXPECT_EQ(parts[1].text, "Run,");
+    EXPECT_DOUBLE_EQ(parts[1].pauseAfter, .35);
+    EXPECT_EQ(parts[2].text, "or defend the forge.");
+    EXPECT_DOUBLE_EQ(parts[2].pauseAfter, 0);
+    // A leading pause delays the first words; repeated marks add up.
+    parts = speechParts("[pause 1] [pause .5] Then the furnace roared.");
+    ASSERT_EQ(parts.size(), 2);
+    EXPECT_TRUE(parts[0].text.isEmpty());
+    EXPECT_DOUBLE_EQ(parts[0].pauseAfter, 1.5);
+    EXPECT_EQ(parts[1].text, "Then the furnace roared.");
+    EXPECT_EQ(speechParts("Plain line.").size(), 1);
+    QString error;
+    EXPECT_TRUE(speechParts("Too long [pause 12] wait", &error).isEmpty());
+    EXPECT_FALSE(error.isEmpty());
+    EXPECT_EQ(withoutPauseMarks("Run, [pause 0.3] or defend  the forge."), "Run, or defend the forge.");
+}
+
+TEST(StudioSpeech, PausedLineIsVoicedPerPhraseAndJoinedWithSilence)
+{
+    QTemporaryDir dir;
+    const auto file = dir.filePath("line.wav");
+    QStringList spoken, joined;
+    auto execution = worker([] { return false; }, [](const QString &, double) {});
+    execution.run = [&](const QString &program, const QStringList &args) {
+        if (program == "espeak-ng") {
+            QFile script(args.value(args.indexOf("-f") + 1));
+            if (script.open(QIODevice::ReadOnly)) spoken << QString::fromUtf8(script.readAll());
+        } else if (program == "ffmpeg") {
+            joined = args;
+        }
+        return QString();
+    };
+    const QJsonObject voice{{"provider", "espeak-ng"}, {"voice", "en-us"}, {"speed", 100}, {"language", "en-US"},
+                            {"direction", "Grave"}};
+    ASSERT_TRUE(synthesize(voice, "A choice. [pause 0.75] Run.", file, execution, localProviders({})).isEmpty());
+    EXPECT_EQ(spoken, (QStringList{"A choice.", "Run."}));
+    ASSERT_FALSE(joined.isEmpty());
+    EXPECT_EQ(joined.last(), file);
+    EXPECT_TRUE(joined.contains("0.750"));
+    EXPECT_TRUE(joined.contains("anullsrc=r=48000:cl=mono"));
+    EXPECT_TRUE(joined.join(' ').contains("concat=n=3:v=0:a=1"));
+}
+
+TEST(StudioSpeech, NarratorSampleIsResolvedFromTheProjectAndRequiresItsTranscript)
+{
+    QTemporaryDir dir;
+    const auto document = dir.filePath("film.qtstudio");
+    ASSERT_TRUE(QDir(dir.path()).mkpath("film.qtstudio.media/voices"));
+    QFile sample(dir.filePath("film.qtstudio.media/voices/narrator.wav"));
+    ASSERT_TRUE(sample.open(QIODevice::WriteOnly));
+    sample.write("RIFF");
+    sample.close();
+    QJsonObject voice{{"provider", "qwen3-tts-1.7b-base"}, {"voice", "sample"}, {"language", "en-US"},
+                      {"sample", "film.qtstudio.media/voices/narrator.wav"}, {"sampleText", "Long ago."}};
+    resolveSample(voice, document);
+    EXPECT_EQ(QFileInfo(voice["sample"].toString()).canonicalFilePath(), QFileInfo(sample).canonicalFilePath());
+    QJsonObject plain{{"provider", "espeak-ng"}};
+    resolveSample(plain, document);
+    EXPECT_FALSE(plain.contains("sample"));
+    EXPECT_FALSE(narratorSampleSentence("en-US").isEmpty());
+    EXPECT_FALSE(narratorSampleSentence("pt-BR").isEmpty());
+}
+
 TEST(StudioSpeech, KeepsLanguagePreferencesAcrossUndoAndReopen)
 {
     QTemporaryDir tmp;

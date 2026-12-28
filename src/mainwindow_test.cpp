@@ -2008,7 +2008,13 @@ TEST_F(MainWindowTest, StudioAudioPacksAreExplicitAndLocal)
     QStringList ids;
     for (const auto &item : models->audioPacks())
         ids.append(item.toMap()["id"].toString());
-    EXPECT_EQ(ids, (QStringList{"kokoro", "qwen3-tts", "whisper"}));
+    EXPECT_EQ(ids, (QStringList{"kokoro", "qwen3-tts", "qwen3-tts-1.7b", "qwen3-tts-1.7b-base", "whisper"}));
+    // Every pack the UI offers has a pinned entry in the bundled manifest.
+    QFile manifest(":/studio-audio/studio_audio_models.json");
+    ASSERT_TRUE(manifest.open(QIODevice::ReadOnly));
+    const auto packs = QJsonDocument::fromJson(manifest.readAll()).object();
+    for (const auto &id : ids)
+        EXPECT_FALSE(packs[id].toObject()["files"].toObject().isEmpty()) << id.toStdString();
     EXPECT_TRUE(QFile::exists(":/studio-audio/studio_audio_install.py"));
     EXPECT_TRUE(QFile::exists(":/studio-audio/studio_audio_models.json"));
     models->installAudio("../unknown");

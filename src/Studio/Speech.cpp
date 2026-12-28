@@ -1,5 +1,6 @@
 #include "Speech.h"
 #include <algorithm>
+#include <utility>
 #include <QDir>
 #include <QFileInfo>
 #include <QStandardPaths>
@@ -69,8 +70,10 @@ bool audioInstalled(const QString &id)
             && QFileInfo(root + "/model/tokenizer.json").size() == 2203239
             && QFileInfo(root + "/model/vocabulary.txt").size() == 459861;
 #if defined(Q_OS_MACOS) && defined(Q_PROCESSOR_ARM_64)
-    if (id == "qwen3-tts")
-        return QFileInfo(root + "/model/model.safetensors").size() == 1006772520
+    static const QMap<QString, qint64> qwen{{"qwen3-tts", 1006772520}, {"qwen3-tts-1.7b", 2393308931},
+                                            {"qwen3-tts-1.7b-base", 2417320525}};
+    if (qwen.contains(id))
+        return QFileInfo(root + "/model/model.safetensors").size() == qwen.value(id)
             && QFileInfo(root + "/model/speech_tokenizer/model.safetensors").size() == 682293092;
 #endif
     return false;
@@ -80,11 +83,16 @@ namespace {
 QList<Voice> installedVoices()
 {
     QList<Voice> result;
-    if (audioInstalled("qwen3-tts")) {
+    // One voice cloned from the language's narrator sample: the same voice on every line.
+    if (audioInstalled("qwen3-tts-1.7b-base"))
+        for (const auto &language : languages.keys())
+            result.append({"qwen3-tts-1.7b-base", language, "sample", "Qwen3 1.7B · Narrator sample", "sample"});
+    for (const auto &[pack, prefix] : {std::pair{"qwen3-tts-1.7b", "Qwen3 1.7B · "}, std::pair{"qwen3-tts", "Qwen3 · "}}) {
+        if (!audioInstalled(pack)) continue;
         for (const auto &language : languages.keys())
             for (const QString &name : QStringList{"Ryan", "Aiden", "Vivian", "Serena", "Uncle_Fu",
                                                   "Eric", "Dylan", "Ono_Anna", "Sohee"})
-                result.append({"qwen3-tts", language, name, "Qwen3 · " + name, name});
+                result.append({pack, language, name, prefix + name, name});
     }
     if (kokoroInstalled()) {
         const QMap<QString, QStringList> presets{
@@ -135,7 +143,9 @@ const QList<Voice> &catalog()
 {
     static thread_local QList<Voice> result;
     static thread_local int installed = -1;
-    const int current = int(kokoroInstalled()) + 2 * int(audioInstalled("qwen3-tts"));
+    const int current = int(kokoroInstalled()) + 2 * int(audioInstalled("qwen3-tts"))
+                      + 4 * int(audioInstalled("qwen3-tts-1.7b"))
+                      + 8 * int(audioInstalled("qwen3-tts-1.7b-base"));
     if (installed != current) {
         result = installedVoices();
         installed = current;
@@ -159,10 +169,36 @@ QString speak(const QString &provider, const QJsonObject &options, const QString
     if (!script.open(QIODevice::WriteOnly | QIODevice::NewOnly) || script.write(text) != text.size() ||
         !script.flush()) return script.errorString();
     script.close();
-    if (provider == "qwen3-tts") {
+    if (provider == "qwen3-tts-1.7b-base") {
+        const auto sample = options["sample"].toString();
+        const auto words = options["sampleText"].toString().trimmed().toUtf8();
+        if (!QFileInfo(sample).isFile() || words.isEmpty())
+            return "Create or choose a narrator sample, with its transcript, for " + language;
+        QFile transcript(output + ".sample.txt");
+        if (!transcript.open(QIODevice::WriteOnly | QIODevice::NewOnly) || transcript.write(words) != words.size()
+            || !transcript.flush()) return transcript.errorString();
+        transcript.close();
         const auto raw = speed == 100 ? output : output + ".raw.wav";
         const auto error = exec.run(audioPython(provider), {"-I", audioDirectory(provider) + "/studio_audio.py",
-                                    "speak", language, entry->argument, script.fileName(), raw});
+                                    "clone", language, sample, transcript.fileName(), script.fileName(), raw});
+        if (!error.isEmpty() || speed == 100) return error;
+        return exec.run("ffmpeg", {"-nostdin", "-v", "error", "-i", raw, "-af",
+                                   "atempo=" + QString::number(speed / 100.), output});
+    }
+    if (provider.startsWith("qwen3-tts")) {
+        const auto raw = speed == 100 ? output : output + ".raw.wav";
+        QStringList args{"-I", audioDirectory(provider) + "/studio_audio.py",
+                         "speak", language, entry->argument, script.fileName(), raw};
+        // Only the 1.7B model follows a delivery direction; the 0.6B one turns
+        // it into erratic pitch, so it never receives one.
+        const auto direction = options["direction"].toString().trimmed().toUtf8();
+        if (provider == "qwen3-tts-1.7b" && !direction.isEmpty()) {
+            QFile note(output + ".direction.txt");
+            if (!note.open(QIODevice::WriteOnly | QIODevice::NewOnly) || note.write(direction) != direction.size()
+                || !note.flush()) return note.errorString();
+            args << note.fileName();
+        }
+        const auto error = exec.run(audioPython(provider), args);
         if (!error.isEmpty() || speed == 100) return error;
         return exec.run("ffmpeg", {"-nostdin", "-v", "error", "-i", raw, "-af",
                                    "atempo=" + QString::number(speed / 100.), output});
@@ -181,6 +217,21 @@ QString speak(const QString &provider, const QJsonObject &options, const QString
 }
 
 QStringList speechLanguages() { return languages.keys(); }
+
+QString narratorSampleSentence(const QString &language)
+{
+    static const QMap<QString, QString> sentences{
+        {"en-US", "Long ago, beyond the ash mountains, the clans gathered beneath one crown, and swore to stand together."},
+        {"pt-BR", "Há muito tempo, além das montanhas de cinza, os clãs se reuniram sob uma só coroa e juraram ficar unidos."},
+        {"es", "Hace mucho tiempo, más allá de las montañas de ceniza, los clanes se reunieron bajo una sola corona."},
+        {"it", "Molto tempo fa, oltre le montagne di cenere, i clan si riunirono sotto un'unica corona."}};
+    return sentences.value(language);
+}
+
+void resolveSample(QJsonObject &voice, const QString &document)
+{
+    if (voice.contains("sample")) voice["sample"] = resolve(document, voice["sample"].toString());
+}
 
 QVariantList narratorChoices(const QString &language)
 {
@@ -217,24 +268,105 @@ QJsonObject speakerSettings(const QJsonObject &doc, const QString &language, con
     return {};
 }
 
+namespace {
+const QRegularExpression &pauseMark()
+{
+    static const QRegularExpression mark("\\[\\s*pause\\s+([0-9]*\\.?[0-9]+)\\s*s?\\s*\\]",
+                                         QRegularExpression::CaseInsensitiveOption);
+    return mark;
+}
+}
+
+QList<SpeechPart> speechParts(const QString &text, QString *error)
+{
+    // Each part is spoken words followed by a silence. A part with no words
+    // is a pure silence, so a pause before the first words delays them.
+    QList<SpeechPart> parts;
+    auto words = [&](const QString &segment) {
+        if (!segment.trimmed().isEmpty()) parts.append(SpeechPart{segment.trimmed(), 0});
+    };
+    qsizetype from = 0;
+    for (auto it = pauseMark().globalMatch(text); it.hasNext();) {
+        const auto m = it.next();
+        const double seconds = m.captured(1).toDouble();
+        if (seconds > 10) {
+            if (error) *error = "Keep each pause at 10 seconds or less";
+            return {};
+        }
+        words(text.mid(from, m.capturedStart() - from));
+        if (parts.isEmpty()) parts.append(SpeechPart{});
+        parts.last().pauseAfter += seconds;
+        from = m.capturedEnd();
+    }
+    words(text.mid(from));
+    if (parts.isEmpty()) parts.append(SpeechPart{});
+    return parts;
+}
+
+QString withoutPauseMarks(const QString &text)
+{
+    return QString(text).replace(pauseMark(), " ").simplified();
+}
+
 QString synthesize(const QJsonObject &settings, const QString &text, const QString &file,
                    const Execution &exec, const Providers &providers)
 {
-    auto options = settings;
-    options["text"] = text;
-    return providers.execute(settings["provider"].toString(), Media::Text, Media::Speech, options, file, exec);
+    QString error;
+    const auto parts = speechParts(text, &error);
+    if (!error.isEmpty()) return error;
+    auto voice = [&](const QString &words, const QString &output) {
+        auto options = settings;
+        options["text"] = words;
+        return providers.execute(settings["provider"].toString(), Media::Text, Media::Speech, options, output, exec);
+    };
+    if (parts.size() == 1 && parts.first().pauseAfter == 0) return voice(parts.first().text, file);
+    // Voice each phrase, then join them at 48 kHz with the authored silences.
+    QStringList args{"-nostdin", "-v", "error"};
+    QString graph;
+    int inputs = 0;
+    for (int i = 0; i < parts.size(); ++i) {
+        if (!parts[i].text.isEmpty()) {
+            const auto phrase = file + QString(".part%1.wav").arg(i);
+            error = voice(parts[i].text, phrase);
+            if (!error.isEmpty()) return error;
+            args << "-i" << phrase;
+            // Trim the engine's own lead-in and tail so the written pause is the real gap.
+            graph += QString("[%1:a]aresample=48000,aformat=channel_layouts=mono,"
+                             "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.03,areverse,"
+                             "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.06,areverse[a%1];")
+                         .arg(inputs);
+            ++inputs;
+        }
+        if (parts[i].pauseAfter > 0) {
+            args << "-f" << "lavfi" << "-t" << QString::number(parts[i].pauseAfter, 'f', 3)
+                 << "-i" << "anullsrc=r=48000:cl=mono";
+            graph += QString("[%1:a]anull[a%1];").arg(inputs);
+            ++inputs;
+        }
+    }
+    if (!inputs) return "Nothing to speak";
+    for (int i = 0; i < inputs; ++i) graph += QString("[a%1]").arg(i);
+    graph += QString("concat=n=%1:v=0:a=1[out]").arg(inputs);
+    args << "-filter_complex" << graph << "-map" << "[out]" << file;
+    return exec.run("ffmpeg", args);
 }
 
 void registerSpeech(Providers &providers)
 {
     auto add = [&](const QString &id, const QString &title, const QString &tool, const QString &license) {
-        providers.add({id, title, Media::Text, Media::Speech, {tool}, id == "qwen3-tts" ? "Apple Silicon (MLX)" : "CPU", license,
+        providers.add({id, title, Media::Text, Media::Speech, {tool}, id.startsWith("qwen3-tts") ? "Apple Silicon (MLX)" : "CPU", license,
                        {{"languages", QJsonArray::fromStringList(languages.keys())}, {"speedDefault", 100},
                         {"speedMin", 70}, {"speedMax", 140}}},
                       [id](const QJsonObject &options, const QString &file, const Execution &exec) {
                           return speak(id, options, file, exec);
                       });
     };
+    if (audioInstalled("qwen3-tts-1.7b-base"))
+        add("qwen3-tts-1.7b-base", "Qwen3-TTS 1.7B Base Q8 (narrator sample)", audioPython("qwen3-tts-1.7b-base"),
+            "Apache-2.0 model, external runtime");
+    if (audioInstalled("qwen3-tts-1.7b"))
+        add("qwen3-tts-1.7b", "Qwen3-TTS 1.7B CustomVoice Q8 (delivery directions)", audioPython("qwen3-tts-1.7b"),
+            "Apache-2.0 model, external runtime");
     if (audioInstalled("qwen3-tts"))
         add("qwen3-tts", "Qwen3-TTS 0.6B CustomVoice Q4", audioPython("qwen3-tts"), "Apache-2.0 model, external runtime");
     if (kokoroInstalled()) add("kokoro-82m", "Kokoro 82M v1.0", python(), "Apache-2.0 model, external runtime");

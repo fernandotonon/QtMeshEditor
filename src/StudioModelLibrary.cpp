@@ -165,7 +165,7 @@ void StudioModelLibrary::next()
 
 void StudioModelLibrary::recordAction(const QString &action)
 {
-    static const QStringList actions{"subtitle.apply","recent.open","scene.edit","scene.conditioning","scene.frames"};
+    static const QStringList actions{"subtitle.apply","recent.open","scene.edit","scene.conditioning","scene.frames","narrator.sample"};
     if (actions.contains(action)) SentryReporter::addBreadcrumb("ui.action","studio."+action);
 }
 
@@ -200,6 +200,8 @@ QVariantList StudioModelLibrary::audioPacks() const
     constexpr bool mlx = false;
 #endif
     add("qwen3-tts", tr("Qwen3-TTS · Apple Silicon · 1.7 GB · Apache 2.0"), mlx);
+    add("qwen3-tts-1.7b", tr("Qwen3-TTS 1.7B · delivery directions · Apple Silicon · 3.1 GB · Apache 2.0"), mlx);
+    add("qwen3-tts-1.7b-base", tr("Qwen3-TTS 1.7B Base · narrator sample voice · Apple Silicon · 3.1 GB · Apache 2.0"), mlx);
     add("whisper", tr("Whisper Tiny · subtitles · 78 MB · MIT"));
     return packs;
 }

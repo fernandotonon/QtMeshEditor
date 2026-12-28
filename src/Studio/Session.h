@@ -54,7 +54,12 @@ public:
     Q_INVOKABLE QVariantList voices(const QString &language) const;
     Q_INVOKABLE QVariantMap narrator(const QString &language) const;
     Q_INVOKABLE void openSample(const QUrl &file) const;
-    Q_INVOKABLE void previewVoice(const QString &language, const QString &text, QString character = {});
+    Q_INVOKABLE void previewVoice(const QString &language, const QString &text, QString character = {},
+                                  QString direction = {});
+    // Records the language's narrator sample with the directed 1.7B voice and
+    // switches that language's narrator to the cloned "Narrator sample" voice.
+    Q_INVOKABLE void createNarratorSample(const QString &language, const QString &speaker, const QString &description);
+    Q_INVOKABLE QString narratorSampleText(const QString &language) const;
     Q_INVOKABLE void propose(const QUrl &model, QString language, QString target, int count);
     Q_INVOKABLE bool applyDraft();
     Q_INVOKABLE void cancel();
@@ -68,7 +73,8 @@ signals:
     void draftReady(QVariantList rows, QString language, QString target);
     void voiceReady(const QUrl &file);
 private:
-    void runJob(int index, QStringList languages, QString previewText = {}, QString character = {});
+    void runJob(int index, QStringList languages, QString previewText = {}, QString character = {},
+                QString direction = {});
     QJsonObject draftBase;
     QJsonArray proposal;
     StoryRequest draftRequest;

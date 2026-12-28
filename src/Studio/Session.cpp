@@ -244,7 +244,7 @@ void Session::openSample(const QUrl &file) const
         QDesktopServices::openUrl(file);
 }
 
-void Session::previewVoice(const QString &language, const QString &text, QString character)
+void Session::previewVoice(const QString &language, const QString &text, QString character, QString direction)
 {
     if (busy() || text.trimmed().isEmpty()) return;
     if (!samples) samples = std::make_unique<QTemporaryDir>();
@@ -252,19 +252,72 @@ void Session::previewVoice(const QString &language, const QString &text, QString
         notify("Cannot create preview folder");
         return;
     }
-    runJob(-1, {language}, text.trimmed(), character);
+    runJob(-1, {language}, text.trimmed(), character, direction.trimmed());
 }
 
 void Session::start(int index, QStringList languages) { runJob(index, languages); }
 
-void Session::runJob(int index, QStringList languages, QString previewText, QString character)
+QString Session::narratorSampleText(const QString &language) const { return narratorSampleSentence(language); }
+
+void Session::createNarratorSample(const QString &language, const QString &speaker, const QString &description)
+{
+    const auto sentence = narratorSampleSentence(language);
+    if (busy() || path.isEmpty() || sentence.isEmpty() || speaker.trimmed().isEmpty()) return;
+    if (!audioInstalled("qwen3-tts-1.7b")) {
+        notify("Install Qwen3-TTS 1.7B to create a narrator sample");
+        return;
+    }
+    const QDir folder(path + ".media/voices");
+    if (!QDir().mkpath(folder.absolutePath())) {
+        notify("Cannot create the voices folder");
+        return;
+    }
+    const auto file = folder.filePath(QString("narrator-%1-%2.wav").arg(language, uid()));
+    cancelled = false;
+    thread = QThread::create([this, language, speaker, description, sentence, file, renderer = renderer]() {
+        auto execution = worker([this] { return cancelled.load(); }, [this](const QString &text, double value) {
+            QMetaObject::invokeMethod(this, [this, text, value] {
+                if (!cancelled) notify(text, value);
+            }, Qt::QueuedConnection);
+        });
+        const QJsonObject voice{{"provider", "qwen3-tts-1.7b"}, {"voice", speaker}, {"language", language},
+                                {"speed", 100}, {"direction", description.trimmed()}};
+        const auto error = synthesize(voice, sentence, file, execution, localProviders(renderer));
+        QMetaObject::invokeMethod(this, [this, error, language, speaker, description, sentence, file] {
+            const bool aborted = cancelled;
+            stop();
+            if (aborted || !error.isEmpty()) {
+                notify(aborted ? "Cancelled" : error);
+                return;
+            }
+            auto tracks = document["tracks"].toObject();
+            auto narrators = tracks["narrators"].toObject();
+            auto narrator = narrators[language].toObject();
+            narrator["provider"] = "qwen3-tts-1.7b-base";
+            narrator["voice"] = "sample";
+            narrator["sample"] = QtMesh::reference(path, file);
+            narrator["sampleText"] = sentence;
+            narrator["sampleSpeaker"] = speaker;
+            narrator["sampleDirection"] = description.trimmed();
+            narrators[language] = narrator;
+            tracks["narrators"] = narrators;
+            edit("", 0, QJsonObject{{"tracks", tracks}});
+            notify("Narrator sample ready");
+            emit voiceReady(QUrl::fromLocalFile(file));
+        }, Qt::QueuedConnection);
+    });
+    thread->start();
+    notify("Recording narrator sample…");
+}
+
+void Session::runJob(int index, QStringList languages, QString previewText, QString character, QString direction)
 {
     if (busy() || path.isEmpty()) return;
     jobShot = index;
     cancelled = false;
     Request request{path, renderer, index, languages};
     const auto sample = previewText.isEmpty() ? QString() : samples->filePath(uid() + ".wav");
-    thread = QThread::create([this, request, sample, previewText, character, snapshot = document]() mutable {
+    thread = QThread::create([this, request, sample, previewText, character, direction, snapshot = document]() mutable {
         auto execution = worker([this] { return cancelled.load(); }, [this](const QString &text, double value) {
             QMetaObject::invokeMethod(this, [this, text, value] {
                 if (!cancelled) notify(text, value);
@@ -272,8 +325,12 @@ void Session::runJob(int index, QStringList languages, QString previewText, QStr
         });
         const auto providers = localProviders(request.renderer);
         const auto error = sample.isEmpty() ? produce(request, snapshot, execution, providers)
-            : synthesize(speakerSettings(snapshot, request.languages.first(), character),
-                         previewText, sample, execution, providers);
+            : [&] {
+                auto voice = speakerSettings(snapshot, request.languages.first(), character);
+                if (!voice.isEmpty() && !direction.isEmpty()) voice["direction"] = direction;
+                resolveSample(voice, request.document);
+                return synthesize(voice, previewText, sample, execution, providers);
+            }();
         QMetaObject::invokeMethod(this, [this, error, snapshot, sample] {
             const bool aborted = cancelled;
             stop();

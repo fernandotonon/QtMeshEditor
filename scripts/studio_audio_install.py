@@ -19,7 +19,7 @@ def sha(path):
 def install(key, destination):
     if sys.version_info[:2] != (3, 12):
         raise RuntimeError("Choose Python 3.12 to install local audio tools")
-    if key == "qwen3-tts" and (sys.platform != "darwin" or platform.machine() != "arm64"):
+    if key.startswith("qwen3-tts") and (sys.platform != "darwin" or platform.machine() != "arm64"):
         raise RuntimeError("The Qwen3-TTS MLX pack requires Apple Silicon")
     resources = Path(__file__).resolve().parent
     pack = json.loads((resources / "studio_audio_models.json").read_text())[key]

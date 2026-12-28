@@ -349,11 +349,13 @@ Rectangle {
         id: soundtrack
         property string field
         function pick(key) { field = key; open() }
-        title: field === "recording" ? qsTr("Recorded speech") : field === "effects" ? qsTr("Sound effects") : qsTr("Music")
+        title: field === "recording" ? qsTr("Recorded speech") : field === "sample" ? qsTr("Narrator sample")
+             : field === "effects" ? qsTr("Sound effects") : qsTr("Music")
         nameFilters: ["Audio (*.wav *.mp3 *.m4a *.aac *.flac *.ogg)"]
         onAccepted: {
             const file = root.session.reference(selectedFile)
             if (field === "recording") root.editLine({recording: file})
+            else if (field === "sample") root.editNarrator({sample: file, sampleText: ""})
             else root.editTracks({[field]: file})
         }
     }
@@ -1271,6 +1273,63 @@ Rectangle {
                         root.editNarrator({provider: choice.provider, voice: choice.voice})
                     }
                 }
+                ColumnLayout {
+                    id: narratorSample
+                    objectName: "studioNarratorSample"
+                    Layout.fillWidth: true
+                    visible: root.narrator.provider === "qwen3-tts-1.7b-base"
+                    readonly property bool canCreate: root.audioPacks.some(p => p.id === "qwen3-tts-1.7b" && p.installed)
+                    Caption {
+                        wrapMode: Text.Wrap
+                        text: root.narrator.sample
+                            ? qsTr("Every line is spoken in the voice of this sample: ") + root.narrator.sample
+                            : qsTr("Every line is spoken in the voice of one sample. Create one or use a recording.")
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        ThemedComboBox {
+                            id: sampleSpeaker
+                            Layout.fillWidth: true
+                            model: ["Ryan", "Aiden", "Eric", "Dylan", "Uncle_Fu", "Serena", "Vivian", "Ono_Anna", "Sohee"]
+                            Binding on currentIndex { value: Math.max(0, sampleSpeaker.model.indexOf(root.narrator.sampleSpeaker ?? "Ryan")); delayed: true }
+                        }
+                        ActionButton {
+                            text: qsTr("Play sample")
+                            enabled: !!root.narrator.sample && !!voicePlayer.item
+                            onClicked: voicePlayer.item.play(root.session.url(root.narrator.sample))
+                        }
+                    }
+                    Notes {
+                        id: sampleDirection
+                        text: root.narrator.sampleDirection ?? qsTr("Expressive epic fantasy narrator. Warm, deep and resonant, with natural, varied intonation and a sense of drama.")
+                        placeholderText: qsTr("Describe the narrator, e.g. warm, deep storyteller with varied intonation")
+                    }
+                    ActionButton {
+                        objectName: "studioCreateNarratorSample"
+                        Layout.fillWidth: true
+                        text: qsTr("Create sample")
+                        enabled: !root.session.busy && narratorSample.canCreate
+                        onClicked: {
+                            studioModels.recordAction("narrator.sample")
+                            root.session.createNarratorSample(root.language, sampleSpeaker.currentText, sampleDirection.text)
+                        }
+                    }
+                    Caption {
+                        visible: !narratorSample.canCreate
+                        wrapMode: Text.Wrap
+                        text: qsTr("Creating a sample needs the Qwen3-TTS 1.7B pack. You can still use your own recording.")
+                    }
+                    ActionButton {
+                        Layout.fillWidth: true
+                        text: qsTr("Use a recording…")
+                        onClicked: soundtrack.pick("sample")
+                    }
+                    Notes {
+                        text: root.narrator.sampleText ?? ""
+                        placeholderText: qsTr("Exact words spoken in the sample")
+                        onEditingFinished: root.editNarrator({sampleText: text})
+                    }
+                }
                 RowLayout {
                     Caption { text: qsTr("Speed %") }
                     SpinBox {
@@ -1286,6 +1345,20 @@ Rectangle {
                     placeholderText: qsTr("Narration")
                     onEditingFinished: editLine({narration:text})
                 }
+                Notes {
+                    id: direction
+                    objectName: "studioNarrationDirection"
+                    text: root.line.direction ?? ""
+                    placeholderText: qsTr("Delivery, e.g. slow and grave, low voice, a heavy pause before the last words")
+                    onEditingFinished: root.editLine({direction:text})
+                }
+                Caption {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: root.narrator.provider === "qwen3-tts-1.7b"
+                        ? qsTr("Add [pause 0.6] in the narration for a silence of that many seconds.")
+                        : qsTr("Add [pause 0.6] in the narration for a silence of that many seconds. Delivery directions need the Qwen3-TTS 1.7B voices.")
+                }
                 ActionButton {
                     objectName: "studioVoicePreview"
                     Layout.fillWidth: true
@@ -1294,7 +1367,7 @@ Rectangle {
                     onClicked: {
                         if (voicePlayer.item?.playing) { voicePlayer.item.stop(); return }
                         if (player.item?.playing) player.item.toggle()
-                        session.previewVoice(language, narration.text)
+                        session.previewVoice(language, narration.text, "", direction.text)
                     }
                 }
                 Caption {
@@ -1337,12 +1410,18 @@ Rectangle {
                     placeholderText: qsTr("Spoken after narration")
                     onEditingFinished: root.editLine({dialogue:text})
                 }
+                Notes {
+                    id: dialogueDirection
+                    text: root.line.dialogueDirection ?? ""
+                    placeholderText: qsTr("Dialogue delivery, e.g. gruff and impatient")
+                    onEditingFinished: root.editLine({dialogueDirection:text})
+                }
                 ActionButton {
                     text: qsTr("Preview dialogue")
                     enabled: !!dialogue.text.trim()
                     onClicked: {
                         if (player.item?.playing) player.item.toggle()
-                        session.previewVoice(language, dialogue.text, line.speaker ?? "")
+                        session.previewVoice(language, dialogue.text, line.speaker ?? "", dialogueDirection.text)
                     }
                 }
                 RowLayout {
