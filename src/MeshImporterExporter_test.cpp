@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 #include <cstring>
+#include <QBuffer>
+#include <QImage>
+#include "EmbeddedTextureCache.h"
 #include <gmock/gmock.h>
 #include <OgreSceneNode.h>
 #include <OgreSkeleton.h>
@@ -1095,6 +1098,42 @@ QString mrTextureUri(const QJsonObject& gltf)
     return gltf["images"].toArray().at(img).toObject()["uri"].toString();
 }
 } // namespace
+
+
+// Embedded textures are exported from the bytes stashed at import, not from the
+// (possibly unusable) GPU texture; other names keep the disk/GPU path.
+TEST_F(SceneSaveLoadTest, ExportTexturesWritesEmbeddedTextureFromCache) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const std::string embedded = "qtmesh_embedded_cachetest_0";
+    const std::string plain = "cachetest_plain.png";
+    makeSolidTexture(embedded, 255, 0, 0);   // GPU copy: red
+    makeSolidTexture(plain, 255, 0, 0);
+    QImage green(2, 2, QImage::Format_RGBA8888);
+    green.fill(QColor(0, 255, 0));
+    QByteArray png;
+    QBuffer buf(&png);
+    buf.open(QIODevice::WriteOnly);
+    green.save(&buf, "PNG");
+    const std::vector<uint8_t> bytes(png.begin(), png.end());
+    EmbeddedTextureCache::store(embedded, bytes);
+    EmbeddedTextureCache::store(plain, bytes);   // stale-cache stand-in for a file texture
+
+    auto mat = Ogre::MaterialManager::getSingleton().create(
+        "cachetest_mat", Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
+    auto* pass = mat->getTechnique(0)->getPass(0);
+    pass->createTextureUnitState(embedded);
+    pass->createTextureUnitState(plain);
+    MeshImporterExporter::exportTexturesForTesting(mat, QFileInfo(tmp.path() + "/m.glb"));
+
+    const QImage outEmbedded(tmp.path() + "/qtmesh_embedded_cachetest_0.png");
+    ASSERT_FALSE(outEmbedded.isNull());
+    EXPECT_EQ(outEmbedded.pixelColor(0, 0).green(), 255);   // from the cache
+    const QImage outPlain(tmp.path() + "/cachetest_plain.png");
+    ASSERT_FALSE(outPlain.isNull());
+    EXPECT_EQ(outPlain.pixelColor(0, 0).red(), 255);        // GPU path, cache ignored
+    Ogre::MaterialManager::getSingleton().remove("cachetest_mat");
+}
 
 TEST_F(SceneSaveLoadTest, PackedMetallicRoughnessWinsTheGltfMrTexture) {
     QTemporaryDir tmp;

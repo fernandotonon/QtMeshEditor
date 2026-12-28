@@ -49,6 +49,7 @@ private:
 
 public:
     static void configureCameraForTesting(const Ogre::Entity *en) { configureCamera(en); }
+    static void exportTexturesForTesting(const Ogre::MaterialPtr &m, const QFileInfo &f) { exportTextures(m, f); }
     static QString exportTextureName(const QString& originalName);
     /// Last import failure reason set by an importer that produces an actionable
     /// message (currently .dna). MCP/CLI read it because the Ogre log is

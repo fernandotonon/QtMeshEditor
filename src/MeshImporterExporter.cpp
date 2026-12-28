@@ -341,7 +341,9 @@ void saveTextureAsImage(const Ogre::TexturePtr& tex, const QFileInfo& file)
 // Returns false when nothing was stashed for `name` or it could not be written.
 bool writeEmbeddedTexture(const std::string& name, const QFileInfo& file)
 {
-    if (name.empty())
+    // Only for textures that exist solely as import-time embeds. A texture loaded from a
+    // file (or painted over one) keeps its disk/GPU path: its cache entry can be stale.
+    if (name.rfind("qtmesh_embedded_", 0) != 0)
         return false;
     const std::vector<uint8_t> bytes = EmbeddedTextureCache::retrieve(name);
     if (bytes.empty())
