@@ -51,6 +51,16 @@ public:
     static void configureCameraForTesting(const Ogre::Entity *en) { configureCamera(en); }
     static void exportTexturesForTesting(const Ogre::MaterialPtr &m, const QFileInfo &f) { exportTextures(m, f); }
     static QString exportTextureName(const QString& originalName);
+    /// Per-model export memory (kept on the scene node, so it is per model and per
+    /// session): the file a model was imported from, and the last file it was exported to.
+    static void rememberSourcePath(Ogre::SceneNode* node, const QString& path);
+    static void rememberExportPath(const Ogre::SceneNode* node, const QString& path);
+    /// Where the export dialog should start for `node`: its last export, else the file it
+    /// was imported from. Empty when neither is known or the folder no longer exists.
+    static QString suggestedExportPath(const Ogre::SceneNode* node);
+    /// The export-dialog filter label for a file path's extension ("glTF 2.0 Binary (*.glb)"
+    /// for "x.glb"), or empty when the format cannot be exported.
+    static QString exportFilterForPath(const QString& path);
     /// Last import failure reason set by an importer that produces an actionable
     /// message (currently .dna). MCP/CLI read it because the Ogre log is
     /// suppressed outside --verbose. Empty when the last import succeeded.
