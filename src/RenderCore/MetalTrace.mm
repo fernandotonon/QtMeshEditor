@@ -59,7 +59,7 @@ public:
                 const bool refit=compatible && !unchanged && refits<32;
                 if (!unchanged) points=upload(s.vertices);
                 auto attrib=upload(s.normalsUV), triangles=upload(s.triangles);
-                auto surfaces=upload(s.surfaces), lights=upload(s.lights);
+                auto surfaces=upload(s.surfaces), lights=upload(s.lights), volume=upload(volumeBuffer(s));
                 // Texture atlas is append-only for the lifetime of one scene.
                 if (!texels || textureCount!=s.texels.size()) {
                     texels=upload(s.texels);
@@ -67,7 +67,7 @@ public:
                 }
                 if (!environment) environment=upload(s.environment);
                 auto pixels=[device newBufferWithLength:count*sizeof(Pixel) options:MTLResourceStorageModeShared];
-                if (!points || !attrib || !triangles || !surfaces || !lights || !texels || !environment || !pixels)
+                if (!points || !attrib || !triangles || !surfaces || !lights || !texels || !environment || !pixels || !volume)
                     return Status::Unavailable;
                 auto geom=[MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
                 geom.vertexBuffer=points;
@@ -118,6 +118,7 @@ public:
                         [enc setBuffer:environment offset:0 atIndex:7];
                         [enc setBuffer:pixels offset:0 atIndex:8];
                         [enc setBuffer:points offset:0 atIndex:9];
+                        [enc setBuffer:volume offset:0 atIndex:10];
                         [enc dispatchThreads:MTLSizeMake(dims.x,std::min(rows,dims.y-y),1)
                           threadsPerThreadgroup:MTLSizeMake(8,8,1)];
                         [enc endEncoding];

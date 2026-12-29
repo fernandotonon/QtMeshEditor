@@ -1056,6 +1056,7 @@ jobs:
             -DENABLE_DRACO=ON \
             -DENABLE_OPENRIGLOGIC=ON \
             -DENABLE_AUTO_UPDATER=OFF \
+            -DQTMESH_ENABLE_VULKAN_TRACE=ON \
             -DASSIMP_DIR=/usr/local/lib/cmake/assimp-${{ env.ASSIMP_DIR_VERSION }} \
             -DASSIMP_INCLUDE_DIR=/usr/local/include/assimp \
             -DQt6_DIR=/home/runner/work/QtMeshEditor/Qt/${{ env.QT_VERSION }}/${{ matrix.qt_dir }}/lib/cmake/Qt6 \

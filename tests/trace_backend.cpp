@@ -6,7 +6,7 @@
 
 int main(int argc,char **argv) {
     using namespace RenderCore;
-    static_assert(sizeof(Camera)==128 && sizeof(Surface)==96 && sizeof(Pixel)==32);
+    static_assert(sizeof(Camera)==128 && sizeof(Surface)==96 && sizeof(Pixel)==48);
     std::string reason;
     assert(!openBackend("cpu",reason) && reason.empty());
     assert(!openBackend("unknown",reason) && !reason.empty());

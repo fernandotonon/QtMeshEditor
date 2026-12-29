@@ -197,6 +197,89 @@ TEST(StudioSpeech, ChoosesVoicePerLanguageAndRejectsInvalidOptions)
     EXPECT_EQ(calls, 1);
 }
 
+TEST(StudioSpeech, PauseMarksSplitTheLineAndNeverReachSubtitles)
+{
+    auto parts = speechParts("Rukhar had a choice. [pause 0.8] Run, [PAUSE 0.35s] or defend the forge.");
+    ASSERT_EQ(parts.size(), 3);
+    EXPECT_EQ(parts[0].text, "Rukhar had a choice.");
+    EXPECT_DOUBLE_EQ(parts[0].pauseAfter, .8);
+    EXPECT_EQ(parts[1].text, "Run,");
+    EXPECT_DOUBLE_EQ(parts[1].pauseAfter, .35);
+    EXPECT_EQ(parts[2].text, "or defend the forge.");
+    EXPECT_DOUBLE_EQ(parts[2].pauseAfter, 0);
+    // A leading pause delays the first words; repeated marks add up.
+    parts = speechParts("[pause 1] [pause .5] Then the furnace roared.");
+    ASSERT_EQ(parts.size(), 2);
+    EXPECT_TRUE(parts[0].text.isEmpty());
+    EXPECT_DOUBLE_EQ(parts[0].pauseAfter, 1.5);
+    EXPECT_EQ(parts[1].text, "Then the furnace roared.");
+    EXPECT_EQ(speechParts("Plain line.").size(), 1);
+    QString error;
+    EXPECT_TRUE(speechParts("Too long [pause 12] wait", &error).isEmpty());
+    EXPECT_FALSE(error.isEmpty());
+    EXPECT_EQ(withoutPauseMarks("Run, [pause 0.3] or defend  the forge."), "Run, or defend the forge.");
+}
+
+TEST(StudioSpeech, PausedLineIsVoicedPerPhraseAndJoinedWithSilence)
+{
+    QTemporaryDir dir;
+    const auto file = dir.filePath("line.wav");
+    QStringList spoken, joined;
+    auto execution = worker([] { return false; }, [](const QString &, double) {});
+    execution.run = [&](const QString &program, const QStringList &args) {
+        if (program == "espeak-ng") {
+            QFile script(args.value(args.indexOf("-f") + 1));
+            if (script.open(QIODevice::ReadOnly)) spoken << QString::fromUtf8(script.readAll());
+        } else if (program == "ffmpeg") {
+            joined = args;
+        }
+        return QString();
+    };
+    const QJsonObject voice{{"provider", "espeak-ng"}, {"voice", "en-us"}, {"speed", 100}, {"language", "en-US"},
+                            {"direction", "Grave"}};
+    ASSERT_TRUE(synthesize(voice, "A choice. [pause 0.75] Run.", file, execution, localProviders({})).isEmpty());
+    EXPECT_EQ(spoken, (QStringList{"A choice.", "Run."}));
+    ASSERT_FALSE(joined.isEmpty());
+    EXPECT_EQ(joined.last(), file);
+    EXPECT_TRUE(joined.contains("0.750"));
+    EXPECT_TRUE(joined.contains("anullsrc=r=48000:cl=mono"));
+    EXPECT_TRUE(joined.join(' ').contains("concat=n=3:v=0:a=1"));
+}
+
+TEST(StudioSpeech, SpeaksEveryLanguageOfTheGameAndNeverOffersQwenForPolishOrTurkish)
+{
+    const auto list = speechLanguages();
+    for (const auto *language : {"en-US", "pt-BR", "de", "ru", "fr", "pl", "tr", "es", "it"})
+        EXPECT_TRUE(list.contains(language)) << language;
+    for (const auto *language : {"pl", "tr"})
+        for (const auto &choice : narratorChoices(language))
+            EXPECT_FALSE(choice.toMap()["provider"].toString().startsWith("qwen")) << language;
+    for (const auto *language : {"de", "fr", "ru"}) {
+        EXPECT_FALSE(narratorSampleSentence(language).isEmpty()) << language;
+        EXPECT_FALSE(narratorChoices(language).isEmpty()) << language; // eSpeak NG at least
+    }
+}
+
+TEST(StudioSpeech, NarratorSampleIsResolvedFromTheProjectAndRequiresItsTranscript)
+{
+    QTemporaryDir dir;
+    const auto document = dir.filePath("film.qtstudio");
+    ASSERT_TRUE(QDir(dir.path()).mkpath("film.qtstudio.media/voices"));
+    QFile sample(dir.filePath("film.qtstudio.media/voices/narrator.wav"));
+    ASSERT_TRUE(sample.open(QIODevice::WriteOnly));
+    sample.write("RIFF");
+    sample.close();
+    QJsonObject voice{{"provider", "qwen3-tts-1.7b-base"}, {"voice", "sample"}, {"language", "en-US"},
+                      {"sample", "film.qtstudio.media/voices/narrator.wav"}, {"sampleText", "Long ago."}};
+    resolveSample(voice, document);
+    EXPECT_EQ(QFileInfo(voice["sample"].toString()).canonicalFilePath(), QFileInfo(sample).canonicalFilePath());
+    QJsonObject plain{{"provider", "espeak-ng"}};
+    resolveSample(plain, document);
+    EXPECT_FALSE(plain.contains("sample"));
+    EXPECT_FALSE(narratorSampleSentence("en-US").isEmpty());
+    EXPECT_FALSE(narratorSampleSentence("pt-BR").isEmpty());
+}
+
 TEST(StudioSpeech, KeepsLanguagePreferencesAcrossUndoAndReopen)
 {
     QTemporaryDir tmp;
@@ -286,14 +369,22 @@ TEST(StudioVideo, WanPresetsIncludeDetailAndOptionalAnchor)
     QJsonObject options{{"source", "frame.png"}, {"seconds", 1},
         {"settings", QJsonObject{{"width", 1920}, {"height", 1080}}}};
     auto params = videoParameters(wan, options);
-    EXPECT_EQ(params["width"].toInt(), 640);
-    EXPECT_EQ(params["steps"].toInt(), 20);
+    EXPECT_EQ(params["width"].toInt(), 832);
+    EXPECT_EQ(params["steps"].toInt(), 36);
+    const auto defaultArgs = videoArguments(wan, options, "clip.avi");
+    ASSERT_TRUE(defaultArgs.contains("-n"));
+    EXPECT_TRUE(defaultArgs.value(defaultArgs.indexOf("-n")+1).contains("blurry"));
+    options["generation"] = QJsonObject{{"avoidArtifacts", false}};
+    EXPECT_FALSE(videoArguments(wan, options, "clip.avi").contains("-n"));
+    options["negativePrompt"] = "custom exclusion";
+    EXPECT_EQ(videoParameters(wan, options)["negativePrompt"].toString(), "custom exclusion");
+    options.remove("negativePrompt");
     options["generation"] = QJsonObject{{"size", 832}};
     params = videoParameters(wan, options);
     EXPECT_EQ(params["tileSize"].toString(), "448x272");
     EXPECT_EQ(params["width"].toInt(), 832);
     EXPECT_EQ(params["height"].toInt(), 480);
-    EXPECT_EQ(params["steps"].toInt(), 24);
+    EXPECT_EQ(params["steps"].toInt(), 36);
     EXPECT_FALSE(videoArguments(wan, options, "clip.avi").contains("--end-img"));
     options["generation"] = QJsonObject{{"anchor", true}, {"large", false}};
     EXPECT_EQ(videoParameters(wan, options)["width"].toInt(), 384);
@@ -310,6 +401,25 @@ TEST(StudioVideo, WanPresetsIncludeDetailAndOptionalAnchor)
     EXPECT_EQ(args.value(args.indexOf("--steps")+1), "28");
     options.remove("source");
     EXPECT_FALSE(videoArguments(wan, options, "clip.avi").contains("--end-img"));
+}
+
+TEST(StudioVideo, DownloadManifestsArePinnedAndComplete)
+{
+    for (const auto &profile : videoModels()) {
+        ASSERT_FALSE(profile.weights.isEmpty());
+        QSet<QString> files;
+        for (const auto &weight : profile.weights) {
+            EXPECT_GT(weight.bytes, 0);
+            EXPECT_EQ(weight.sha256.size(), 64);
+            EXPECT_EQ(QByteArray::fromHex(weight.sha256.toLatin1()).toHex(), weight.sha256.toLatin1());
+            EXPECT_TRUE(weight.url.startsWith("https://huggingface.co/"));
+            EXPECT_EQ(weight.url.section("/resolve/", 1).section('/', 0, 0).size(), 40);
+            EXPECT_TRUE(weight.url.endsWith("/" + weight.filename));
+            EXPECT_EQ(QFileInfo(weight.filename).fileName(), weight.filename);
+            EXPECT_FALSE(files.contains(weight.filename));
+            files.insert(weight.filename);
+        }
+    }
 }
 
 TEST(StudioVideo, CompatibleProfilesAndFrameCounts)

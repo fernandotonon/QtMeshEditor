@@ -254,7 +254,7 @@ QString localize(const QJsonObject &doc, const QString &document, const QDir &fo
         const auto narration = line["narration"].toString().trimmed();
         const auto dialogue = line["dialogue"].toString().trimmed();
         auto text = line["subtitle"].toString().trimmed();
-        if (text.isEmpty()) text = (narration + " " + dialogue).trimmed();
+        if (text.isEmpty()) text = withoutPauseMarks(narration + " " + dialogue);
         if (!text.isEmpty() && tracks["subtitles"].toBool())
             subtitles += QString::number(++cue) + "\n" + cueTime(time) + " --> " + cueTime(time + seconds)
                        + "\n" + text.replace('\r', ' ').replace('\n', ' ') + "\n\n";
@@ -283,22 +283,53 @@ QString localize(const QJsonObject &doc, const QString &document, const QDir &fo
                 auto input = recording;
                 if (recording.isEmpty()) {
                     const auto speaker = part ? line["speaker"].toString() : QString();
-                    const auto voice = speakerSettings(doc, language, speaker);
+                    auto voice = speakerSettings(doc, language, speaker);
+                    const auto direction = line[part ? "dialogueDirection" : "direction"].toString().trimmed();
+                    if (!voice.isEmpty() && !direction.isEmpty()) voice["direction"] = direction;
+
                     if (voice.isEmpty()) return QString("Unknown speaker in shot %1").arg(index);
                     exec.progress(QString("%1 • %2 %3").arg(language, part ? "Dialogue" : "Narration").arg(index));
                     input = stem + ".wav";
-                    const auto error = synthesize(voice, script, input, exec, providers);
+                    auto spoken = voice;
+                    resolveSample(spoken, document);
+                    const auto error = synthesize(spoken, script, input, exec, providers);
                     if (!error.isEmpty()) return error;
                     speakers.append(QJsonObject{{"shot", shot["id"]}, {"speaker", speaker}, {"voice", voice}});
                     if (part && !narration.isEmpty()) samples.append(QByteArray(24000, '\0'));
                 } else if (!QFileInfo(input).isFile()) {
                     return QString("Missing recording in shot %1").arg(index);
                 }
+                // Decode past the longest overrun that may be fitted, so a longer line
+                // is still measured whole and rejected instead of silently cut.
                 const auto error = ffmpeg(exec, {"-protocol_whitelist", "file", "-i", input, "-t",
-                    QString::number(seconds + 1), "-ac", "1", "-ar", "48000", "-f", "s16le", stem + ".pcm"});
+                    QString::number(seconds * 1.15 + 1, 'f', 3), "-ac", "1", "-ar", "48000", "-f", "s16le",
+                    stem + ".pcm"});
                 if (!error.isEmpty()) return error;
                 QFile pcm(stem + ".pcm");
                 if (!pcm.open(QIODevice::ReadOnly)) return pcm.errorString();
+                const qint64 room = qint64(seconds) * 96000 - samples.size();
+                if (pcm.size() > room && room > 0 && pcm.size() <= room * 115 / 100) {
+                    // Expressive voices vary in length from take to take. A small
+                    // overrun is tempo-fitted (pitch kept) instead of failing.
+                    // Aim slightly short of the room (at most 0.1 s, never more than a tenth of it).
+                    const qint64 margin = std::min<qint64>(9600, room / 10) & ~qint64(1);
+                    const double tempo = double(pcm.size()) / double(room - margin);
+                    exec.progress(QString("%1 • fitting line %2 to the shot (%3% faster)")
+                                  .arg(language).arg(index).arg(qRound((tempo - 1) * 100)));
+                    pcm.close();
+                    const auto fitted = stem + "-fit.pcm";
+                    const auto error = ffmpeg(exec, {"-f", "s16le", "-ar", "48000", "-ac", "1", "-i", stem + ".pcm",
+                        "-af", "atempo=" + QString::number(tempo, 'f', 4), "-f", "s16le", "-ar", "48000", "-ac", "1", fitted});
+                    if (!error.isEmpty()) return error;
+                    pcm.setFileName(fitted);
+                    if (!pcm.open(QIODevice::ReadOnly)) return pcm.errorString();
+                    // The tempo filter may pad a few milliseconds; that tail is silence.
+                    if (pcm.size() > room && pcm.size() <= room + margin + 9600) {
+                        samples += pcm.read(room & ~qint64(1));
+                        if (!recording.isEmpty()) break;
+                        continue;
+                    }
+                }
                 if (pcm.size() + samples.size() > seconds * 96000)
                     return QString("%1 speech exceeds shot %2. Shorten the line or extend the shot.").arg(language).arg(index);
                 samples += pcm.readAll();
@@ -507,7 +538,8 @@ QString generate(const Request &request, QJsonObject &doc, int index, const Exec
         {"thumbnail", reference(request.document, thumbnail)},
         {"source", textOnly ? QJsonValue("") : shot["source"]},
         {"motion", choice.isEmpty() ? shot["motion"] : QJsonValue("Generated")},
-        {"generation", provenance}, {"negativePrompt", shot["negativePrompt"]},
+        {"generation", provenance},
+        {"negativePrompt", provenance.value("negativePrompt").toString(shot["negativePrompt"].toString())},
         {"provider", provider}, {"renderer", renderer}, {"canvas", shot["canvas"]}, {"prompt", shot["prompt"]}, {"camera", shot["camera"]},
         {"trim", shot["trim"]}, {"settings", doc["settings"]}, {"seconds", shot["seconds"]},
         {"sourceModified", file.lastModified().toUTC().toString(Qt::ISODate)}, {"created", timestamp()}});

@@ -342,7 +342,7 @@ TEST(CinematicScene, TraceBackendSelection)
 
 TEST(CinematicScene, LookRejectsUnsupportedOrUnboundedControls)
 {
-    for (const auto &bad : {QJsonObject{{"curve","unknown"}}, QJsonObject{{"traceBackend","invalid"}}, QJsonObject{{"fog",-1}},
+    for (const auto &bad : {QJsonObject{{"curve","unknown"}}, QJsonObject{{"traceBackend","invalid"}}, QJsonObject{{"traceDenoise","svgf"}}, QJsonObject{{"fog",-1}},
                             QJsonObject{{"contrast",1.51}}, QJsonObject{{"bounce",3.1}}, QJsonObject{{"reflections",-1}},
                             QJsonObject{{"shutter",1.01}}, QJsonObject{{"environment","not-local.hdr"}},
                             QJsonObject{{"keyDirection",QJsonArray{0,0,0}}}}) {
@@ -377,6 +377,36 @@ TEST(CinematicScene, BloomSpreadsHighlightsAndPreservesAlpha)
     EXPECT_GT(image.pixelColor(56,48).red(),0);
     EXPECT_EQ(image.pixelColor(0,0).red(),0);
     EXPECT_EQ(image.pixelColor(56,48).alpha(),255);
+}
+
+TEST(CinematicScene, SpriteLayerSurvivesAPathTracedFrame)
+{
+    // Ogre frames with and without an additive spark and an alpha smoke puff.
+    QImage without(8,4,QImage::Format_RGBA32FPx4);
+    without.fill(QColor::fromRgbF(.2f,.2f,.2f,1));
+    QImage with=without;
+    with.setPixelColor(1,1,QColor::fromRgbF(.9f,.5f,.2f,1));
+    with.setPixelColor(5,2,QColor::fromRgbF(.15f,.15f,.15f,1));
+    const auto layer=Cinematic::Look::spriteLayer(with,without);
+    ASSERT_FALSE(layer.isNull());
+    // The tracer replaced every pixel with its own shading.
+    QImage traced(8,4,QImage::Format_RGBA32FPx4);
+    traced.fill(QColor::fromRgbF(.05f,.1f,.3f,1));
+    Cinematic::Look::addSprites(traced,layer);
+    const auto spark=traced.pixelColor(1,1), smoke=traced.pixelColor(5,2), plain=traced.pixelColor(3,3);
+    EXPECT_NEAR(spark.redF(),.75f,1e-3);
+    EXPECT_NEAR(spark.greenF(),.4f,1e-3);
+    EXPECT_NEAR(smoke.blueF(),.25f,1e-3);
+    EXPECT_NEAR(plain.blueF(),.3f,1e-4);
+    EXPECT_FLOAT_EQ(plain.alphaF(),1.f);
+    // Darkening never goes below zero.
+    QImage black(8,4,QImage::Format_RGBA32FPx4);
+    black.fill(Qt::black);
+    Cinematic::Look::addSprites(black,layer);
+    EXPECT_FLOAT_EQ(black.pixelColor(5,2).redF(),0.f);
+    // Mismatched frames give no layer and change nothing.
+    EXPECT_TRUE(Cinematic::Look::spriteLayer(with,without.copy(0,0,4,4)).isNull());
+    EXPECT_TRUE(Cinematic::Look::spriteLayer(with.convertToFormat(QImage::Format_RGBA8888),without).isNull());
 }
 
 TEST(CinematicScene, FloatingPointHighlightsSurviveNegativeExposure)

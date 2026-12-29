@@ -128,6 +128,34 @@ struct Look {
         return soft;
     }
 
+    // Sprite layer of two float frames of one view: the frame with sprites
+    // minus the same frame without them. Additive sprites give positive RGB,
+    // alpha-blended smoke may darken. Empty when the frames do not match.
+    static QImage spriteLayer(const QImage &with, const QImage &without)
+    {
+        if (with.format()!=QImage::Format_RGBA32FPx4 || without.format()!=with.format()
+            || with.size()!=without.size()) return {};
+        QImage layer=with;
+        for (int y=0;y<layer.height();++y) {
+            auto *d=reinterpret_cast<float *>(layer.scanLine(y));
+            const auto *b=reinterpret_cast<const float *>(without.constScanLine(y));
+            for (int x=0;x<layer.width()*4;++x) d[x]-=b[x];
+        }
+        return layer;
+    }
+
+    // Adds a sprite layer's RGB over a float frame, never below zero. Alpha is kept.
+    static void addSprites(QImage &frame, const QImage &layer)
+    {
+        if (layer.isNull() || layer.size()!=frame.size() || frame.format()!=QImage::Format_RGBA32FPx4) return;
+        for (int y=0;y<frame.height();++y) {
+            auto *d=reinterpret_cast<float *>(frame.scanLine(y));
+            const auto *o=reinterpret_cast<const float *>(layer.constScanLine(y));
+            for (int x=0;x<frame.width();++x)
+                for (int c=0;c<3;++c) d[x*4+c]=std::max(0.f,d[x*4+c]+o[x*4+c]);
+        }
+    }
+
     static void decode(QImage &frame)
     {
         // The GL material path writes display-referred RGB, even to float targets.

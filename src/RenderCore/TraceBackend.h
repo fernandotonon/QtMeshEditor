@@ -19,9 +19,9 @@ struct Lamp { Float4 colorRange, positionConstant, directionLinear, attenuation;
 struct Camera {
     Float4 originNear, forwardFar, rightPixel, up, sky;
     UInt4 sizeSamplesDepth, modeLightsRowCube;
-    Float4 medium;
+    Float4 medium;  // x: uniform density, y: solid scatter steps, z: medium bounces, w: unused
 };
-struct Pixel { Float4 colorDistance, normalSurface; };
+struct Pixel { Float4 colorDistance, normalSurface, albedo; };  // albedo: first-hit base colour, denoiser guide
 struct Scene {
     std::vector<Float4> vertices, normalsUV;
     std::vector<UInt4> triangles;
@@ -29,7 +29,14 @@ struct Scene {
     std::vector<Lamp> lights;
     std::vector<uint32_t> texels;
     std::vector<Float4> environment;
+    std::vector<Float4> volume;  // VolumeGrid::pack(): 3-element header, then densities
 };
+// The grid buffer a backend uploads: a scene without a grid still gets a zeroed
+// header (scale 0 = no grid), never an uninitialised minimum-size buffer.
+inline const std::vector<Float4> &volumeBuffer(const Scene &s) {
+    static const std::vector<Float4> none(3,Float4{0,0,0,0});
+    return s.volume.size()>=3 ? s.volume : none;
+}
 enum class Status { Success, Cancelled, Unavailable };
 struct Backend {
     virtual ~Backend() = default;

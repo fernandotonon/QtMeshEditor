@@ -107,7 +107,7 @@ public:
             VK_KHR_RAY_QUERY_EXTENSION_NAME,VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
         for (auto &physical:instance.enumeratePhysicalDevices()) {
             auto props=physical.getProperties();
-            if (props.apiVersion<VK_API_VERSION_1_2 || props.limits.maxPerStageDescriptorStorageBuffers<8) continue;
+            if (props.apiVersion<VK_API_VERSION_1_2 || props.limits.maxPerStageDescriptorStorageBuffers<9) continue;
             auto extensions=physical.enumerateDeviceExtensionProperties();
             bool supported=true;
             for (auto ext:required)
@@ -143,7 +143,7 @@ public:
         }
         if (!*device) throw std::runtime_error("Vulkan ray queries unavailable");
         std::vector<vk::DescriptorSetLayoutBinding> bindings;
-        for (unsigned i=1;i<=9;++i)
+        for (unsigned i=1;i<=10;++i)
             bindings.emplace_back(i,i==1?Descriptor::eAccelerationStructureKHR:Descriptor::eStorageBuffer,1,vk::ShaderStageFlagBits::eCompute);
         layout=R::DescriptorSetLayout(device,vk::DescriptorSetLayoutCreateInfo({},bindings));
         vk::PushConstantRange range(vk::ShaderStageFlagBits::eCompute,0,sizeof(Camera));
@@ -177,8 +177,9 @@ public:
         geometry.geometry.instances.data.deviceAddress=instances.address;
         auto scene=build(AS::eTopLevel,geometry,1);
         Buffer buffers[]={upload(s.normalsUV),upload(s.triangles),upload(s.surfaces),upload(s.lights),
-                          upload(s.texels),upload(s.environment),allocate(count*sizeof(Pixel),Usage::eStorageBuffer,true),std::move(points)};
-        vk::DescriptorPoolSize sizes[]={{Descriptor::eStorageBuffer,8},{Descriptor::eAccelerationStructureKHR,1}};
+                          upload(s.texels),upload(s.environment),allocate(count*sizeof(Pixel),Usage::eStorageBuffer,true),std::move(points),
+                          upload(volumeBuffer(s))};
+        vk::DescriptorPoolSize sizes[]={{Descriptor::eStorageBuffer,9},{Descriptor::eAccelerationStructureKHR,1}};
         R::DescriptorPool descriptors(device,vk::DescriptorPoolCreateInfo(vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet,1,sizes));
         auto sets=device.allocateDescriptorSets(vk::DescriptorSetAllocateInfo(*descriptors,*layout));
         auto set=*sets.front();
@@ -186,7 +187,7 @@ public:
         vk::WriteDescriptorSet write(set,1,0,1,Descriptor::eAccelerationStructureKHR);
         write.pNext=&as;
         device.updateDescriptorSets(write,{});
-        for (unsigned i=0;i<8;++i) {
+        for (unsigned i=0;i<9;++i) {
             vk::DescriptorBufferInfo data(*buffers[i].buffer,0,buffers[i].size);
             device.updateDescriptorSets(vk::WriteDescriptorSet(set,i+2,0,1,Descriptor::eStorageBuffer,nullptr,&data),{});
         }
