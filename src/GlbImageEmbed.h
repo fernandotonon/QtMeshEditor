@@ -20,6 +20,9 @@ namespace GlbImageEmbed {
 struct Result {
     bool ok = false;          // file parsed and (if anything changed) rewritten
     int embedded = 0;         // images moved into the BIN chunk
+    QStringList embeddedFiles; // absolute paths of the files that were embedded
+                               // (only filled once the .glb was rewritten); the
+                               // caller decides whether they may be deleted
     QStringList missing;      // uris whose file could not be read (kept as uri)
     QStringList unsupported;  // not PNG/JPEG and not readable to re-encode
                               // as PNG (e.g. HDR): kept as uri
