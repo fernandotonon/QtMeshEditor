@@ -3422,6 +3422,8 @@ void MeshImporterExporter::importer(const QStringList &_uriList, unsigned int ad
                 if (!abcNode) {
                     Ogre::LogManager::getSingleton().logError(
                         "Alembic import failed: " + abcErr.toStdString());
+                } else {
+                    rememberSourcePath(abcNode, file.absoluteFilePath());
                 }
                 continue;
             }
@@ -3454,6 +3456,7 @@ void MeshImporterExporter::importer(const QStringList &_uriList, unsigned int ad
                                           QStringLiteral("Could not import %1: %2").arg(file.fileName(), dnaErr),
                                           QStringLiteral("dna"), dnaErr);
                 } else {
+                    rememberSourcePath(dnaNode, file.absoluteFilePath());
                     for (const QString& w : dnaReport.warnings)
                         Ogre::LogManager::getSingleton().logWarning(("DNA import: " + w).toStdString());
                     // Frame the new character like every other import path does,
@@ -4067,6 +4070,7 @@ QString MeshImporterExporter::formatFileURI(const QString &_uri, const QString &
 namespace {
 constexpr const char* kSourcePathKey = "qtme.sourcePath";
 constexpr const char* kLastExportKey = "qtme.lastExportPath";
+constexpr const char* kLastFilterKey = "qtme.lastExportFilter";
 
 QString storedPath(const Ogre::SceneNode* node, const char* key)
 {
@@ -4087,11 +4091,29 @@ void MeshImporterExporter::rememberSourcePath(Ogre::SceneNode* node, const QStri
         node->getUserObjectBindings().setUserAny(kSourcePathKey, Ogre::Any(path.toStdString()));
 }
 
-void MeshImporterExporter::rememberExportPath(const Ogre::SceneNode* node, const QString& path)
+void MeshImporterExporter::rememberExportPath(const Ogre::SceneNode* node, const QString& path,
+                                              const QString& filter)
 {
-    if (node && !path.isEmpty())
-        const_cast<Ogre::SceneNode*>(node)->getUserObjectBindings().setUserAny(
-            kLastExportKey, Ogre::Any(path.toStdString()));
+    if (!node || path.isEmpty())
+        return;
+    auto& bindings = const_cast<Ogre::SceneNode*>(node)->getUserObjectBindings();
+    bindings.setUserAny(kLastExportKey, Ogre::Any(path.toStdString()));
+    bindings.setUserAny(kLastFilterKey, Ogre::Any(filter.toStdString()));
+}
+
+QString MeshImporterExporter::suggestedExportFilter(const Ogre::SceneNode* node)
+{
+    const QString path = suggestedExportPath(node);
+    if (path.isEmpty())
+        return {};
+    // The exact filter of the last export wins: several labels share one extension
+    // (older Ogre mesh versions all write .mesh, "OBJ without MTL" writes .obj).
+    if (path == storedPath(node, kLastExportKey)) {
+        const QString filter = storedPath(node, kLastFilterKey);
+        if (!filter.isEmpty() && exportFormats.contains(filter))
+            return filter;
+    }
+    return exportFilterForPath(path);
 }
 
 QString MeshImporterExporter::suggestedExportPath(const Ogre::SceneNode* node)
@@ -4686,7 +4708,7 @@ QString MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, QObject* /*pa
     const QString suggested = suggestedExportPath(_sn);
     if (!suggested.isEmpty()) {
         initial = suggested;
-        const QString suggestedFilter = exportFilterForPath(suggested);
+        const QString suggestedFilter = suggestedExportFilter(_sn);
         if (!suggestedFilter.isEmpty())
             filter = suggestedFilter;
     }
@@ -4698,7 +4720,7 @@ QString MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, QObject* /*pa
     QString uri = formatFileURI(fileName, filter);
 
     if (exporter(_sn, uri, filter) == 0)
-        rememberExportPath(_sn, uri);
+        rememberExportPath(_sn, uri, filter);
     return uri;
 }
 

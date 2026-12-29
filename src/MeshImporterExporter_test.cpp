@@ -1169,6 +1169,10 @@ TEST_F(SceneSaveLoadTest, ExportSuggestsLastExportThenImportSource) {
 
     MeshImporterExporter::rememberExportPath(node, tmp.path() + "/Orc_v2.fbx");
     EXPECT_EQ(MeshImporterExporter::suggestedExportPath(node), tmp.path() + "/Orc_v2.fbx");
+    EXPECT_EQ(MeshImporterExporter::suggestedExportFilter(node), QString("FBX Binary (*.fbx)"));
+    // Same extension, different label: the exact filter of the export is remembered.
+    MeshImporterExporter::rememberExportPath(node, tmp.path() + "/Orc_old.mesh", "Ogre Mesh v1.4+(*.mesh)");
+    EXPECT_EQ(MeshImporterExporter::suggestedExportFilter(node), QString("Ogre Mesh v1.4+(*.mesh)"));
 
     MeshImporterExporter::rememberExportPath(node, "/no/such/folder/x.fbx");   // folder gone
     EXPECT_EQ(MeshImporterExporter::suggestedExportPath(node), tmp.path() + "/Orc.glb");

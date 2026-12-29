@@ -54,7 +54,11 @@ public:
     /// Per-model export memory (kept on the scene node, so it is per model and per
     /// session): the file a model was imported from, and the last file it was exported to.
     static void rememberSourcePath(Ogre::SceneNode* node, const QString& path);
-    static void rememberExportPath(const Ogre::SceneNode* node, const QString& path);
+    static void rememberExportPath(const Ogre::SceneNode* node, const QString& path,
+                                   const QString& filter = QString());
+    /// The dialog filter to preselect: the exact filter of the last export when that is the
+    /// suggested file, else derived from the extension.
+    static QString suggestedExportFilter(const Ogre::SceneNode* node);
     /// Where the export dialog should start for `node`: its last export, else the file it
     /// was imported from. Empty when neither is known or the folder no longer exists.
     static QString suggestedExportPath(const Ogre::SceneNode* node);
