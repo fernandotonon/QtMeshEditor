@@ -4304,7 +4304,7 @@ static QSet<QString> filesBeforeExport(const QFileInfo& file)
     const QDir dir = file.absoluteDir();
     const QFileInfoList list = dir.entryInfoList(QDir::Files | QDir::Hidden);
     for (const QFileInfo& fi : list)
-        names.insert(fi.absoluteFilePath());
+        names.insert(fi.absoluteFilePath().toLower());   // case-folded: macOS/Windows volumes are case-insensitive
     return names;
 }
 
@@ -4326,7 +4326,7 @@ static void embedGlbImages(const QString& glbPath, const QSet<QString>& preexist
     // redundant. Only remove files this export created: never one that was already
     // there (it may be the user's own texture), and nothing at all if embedding failed.
     for (const QString& path : r.embeddedFiles) {
-        if (!preexisting.contains(path))
+        if (!preexisting.contains(path.toLower()))
             QFile::remove(path);
     }
 }
