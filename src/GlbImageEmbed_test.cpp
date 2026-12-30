@@ -120,6 +120,10 @@ TEST(GlbImageEmbed, MovesReferencedImagesIntoTheBinChunk)
     ASSERT_TRUE(r.ok) << r.error.toStdString();
     EXPECT_EQ(r.embedded, 2);
     EXPECT_EQ(r.missing, QStringList{"missing.png"});
+    // The caller learns which files were embedded (it may delete them); the library itself never does.
+    EXPECT_EQ(r.embeddedFiles.size(), 2);
+    EXPECT_TRUE(r.embeddedFiles.contains(QFileInfo(dir.filePath("albedo.png")).absoluteFilePath()));
+    EXPECT_TRUE(QFileInfo::exists(dir.filePath("albedo.png")));
 
     const Parsed p = parse(glb);
     EXPECT_EQ(static_cast<qsizetype>(p.declaredLength), p.fileSize);

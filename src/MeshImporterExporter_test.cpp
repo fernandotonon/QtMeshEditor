@@ -1187,6 +1187,49 @@ TEST_F(SceneSaveLoadTest, ExportSuggestsLastExportThenImportSource) {
     manager->destroySceneNode(other);
 }
 
+// A .glb embeds its textures, so the PNGs the export wrote beside it are removed -
+// but a file that was already in the folder (the user's own texture) is never touched.
+TEST_F(SceneSaveLoadTest, GlbExportRemovesOnlyTheTexturesItWrote) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const std::string embedded = "qtmesh_embedded_glbclean_0";
+    const std::string existing = "glbclean_user.png";
+    makeSolidTexture(embedded, 255, 0, 0);
+    makeSolidTexture(existing, 0, 0, 255);
+    QImage green(2, 2, QImage::Format_RGBA8888);
+    green.fill(QColor(0, 255, 0));
+    ASSERT_TRUE(green.save(tmp.path() + "/glbclean_user.png"));   // pre-existing user file
+    QByteArray png;
+    QBuffer buf(&png);
+    buf.open(QIODevice::WriteOnly);
+    green.save(&buf, "PNG");
+    EmbeddedTextureCache::store(embedded, std::vector<uint8_t>(png.begin(), png.end()));
+
+    auto mat = Ogre::MaterialManager::getSingleton().create(
+        "glbclean_mat", Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
+    auto* pass = mat->getTechnique(0)->getPass(0);
+    pass->createTextureUnitState(embedded)->setName("diffuse_map");
+    pass->createTextureUnitState(existing)->setName("normal_map");
+    mat->compile();
+    auto* manager = Manager::getSingleton();
+    auto mesh = createInMemoryTriangleMesh("glbclean_mesh");
+    auto* sn = manager->addSceneNode("glbclean_node");
+    auto* en = manager->createEntity(sn, mesh);
+    en->getSubEntity(0)->setMaterial(mat);
+    en->getMesh()->getSubMesh(0)->setMaterialName("glbclean_mat");
+
+    const QString glb = tmp.path() + "/clean.scene.glb";
+    ASSERT_EQ(MeshImporterExporter::sceneExporter(glb), 0);
+    manager->destroySceneNode(sn);
+
+    EXPECT_FALSE(QFileInfo::exists(tmp.path() + "/qtmesh_embedded_glbclean_0.png"));
+    EXPECT_TRUE(QFileInfo::exists(tmp.path() + "/glbclean_user.png"));
+    QFile f(glb);
+    ASSERT_TRUE(f.open(QIODevice::ReadOnly));
+    EXPECT_GT(f.size(), 100);
+    Ogre::MaterialManager::getSingleton().remove("glbclean_mat");
+}
+
 TEST_F(SceneSaveLoadTest, PackedMetallicRoughnessWinsTheGltfMrTexture) {
     QTemporaryDir tmp;
     ASSERT_TRUE(tmp.isValid());
