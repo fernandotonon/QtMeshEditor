@@ -667,6 +667,15 @@ Rectangle {
                 Component.onCompleted: content = characterGeneratorComponent
             }
 
+            // ---- Character (MPFB body, epic #1232) ----
+            CollapsibleSection {
+                title: "Character (MakeHuman body)"
+                sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, true)
+                expanded: false
+
+                Component.onCompleted: content = mpfbCharacterComponent
+            }
+
             // ---- Motion graph (#526) ----
             CollapsibleSection {
                 title: "Motion Graph"
@@ -13456,6 +13465,13 @@ Rectangle {
         id: characterGeneratorComponent
 
         PaddedToolPanel { source: "qrc:/AnimationControl/CharacterGeneratorPanel.qml" }
+    }
+
+    // ---- Character (MPFB body) ----
+    Component {
+        id: mpfbCharacterComponent
+
+        PaddedToolPanel { source: "qrc:/AnimationControl/MpfbCharacterPanel.qml" }
     }
 
     // ---- Motion graph content (#526) ----

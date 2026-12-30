@@ -12,6 +12,10 @@
 
 #include "../DNA/DnaReader.h"
 #include "QmcBundle.h"
+#include "MhcloFit.h"
+
+#include <QHash>
+#include <QMap>
 
 #include <QJsonObject>
 #include <QString>
@@ -43,7 +47,34 @@ struct Params {
     std::vector<std::pair<QString, float>> details;
     std::array<float, 3> skin{0.80f, 0.60f, 0.48f};
     bool facePlusZ = false;     ///< false = the editor's -Z facing (a turn of 180 degrees about Y); MakeHuman faces +Z
+    // Fitted assets (need an AssetPack; "" / "none" = leave out). Names are the pack's: see AssetPack::names(kind).
+    QString skinName = QStringLiteral("auto");      ///< a skin texture of the pack, or "auto" (picked from age / race / gender)
+    QString eyeColour = QStringLiteral("brown");    ///< blue bluegreen brown brownlight deepblue green grey ice lightblue ...
+    QString eyebrows = QStringLiteral("eyebrow001");
+    QString eyelashes = QStringLiteral("eyelashes01");
+    QString teeth = QStringLiteral("teeth_base");
+    QString tongue = QStringLiteral("tongue01");
+    QString hair;                                   ///< e.g. "short02"
+    QStringList clothes;                            ///< e.g. {"male_casualsuit01", "shoes01"}
+    bool expressions = true;                        ///< the 52 ARKit face units as morph targets (when the data has them)
 };
+
+/// The CC0 fitted assets (scripts/build-mpfb-assets.py --assets-out): files by "<kind>/<name>/<file>", kinds skins, eyes,
+/// eyebrows, eyelashes, teeth, tongue, hair, clothes.
+struct AssetPack {
+    QHash<QString, QByteArray> files;
+    QJsonObject index;                              ///< kind -> name -> [file names]
+    bool valid() const { return !files.isEmpty() && !index.isEmpty(); }
+    QStringList names(const QString& kind) const { return index.value(kind).toObject().keys(); }
+    QByteArray file(const QString& kind, const QString& name, const QString& fileName) const;
+    /// First file of the asset with the extension (".mhclo", ".obj", ".png"); empty when none.
+    QString fileWithSuffix(const QString& kind, const QString& name, const QString& suffix) const;
+};
+bool loadAssetPack(const QmcBundle& bundle, AssetPack& out, QString* error = nullptr);
+bool loadAssetPackFromFile(const QString& path, AssetPack& out, QString* error = nullptr);
+QString assetPackPath();
+/// The skin texture "<age>_<race>_<gender>" that fits the macros (age: young < 0.62 < middleage < 0.88 < old).
+QString autoSkinName(const Macros& macros);
 
 struct Data {
     std::vector<float> basePositions;     ///< V*3, decimetres (MakeHuman units), +Y up, +Z front; ALL vertices incl. the helper cubes
@@ -78,15 +109,25 @@ std::vector<MacroTarget> macroTargets(const QJsonObject& macro, const Macros& ma
 /// are listed in `missing` (not an error: a slider combination may reference a target the pack does not have).
 std::vector<float> shapedPositions(const Data& data, const Params& params, QStringList* missing = nullptr);
 
+/// A texture a built mesh needs (the scene layer writes it to disk and binds it).
+struct PartInfo {
+    QByteArray png;
+    bool alphaTested = false;   ///< hair / lashes / brows: cutout cards drawn from both sides
+    QString kind;               ///< skin eye eyebrow eyelash teeth tongue hair cloth
+};
+
 struct BuildReport {
     int bodyVertices = 0, bodyTriangles = 0, joints = 0, targetsApplied = 0;
     float heightMetres = 0.0f;
     QStringList meshNames;
     QStringList warnings;
+    QMap<QString, PartInfo> parts;   ///< by mesh name
+    int morphTargets = 0;
 };
 
 /// Build the skinned body: one mesh "body" (metres), the skeleton of the rig (identity bone orientations, parents first).
-Dna::Rig buildRig(const Data& data, const Params& params, BuildReport* report = nullptr, QString* error = nullptr);
+Dna::Rig buildRig(const Data& data, const Params& params, BuildReport* report = nullptr, QString* error = nullptr,
+                  const AssetPack* pack = nullptr);
 
 /// Where the bundle lives: QTMESH_MPFB_BUNDLE, else <character assets dir>/mpfb_body.qmcb.
 QString bundlePath();

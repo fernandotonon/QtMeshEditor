@@ -350,4 +350,26 @@ Ogre::SceneNode* createCharacterInScene(const Assets& assets, const Params& para
     return node;
 }
 
+void bindTextureFile(Ogre::Pass* pass, const QString& file, bool alphaTested)
+{
+    if (!pass) return;
+    if (alphaTested) bindHairTexture(pass, file);
+    else bindSkinTexture(pass, file);
+}
+
+QString writeGeneratedTexture(const QString& prefix, const QByteArray& png)
+{
+    if (png.isEmpty()) return QString();
+    const QString dir = QDir(AppStorage::persistentRoot()).filePath(QStringLiteral("generated_textures"));
+    QDir().mkpath(dir);
+    const QString hash = QString::fromLatin1(QCryptographicHash::hash(png, QCryptographicHash::Sha1).toHex().left(10));
+    const QString file = QDir(dir).filePath(QStringLiteral("%1_%2.png").arg(prefix, hash));
+    const QFileInfo info(file);
+    if (!info.exists() || info.size() != png.size()) {
+        QFile f(file);
+        if (!f.open(QIODevice::WriteOnly) || f.write(png) != png.size()) return QString();
+    }
+    return file;
+}
+
 }  // namespace CharacterGen

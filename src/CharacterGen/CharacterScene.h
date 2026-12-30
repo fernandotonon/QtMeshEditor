@@ -9,7 +9,7 @@
 
 #include <QString>
 
-namespace Ogre { class SceneNode; class Entity; }
+namespace Ogre { class SceneNode; class Entity; class Pass; }
 
 namespace CharacterGen {
 
@@ -29,6 +29,12 @@ Ogre::SceneNode* createCharacterInScene(const Assets& assets, const Params& para
 /// hairstyle's PNG (alpha-tested cards); `eyeTextureFile`: the procedural eye's PNG; `lashTextureFile`: the eyelash strand PNG (alpha-tested strips).
 void applyTints(Ogre::Entity* entity, const Params& params, const QString& prefix, const QString& skinTextureFile = QString(),
                 const QString& hairTextureFile = QString(), const QString& eyeTextureFile = QString(), const QString& lashTextureFile = QString());
+
+/// Bind a PNG file as the diffuse texture of `pass` (replacing what it had: the same texture name always shows the NEW image);
+/// `alphaTested`: cutout cards drawn from both sides (hair, lashes, brows).
+void bindTextureFile(Ogre::Pass* pass, const QString& file, bool alphaTested);
+/// <AppData>/generated_textures/<prefix>_<hash of the bytes>.png (written when missing; empty on failure). Named by content: Ogre / RTSS cache by name.
+QString writeGeneratedTexture(const QString& prefix, const QByteArray& png);
 
 }  // namespace CharacterGen
 

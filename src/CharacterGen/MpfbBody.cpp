@@ -3,6 +3,7 @@
 #include "CharacterAssets.h"
 
 #include <QDir>
+#include <QMap>
 #include <QJsonArray>
 #include <QJsonDocument>
 
@@ -214,7 +215,7 @@ std::vector<float> shapedPositions(const Data& d, const Params& p, QStringList* 
     return pos;
 }
 
-Dna::Rig buildRig(const Data& d, const Params& p, BuildReport* report, QString* error)
+Dna::Rig buildRig(const Data& d, const Params& p, BuildReport* report, QString* error, const AssetPack* pack)
 {
     BuildReport local;
     BuildReport& rep = report ? *report : local;
@@ -267,7 +268,94 @@ Dna::Rig buildRig(const Data& d, const Params& p, BuildReport* report, QString* 
     }
     rep.joints = int(rig.joints.size());
 
+    // ---- skin weights of EVERY base vertex (assets are bound to helper vertices too): the strongest four, renormalised ---------
+    const size_t NV = d.basePositions.size() / 3;
+    std::vector<std::vector<Dna::SkinInfluence>> skinAll(NV);
+    for (const QString& bn : d.weights.keys()) {
+        const auto bi = index.find(bn);
+        if (bi == index.end()) continue;
+        for (const QJsonValue& e : d.weights.value(bn).toArray()) {
+            const QJsonArray pr = e.toArray();
+            const int v = pr.at(0).toInt(-1);
+            if (v < 0 || size_t(v) >= NV || pr.at(1).toDouble() <= 0.0) continue;
+            skinAll[size_t(v)].push_back({uint16_t(bi->second), float(pr.at(1).toDouble())});
+        }
+    }
+    auto normalise = [](std::vector<Dna::SkinInfluence>& row) {
+        std::sort(row.begin(), row.end(), [](const Dna::SkinInfluence& a, const Dna::SkinInfluence& b) { return a.weight > b.weight; });
+        if (row.size() > 4) row.resize(4);
+        float sum = 0.0f;
+        for (const auto& s : row) sum += s.weight;
+        if (sum <= 0.0f) { row = {{0, 1.0f}}; return; }
+        for (auto& s : row) s.weight /= sum;
+    };
+    int unweighted = 0;
+    for (size_t v = 0; v < size_t(d.bodyVertices); ++v) if (skinAll[v].empty()) ++unweighted;
+    for (auto& row : skinAll) { if (row.empty()) row.push_back({0, 1.0f}); normalise(row); }
+    if (unweighted) rep.warnings << QStringLiteral("%1 body vertices have no skin weights (bound to the root).").arg(unweighted);
+
+    // ---- ARKit face units: per-base-vertex displacement fields (decimetres) ------------------------------------------------------
+    std::vector<QString> channels;
+    std::vector<std::vector<float>> fields;   // [channel][NV*3]
+    if (p.expressions) {
+        for (int t = 0; t < d.targetNames.size(); ++t) {
+            if (!d.targetNames[t].startsWith(QLatin1String("faceunits/"))) continue;
+            std::vector<float> f(NV * 3, 0.0f);
+            for (int k = d.targetStart[size_t(t)]; k < d.targetStart[size_t(t) + 1]; ++k)
+                for (size_t i = 0; i < 3; ++i) f[size_t(d.targetIndex[size_t(k)]) * 3 + i] = d.targetDelta[size_t(k) * 3 + i];
+            channels.push_back(d.targetNames[t].mid(10));
+            fields.push_back(std::move(f));
+        }
+        for (const QString& c : channels) rig.blendShapeChannels << c;
+        rep.morphTargets = int(channels.size());
+    }
+    auto addTargets = [&](Dna::Mesh& m, const std::vector<std::vector<float>>& perChannelDeltaDm, const std::vector<uint32_t>& positionOfEntry) {
+        for (size_t c = 0; c < perChannelDeltaDm.size(); ++c) {
+            Dna::BlendShapeTarget bt;
+            bt.channel = int(c);
+            const std::vector<float>& dd = perChannelDeltaDm[c];
+            for (size_t e = 0; e < positionOfEntry.size(); ++e) {
+                const float x = dd[e * 3], y = dd[e * 3 + 1], z = dd[e * 3 + 2];
+                if (std::fabs(x) + std::fabs(y) + std::fabs(z) < 1e-6f) continue;
+                bt.vertexIndices.push_back(positionOfEntry[e]);
+                bt.deltas.push_back(x * kDmToM); bt.deltas.push_back(y * kDmToM); bt.deltas.push_back(z * kDmToM);
+            }
+            if (bt.vertexIndices.empty()) { bt.vertexIndices = {positionOfEntry.empty() ? 0u : positionOfEntry.front()}; bt.deltas = {0.0f, 0.0f, 0.0f}; }
+            m.blendShapeTargets.push_back(std::move(bt));
+        }
+    };
+
     // ---- body mesh -----------------------------------------------------------------------------------------------------------
+    std::vector<int32_t> deleted;
+    std::vector<std::pair<Mhclo::Asset, Mhclo::ObjMesh>> loaded;   // fitted assets, in build order
+    std::vector<QString> loadedNames, loadedKinds;
+    auto loadAsset = [&](const QString& kind, const QString& name, const QString& meshName) {
+        if (!pack || name.isEmpty() || name == QLatin1String("none")) return;
+        if (!pack->index.value(kind).toObject().contains(name)) { rep.warnings << QStringLiteral("There is no %1 '%2' in the asset pack.").arg(kind, name); return; }
+        Mhclo::Asset a; Mhclo::ObjMesh o; QString e;
+        const QString mh = pack->fileWithSuffix(kind, name, QStringLiteral(".mhclo")), ob = pack->fileWithSuffix(kind, name, QStringLiteral(".obj"));
+        if (!Mhclo::parse(pack->file(kind, name, mh), a, &e) || !Mhclo::parseObj(pack->file(kind, name, ob), o, &e)
+            || o.positions.size() / 3 != a.verts.size()) {
+            rep.warnings << QStringLiteral("The %1 '%2' is unusable: %3").arg(kind, name, e.isEmpty() ? QStringLiteral("vertex counts differ") : e);
+            return;
+        }
+        deleted.insert(deleted.end(), a.deleteVerts.begin(), a.deleteVerts.end());
+        loaded.emplace_back(std::move(a), std::move(o));
+        loadedNames.push_back(meshName);
+        loadedKinds.push_back(kind);
+    };
+    if (pack) {
+        loadAsset(QStringLiteral("eyes"), QStringLiteral("high-poly"), QStringLiteral("eyes"));
+        loadAsset(QStringLiteral("teeth"), p.teeth, QStringLiteral("teeth"));
+        loadAsset(QStringLiteral("tongue"), p.tongue, QStringLiteral("tongue"));
+        loadAsset(QStringLiteral("eyelashes"), p.eyelashes, QStringLiteral("eyelashes"));
+        loadAsset(QStringLiteral("eyebrows"), p.eyebrows, QStringLiteral("eyebrows"));
+        loadAsset(QStringLiteral("hair"), p.hair, QStringLiteral("hair"));
+        for (const QString& c : p.clothes) loadAsset(QStringLiteral("clothes"), c, QStringLiteral("cloth_") + c);
+    }
+    std::vector<char> isDeleted(NV, 0);
+    for (int32_t v : deleted) if (v >= 0 && size_t(v) < NV) isDeleted[size_t(v)] = 1;
+
     Dna::Mesh m;
     m.name = QStringLiteral("body");
     const int V = d.bodyVertices;
@@ -277,6 +365,9 @@ Dna::Rig buildRig(const Data& d, const Params& p, BuildReport* report, QString* 
     std::map<std::pair<int, int>, uint32_t> layoutOf;
     size_t c = 0;
     for (int s : d.faceSize) {
+        bool hidden = false;
+        for (int k = 0; k < s; ++k) if (isDeleted[size_t(d.faceVertex[c + size_t(k)])]) hidden = true;
+        if (hidden) { c += size_t(s); continue; }   // under clothing
         std::vector<uint32_t> face;
         for (int k = 0; k < s; ++k, ++c) {
             const std::pair<int, int> key{d.faceVertex[c], d.faceUv[c]};
@@ -291,36 +382,148 @@ Dna::Rig buildRig(const Data& d, const Params& p, BuildReport* report, QString* 
         m.faces.push_back(std::move(face));
     }
     m.normals = positionNormals(m.positions, m.faces, m.layouts);
-    // skin: the strongest four influences per vertex, renormalised; a vertex without weights follows the root
-    m.skin.assign(size_t(V), {});
-    for (const QString& bn : d.weights.keys()) {
-        const auto bi = index.find(bn);
-        if (bi == index.end()) continue;
-        for (const QJsonValue& e : d.weights.value(bn).toArray()) {
-            const QJsonArray pr = e.toArray();
-            const int v = pr.at(0).toInt(-1);
-            if (v < 0 || v >= V || pr.at(1).toDouble() <= 0.0) continue;
-            m.skin[size_t(v)].push_back({uint16_t(bi->second), float(pr.at(1).toDouble())});
-        }
+    m.skin.assign(skinAll.begin(), skinAll.begin() + V);
+    {
+        std::vector<std::vector<float>> bodyFields;
+        std::vector<uint32_t> pos(static_cast<size_t>(V));
+        for (int v = 0; v < V; ++v) pos[size_t(v)] = uint32_t(v);
+        for (const auto& f : fields) bodyFields.emplace_back(f.begin(), f.begin() + long(V) * 3);
+        addTargets(m, bodyFields, pos);
     }
-    int unweighted = 0;
-    for (auto& row : m.skin) {
-        if (row.empty()) { row.push_back({0, 1.0f}); ++unweighted; continue; }
-        std::sort(row.begin(), row.end(), [](const Dna::SkinInfluence& a, const Dna::SkinInfluence& b) { return a.weight > b.weight; });
-        if (row.size() > 4) row.resize(4);
-        float sum = 0.0f;
-        for (const auto& s : row) sum += s.weight;
-        for (auto& s : row) s.weight /= sum;
-    }
-    if (unweighted) rep.warnings << QStringLiteral("%1 body vertices have no skin weights (bound to the root).").arg(unweighted);
     rep.bodyVertices = V;
     float lo = 1e9f, hi = -1e9f;
     for (size_t i = 1; i < m.positions.size(); i += 3) { lo = std::min(lo, m.positions[i]); hi = std::max(hi, m.positions[i]); }
     rep.heightMetres = hi - lo;
     rep.meshNames << m.name;
     rig.meshes.push_back(std::move(m));
+
+    // body skin texture
+    if (pack) {
+        QString skin = p.skinName == QLatin1String("auto") ? autoSkinName(p.macros) : p.skinName;
+        if (!skin.isEmpty() && skin != QLatin1String("none")) {
+            const QByteArray png = pack->file(QStringLiteral("skins"), skin, QStringLiteral("diffuse.png"));
+            if (png.isEmpty()) rep.warnings << QStringLiteral("There is no skin '%1' in the asset pack.").arg(skin);
+            else rep.parts[QStringLiteral("body")] = {png, false, QStringLiteral("skin")};
+        }
+    }
+
+    // ---- fitted assets ------------------------------------------------------------------------------------------------------------
+    for (size_t a = 0; a < loaded.size(); ++a) {
+        const Mhclo::Asset& asset = loaded[a].first;
+        const Mhclo::ObjMesh& obj = loaded[a].second;
+        const QString& kind = loadedKinds[a];
+        const std::vector<float> fitted = Mhclo::fit(asset, shaped);
+        if (fitted.empty()) { rep.warnings << QStringLiteral("The %1 does not fit the base mesh.").arg(loadedNames[a]); continue; }
+        Dna::Mesh am;
+        am.name = loadedNames[a];
+        am.positions.resize(fitted.size());
+        for (size_t i = 0; i < fitted.size(); ++i) am.positions[i] = fitted[i] * kDmToM;
+        am.uvs = obj.texcoords;
+        std::map<std::pair<int, int>, uint32_t> lay;
+        size_t cc = 0;
+        for (int s : obj.faceSize) {
+            std::vector<uint32_t> face;
+            for (int k = 0; k < s; ++k, ++cc) {
+                const std::pair<int, int> key{obj.faceVertex[cc], obj.faceUv[cc] < 0 ? 0 : obj.faceUv[cc]};
+                auto it = lay.find(key);
+                if (it == lay.end()) {
+                    it = lay.emplace(key, uint32_t(am.layouts.size())).first;
+                    am.layouts.push_back({uint32_t(key.first), uint32_t(key.second), uint32_t(key.first)});
+                }
+                face.push_back(it->second);
+            }
+            am.faces.push_back(std::move(face));
+        }
+        if (am.uvs.empty()) am.uvs = {0.0f, 0.0f};
+        am.normals = positionNormals(am.positions, am.faces, am.layouts);
+        am.skin.resize(asset.verts.size());
+        for (size_t k = 0; k < asset.verts.size(); ++k) {
+            std::map<uint16_t, float> acc;
+            for (int cidx = 0; cidx < asset.verts[k].count; ++cidx)
+                for (const auto& si : skinAll[size_t(asset.verts[k].v[size_t(cidx)])]) acc[si.joint] += si.weight * asset.verts[k].w[size_t(cidx)];
+            std::vector<Dna::SkinInfluence> row;
+            for (const auto& kv : acc) row.push_back({kv.first, kv.second});
+            if (row.empty()) row.push_back({0, 1.0f});
+            normalise(row);
+            am.skin[k] = std::move(row);
+        }
+        std::vector<std::vector<float>> deltas;
+        for (const auto& f : fields) deltas.push_back(Mhclo::fitDelta(asset, f));
+        std::vector<uint32_t> pos(asset.verts.size());
+        for (size_t v = 0; v < pos.size(); ++v) pos[v] = uint32_t(v);
+        addTargets(am, deltas, pos);
+        // the texture: iris / diffuse of the asset
+        PartInfo info;
+        info.kind = kind == QLatin1String("eyes") ? QStringLiteral("eye") : kind == QLatin1String("eyebrows") ? QStringLiteral("eyebrow")
+                  : kind == QLatin1String("eyelashes") ? QStringLiteral("eyelash") : kind == QLatin1String("clothes") ? QStringLiteral("cloth") : kind;
+        info.alphaTested = kind == QLatin1String("hair") || kind == QLatin1String("eyebrows") || kind == QLatin1String("eyelashes");
+        const QString assetName = kind == QLatin1String("eyes") ? QStringLiteral("high-poly") : kind == QLatin1String("teeth") ? p.teeth : kind == QLatin1String("tongue") ? p.tongue
+                                : kind == QLatin1String("eyelashes") ? p.eyelashes : kind == QLatin1String("eyebrows") ? p.eyebrows : kind == QLatin1String("hair") ? p.hair
+                                : loadedNames[a].mid(6);
+        if (kind == QLatin1String("eyes")) info.png = pack->file(kind, assetName, QStringLiteral("materials/%1_eye.png").arg(p.eyeColour));
+        else info.png = pack->file(kind, assetName, pack->fileWithSuffix(kind, assetName, QStringLiteral(".png")));
+        rep.parts[am.name] = info;
+        rep.meshNames << am.name;
+        rig.meshes.push_back(std::move(am));
+    }
     if (!p.facePlusZ) Dna::yawRig(rig, 3.14159265358979323846);
     return rig;
+}
+
+QByteArray AssetPack::file(const QString& kind, const QString& name, const QString& fileName) const
+{
+    return files.value(QStringLiteral("f/%1/%2/%3").arg(kind, name, fileName));
+}
+
+QString AssetPack::fileWithSuffix(const QString& kind, const QString& name, const QString& suffix) const
+{
+    const QJsonArray list = index.value(kind).toObject().value(name).toArray();
+    for (const QJsonValue& v : list) if (v.toString().endsWith(suffix, Qt::CaseInsensitive) && !v.toString().contains(QLatin1Char('/'))) return v.toString();
+    return QString();
+}
+
+bool loadAssetPack(const QmcBundle& b, AssetPack& out, QString* error)
+{
+    out = AssetPack();
+    QString e;
+    const QByteArray idx = b.readBytes(QStringLiteral("index"), &e);
+    const QJsonDocument doc = QJsonDocument::fromJson(idx);
+    if (!doc.isObject()) { fail(error, QStringLiteral("Bad MPFB asset bundle: index. %1").arg(e)); return false; }
+    out.index = doc.object();
+    for (const QString& kind : out.index.keys()) {
+        const QJsonObject names = out.index.value(kind).toObject();
+        for (const QString& name : names.keys())
+            for (const QJsonValue& f : names.value(name).toArray()) {
+                const QString key = QStringLiteral("f/%1/%2/%3").arg(kind, name, f.toString());
+                const QByteArray bytes = b.readBytes(key, &e);
+                if (bytes.isEmpty()) { fail(error, QStringLiteral("Bad MPFB asset bundle: %1 is missing.").arg(key)); out = AssetPack(); return false; }
+                out.files.insert(key, bytes);
+            }
+    }
+    return true;
+}
+
+bool loadAssetPackFromFile(const QString& path, AssetPack& out, QString* error)
+{
+    QmcBundle b;
+    QString e;
+    if (!b.open(path, &e)) { fail(error, e); return false; }
+    return loadAssetPack(b, out, error);
+}
+
+QString assetPackPath()
+{
+    const QString env = qEnvironmentVariable("QTMESH_MPFB_ASSETS");
+    if (!env.isEmpty()) return env;
+    return QDir(CharacterAssets::dir()).filePath(QStringLiteral("mpfb_assets.qmcb"));
+}
+
+QString autoSkinName(const Macros& m)
+{
+    const QString age = m.age < 0.62f ? QStringLiteral("young") : m.age < 0.88f ? QStringLiteral("middleage") : QStringLiteral("old");
+    static const char* kRace[3] = {"asian", "caucasian", "african"};
+    const size_t r = size_t(std::max_element(m.race.begin(), m.race.end()) - m.race.begin());
+    return QStringLiteral("%1_%2_%3").arg(age, QLatin1String(kRace[r]), m.gender < 0.5f ? QStringLiteral("female") : QStringLiteral("male"));
 }
 
 }  // namespace Mpfb

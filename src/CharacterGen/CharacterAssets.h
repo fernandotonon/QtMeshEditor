@@ -31,6 +31,11 @@ QStringList hairStyleNames(const QString& dir = QString());
 /// from the main thread. Empty `error` on success.
 bool ensureBlocking(QString* error = nullptr);
 
+/// The MPFB / MakeHuman body data (epic #1232): mpfb_body.qmcb + mpfb_assets.qmcb (+ licence) from the mpfb-assets-v1 release, same
+/// rules as ensureBlocking (pinned digests for the default hosting; QTMESH_CHARACTER_MODEL_BASE_URL overrides, QTMESH_CHARACTER_NO_DOWNLOAD verifies only).
+bool ensureMpfbBlocking(QString* error = nullptr);
+bool mpfbPresent();
+
 }  // namespace CharacterAssets
 }  // namespace CharacterGen
 

@@ -14,6 +14,11 @@ CONTAINER "QMCB1" (see build-character-assets.py). Blobs:
   targets.names u8 (newline joined, "macrodetails/universal-female-young-...")  targets.start i32 [N+1]
   targets.index i32 [M]  targets.delta f16 [M,3]
   macro u8 (macro.json)  rig u8 (compact JSON: bones with parent/head/tail)  weights u8 (JSON {bone: [[v,w]..]})  meta u8 (JSON)
+With --faceunits (the CC0 "faceunits01" ARKit pack) its 52 targets are added as targets "faceunits/<arkitName>".
+
+A second file, mpfb_assets.qmcb (--assets-out, needs --system-assets = the unzipped makehuman_system_assets_cc0.zip), carries the CC0 fitted assets:
+  "index" u8 JSON {skins:[..], eyes:[..], eyebrows:[..], eyelashes:[..], hair:[..], clothes:[..], teeth:[..], tongue:[..]}
+  "f/<type>/<name>/<file>" u8 (the .mhclo / .obj / texture PNG files; textures are downsized to <= 1024 px)
 
 USAGE  python scripts/build-mpfb-assets.py --mpfb-data /path/to/mpfb2/src/mpfb/data --out mpfb_body.qmcb
 """
@@ -49,6 +54,9 @@ def main():
     ap.add_argument("--mpfb-data", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--rig", default="game_engine")
+    ap.add_argument("--faceunits", help="unzipped faceunits01.zip (CC0 ARKit face units)")
+    ap.add_argument("--system-assets", help="unzipped makehuman_system_assets_cc0.zip")
+    ap.add_argument("--assets-out", help="where to write mpfb_assets.qmcb")
     a = ap.parse_args()
     D = a.mpfb_data
 
@@ -78,6 +86,15 @@ def main():
                 idx.append(int(s[0])); d.append([float(s[1]), float(s[2]), float(s[3])])
         tnames.append(rel); tidx += idx; tdel += d; tstart.append(len(tidx))
 
+    if a.faceunits:
+        for p in sorted(glob.glob(f"{a.faceunits}/targets/faceunits/*.target")):
+            idx, d = [], []
+            for line in open(p):
+                t = line.split()
+                if len(t) == 4 and not line.startswith("#"):
+                    idx.append(int(t[0])); d.append([float(t[1]), float(t[2]), float(t[3])])
+            tnames.append("faceunits/" + os.path.basename(p)[: -len(".target")]); tidx += idx; tdel += d; tstart.append(len(tidx))
+
     rig = json.load(open(f"{D}/rigs/standard/rig.{a.rig}.json"))
     compact = {n: {"parent": b["parent"], "head": b["head"], "tail": b["tail"]} for n, b in rig.items()}
     weights = json.load(open(f"{D}/rigs/standard/weights.{a.rig}.json"))["weights"]
@@ -96,6 +113,74 @@ def main():
         "meta": text_blob(json.dumps(meta)),
     }
     write_bundle(a.out, blobs)
+    if a.system_assets and a.assets_out:
+        pack_assets(a.system_assets, a.assets_out)
+
+
+def bleed_colour(im, rounds=12):
+    """Cutout textures (hair, lashes, brows) carry white RGB under alpha 0: bilinear filtering then pulls a white halo into every
+    edge. Spread the colour of the opaque texels into the transparent ones so the fringe keeps the right colour."""
+    a = np.array(im.convert("RGBA"), dtype=np.float32)
+    rgb, alpha = a[..., :3], a[..., 3]
+    known = alpha > 8
+    for _ in range(rounds):
+        acc = np.zeros_like(rgb); cnt = np.zeros(alpha.shape, np.float32)
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            k = np.roll(known, (dy, dx), (0, 1)); c = np.roll(rgb, (dy, dx), (0, 1))
+            acc += c * k[..., None]; cnt += k
+        fill = (~known) & (cnt > 0)
+        if not fill.any(): break
+        rgb[fill] = acc[fill] / cnt[fill][:, None]
+        known = known | fill
+    from PIL import Image
+    return Image.fromarray(np.dstack([rgb, alpha]).clip(0, 255).astype(np.uint8), "RGBA")
+
+
+def png_bytes(path, maxpx=1024, bleed=False):
+    from PIL import Image
+    import io
+    im = Image.open(path)
+    im.load()
+    if bleed and "A" in im.mode: im = bleed_colour(im)
+    if max(im.size) > maxpx:
+        k = maxpx / max(im.size)
+        im = im.resize((max(1, int(im.width * k)), max(1, int(im.height * k))), Image.LANCZOS)
+    if im.mode not in ("RGB", "RGBA", "L"): im = im.convert("RGBA")
+    out = io.BytesIO(); im.save(out, "PNG", optimize=True)
+    return np.frombuffer(out.getvalue(), dtype="u1")
+
+
+def diffuse_of(folder):
+    pngs = sorted(f for f in os.listdir(folder) if f.lower().endswith(".png"))
+    good = [f for f in pngs if "diffuse" in f.lower()] or [f for f in pngs if not any(k in f.lower() for k in ("normal", "_ao", "spec", "bump", "thumb"))]
+    return good[0] if good else None
+
+
+def pack_assets(root, out):
+    blobs, index = {}, {}
+    def add(kind, name, fname, arr):
+        blobs[f"f/{kind}/{name}/{fname}"] = arr
+        index.setdefault(kind, {}).setdefault(name, []).append(fname)
+    def raw(path): return np.frombuffer(open(path, "rb").read(), dtype="u1")
+    for kind in ("hair", "clothes", "eyebrows", "eyelashes", "teeth", "tongue"):
+        for name in sorted(os.listdir(f"{root}/{kind}")):
+            d = f"{root}/{kind}/{name}"
+            if not os.path.isdir(d): continue
+            for f in sorted(os.listdir(d)):
+                if f.endswith((".mhclo", ".obj")): add(kind, name, f, raw(f"{d}/{f}"))
+            tex = diffuse_of(d)
+            if tex: add(kind, name, tex, png_bytes(f"{d}/{tex}", bleed=kind in ("hair", "eyebrows", "eyelashes")))
+    d = f"{root}/eyes/high-poly"
+    for f in ("high-poly.mhclo", "high-poly.obj"): add("eyes", "high-poly", f, raw(f"{d}/{f}"))
+    for f in sorted(os.listdir(f"{root}/eyes/materials")):
+        if f.endswith("_eye.png"): add("eyes", "high-poly", "materials/" + f, png_bytes(f"{root}/eyes/materials/{f}", 512))
+    for name in sorted(os.listdir(f"{root}/skins")):
+        if not any(k in name for k in ("young_", "middleage_", "old_")) or "special" in name or name.endswith("2"): continue
+        d = f"{root}/skins/{name}"
+        tex = diffuse_of(d)
+        if tex: add("skins", name, "diffuse.png", png_bytes(f"{d}/{tex}"))
+    blobs["index"] = text_blob(json.dumps(index, separators=(",", ":")))
+    write_bundle(out, blobs)
 
 
 if __name__ == "__main__":

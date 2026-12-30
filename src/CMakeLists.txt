@@ -264,7 +264,9 @@ CharacterGen/CharacterAssets.cpp
 CharacterGen/CharacterController.cpp
 CharacterGen/CharacterModel.cpp
 CharacterGen/MpfbBody.cpp
+CharacterGen/MhcloFit.cpp
 CharacterGen/MpfbCLI.cpp
+CharacterGen/MpfbController.cpp
 CharacterGen/CharacterScene.cpp
 CharacterGen/SkinTexture.cpp
 CharacterGen/HairTint.cpp

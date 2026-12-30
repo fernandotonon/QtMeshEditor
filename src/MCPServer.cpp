@@ -4,6 +4,8 @@
 #include "CharacterGen/CharacterAssets.h"
 #include "CharacterGen/CharacterModel.h"
 #include "CharacterGen/CharacterScene.h"
+#include "CharacterGen/MpfbController.h"
+#include "CharacterGen/MpfbCLI.h"
 #include "CharacterGen/HairTint.h"
 #include "CharacterGen/HairLibrary.h"
 #include "CharacterGen/ProceduralHair.h"
@@ -4293,6 +4295,26 @@ QJsonObject MCPServer::toolGenerateCharacter(const QJsonObject &args)
     SentryReporter::addBreadcrumb(QStringLiteral("ai.tool_call"), QStringLiteral("generate_character"));
     if (!Ogre::Root::getSingletonPtr() || !Manager::getSingletonPtr())
         return makeErrorResult("No active scene.");
+    if (args.value("backend").toString() == QLatin1String("mpfb")) {
+        // MakeHuman / MPFB body (CC0 data, epic #1232): macro sliders, fitted skin / eyes / hair / clothes, 52 ARKit morph targets
+        QString e;
+        const auto data = CharacterGen::Mpfb::sharedData(&e);
+        const auto pack = data ? CharacterGen::Mpfb::sharedPack(&e) : nullptr;
+        if (!data || !pack) return makeErrorResult(QStringLiteral("MPFB data unavailable: %1").arg(e));
+        CharacterGen::Mpfb::Params mp;
+        if (!CharacterGen::Mpfb::paramsFromJson(args, pack.get(), data.get(), mp, &e)) return makeErrorResult(e);
+        CharacterGen::Mpfb::BuildReport rep;
+        const QString base = args.value("name").toString(QStringLiteral("character"));
+        Ogre::SceneNode* node = CharacterGen::Mpfb::createCharacterInScene(*data, mp, base, &rep, &e, pack.get());
+        if (!node) return makeErrorResult(e);
+        QString out = QStringLiteral("Character (MPFB) '%1': %2 morph targets, %3 parts, %4 m.").arg(QString::fromStdString(node->getName())).arg(rep.morphTargets).arg(rep.parts.size()).arg(double(rep.heightMetres), 0, 'f', 2);
+        const QString outPath = args.value("output_path").toString();
+        if (!outPath.isEmpty()) {
+            if (MeshImporterExporter::exporter(node, outPath, QFileInfo(outPath).suffix(), false) != 0) return makeErrorResult(QStringLiteral("Export to %1 failed.").arg(outPath));
+            out += QStringLiteral(" Exported to %1.").arg(outPath);
+        }
+        return makeSuccessResult(out);
+    }
     {
         QString dl;
         if (!CharacterAssets::ensureBlocking(&dl))   // verifies the pinned digests of the default bundle; a custom directory is used as it is
@@ -15371,6 +15393,16 @@ QJsonArray MCPServer::buildToolsList()
         props["skin"] = QJsonObject{{"type", "string"}, {"description", "Skin colour: #rrggbb or pale/light/tan/brown/dark."}};
         props["eye"] = QJsonObject{{"type", "string"}, {"description", "Eye colour: #rrggbb or blue/green/brown/hazel/grey/dark."}};
         props["bust"] = QJsonObject{{"type", "boolean"}, {"description", "Head and shoulders only (previews)."}};
+        props["backend"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"mhr", "mpfb"}}, {"description", "Body system: mhr (default) or mpfb (MakeHuman, CC0 data, ~135 MB first-use download): then use gender, age, muscle, weight, height, proportions (0..1), race (asian|caucasian|african), eyes (colour name), eyebrows, eyelashes, teeth, tongue, hair, clothes (array of names), skin_texture (skin name or auto), expressions, details ({target: weight}); the MHR-only options are ignored."}};
+        for (const char* k : {"gender", "age", "muscle", "weight", "height", "proportions"})
+            props[k] = QJsonObject{{"type", "number"}, {"description", "MPFB macro slider 0..1 (backend mpfb)."}};
+        props["race"] = QJsonObject{{"type", "string"}, {"description", "MPFB: asian, caucasian or african."}};
+        props["eyes"] = QJsonObject{{"type", "string"}, {"description", "MPFB eye colour name (brown, blue, ...)."}};
+        for (const char* k : {"eyebrows", "eyelashes", "teeth", "tongue"})
+            props[k] = QJsonObject{{"type", "string"}, {"description", "MPFB asset name, or none."}};
+        props["clothes"] = QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}}, {"description", "MPFB clothes names, e.g. [\"male_casualsuit01\", \"shoes01\"]."}};
+        props["expressions"] = QJsonObject{{"type", "boolean"}, {"description", "MPFB: add the 52 ARKit face shapes as morph targets (default true)."}};
+        props["details"] = QJsonObject{{"type", "object"}, {"description", "MPFB: extra body target weights {name: weight}."}};
         props["skin_texture"] = QJsonObject{{"type", "boolean"}, {"description", "Bake a procedural skin texture (tone variation, blush, freckles, pores) for the body instead of a flat colour (default true)."}};
         props["hair"] = QJsonObject{{"type", "string"}, {"description", "Hairstyle: a name from the hair bundle (short02, bob01, long01, ponytail01, afro01), proc:<preset> for native procedural hair cards (short_straight, medium_layered, long_straight, wavy, curly, bob, ponytail, short_side_part, pixie, buzz, afro, curly_bob, shag, long_wavy, high_ponytail, low_ponytail, side_swept_long), or lib:<id> for an imported library hairstyle; omit for bald. Native head only."}};
         props["hair_params"] = QJsonObject{{"type", "object"}, {"description", "Numeric overrides for a proc: hairstyle: length (m), density, volume, curliness, clumping, frizz, parting (-1..1), layers, taper, thickness, fringe, tipCurl, gravity, hairlineOffset, ponytail, tieHeight, whorl, quality (0-2), seed."}};

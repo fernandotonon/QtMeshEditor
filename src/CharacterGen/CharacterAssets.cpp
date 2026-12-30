@@ -27,6 +27,12 @@ constexpr const char* kDefaultBaseUrl =
     "https://github.com/fernandotonon/QtMeshEditor/releases/download/character-assets-v1/";
 
 struct FileSpec { const char* name; const char* label; const char* sha256; bool optional = false; };   // optional: a failed download is not an error
+constexpr const char* kMpfbBaseUrl = "https://github.com/fernandotonon/QtMeshEditor/releases/download/mpfb-assets-v1/";
+constexpr FileSpec kMpfbFiles[] = {
+    {"mpfb_body.qmcb", "MPFB body data (CC0)", "089e134bf777145205eb5a6a43ac96f9351a76abea396966370489a7e2522ee2"},
+    {"mpfb_assets.qmcb", "MPFB skins, eyes, hair and clothes (CC0)", "fe3e37f22425f89206adfbbfe13048f1fffc31012bf31cbb3f0e4670d01364b5"},
+    {"LICENSE-MPFB-data.txt", "MPFB data licence", "7086124f82523742a42b48e689963bb736e7d38ddc6ddd0d1b3e7f413eada1c7"},
+};
 constexpr FileSpec kFiles[] = {
     {"mhr_character.qmcb", "character body (MHR)", "58f3903e6e93026e18c9dbffdaf2634fa8815b919f93f6cf5e347425bacbec6c"},
     {"ict_character.qmcb", "character head (ICT-FaceKit)", "f1b74cebf2bc8e21276e7f1ce717b0c52122bb1def9cb214052364952ae657f1"},
@@ -71,21 +77,23 @@ QStringList hairStyleNames(const QString& folder)
     return names;
 }
 
-bool ensureBlocking(QString* error)
+namespace {
+bool ensureFiles(const FileSpec* files, size_t count, const char* defaultBase, QString* error)
 {
     QString base = QSettings().value(QString::fromLatin1(kBaseUrlSettingsKey)).toString();
     if (base.isEmpty()) {
         const QByteArray env = qgetenv("QTMESH_CHARACTER_MODEL_BASE_URL");
-        base = env.isEmpty() ? QString::fromLatin1(kDefaultBaseUrl) : QString::fromUtf8(env);
+        base = env.isEmpty() ? QString::fromLatin1(defaultBase) : QString::fromUtf8(env);
     }
-    const bool defaultHosting = base == QString::fromLatin1(kDefaultBaseUrl);
+    const bool defaultHosting = base == QString::fromLatin1(defaultBase);
     if (!base.endsWith(QLatin1Char('/'))) base += QLatin1Char('/');
     const bool noDownload = !qEnvironmentVariableIsEmpty("QTMESH_CHARACTER_NO_DOWNLOAD");
     // a user-chosen directory (QTMESH_CHARACTER_DIR) holds the user's own build: it is used as it is
     const bool ownDir = !qEnvironmentVariable("QTMESH_CHARACTER_DIR").isEmpty();
 
     QDir().mkpath(dir());
-    for (const FileSpec& f : kFiles) {
+    for (size_t fi = 0; fi < count; ++fi) {
+        const FileSpec& f = files[fi];
         const QString dest = QDir(dir()).filePath(QString::fromLatin1(f.name));
         const bool licence = QString::fromLatin1(f.name).startsWith(QLatin1String("LICENSE"));
         if (f.optional && noDownload) continue;
@@ -110,6 +118,23 @@ bool ensureBlocking(QString* error)
         }
     }
     return true;
+}
+
+}  // namespace
+
+bool ensureBlocking(QString* error)
+{
+    return ensureFiles(kFiles, sizeof(kFiles) / sizeof(kFiles[0]), kDefaultBaseUrl, error);
+}
+
+bool ensureMpfbBlocking(QString* error)
+{
+    return ensureFiles(kMpfbFiles, sizeof(kMpfbFiles) / sizeof(kMpfbFiles[0]), kMpfbBaseUrl, error);
+}
+
+bool mpfbPresent()
+{
+    return QFileInfo::exists(QDir(dir()).filePath(QStringLiteral("mpfb_body.qmcb"))) && QFileInfo::exists(QDir(dir()).filePath(QStringLiteral("mpfb_assets.qmcb")));
 }
 
 }  // namespace CharacterAssets

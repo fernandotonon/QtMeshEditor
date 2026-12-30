@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
 #include "MpfbBody.h"
+#include "MpfbController.h"
+#include <QJsonArray>
+#include <QJsonObject>
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -199,4 +202,26 @@ TEST(MpfbBody, ReportsAnUnloadedDataSetAsAnError)
     const Dna::Rig rig = buildRig(empty, Params(), nullptr, &err);
     EXPECT_TRUE(rig.meshes.empty());
     EXPECT_FALSE(err.isEmpty());
+}
+
+
+TEST(MpfbParams, ReadsSlidersRaceAndRejectsBadValues)
+{
+    using namespace CharacterGen::Mpfb;
+    Params p;
+    QString err;
+    ASSERT_TRUE(paramsFromJson(QJsonObject{{"gender", 0.0}, {"age", 0.25}, {"race", "asian"}, {"expressions", false}, {"clothes", QJsonArray{"a", "b"}}}, nullptr, nullptr, p, &err)) << err.toStdString();
+    EXPECT_FLOAT_EQ(p.macros.gender, 0.0f);
+    EXPECT_FLOAT_EQ(p.macros.age, 0.25f);
+    EXPECT_FLOAT_EQ(p.macros.race[0], 1.0f);
+    EXPECT_FLOAT_EQ(p.macros.race[1], 0.0f);
+    EXPECT_FALSE(p.expressions);
+    EXPECT_EQ(p.clothes.size(), 2);
+
+    Params q;
+    EXPECT_FALSE(paramsFromJson(QJsonObject{{"age", 1.5}}, nullptr, nullptr, q, &err));
+    EXPECT_NE(err.indexOf("between 0 and 1"), -1);
+    EXPECT_FALSE(paramsFromJson(QJsonObject{{"race", "martian"}}, nullptr, nullptr, q, &err));
+    EXPECT_FALSE(paramsFromJson(QJsonObject{{"clothes", "shirt"}}, nullptr, nullptr, q, &err));
+    EXPECT_FALSE(paramsFromJson(QJsonObject{{"hair", 3}}, nullptr, nullptr, q, &err));
 }
