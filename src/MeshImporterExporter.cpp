@@ -4062,7 +4062,7 @@ QString MeshImporterExporter::formatFileURI(const QString &_uri, const QString &
     // like "gltf", "glb", "fbx" that are in assimpFormatIds but not exportFormats).
     if (ext.isEmpty() && !_format.isEmpty() && !_format.contains(' ') && !_format.contains('('))
         ext = "." + _format;
-    if(_uri.right(ext.size())==ext)
+    if(_uri.endsWith(ext, Qt::CaseInsensitive))
         return _uri;
     return _uri+ext;
 }
@@ -4707,10 +4707,16 @@ QString MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, QObject* /*pa
     // Start where this model came from / was last exported, in the same format.
     const QString suggested = suggestedExportPath(_sn);
     if (!suggested.isEmpty()) {
-        initial = suggested;
         const QString suggestedFilter = suggestedExportFilter(_sn);
-        if (!suggestedFilter.isEmpty())
+        if (!suggestedFilter.isEmpty()) {
+            initial = suggested;
             filter = suggestedFilter;
+        } else {
+            // No export format matches the source extension (e.g. x.blend):
+            // suggest the base name so the chosen format's extension is appended.
+            const QFileInfo sug(suggested);
+            initial = sug.absolutePath() + "/" + sug.completeBaseName();
+        }
     }
     QString fileName = EditorDialogs::pick(nullptr, EditorDialogs::Selection::Save,
         QObject::tr("Export Mesh"), initial,
@@ -4797,7 +4803,8 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
         // clearing hasSkeleton() and losing all bone assignments.
         // Instead, export with the original skeleton, then fix up the
         // skeleton link name in the XML to point to the .skeleton.xml file.
-        xmlMS.exportMesh(e->getMesh().get(),_uri.toStdString());
+        if (!xmlMS.exportMesh(e->getMesh().get(),_uri.toStdString()))
+            return -1;
 
         // Fix up the skeleton link name in the exported XML
         if(e->hasSkeleton())

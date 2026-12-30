@@ -229,6 +229,13 @@ TEST(MeshImporterExporterStandaloneTest, ExportFilterForPath_MatchesTheFileExten
     EXPECT_EQ(MeshImporterExporter::exportFilterForPath("x.mesh.xml"), QString("Ogre XML (*.mesh.xml)"));
 }
 
+TEST(MeshImporterExporterStandaloneTest, FormatFileURI_SuffixCheckIgnoresCase) {
+    const QString filter = MeshImporterExporter::exportFilterForPath("/tmp/Orc.gltf");
+    ASSERT_FALSE(filter.isEmpty());
+    EXPECT_EQ(MeshImporterExporter::formatFileURI("/tmp/Orc.GLTF", filter), QString("/tmp/Orc.GLTF"));
+    EXPECT_EQ(MeshImporterExporter::formatFileURI("/tmp/Orc", filter), QString("/tmp/Orc.gltf"));
+}
+
 TEST(MeshImporterExporterStandaloneTest, ExportFilterForPath_UnexportableFormatIsEmpty) {
     EXPECT_TRUE(MeshImporterExporter::exportFilterForPath("x.blend").isEmpty());
     EXPECT_TRUE(MeshImporterExporter::exportFilterForPath("noextension").isEmpty());

@@ -121,7 +121,7 @@ namespace Ogre {
         
     }
     //---------------------------------------------------------------------
-    void XMLMeshSerializer::exportMesh(const Mesh* pMesh, const String& filename)
+    bool XMLMeshSerializer::exportMesh(const Mesh* pMesh, const String& filename)
     {
         LogManager::getSingleton().logMessage("XMLMeshSerializer writing mesh data to " + filename + "...");
         
@@ -142,11 +142,10 @@ namespace Ogre {
         if(! mXMLDoc.save_file(filename.c_str()) )
         {
             LogManager::getSingleton().logMessage("XMLMeshSerializer failed writing the XML file.", LML_CRITICAL);
+            return false;
         }
-        else
-        {
-            LogManager::getSingleton().logMessage("XMLMeshSerializer export successful.");
-        }
+        LogManager::getSingleton().logMessage("XMLMeshSerializer export successful.");
+        return true;
     }
     //---------------------------------------------------------------------
     void XMLMeshSerializer::writeMesh(const Mesh* pMesh, pugi::xml_node& rootNode)
