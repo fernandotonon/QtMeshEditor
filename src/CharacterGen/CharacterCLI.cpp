@@ -4,6 +4,7 @@
 
 #include "CharacterAssets.h"
 #include "CharacterModel.h"
+#include "MpfbCLI.h"
 #include "HairLibrary.h"
 #include "CharacterScene.h"
 #include "Clothing.h"
@@ -67,6 +68,9 @@ QString assetsDir() { return CharacterAssets::dir(); }
 
 int run(int argc, char* argv[])
 {
+    for (int i = 1; i + 1 < argc; ++i)
+        if (QString::fromLocal8Bit(argv[i]) == QLatin1String("--backend") && QString::fromLocal8Bit(argv[i + 1]).toLower() == QLatin1String("mpfb"))
+            return Mpfb::runCli(argc, argv);
     QString photoArg, outPath, bodyArg, faceArg, skinArg, eyeArg, assets = assetsDir();
     QString hairArg;
     QString topArg;
