@@ -192,6 +192,7 @@ Result embedExternalImages(const QString& glbPath)
         views.append(view);
         images[i] = img;
         ++r.embedded;
+        r.embeddedFiles.append(QFileInfo(path).absoluteFilePath());
     }
     if (r.embedded == 0) {
         r.ok = true;
@@ -223,6 +224,7 @@ Result embedExternalImages(const QString& glbPath)
     if (!save.open(QIODevice::WriteOnly) || save.write(out) != out.size() || !save.commit()) {
         r.error = QStringLiteral("cannot write %1").arg(glbPath);
         r.embedded = 0;
+        r.embeddedFiles.clear();
         return r;
     }
     r.ok = true;

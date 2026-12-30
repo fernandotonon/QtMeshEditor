@@ -4295,7 +4295,20 @@ int findMorphNode(const QJsonObject& root, int poseCount, int* outNumTargets)
 
 // Embed the textures a .glb export references by file name (see
 // GlbImageEmbed). Never throws; a failure leaves the (valid) file as written.
-static void embedGlbImages(const QString& glbPath)
+// Absolute paths of the regular files currently in `file`'s directory. Taken before the
+// texture export so embedGlbImages can tell the PNGs THIS export created from files the
+// user already had there (e.g. the model's own textures, when exporting next to them).
+static QSet<QString> filesBeforeExport(const QFileInfo& file)
+{
+    QSet<QString> names;
+    const QDir dir = file.absoluteDir();
+    const QFileInfoList list = dir.entryInfoList(QDir::Files | QDir::Hidden);
+    for (const QFileInfo& fi : list)
+        names.insert(fi.absoluteFilePath().toLower());   // case-folded: macOS/Windows volumes are case-insensitive
+    return names;
+}
+
+static void embedGlbImages(const QString& glbPath, const QSet<QString>& preexisting)
 {
     const GlbImageEmbed::Result r = GlbImageEmbed::embedExternalImages(glbPath);
     if (!r.ok) {
@@ -4309,6 +4322,13 @@ static void embedGlbImages(const QString& glbPath)
     if (r.embedded > 0)
         SentryReporter::addBreadcrumb(QStringLiteral("file.export"),
             QStringLiteral("glb embedded %1 texture(s)").arg(r.embedded));
+    // The GLB now carries the images, so the PNGs the export wrote beside it are
+    // redundant. Only remove files this export created: never one that was already
+    // there (it may be the user's own texture), and nothing at all if embedding failed.
+    for (const QString& path : r.embeddedFiles) {
+        if (!preexisting.contains(path.toLower()))
+            QFile::remove(path);
+    }
 }
 
 // Inject morph-weight animations into an already-written .gltf/.glb file.
@@ -5305,6 +5325,7 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
             {
                 // Export texture files alongside the model.
                 // For FBX we aim for a single-file export (embedded textures), so skip sidecars.
+                const QSet<QString> filesBefore = filesBeforeExport(file);
                 if (_format != "FBX Binary (*.fbx)")
                     exportMaterial(e, file);
 
@@ -5320,7 +5341,7 @@ int MeshImporterExporter::exporter(const Ogre::SceneNode *_sn, const QString &_u
                 // A .glb must be self-contained: move the texture files the
                 // export just wrote next to it into the BIN chunk.
                 if (formatId == "glb2")
-                    embedGlbImages(file.filePath());
+                    embedGlbImages(file.filePath(), filesBefore);
 
                 // Morph-target NAME sidecar for formats whose exporter cannot
                 // carry the names. glTF/glb now carry them natively
@@ -6008,6 +6029,7 @@ int MeshImporterExporter::sceneExporter(const QString &_uri, const ProgressCallb
                 entities.emplace_back(sn, entity);
         }
 
+        const QSet<QString> filesBefore = filesBeforeExport(file);
         int totalEntities = static_cast<int>(entities.size());
         for (int i = 0; i < totalEntities; ++i)
         {
@@ -6066,7 +6088,7 @@ int MeshImporterExporter::sceneExporter(const QString &_uri, const ProgressCallb
                                             /*isBinary=*/formatId == "glb2");
         }
         if (formatId == "glb2")
-            embedGlbImages(file.filePath());
+            embedGlbImages(file.filePath(), filesBefore);
 
         // Pose libraries have no representation in any mesh format, and a
         // scene has many entities, so they go in a sidecar keyed by scene
