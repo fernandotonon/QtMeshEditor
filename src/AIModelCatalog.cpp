@@ -220,6 +220,9 @@ QList<AIModelCatalog::ModelSpec> AIModelCatalog::specs() const
     const QString trellis2Base = resolveBaseUrl(
         "ai/trellis2GgufBaseUrl", "QTMESH_TRELLIS2_GGUF_BASE_URL",
         "https://huggingface.co/fernandotonon/QtMeshEditor-trellis2-gguf/resolve/main/");
+    const QString trellis2EditBase = resolveBaseUrl(
+        "ai/trellis2EditEncoderBaseUrl", "QTMESH_TRELLIS2_EDIT_ENCODER_BASE_URL",
+        "https://huggingface.co/fernandotonon/QtMeshEditor-models/resolve/main/trellis2/");
     // Pixal3D flow weights. The upstream trellis.cpp docs point at this
     // pre-built MIT set; its GGUFs are byte-size-identical to converting
     // TencentARC/Pixal3D's own safetensors with tools/convert.py, and it also
@@ -299,6 +302,17 @@ QList<AIModelCatalog::ModelSpec> AIModelCatalog::specs() const
         {
             file(QStringLiteral("trellis2"), QStringLiteral("shape_flow_1024.gguf"), trellis2Base, QStringLiteral("TRELLIS.2 shape flow (1024 cascade)")),
             file(QStringLiteral("trellis2"), QStringLiteral("tex_flow_1024.gguf"), trellis2Base, QStringLiteral("TRELLIS.2 texture flow (1024 cascade)")),
+        }};
+    out << ModelSpec{
+        QStringLiteral("trellis2-edit-encoder"), tr("TRELLIS.2 shape encoder (mesh edits)"), tr("Image to 3D"),
+        tr("Optional TRELLIS.2 shape encoder (MIT) for localized mesh edits: change "
+           "only part of a mesh (e.g. the head) from an image while the rest stays "
+           "as it is. Used by the \"Change only\" option of Image to 3D. Requires "
+           "the base TRELLIS.2 weights and the trellis.cpp runtime."),
+        QStringLiteral("~0.7 GB"), QString(),
+        true,
+        {
+            file(QStringLiteral("trellis2"), QStringLiteral("shape_enc.gguf"), trellis2EditBase, QStringLiteral("TRELLIS.2 shape encoder")),
         }};
     // Pixal3D: a TRELLIS.2 FORK, so it reuses that family's decoders and the
     // same trellis-cli runtime — only the four flow models (plus NAF) differ,
