@@ -220,6 +220,31 @@ TEST(MeshImporterExporterStandaloneTest, ExportCurrentPose_NullEntity_ReturnsMin
 
 // ─── exportTextureName Tests ────────────────────────────────────────
 
+TEST(MeshImporterExporterStandaloneTest, ExportFilterForPath_MatchesTheFileExtension) {
+    EXPECT_EQ(MeshImporterExporter::exportFilterForPath("/a/b/Orc.glb"), QString("glTF 2.0 Binary (*.glb)"));
+    EXPECT_EQ(MeshImporterExporter::exportFilterForPath("/a/b/Orc.GLTF"), QString("glTF 2.0 (*.gltf)"));
+    EXPECT_EQ(MeshImporterExporter::exportFilterForPath("x.fbx"), QString("FBX Binary (*.fbx)"));
+    EXPECT_EQ(MeshImporterExporter::exportFilterForPath("x.obj"), QString("OBJ (*.obj)"));
+    EXPECT_EQ(MeshImporterExporter::exportFilterForPath("x.mesh"), QString("Ogre Mesh (*.mesh)"));
+    EXPECT_EQ(MeshImporterExporter::exportFilterForPath("x.mesh.xml"), QString("Ogre XML (*.mesh.xml)"));
+}
+
+TEST(MeshImporterExporterStandaloneTest, FormatFileURI_SuffixCheckIgnoresCase) {
+    const QString filter = MeshImporterExporter::exportFilterForPath("/tmp/Orc.gltf");
+    ASSERT_FALSE(filter.isEmpty());
+    EXPECT_EQ(MeshImporterExporter::formatFileURI("/tmp/Orc.GLTF", filter), QString("/tmp/Orc.GLTF"));
+    EXPECT_EQ(MeshImporterExporter::formatFileURI("/tmp/Orc", filter), QString("/tmp/Orc.gltf"));
+}
+
+TEST(MeshImporterExporterStandaloneTest, ExportFilterForPath_UnexportableFormatIsEmpty) {
+    EXPECT_TRUE(MeshImporterExporter::exportFilterForPath("x.blend").isEmpty());
+    EXPECT_TRUE(MeshImporterExporter::exportFilterForPath("noextension").isEmpty());
+}
+
+TEST(MeshImporterExporterStandaloneTest, SuggestedExportPath_NullNodeIsEmpty) {
+    EXPECT_TRUE(MeshImporterExporter::suggestedExportPath(nullptr).isEmpty());
+}
+
 TEST(MeshImporterExporterStandaloneTest, ExportTextureName_PNG_Unchanged) {
     EXPECT_EQ(MeshImporterExporter::exportTextureName("diffuse.png"), "diffuse.png");
 }
@@ -1135,6 +1160,32 @@ TEST_F(SceneSaveLoadTest, ExportTexturesWritesEmbeddedTextureFromCache) {
     Ogre::MaterialManager::getSingleton().remove("cachetest_mat");
 }
 
+
+// Export remembers, per model, where it came from and where it was last exported.
+TEST_F(SceneSaveLoadTest, ExportSuggestsLastExportThenImportSource) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    auto* manager = Manager::getSingleton();
+    auto* node = manager->addSceneNode("exportmemory_node");
+    auto* other = manager->addSceneNode("exportmemory_other");
+    EXPECT_TRUE(MeshImporterExporter::suggestedExportPath(node).isEmpty());
+
+    MeshImporterExporter::rememberSourcePath(node, tmp.path() + "/Orc.glb");
+    EXPECT_EQ(MeshImporterExporter::suggestedExportPath(node), tmp.path() + "/Orc.glb");
+    EXPECT_TRUE(MeshImporterExporter::suggestedExportPath(other).isEmpty());   // per model
+
+    MeshImporterExporter::rememberExportPath(node, tmp.path() + "/Orc_v2.fbx");
+    EXPECT_EQ(MeshImporterExporter::suggestedExportPath(node), tmp.path() + "/Orc_v2.fbx");
+    EXPECT_EQ(MeshImporterExporter::suggestedExportFilter(node), QString("FBX Binary (*.fbx)"));
+    // Same extension, different label: the exact filter of the export is remembered.
+    MeshImporterExporter::rememberExportPath(node, tmp.path() + "/Orc_old.mesh", "Ogre Mesh v1.4+(*.mesh)");
+    EXPECT_EQ(MeshImporterExporter::suggestedExportFilter(node), QString("Ogre Mesh v1.4+(*.mesh)"));
+
+    MeshImporterExporter::rememberExportPath(node, "/no/such/folder/x.fbx");   // folder gone
+    EXPECT_EQ(MeshImporterExporter::suggestedExportPath(node), tmp.path() + "/Orc.glb");
+    manager->destroySceneNode(node);
+    manager->destroySceneNode(other);
+}
 
 // A .glb embeds its textures, so the PNGs the export wrote beside it are removed -
 // but a file that was already in the folder (the user's own texture) is never touched.

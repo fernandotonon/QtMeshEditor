@@ -59,7 +59,7 @@ namespace Ogre {
         void importMesh(const String& filename, Mesh* pMesh);
 
         /** Exports a mesh to the named XML file. */
-        void exportMesh(const Mesh* pMesh, const String& filename);
+        bool exportMesh(const Mesh* pMesh, const String& filename);
 
     protected:
         // State for import
