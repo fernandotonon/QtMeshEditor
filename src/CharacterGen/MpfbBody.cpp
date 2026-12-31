@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 
@@ -71,21 +72,146 @@ std::vector<float> positionNormals(const std::vector<float>& pos, const std::vec
     return n;
 }
 
-/// The eyebrow texture is a soft alpha-blended cutout (only 3 % of its texels reach alpha 128), but the viewport draws it alpha-TESTED
-/// at 128: most of the brow vanished and only a few light slivers were left. Scale the alpha so the strands pass the test.
-QByteArray boostAlphaPng(const QByteArray& png, float gain)
+// ---- eyebrows painted into the skin ------------------------------------------------------------------------------------------------
+// A brow card floating over the face reads as a decal. Instead the card is PROJECTED onto the body (closest surface point of every
+// card vertex -> the body's UV) and its texture is rasterised into the skin texture there, like a painted brow.
+
+struct BodyTri { float p[3][3]; float uv[3][2]; };
+
+void closestOnTriangle(const float* P, const float a[3], const float b[3], const float c[3], float& wa, float& wb, float& wc)
 {
-    QImage img;
-    if (!img.loadFromData(png)) return png;
-    img = img.convertToFormat(QImage::Format_RGBA8888);
-    for (int y = 0; y < img.height(); ++y) {
-        uchar* row = img.scanLine(y);
-        for (int x = 0; x < img.width(); ++x) row[x * 4 + 3] = uchar(std::min(255.0f, row[x * 4 + 3] * gain));
+    // Ericson, Real-Time Collision Detection 5.1.5, returning barycentric weights
+    auto sub = [](const float* x, const float* y, float* o) { for (int i = 0; i < 3; ++i) o[i] = x[i] - y[i]; };
+    auto dot = [](const float* x, const float* y) { return x[0] * y[0] + x[1] * y[1] + x[2] * y[2]; };
+    float ab[3], ac[3], ap[3];
+    sub(b, a, ab); sub(c, a, ac); sub(P, a, ap);
+    const float d1 = dot(ab, ap), d2 = dot(ac, ap);
+    if (d1 <= 0 && d2 <= 0) { wa = 1; wb = 0; wc = 0; return; }
+    float bp[3]; sub(P, b, bp);
+    const float d3 = dot(ab, bp), d4 = dot(ac, bp);
+    if (d3 >= 0 && d4 <= d3) { wa = 0; wb = 1; wc = 0; return; }
+    const float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) { const float v = d1 / (d1 - d3); wa = 1 - v; wb = v; wc = 0; return; }
+    float cp[3]; sub(P, c, cp);
+    const float d5 = dot(ab, cp), d6 = dot(ac, cp);
+    if (d6 >= 0 && d5 <= d6) { wa = 0; wb = 0; wc = 1; return; }
+    const float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) { const float w = d2 / (d2 - d6); wa = 1 - w; wb = 0; wc = w; return; }
+    const float va = d3 * d6 - d5 * d4;
+    if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) { const float w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); wa = 0; wb = 1 - w; wc = w; return; }
+    const float den = 1.0f / (va + vb + vc);
+    wb = vb * den; wc = vc * den; wa = 1 - wb - wc;
+}
+
+QByteArray paintBrowsIntoSkin(const QByteArray& skinPng, const QByteArray& browPng, const std::vector<float>& card, const Mhclo::ObjMesh& obj, const Dna::Mesh& body)
+{
+    QImage skin, brow;
+    if (!skin.loadFromData(skinPng) || !brow.loadFromData(browPng) || card.empty() || body.uvs.empty()) return skinPng;
+    skin = skin.convertToFormat(QImage::Format_RGBA8888);
+    brow = brow.convertToFormat(QImage::Format_RGBA8888);
+    if (skin.width() < 2048) skin = skin.scaled(2048, 2048, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);   // brow strands are finer than 1024 texels
+    const int W = skin.width(), H = skin.height();
+
+    // body triangles near the card
+    float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+    for (size_t i = 0; i + 2 < card.size(); i += 3)
+        for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], card[i + size_t(k)]); hi[k] = std::max(hi[k], card[i + size_t(k)]); }
+    constexpr float kMargin = 0.03f;
+    std::vector<BodyTri> tris;
+    for (const auto& f : body.faces)
+        for (size_t k = 1; k + 1 < f.size(); ++k) {
+            const uint32_t ix[3] = {f[0], f[k], f[k + 1]};
+            BodyTri t;
+            bool near = false;
+            for (int c = 0; c < 3; ++c) {
+                const auto& L = body.layouts[ix[c]];
+                for (int i = 0; i < 3; ++i) t.p[c][i] = body.positions[size_t(L.position) * 3 + size_t(i)];
+                t.uv[c][0] = body.uvs[size_t(L.uv) * 2]; t.uv[c][1] = body.uvs[size_t(L.uv) * 2 + 1];
+                bool in = true;
+                for (int i = 0; i < 3; ++i) in = in && t.p[c][i] > lo[i] - kMargin && t.p[c][i] < hi[i] + kMargin;
+                near = near || in;
+            }
+            if (near) tris.push_back(t);
+        }
+    if (tris.empty()) return skinPng;
+
+    // card vertex -> body uv
+    const size_t NV = card.size() / 3;
+    std::vector<std::array<float, 2>> su(NV, {0.0f, 0.0f});
+    for (size_t v = 0; v < NV; ++v) {
+        float best = 1e30f;
+        for (const BodyTri& t : tris) {
+            float wa, wb, wc;
+            closestOnTriangle(&card[v * 3], t.p[0], t.p[1], t.p[2], wa, wb, wc);
+            float q[3], d = 0;
+            for (int i = 0; i < 3; ++i) { q[i] = wa * t.p[0][i] + wb * t.p[1][i] + wc * t.p[2][i] - card[v * 3 + size_t(i)]; d += q[i] * q[i]; }
+            if (d < best) { best = d; su[v] = {wa * t.uv[0][0] + wb * t.uv[1][0] + wc * t.uv[2][0], wa * t.uv[0][1] + wb * t.uv[1][1] + wc * t.uv[2][1]}; }
+        }
+    }
+
+    // rasterise the card's texture at the projected uvs into a coverage layer (the max alpha wins: front and back cards overlap)
+    std::vector<float> layer(size_t(W) * size_t(H) * 4, 0.0f);
+    auto sample = [&](float u, float v, float out[4]) {
+        const float fx = u * float(brow.width()) - 0.5f, fy = (1.0f - v) * float(brow.height()) - 0.5f;
+        const int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
+        const float tx = fx - float(x0), ty = fy - float(y0);
+        for (int c = 0; c < 4; ++c) out[c] = 0;
+        for (int j = 0; j < 2; ++j)
+            for (int i = 0; i < 2; ++i) {
+                const int x = std::clamp(x0 + i, 0, brow.width() - 1), y = std::clamp(y0 + j, 0, brow.height() - 1);
+                const float w = (i ? tx : 1 - tx) * (j ? ty : 1 - ty);
+                const uchar* px = brow.constScanLine(y) + x * 4;
+                for (int c = 0; c < 4; ++c) out[c] += w * float(px[c]);
+            }
+    };
+    size_t cc = 0;
+    for (int fs : obj.faceSize) {
+        const size_t base = cc;
+        cc += size_t(fs);
+        for (int k = 1; k + 1 < fs; ++k) {
+            const size_t c3[3] = {base, base + size_t(k), base + size_t(k) + 1};
+            float sx[3], sy[3], cu[3][2];
+            bool ok = true;
+            for (int c = 0; c < 3; ++c) {
+                const int vi = obj.faceVertex[c3[c]], ui = obj.faceUv[c3[c]];
+                if (vi < 0 || size_t(vi) >= NV || ui < 0) { ok = false; break; }
+                sx[c] = su[size_t(vi)][0] * float(W);
+                sy[c] = (1.0f - su[size_t(vi)][1]) * float(H);
+                cu[c][0] = obj.texcoords[size_t(ui) * 2]; cu[c][1] = obj.texcoords[size_t(ui) * 2 + 1];
+            }
+            if (!ok) continue;
+            const float den = (sy[1] - sy[2]) * (sx[0] - sx[2]) + (sx[2] - sx[1]) * (sy[0] - sy[2]);
+            if (std::fabs(den) < 1e-6f) continue;
+            const int x0 = std::max(0, int(std::floor(std::min({sx[0], sx[1], sx[2]})))), x1 = std::min(W - 1, int(std::ceil(std::max({sx[0], sx[1], sx[2]}))));
+            const int y0 = std::max(0, int(std::floor(std::min({sy[0], sy[1], sy[2]})))), y1 = std::min(H - 1, int(std::ceil(std::max({sy[0], sy[1], sy[2]}))));
+            if (x1 - x0 > W / 4 || y1 - y0 > H / 4) continue;   // a triangle stretched across a uv seam
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    const float px = float(x) + 0.5f, py = float(y) + 0.5f;
+                    const float l0 = ((sy[1] - sy[2]) * (px - sx[2]) + (sx[2] - sx[1]) * (py - sy[2])) / den;
+                    const float l1 = ((sy[2] - sy[0]) * (px - sx[2]) + (sx[0] - sx[2]) * (py - sy[2])) / den;
+                    const float l2 = 1 - l0 - l1;
+                    if (l0 < -0.01f || l1 < -0.01f || l2 < -0.01f) continue;
+                    float rgba[4];
+                    sample(l0 * cu[0][0] + l1 * cu[1][0] + l2 * cu[2][0], l0 * cu[0][1] + l1 * cu[1][1] + l2 * cu[2][1], rgba);
+                    float* dst = &layer[(size_t(y) * size_t(W) + size_t(x)) * 4];
+                    if (rgba[3] > dst[3]) for (int c = 0; c < 4; ++c) dst[c] = rgba[c];
+                }
+        }
+    }
+    for (int y = 0; y < H; ++y) {
+        uchar* row = skin.scanLine(y);
+        for (int x = 0; x < W; ++x) {
+            const float* l = &layer[(size_t(y) * size_t(W) + size_t(x)) * 4];
+            const float a = std::min(1.0f, l[3] / 255.0f * 1.8f);
+            if (a <= 0) continue;
+            for (int c = 0; c < 3; ++c) row[x * 4 + c] = uchar(std::clamp(float(row[x * 4 + c]) * (1 - a) + l[c] * a, 0.0f, 255.0f));
+        }
     }
     QByteArray out;
     QBuffer buf(&out);
     buf.open(QIODevice::WriteOnly);
-    return img.save(&buf, "PNG") ? out : png;
+    return skin.save(&buf, "PNG") ? out : skinPng;
 }
 
 /// The point a bone end sits at, from the shaped mesh: the mean of a helper cube group (CUBE) or of listed vertices (MEAN/VERTEX).
@@ -485,6 +611,8 @@ Dna::Rig buildRig(const Data& d, const Params& p, BuildReport* report, QString* 
         }
     }
 
+    std::vector<float> browCard;
+    const Mhclo::ObjMesh* browObj = nullptr;
     // ---- fitted assets ------------------------------------------------------------------------------------------------------------
     for (size_t a = 0; a < loaded.size(); ++a) {
         const Mhclo::Asset& asset = loaded[a].first;
@@ -497,21 +625,13 @@ Dna::Rig buildRig(const Data& d, const Params& p, BuildReport* report, QString* 
         am.positions.resize(fitted.size());
         for (size_t i = 0; i < fitted.size(); ++i) am.positions[i] = fitted[i] * kDmToM;
         if (kind == QLatin1String("eyebrows")) {
-            // an eyebrow card is authored flush with the skin: with the shaped body (and the skin's own relief) it ends up partly
-            // inside it and z-fights or vanishes. Lift it a little along the normal of the body vertices it is bound to.
-            const std::vector<float>& bn = rig.meshes.front().normals;
-            constexpr float kBrowLift = 0.0016f;  // metres
-            for (size_t k = 0; k < asset.verts.size(); ++k) {
-                float n[3] = {0, 0, 0};
-                for (int c = 0; c < asset.verts[k].count; ++c) {
-                    const size_t bv = size_t(asset.verts[k].v[size_t(c)]);
-                    if (bv * 3 + 2 >= bn.size()) continue;
-                    for (int i = 0; i < 3; ++i) n[i] += bn[bv * 3 + size_t(i)] * asset.verts[k].w[size_t(c)];
-                }
-                const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-                if (l < 1e-6f) continue;
-                for (int i = 0; i < 3; ++i) am.positions[k * 3 + size_t(i)] += n[i] / l * kBrowLift;
-            }
+            // painted into the skin after the loop (a floating card looked like a decal); the card is raised first: MakeHuman's
+            // brows sit right on the lids, a natural brow is higher
+            constexpr float kBrowRaise = 0.006f;   // metres
+            browCard.resize(fitted.size());
+            for (size_t i = 0; i < fitted.size(); ++i) browCard[i] = fitted[i] * kDmToM + ((i % 3 == 1) ? kBrowRaise : 0.0f);
+            browObj = &obj;
+            continue;
         }
         am.uvs = obj.texcoords;
         std::map<std::pair<int, int>, uint32_t> lay;
@@ -558,9 +678,8 @@ Dna::Rig buildRig(const Data& d, const Params& p, BuildReport* report, QString* 
                                 : loadedNames[a].mid(6);
         if (kind == QLatin1String("eyes")) info.png = pack->file(kind, assetName, QStringLiteral("materials/%1_eye.png").arg(p.eyeColour));
         else info.png = pack->file(kind, assetName, pack->fileWithSuffix(kind, assetName, QStringLiteral(".png")));
-        if (kind == QLatin1String("eyebrows") && !info.png.isEmpty()) info.png = boostAlphaPng(info.png, 3.5f);
-        if (p.tintHair && !info.png.isEmpty() && (kind == QLatin1String("hair") || kind == QLatin1String("eyebrows"))) {
-            const float k = kind == QLatin1String("hair") ? 1.0f : 0.75f;
+        if (p.tintHair && !info.png.isEmpty() && kind == QLatin1String("hair")) {
+            const float k = 1.0f;
             const QByteArray tinted = tintHairTexturePng(info.png, {p.hairColour[0] * k, p.hairColour[1] * k, p.hairColour[2] * k});
             if (!tinted.isEmpty()) info.png = tinted;
         }
@@ -568,6 +687,14 @@ Dna::Rig buildRig(const Data& d, const Params& p, BuildReport* report, QString* 
         rep.parts[am.name] = info;
         rep.meshNames << am.name;
         rig.meshes.push_back(std::move(am));
+    }
+    if (browObj && pack && rep.parts.contains(QStringLiteral("body"))) {
+        QByteArray brow = pack->file(QStringLiteral("eyebrows"), p.eyebrows, pack->fileWithSuffix(QStringLiteral("eyebrows"), p.eyebrows, QStringLiteral(".png")));
+        if (p.tintHair && !brow.isEmpty()) {
+            const QByteArray tinted = tintHairTexturePng(brow, {p.hairColour[0] * 0.75f, p.hairColour[1] * 0.75f, p.hairColour[2] * 0.75f});
+            if (!tinted.isEmpty()) brow = tinted;
+        }
+        if (!brow.isEmpty()) rep.parts[QStringLiteral("body")].png = paintBrowsIntoSkin(rep.parts[QStringLiteral("body")].png, brow, browCard, *browObj, rig.meshes.front());
     }
     if (!p.facePlusZ) Dna::yawRig(rig, 3.14159265358979323846);
     return rig;
