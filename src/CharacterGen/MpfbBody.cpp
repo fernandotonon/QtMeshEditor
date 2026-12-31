@@ -71,6 +71,23 @@ std::vector<float> positionNormals(const std::vector<float>& pos, const std::vec
     return n;
 }
 
+/// The eyebrow texture is a soft alpha-blended cutout (only 3 % of its texels reach alpha 128), but the viewport draws it alpha-TESTED
+/// at 128: most of the brow vanished and only a few light slivers were left. Scale the alpha so the strands pass the test.
+QByteArray boostAlphaPng(const QByteArray& png, float gain)
+{
+    QImage img;
+    if (!img.loadFromData(png)) return png;
+    img = img.convertToFormat(QImage::Format_RGBA8888);
+    for (int y = 0; y < img.height(); ++y) {
+        uchar* row = img.scanLine(y);
+        for (int x = 0; x < img.width(); ++x) row[x * 4 + 3] = uchar(std::min(255.0f, row[x * 4 + 3] * gain));
+    }
+    QByteArray out;
+    QBuffer buf(&out);
+    buf.open(QIODevice::WriteOnly);
+    return img.save(&buf, "PNG") ? out : png;
+}
+
 /// The point a bone end sits at, from the shaped mesh: the mean of a helper cube group (CUBE) or of listed vertices (MEAN/VERTEX).
 bool endPoint(const Data& d, const std::vector<float>& pos, const QJsonObject& spec, std::array<float, 3>& out)
 {
@@ -541,6 +558,7 @@ Dna::Rig buildRig(const Data& d, const Params& p, BuildReport* report, QString* 
                                 : loadedNames[a].mid(6);
         if (kind == QLatin1String("eyes")) info.png = pack->file(kind, assetName, QStringLiteral("materials/%1_eye.png").arg(p.eyeColour));
         else info.png = pack->file(kind, assetName, pack->fileWithSuffix(kind, assetName, QStringLiteral(".png")));
+        if (kind == QLatin1String("eyebrows") && !info.png.isEmpty()) info.png = boostAlphaPng(info.png, 3.5f);
         if (p.tintHair && !info.png.isEmpty() && (kind == QLatin1String("hair") || kind == QLatin1String("eyebrows"))) {
             const float k = kind == QLatin1String("hair") ? 1.0f : 0.75f;
             const QByteArray tinted = tintHairTexturePng(info.png, {p.hairColour[0] * k, p.hairColour[1] * k, p.hairColour[2] * k});
