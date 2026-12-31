@@ -57,7 +57,7 @@ Column {
         property bool enabled: true
         property bool accent: false
         signal clicked()
-        width: Math.max(28, lblT.implicitWidth + 12); height: 22; radius: 3
+        width: Math.max(28, lblT.implicitWidth + 20); height: 26; radius: 3
         color: accent ? AnimationControlController.highlightColor
              : maT.pressed ? Qt.darker(AnimationControlController.buttonColor, 1.3)
              : maT.containsMouse ? Qt.lighter(AnimationControlController.buttonColor, 1.15)
@@ -69,13 +69,36 @@ Column {
         Text { id: lblT; anchors.centerIn: parent; text: parent.label; color: AnimationControlController.buttonTextColor; font.pixelSize: 11 }
         MouseArea { id: maT; anchors.fill: parent; hoverEnabled: true; enabled: parent.enabled; onClicked: parent.clicked() }
     }
+    // Inspector-styled slider / checkbox (the stock Qt Quick ones clash with the panel; the originals live in PropertiesPanel.qml
+    // and are not visible from this dynamically loaded file)
+    component InspectorSlider: Slider {
+        id: isRoot
+        implicitHeight: 22
+        background: Rectangle {
+            x: isRoot.leftPadding
+            y: isRoot.topPadding + isRoot.availableHeight / 2 - height / 2
+            width: isRoot.availableWidth; height: 4; radius: 2
+            color: AnimationControlController.inputColor
+            border.color: AnimationControlController.borderColor
+            border.width: 1
+            Rectangle { width: isRoot.visualPosition * parent.width; height: parent.height; radius: 2; color: AnimationControlController.highlightColor }
+        }
+        handle: Rectangle {
+            x: isRoot.leftPadding + isRoot.visualPosition * (isRoot.availableWidth - width)
+            y: isRoot.topPadding + isRoot.availableHeight / 2 - height / 2
+            width: 12; height: 14; radius: 3
+            color: isRoot.pressed || isRoot.hovered ? AnimationControlController.highlightColor : AnimationControlController.headerColor
+            border.color: isRoot.activeFocus ? AnimationControlController.highlightColor : AnimationControlController.borderColor
+            border.width: isRoot.activeFocus ? 2 : 1
+        }
+    }
     component MacroSlider: Row {
         id: mrow
         property string key: ""
         property string title: ""
         spacing: 4
         Label { width: 74; height: 22; text: mrow.title }
-        Slider {
+        InspectorSlider {
             id: sl
             width: sec.width - 74 - 36 - 12
             height: 22
@@ -95,10 +118,10 @@ Column {
         onNamesChanged: Qt.callLater(function() { var i = prow.names.indexOf(prow.preferred); if (prow.preferred !== "" && i >= 0) cb.currentIndex = i + 1 })
         Component.onCompleted: namesChanged()
         spacing: 4
-        Label { width: 74; height: 22; text: prow.title }
+        Label { width: 74; height: 26; text: prow.title }
         ThemedComboBox {
             id: cb
-            width: sec.width - 74 - 4; height: 22; font.pixelSize: 11
+            width: sec.width - 74 - 4; height: 26; font.pixelSize: 11
             model: ["(none)"].concat(prow.names)
             onActivated: sec.liveUpdate()
         }
@@ -114,10 +137,20 @@ Column {
         InspectorLive { }
     }
     component InspectorLive: CheckBox {
+        id: itcb
         text: "Live"
+        spacing: 6
         checked: sec.live
         onToggled: sec.live = checked
-        contentItem: Text { text: parent.text; color: AnimationControlController.textColor; font.pixelSize: 11; leftPadding: parent.indicator.width + 6; verticalAlignment: Text.AlignVCenter }
+        indicator: Rectangle {
+            x: itcb.leftPadding; y: itcb.height / 2 - height / 2
+            implicitWidth: 16; implicitHeight: 16; radius: 2
+            color: itcb.checked ? AnimationControlController.highlightColor : AnimationControlController.inputColor
+            border.color: itcb.activeFocus ? AnimationControlController.highlightColor : AnimationControlController.borderColor
+            border.width: itcb.activeFocus ? 2 : 1
+            Text { anchors.centerIn: parent; visible: itcb.checked; text: "✓"; color: AnimationControlController.textColor; font.pixelSize: 12; font.bold: true }
+        }
+        contentItem: Text { text: itcb.text; color: AnimationControlController.textColor; font.pixelSize: 11; leftPadding: itcb.indicator.width + itcb.spacing; verticalAlignment: Text.AlignVCenter }
     }
     Note { visible: MpfbController.status !== ""; text: MpfbController.status }
 
@@ -132,7 +165,7 @@ Column {
         property string key: ""
         spacing: 4
         Label { width: 74; height: 22; text: sec.raceLabels[rrow.key] }
-        Slider {
+        InspectorSlider {
             id: rsl
             width: sec.width - 74 - 36 - 12
             height: 22
