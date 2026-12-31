@@ -47,8 +47,8 @@ bool ensureFiles(QString* error)
 
 std::shared_ptr<const Data> sharedData(QString* error)
 {
+    if (!ensureFiles(error)) return nullptr;   // may download (nested event loop): never under the lock
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (!ensureFiles(error)) return nullptr;
     const QString path = bundlePath();
     if (!QFileInfo::exists(path)) { if (error) *error = QStringLiteral("The MPFB data bundle %1 does not exist.").arg(path); return nullptr; }
     if (g_data && g_dataKey == keyOf(path)) return g_data;

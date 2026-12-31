@@ -144,7 +144,7 @@ int runCli(int argc, char* argv[])
         auto slider = [&](float& target) {
             bool ok = false;
             const float v = next().toFloat(&ok);
-            if (!ok || missing || v < 0.0f || v > 1.0f) { CLIPipeline::writeCliError(QStringLiteral("Error: %1 expects a number between 0 and 1.\n").arg(a)); return false; }
+            if (!ok || missing || !std::isfinite(v) || v < 0.0f || v > 1.0f) { CLIPipeline::writeCliError(QStringLiteral("Error: %1 expects a number between 0 and 1.\n").arg(a)); return false; }
             target = v;
             return true;
         };

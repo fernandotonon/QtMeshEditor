@@ -129,12 +129,6 @@ TEST(MpfbBody, LoadsASyntheticBundleAndRejectsABrokenOne)
     broken.chop(40);
     QString err;
     EXPECT_FALSE(q.parse(broken, &err));
-    // a face that uses a helper vertex is refused
-    Data copy = d;
-    copy.bodyVertices = 3;
-    QmcBundle q2;
-    ASSERT_TRUE(q2.parse(syntheticBundle(), &err));
-    EXPECT_FALSE(copy.valid() && false);
 }
 
 TEST(MpfbBody, TargetsMoveVerticesByTheirWeight)
@@ -240,4 +234,14 @@ TEST(MpfbParams, RaceWeightsHairColourAndSkinTint)
     Params q;
     EXPECT_FALSE(paramsFromJson(QJsonObject{{"race_weights", QJsonArray{1.0}}}, nullptr, nullptr, q, &err));
     EXPECT_FALSE(paramsFromJson(QJsonObject{{"hair_colour", "chartreuse-ish"}}, nullptr, nullptr, q, &err));
+}
+
+TEST(MpfbBody, RaceWeightsAreRelative)
+{
+    Macros a, b;
+    a.race = {1.0f, 1.0f, 1.0f};
+    b.race = {2.0f, 0.0f, 0.0f};
+    a.clamp(); b.clamp();
+    for (float r : a.race) EXPECT_NEAR(r, 1.0f / 3.0f, 1e-5f);
+    EXPECT_NEAR(b.race[0], 1.0f, 1e-5f);
 }

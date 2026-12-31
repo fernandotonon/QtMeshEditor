@@ -78,7 +78,7 @@ def main():
     tnames, tstart, tidx, tdel = [], [0], [], []
     root = f"{D}/targets/"
     for p in sorted(glob.glob(root + "**/*.target.gz", recursive=True)):
-        rel = os.path.relpath(p, root)[: -len(".target.gz")]
+        rel = os.path.relpath(p, root)[: -len(".target.gz")].replace(os.sep, "/")
         idx, d = [], []
         for line in gzip.open(p, "rt"):
             s = line.split()

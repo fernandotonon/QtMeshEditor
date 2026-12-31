@@ -251,7 +251,9 @@ void Macros::clamp()
 {
     for (float* v : {&gender, &age, &muscle, &weight, &height, &proportions}) *v = std::clamp(*v, 0.0f, 1.0f);
     for (float& r : race) r = std::clamp(r, 0.0f, 1.0f);
-    if (race[0] + race[1] + race[2] <= 1e-4f) race = {1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f};
+    const float sum = race[0] + race[1] + race[2];
+    if (sum <= 1e-4f) race = {1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f};
+    else for (float& r : race) r /= sum;   // weights are relative: 1,1,1 means the equal mix, not three times the deformation
 }
 
 int Data::targetIndexOf(const QString& name) const { return targetNames.indexOf(name); }
@@ -278,6 +280,10 @@ bool loadData(const QmcBundle& b, Data& out, QString* error)
     if (out.groupStart.size() != size_t(out.groupNames.size()) + 1 || (out.groupStart.empty() ? 0 : size_t(out.groupStart.back()) * 2) != out.groupRanges.size()) {
         fail(error, QStringLiteral("Bad MPFB bundle: vertex groups.")); return false;
     }
+    for (size_t i = 0; i < out.groupStart.size(); ++i)
+        if (out.groupStart[i] < 0 || (i && out.groupStart[i] < out.groupStart[i - 1])) { fail(error, QStringLiteral("Bad MPFB bundle: vertex group offsets.")); return false; }
+    for (size_t i = 0; i + 1 < out.groupRanges.size(); i += 2)
+        if (out.groupRanges[i] < 0 || out.groupRanges[i + 1] < out.groupRanges[i] || out.groupRanges[i + 1] >= nv) { fail(error, QStringLiteral("Bad MPFB bundle: a vertex group range is out of bounds.")); return false; }
     out.targetNames = QString::fromUtf8(b.readBytes(QStringLiteral("targets.names"), &e)).split(QLatin1Char('\n'));
     out.targetStart = b.readInt(QStringLiteral("targets.start"), &e);
     out.targetIndex = b.readInt(QStringLiteral("targets.index"), &e);
@@ -286,6 +292,8 @@ bool loadData(const QmcBundle& b, Data& out, QString* error)
         || out.targetDelta.size() != out.targetIndex.size() * 3) {
         fail(error, QStringLiteral("Bad MPFB bundle: targets.")); return false;
     }
+    for (size_t i = 0; i < out.targetStart.size(); ++i)
+        if (out.targetStart[i] < 0 || (i && out.targetStart[i] < out.targetStart[i - 1])) { fail(error, QStringLiteral("Bad MPFB bundle: target offsets.")); return false; }
     for (int i : out.targetIndex) if (i < 0 || i >= nv) { fail(error, QStringLiteral("Bad MPFB bundle: a target moves vertex %1 (the mesh has %2).").arg(i).arg(nv)); return false; }
     QString je;
     out.macro = jsonFromBlob(b, QStringLiteral("macro"), &je);
