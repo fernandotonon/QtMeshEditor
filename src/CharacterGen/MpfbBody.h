@@ -57,7 +57,7 @@ struct Params {
     QString eyelashes = QStringLiteral("eyelashes01");
     QString teeth = QStringLiteral("teeth_base");
     QString tongue = QStringLiteral("tongue01");
-    QString hair;                                   ///< e.g. "short02"
+    QString hair = QStringLiteral("ponytail01");   ///< e.g. "short02"
     QStringList clothes;                            ///< e.g. {"male_casualsuit01", "shoes01"}
     bool expressions = true;                        ///< the 52 ARKit face units as morph targets (when the data has them)
 };

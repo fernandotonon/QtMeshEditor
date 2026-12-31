@@ -188,8 +188,8 @@ Column {
     }
     ToneRow { title: "Skin tone"; tones: sec.skinTones; current: sec.skinTone; onChosen: function(v) { sec.skinTone = v; sec.liveUpdate() } }
     PickRow { id: eyeRow; title: "Eyes"; names: MpfbController.eyeColours }
-    PickRow { id: browRow; title: "Eyebrows"; names: MpfbController.eyebrowNames }
-    PickRow { id: hairRow; title: "Hair"; names: MpfbController.hairNames }
+    PickRow { id: browRow; title: "Eyebrows"; preferred: "eyebrow001"; names: MpfbController.eyebrowNames }
+    PickRow { id: hairRow; title: "Hair"; preferred: "ponytail01"; names: MpfbController.hairNames }
     ToneRow {
         title: "Hair colour"
         tones: { var out = []; var p = CharacterController.hairColourPresets; for (var i = 0; i < p.length; ++i) out.push(p[i].colour); return out }
