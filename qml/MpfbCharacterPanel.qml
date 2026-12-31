@@ -14,13 +14,19 @@ Column {
     spacing: 6
     property bool live: true
     property var macro: ({ gender: 0.5, age: 0.5, muscle: 0.5, weight: 0.5, height: 0.5, proportions: 0.5 })
-    property string race: "caucasian"
-    readonly property var raceNames: ["asian", "caucasian", "african"]
+    // race mix (relative weights, normalised by the generator): the body blends the three race shapes
+    property var race: ({ asian: 0.0, caucasian: 1.0, african: 0.0 })
+    property string skinTone: ""        // "" = the skin texture picked from age / gender / race as it is; "#rrggbb" re-colours it
+    property string hairTone: ""        // "" = the style's own colour
+    readonly property var skinTones: ["#f3d5c0", "#e8bd9c", "#d9a47c", "#c68863", "#a96f4a", "#8a5738", "#6b4128", "#4a2c1b", "#33201a"]
+    readonly property var raceLabels: ({ asian: "Asian", caucasian: "Caucasian", african: "African" })
 
     function pick(box, names) { return box.currentIndex > 0 ? names[box.currentIndex - 1] : "" }
     function settings() {
         var s = { gender: macro.gender, age: macro.age, muscle: macro.muscle, weight: macro.weight, height: macro.height,
-                  proportions: macro.proportions, race: race, expressions: true }
+                  proportions: macro.proportions, race_weights: [race.asian, race.caucasian, race.african], expressions: true }
+        if (skinTone !== "") s.skin = skinTone
+        if (hairTone !== "") s.hair_colour = hairTone
         var eye = pick(eyeBox, MpfbController.eyeColours); if (eye !== "") s.eyes = eye
         var brow = pick(browBox, MpfbController.eyebrowNames); if (brow !== "") s.eyebrows = brow
         var hair = pick(hairBox, MpfbController.hairNames); s.hair = hair === "" ? "none" : hair
@@ -85,6 +91,9 @@ Column {
         property string title: ""
         property alias box: cb
         property var names: []
+        property string preferred: ""      // selected when the list arrives
+        onNamesChanged: Qt.callLater(function() { var i = prow.names.indexOf(prow.preferred); if (prow.preferred !== "" && i >= 0) cb.currentIndex = i + 1 })
+        Component.onCompleted: namesChanged()
         spacing: 4
         Label { width: 74; height: 22; text: prow.title }
         ThemedComboBox {
@@ -118,20 +127,76 @@ Column {
     MacroSlider { key: "weight"; title: "Weight" }
     MacroSlider { key: "height"; title: "Height" }
     MacroSlider { key: "proportions"; title: "Proportions" }
-    Row {
+    component RaceSlider: Row {
+        id: rrow
+        property string key: ""
         spacing: 4
-        Label { width: 74; height: 22; text: "Race" }
-        ThemedComboBox {
-            width: sec.width - 74 - 4; height: 22; font.pixelSize: 11
-            model: sec.raceNames
-            currentIndex: sec.raceNames.indexOf(sec.race)
-            onActivated: { sec.race = sec.raceNames[currentIndex]; sec.liveUpdate() }
+        Label { width: 74; height: 22; text: sec.raceLabels[rrow.key] }
+        Slider {
+            id: rsl
+            width: sec.width - 74 - 36 - 12
+            height: 22
+            from: 0; to: 1; stepSize: 0.01
+            value: sec.race[rrow.key]
+            onMoved: { var r = Object.assign({}, sec.race); r[rrow.key] = value; sec.race = r }
+            onPressedChanged: if (!pressed) sec.liveUpdate()
+        }
+        Label { width: 32; height: 22; horizontalAlignment: Text.AlignRight; text: rsl.value.toFixed(2) }
+    }
+    RaceSlider { key: "asian" }
+    RaceSlider { key: "caucasian" }
+    RaceSlider { key: "african" }
+    component ToneRow: Row {
+        id: trow
+        property string title: ""
+        property var tones: []
+        property string current: ""
+        signal chosen(string value)
+        spacing: 4
+        Label { width: 74; height: 22; text: trow.title }
+        Flow {
+            width: sec.width - 74 - 4
+            spacing: 4
+            Rectangle {   // "as is"
+                width: 20; height: 20; radius: 3; color: "transparent"
+                border.width: trow.current === "" ? 2 : 1
+                border.color: trow.current === "" ? AnimationControlController.highlightColor : AnimationControlController.borderColor
+                Text { anchors.centerIn: parent; text: "A"; color: AnimationControlController.textColor; font.pixelSize: 10 }
+                HoverHandler { id: autoHover }
+                ToolTip.visible: autoHover.hovered; ToolTip.delay: 400; ToolTip.text: "Automatic"
+                MouseArea { anchors.fill: parent; onClicked: trow.chosen("") }
+            }
+            Repeater {
+                model: trow.tones
+                delegate: Rectangle {
+                    id: tsw
+                    required property var modelData
+                    width: 20; height: 20; radius: 3; color: modelData
+                    border.width: trow.current === modelData ? 2 : 1
+                    border.color: trow.current === modelData ? AnimationControlController.highlightColor : AnimationControlController.borderColor
+                    MouseArea { anchors.fill: parent; onClicked: trow.chosen(tsw.modelData) }
+                }
+            }
+            Rectangle {   // custom
+                width: 20; height: 20; radius: 3; color: AnimationControlController.buttonColor; border.width: 1; border.color: AnimationControlController.borderColor
+                Text { anchors.centerIn: parent; text: "…"; color: AnimationControlController.buttonTextColor; font.pixelSize: 12 }
+                HoverHandler { id: pickHover }
+                ToolTip.visible: pickHover.hovered; ToolTip.delay: 400; ToolTip.text: "Pick a custom colour"
+                MouseArea { anchors.fill: parent; onClicked: { var v = CharacterController.pickColour(trow.current !== "" ? trow.current : "#c68863"); if (v !== "") trow.chosen(v) } }
+            }
         }
     }
+    ToneRow { title: "Skin tone"; tones: sec.skinTones; current: sec.skinTone; onChosen: function(v) { sec.skinTone = v; sec.liveUpdate() } }
     PickRow { id: eyeRow; title: "Eyes"; names: MpfbController.eyeColours }
     PickRow { id: browRow; title: "Eyebrows"; names: MpfbController.eyebrowNames }
     PickRow { id: hairRow; title: "Hair"; names: MpfbController.hairNames }
-    PickRow { id: outfitRow; title: "Outfit"; names: MpfbController.outfits }
+    ToneRow {
+        title: "Hair colour"
+        tones: { var out = []; var p = CharacterController.hairColourPresets; for (var i = 0; i < p.length; ++i) out.push(p[i].colour); return out }
+        current: sec.hairTone
+        onChosen: function(v) { sec.hairTone = v; sec.liveUpdate() }
+    }
+    PickRow { id: outfitRow; title: "Outfit"; preferred: "female_casualsuit01"; names: MpfbController.outfits }
     PickRow { id: shoeRow; title: "Shoes"; names: MpfbController.shoes }
     PickRow { id: hatRow; title: "Hat"; names: MpfbController.hats }
     readonly property var eyeBox: eyeRow.box

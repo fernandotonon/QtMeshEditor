@@ -4295,7 +4295,7 @@ QJsonObject MCPServer::toolGenerateCharacter(const QJsonObject &args)
     SentryReporter::addBreadcrumb(QStringLiteral("ai.tool_call"), QStringLiteral("generate_character"));
     if (!Ogre::Root::getSingletonPtr() || !Manager::getSingletonPtr())
         return makeErrorResult("No active scene.");
-    if (args.value("backend").toString() == QLatin1String("mpfb")) {
+    if (args.value("backend").toString() != QLatin1String("mhr")) {
         // MakeHuman / MPFB body (CC0 data, epic #1232): macro sliders, fitted skin / eyes / hair / clothes, 52 ARKit morph targets
         QString e;
         const auto data = CharacterGen::Mpfb::sharedData(&e);
@@ -15393,7 +15393,7 @@ QJsonArray MCPServer::buildToolsList()
         props["skin"] = QJsonObject{{"type", "string"}, {"description", "Skin colour: #rrggbb or pale/light/tan/brown/dark."}};
         props["eye"] = QJsonObject{{"type", "string"}, {"description", "Eye colour: #rrggbb or blue/green/brown/hazel/grey/dark."}};
         props["bust"] = QJsonObject{{"type", "boolean"}, {"description", "Head and shoulders only (previews)."}};
-        props["backend"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"mhr", "mpfb"}}, {"description", "Body system: mhr (default) or mpfb (MakeHuman, CC0 data, ~135 MB first-use download): then use gender, age, muscle, weight, height, proportions (0..1), race (asian|caucasian|african), eyes (colour name), eyebrows, eyelashes, teeth, tongue, hair, clothes (array of names), skin_texture (skin name or auto), expressions, details ({target: weight}); the MHR-only options are ignored."}};
+        props["backend"] = QJsonObject{{"type", "string"}, {"enum", QJsonArray{"mpfb", "mhr"}}, {"description", "Body system: mpfb (default; MakeHuman, CC0 data, ~135 MB first-use download) or mhr (the legacy generator, kept for photo-based characters). With mpfb use gender, age, muscle, weight, height, proportions (0..1), race (asian|caucasian|african), eyes (colour name), eyebrows, eyelashes, teeth, tongue, hair, clothes (array of names), skin_texture (skin name or auto), expressions, details ({target: weight}); the MHR-only options are ignored."}};
         for (const char* k : {"gender", "age", "muscle", "weight", "height", "proportions"})
             props[k] = QJsonObject{{"type", "number"}, {"description", "MPFB macro slider 0..1 (backend mpfb)."}};
         props["race"] = QJsonObject{{"type", "string"}, {"description", "MPFB: asian, caucasian or african."}};

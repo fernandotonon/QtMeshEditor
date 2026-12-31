@@ -2,6 +2,7 @@
 
 #include "CharacterAssets.h"
 #include "CharacterModel.h"
+#include "HairTint.h"
 #include "MpfbCLI.h"
 #include "../Manager.h"
 #include "../SelectionSet.h"
@@ -88,6 +89,13 @@ bool paramsFromJson(const QJsonObject& a, const AssetPack* pack, const Data* dat
         else if (r.isArray() && r.toArray().size() == 3) { for (int i = 0; i < 3; ++i) p.macros.race[size_t(i)] = float(r.toArray().at(i).toDouble()); }
         else return fail(QStringLiteral("'race' must be asian, caucasian, african or three weights [asian, caucasian, african]."));
     }
+    if (a.contains(QStringLiteral("race_weights"))) {
+        const QJsonValue r = a.value(QStringLiteral("race_weights"));
+        if (!r.isArray() || r.toArray().size() != 3) return fail(QStringLiteral("'race_weights' must be [asian, caucasian, african] (0..1 each)."));
+        float sum = 0;
+        for (int i = 0; i < 3; ++i) { p.macros.race[size_t(i)] = std::max(0.0f, float(r.toArray().at(i).toDouble())); sum += p.macros.race[size_t(i)]; }
+        if (sum <= 0.0f) p.macros.race = {1.0f / 3, 1.0f / 3, 1.0f / 3}; else for (float& w : p.macros.race) w /= sum;
+    }
     auto name = [&](const char* key, QString& target, const char* kind) {
         if (!a.contains(QLatin1String(key))) return true;
         const QJsonValue v = a.value(QLatin1String(key));
@@ -117,6 +125,14 @@ bool paramsFromJson(const QJsonObject& a, const AssetPack* pack, const Data* dat
         CharacterGen::Rgb c;
         if (!v.isString() || !CharacterGen::parseColour(v.toString(), CharacterGen::ColourKind::Skin, &c)) return fail(QStringLiteral("'skin' must be #rrggbb or pale/light/tan/brown/dark."));
         p.skin = c;
+        p.tintSkin = true;
+    }
+    if (a.contains(QStringLiteral("hair_colour"))) {
+        const QJsonValue v = a.value(QStringLiteral("hair_colour"));
+        CharacterGen::Rgb c;
+        if (!v.isString() || !CharacterGen::parseHairColour(v.toString(), &c)) return fail(QStringLiteral("'hair_colour' must be a preset (black, dark_brown, brown, light_brown, blonde, platinum_blonde, red, gray, white) or #rrggbb."));
+        p.hairColour = c;
+        p.tintHair = true;
     }
     if (a.contains(QStringLiteral("expressions"))) p.expressions = a.value(QStringLiteral("expressions")).toBool(true);
     if (a.contains(QStringLiteral("facing_z"))) p.facePlusZ = a.value(QStringLiteral("facing_z")).toBool(false);

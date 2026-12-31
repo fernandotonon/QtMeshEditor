@@ -225,3 +225,19 @@ TEST(MpfbParams, ReadsSlidersRaceAndRejectsBadValues)
     EXPECT_FALSE(paramsFromJson(QJsonObject{{"clothes", "shirt"}}, nullptr, nullptr, q, &err));
     EXPECT_FALSE(paramsFromJson(QJsonObject{{"hair", 3}}, nullptr, nullptr, q, &err));
 }
+
+TEST(MpfbParams, RaceWeightsHairColourAndSkinTint)
+{
+    using namespace CharacterGen::Mpfb;
+    Params p;
+    QString err;
+    ASSERT_TRUE(paramsFromJson(QJsonObject{{"race_weights", QJsonArray{2.0, 2.0, 0.0}}, {"hair_colour", "#102030"}, {"skin", "#a06040"}}, nullptr, nullptr, p, &err)) << err.toStdString();
+    EXPECT_FLOAT_EQ(p.macros.race[0], 0.5f);
+    EXPECT_FLOAT_EQ(p.macros.race[2], 0.0f);
+    EXPECT_TRUE(p.tintHair);
+    EXPECT_TRUE(p.tintSkin);
+    EXPECT_NEAR(p.hairColour[2], 0x30 / 255.0f, 0.02f);
+    Params q;
+    EXPECT_FALSE(paramsFromJson(QJsonObject{{"race_weights", QJsonArray{1.0}}}, nullptr, nullptr, q, &err));
+    EXPECT_FALSE(paramsFromJson(QJsonObject{{"hair_colour", "chartreuse-ish"}}, nullptr, nullptr, q, &err));
+}

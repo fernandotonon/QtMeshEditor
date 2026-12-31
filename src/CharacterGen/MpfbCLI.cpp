@@ -1,6 +1,7 @@
 #include "MpfbCLI.h"
 
 #include "CharacterAssets.h"
+#include "HairTint.h"
 #include "../CLIPipeline.h"
 #include "../MeshImporterExporter.h"
 #include "../SentryReporter.h"
@@ -95,8 +96,8 @@ namespace {
 void usage()
 {
     CLIPipeline::writeCliError(QStringLiteral(
-        "Usage: qtmesh character --backend mpfb -o <out.glb|fbx|...> [--gender F] [--age F] [--muscle F] [--weight F] [--height F]\n"
-        "                        [--proportions F] [--race asian,caucasian,african] [--detail name=weight]... [--skin <#rrggbb|pale|light|tan|brown|dark>]\n"
+        "Usage: qtmesh character -o <out.glb|fbx|...> [--gender F] [--age F] [--muscle F] [--weight F] [--height F]\n"
+        "                        [--proportions F] [--race asian,caucasian,african] [--detail name=weight]... [--skin <#rrggbb|pale|light|tan|brown|dark>] [--hair-colour PRESET|#rrggbb]\n"
         "                        [--eyes COLOUR] [--eyebrows N] [--eyelashes N] [--teeth N] [--tongue N] [--hair NAME] [--clothes a,b] [--skin-texture NAME|none]\n"
         "                        [--no-expressions] [--bundle FILE] [--assets FILE] [--facing-z] [--json]\n"
         "       qtmesh character --backend mpfb --list-assets [KIND]   (kinds: skins eyes eyebrows eyelashes teeth tongue hair clothes)\n"
@@ -173,6 +174,11 @@ int runCli(int argc, char* argv[])
             p.details.emplace_back(kv.left(eq), w);
         }
         else if (a == "--skin") skinArg = next();
+        else if (a == "--hair-colour" || a == "--hair-color") {
+            const QString v = next();
+            if (missing || !parseHairColour(v, &p.hairColour)) { CLIPipeline::writeCliError(QStringLiteral("Error: --hair-colour expects a preset (black, dark_brown, brown, light_brown, blonde, platinum_blonde, red, gray, white) or #rrggbb.\n")); return 2; }
+            p.tintHair = true;
+        }
         else if (a == "--bundle") bundle = next();
         else if (a == "--assets") assetsFile = next();
         else if (a == "--eyes") p.eyeColour = next();
@@ -192,6 +198,7 @@ int runCli(int argc, char* argv[])
         else { CLIPipeline::writeCliError(QStringLiteral("Error: unknown option '%1'.\n").arg(a)); usage(); return 2; }
         if (missing) { CLIPipeline::writeCliError(QStringLiteral("Error: %1 needs a value.\n").arg(a)); return 2; }
     }
+    if (!skinArg.isEmpty()) p.tintSkin = true;
     if (!skinArg.isEmpty() && !parseSkin(skinArg, p.skin)) {
         CLIPipeline::writeCliError(QStringLiteral("Error: unknown skin colour '%1'.\n").arg(skinArg));
         return 2;

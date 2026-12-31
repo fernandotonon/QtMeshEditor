@@ -46,6 +46,9 @@ struct Params {
     /// Extra target weights by target name, e.g. {"nose/nose-scale-horiz-incr", 0.6} (see Data::targetNames).
     std::vector<std::pair<QString, float>> details;
     std::array<float, 3> skin{0.80f, 0.60f, 0.48f};
+    bool tintSkin = false;      ///< `skin` re-colours the skin texture (its mean colour becomes `skin`) instead of only filling in when there is none
+    std::array<float, 3> hairColour{0.24f, 0.15f, 0.09f};
+    bool tintHair = false;      ///< `hairColour` re-colours the hair (and, a little darker, the eyebrows)
     bool facePlusZ = false;     ///< false = the editor's -Z facing (a turn of 180 degrees about Y); MakeHuman faces +Z
     // Fitted assets (need an AssetPack; "" / "none" = leave out). Names are the pack's: see AssetPack::names(kind).
     QString skinName = QStringLiteral("auto");      ///< a skin texture of the pack, or "auto" (picked from age / race / gender)

@@ -68,9 +68,14 @@ QString assetsDir() { return CharacterAssets::dir(); }
 
 int run(int argc, char* argv[])
 {
-    for (int i = 1; i + 1 < argc; ++i)
-        if (QString::fromLocal8Bit(argv[i]) == QLatin1String("--backend") && QString::fromLocal8Bit(argv[i + 1]).toLower() == QLatin1String("mpfb"))
-            return Mpfb::runCli(argc, argv);
+    // The MakeHuman (MPFB) body is the generator; the MHR body is kept only for `--backend mhr` and for `--photo` (photo -> character)
+    bool legacy = false;
+    for (int i = 1; i < argc; ++i) {
+        const QString a = QString::fromLocal8Bit(argv[i]);
+        if (a == QLatin1String("--photo") || (a == QLatin1String("--backend") && i + 1 < argc && QString::fromLocal8Bit(argv[i + 1]).toLower() == QLatin1String("mhr")))
+            legacy = true;
+    }
+    if (!legacy) return Mpfb::runCli(argc, argv);
     QString photoArg, outPath, bodyArg, faceArg, skinArg, eyeArg, assets = assetsDir();
     QString hairArg;
     QString topArg;
@@ -124,6 +129,7 @@ int run(int argc, char* argv[])
             if (!ok) { CLIPipeline::writeCliError(QStringLiteral("Error: --variety expects a number.\n")); return 2; }
             variety = float(d);
         }
+        else if (a == "--backend") (void)next();  // "mhr": the only value that gets here (see the routing above)
         else if (a == "--photo") photoArg = next();
         else if (a == "--fit-face") fitFace = true;
         else if (a == "--mouth-report") mouthReport = true;

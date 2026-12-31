@@ -1,4 +1,7 @@
 #include "MpfbBody.h"
+#include "HairTint.h"
+#include <QBuffer>
+#include <QImage>
 
 #include "CharacterAssets.h"
 
@@ -215,6 +218,64 @@ std::vector<float> shapedPositions(const Data& d, const Params& p, QStringList* 
     return pos;
 }
 
+namespace {
+
+/// The eye texture has a fully transparent patch that the cornea shell in front of the iris samples. Exporters do not carry an alpha
+/// test, so the shell would render as an opaque black cap: drop the faces whose texels are transparent instead.
+void dropTransparentFaces(Dna::Mesh& m, const QByteArray& png)
+{
+    QImage img;
+    if (m.layouts.empty() || !img.loadFromData(png)) return;
+    img = img.convertToFormat(QImage::Format_RGBA8888);
+    std::vector<std::vector<uint32_t>> kept;
+    for (const auto& face : m.faces) {
+        double u = 0, v = 0;
+        for (uint32_t c : face) {
+            const uint32_t t = m.layouts[c].uv;
+            u += m.uvs[size_t(t) * 2];
+            v += m.uvs[size_t(t) * 2 + 1];
+        }
+        u /= double(face.size());
+        v /= double(face.size());
+        const int x = std::clamp(int(u * img.width()), 0, img.width() - 1), y = std::clamp(int((1.0 - v) * img.height()), 0, img.height() - 1);
+        if (qAlpha(img.pixel(x, y)) >= 128) kept.push_back(face);
+    }
+    if (!kept.empty()) m.faces = std::move(kept);
+}
+
+/// Scale the skin texture's channels so its mean colour (over the opaque texels) becomes `target`; detail is kept.
+QByteArray tintSkinPng(const QByteArray& png, const std::array<float, 3>& target)
+{
+    QImage img;
+    if (!img.loadFromData(png)) return png;
+    img = img.convertToFormat(QImage::Format_RGBA8888);
+    double sum[3] = {0, 0, 0};
+    qint64 n = 0;
+    for (int y = 0; y < img.height(); ++y) {
+        const uchar* row = img.constScanLine(y);
+        for (int x = 0; x < img.width(); ++x) {
+            if (row[x * 4 + 3] < 128) continue;
+            for (int c = 0; c < 3; ++c) sum[c] += row[x * 4 + c];
+            ++n;
+        }
+    }
+    if (n == 0) return png;
+    float gain[3];
+    for (int c = 0; c < 3; ++c) gain[c] = std::clamp(float(target[size_t(c)] * 255.0 / std::max(1.0, sum[c] / double(n))), 0.2f, 4.0f);
+    for (int y = 0; y < img.height(); ++y) {
+        uchar* row = img.scanLine(y);
+        for (int x = 0; x < img.width(); ++x)
+            for (int c = 0; c < 3; ++c) row[x * 4 + c] = uchar(std::min(255.0f, row[x * 4 + c] * gain[c]));
+    }
+    QByteArray out;
+    QBuffer buf(&out);
+    buf.open(QIODevice::WriteOnly);
+    img.save(&buf, "PNG");
+    return out;
+}
+
+}  // namespace
+
 Dna::Rig buildRig(const Data& d, const Params& p, BuildReport* report, QString* error, const AssetPack* pack)
 {
     BuildReport local;
@@ -403,7 +464,7 @@ Dna::Rig buildRig(const Data& d, const Params& p, BuildReport* report, QString* 
         if (!skin.isEmpty() && skin != QLatin1String("none")) {
             const QByteArray png = pack->file(QStringLiteral("skins"), skin, QStringLiteral("diffuse.png"));
             if (png.isEmpty()) rep.warnings << QStringLiteral("There is no skin '%1' in the asset pack.").arg(skin);
-            else rep.parts[QStringLiteral("body")] = {png, false, QStringLiteral("skin")};
+            else rep.parts[QStringLiteral("body")] = {p.tintSkin ? tintSkinPng(png, p.skin) : png, false, QStringLiteral("skin")};
         }
     }
 
@@ -418,6 +479,23 @@ Dna::Rig buildRig(const Data& d, const Params& p, BuildReport* report, QString* 
         am.name = loadedNames[a];
         am.positions.resize(fitted.size());
         for (size_t i = 0; i < fitted.size(); ++i) am.positions[i] = fitted[i] * kDmToM;
+        if (kind == QLatin1String("eyebrows")) {
+            // an eyebrow card is authored flush with the skin: with the shaped body (and the skin's own relief) it ends up partly
+            // inside it and z-fights or vanishes. Lift it a little along the normal of the body vertices it is bound to.
+            const std::vector<float>& bn = rig.meshes.front().normals;
+            constexpr float kBrowLift = 0.0016f;  // metres
+            for (size_t k = 0; k < asset.verts.size(); ++k) {
+                float n[3] = {0, 0, 0};
+                for (int c = 0; c < asset.verts[k].count; ++c) {
+                    const size_t bv = size_t(asset.verts[k].v[size_t(c)]);
+                    if (bv * 3 + 2 >= bn.size()) continue;
+                    for (int i = 0; i < 3; ++i) n[i] += bn[bv * 3 + size_t(i)] * asset.verts[k].w[size_t(c)];
+                }
+                const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                if (l < 1e-6f) continue;
+                for (int i = 0; i < 3; ++i) am.positions[k * 3 + size_t(i)] += n[i] / l * kBrowLift;
+            }
+        }
         am.uvs = obj.texcoords;
         std::map<std::pair<int, int>, uint32_t> lay;
         size_t cc = 0;
@@ -456,12 +534,19 @@ Dna::Rig buildRig(const Data& d, const Params& p, BuildReport* report, QString* 
         PartInfo info;
         info.kind = kind == QLatin1String("eyes") ? QStringLiteral("eye") : kind == QLatin1String("eyebrows") ? QStringLiteral("eyebrow")
                   : kind == QLatin1String("eyelashes") ? QStringLiteral("eyelash") : kind == QLatin1String("clothes") ? QStringLiteral("cloth") : kind;
-        info.alphaTested = kind == QLatin1String("hair") || kind == QLatin1String("eyebrows") || kind == QLatin1String("eyelashes");
+        // the eye texture has a fully transparent patch: the cornea shell in front of the iris must not be drawn
+        info.alphaTested = kind == QLatin1String("eyes") || kind == QLatin1String("hair") || kind == QLatin1String("eyebrows") || kind == QLatin1String("eyelashes");
         const QString assetName = kind == QLatin1String("eyes") ? QStringLiteral("high-poly") : kind == QLatin1String("teeth") ? p.teeth : kind == QLatin1String("tongue") ? p.tongue
                                 : kind == QLatin1String("eyelashes") ? p.eyelashes : kind == QLatin1String("eyebrows") ? p.eyebrows : kind == QLatin1String("hair") ? p.hair
                                 : loadedNames[a].mid(6);
         if (kind == QLatin1String("eyes")) info.png = pack->file(kind, assetName, QStringLiteral("materials/%1_eye.png").arg(p.eyeColour));
         else info.png = pack->file(kind, assetName, pack->fileWithSuffix(kind, assetName, QStringLiteral(".png")));
+        if (p.tintHair && !info.png.isEmpty() && (kind == QLatin1String("hair") || kind == QLatin1String("eyebrows"))) {
+            const float k = kind == QLatin1String("hair") ? 1.0f : 0.75f;
+            const QByteArray tinted = tintHairTexturePng(info.png, {p.hairColour[0] * k, p.hairColour[1] * k, p.hairColour[2] * k});
+            if (!tinted.isEmpty()) info.png = tinted;
+        }
+        if (kind == QLatin1String("eyes")) dropTransparentFaces(am, info.png);
         rep.parts[am.name] = info;
         rep.meshNames << am.name;
         rig.meshes.push_back(std::move(am));
