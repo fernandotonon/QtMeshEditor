@@ -1,6 +1,7 @@
 #include "MpfbBody.h"
 #include "HairTint.h"
 #include <QBuffer>
+#include <QColor>
 #include <QImage>
 
 #include "CharacterAssets.h"
@@ -678,8 +679,8 @@ Dna::Rig buildRig(const Data& d, const Params& p, BuildReport* report, QString* 
                                 : loadedNames[a].mid(6);
         if (kind == QLatin1String("eyes")) info.png = pack->file(kind, assetName, QStringLiteral("materials/%1_eye.png").arg(p.eyeColour));
         else info.png = pack->file(kind, assetName, pack->fileWithSuffix(kind, assetName, QStringLiteral(".png")));
-        if (p.tintHair && !info.png.isEmpty() && kind == QLatin1String("hair")) {
-            const float k = 1.0f;
+        if (p.tintHair && !info.png.isEmpty() && (kind == QLatin1String("hair") || kind == QLatin1String("eyelashes"))) {
+            const float k = kind == QLatin1String("hair") ? 1.0f : 0.5f;   // lashes: a darker shade of the hair colour
             const QByteArray tinted = tintHairTexturePng(info.png, {p.hairColour[0] * k, p.hairColour[1] * k, p.hairColour[2] * k});
             if (!tinted.isEmpty()) info.png = tinted;
         }
@@ -754,6 +755,16 @@ QString autoSkinName(const Macros& m)
     static const char* kRace[3] = {"asian", "caucasian", "african"};
     const size_t r = size_t(std::max_element(m.race.begin(), m.race.end()) - m.race.begin());
     return QStringLiteral("%1_%2_%3").arg(age, QLatin1String(kRace[r]), m.gender < 0.5f ? QStringLiteral("female") : QStringLiteral("male"));
+}
+
+
+bool parseSkinColour(const QString& text, std::array<float, 3>& rgb)
+{
+    static const QMap<QString, QString> names = {{"pale", "#f0d2c0"}, {"light", "#e0b494"}, {"tan", "#c68863"}, {"brown", "#8d5a3b"}, {"dark", "#5a3a28"}};
+    const QColor c(names.value(text.toLower(), text));
+    if (!c.isValid()) return false;
+    rgb = {float(c.redF()), float(c.greenF()), float(c.blueF())};
+    return true;
 }
 
 }  // namespace Mpfb

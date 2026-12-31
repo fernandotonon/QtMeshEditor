@@ -112,6 +112,7 @@ Column {
     component PickRow: Row {
         id: prow
         property string title: ""
+        property string thumbKind: ""      // hair / clothes / eyebrows: the dropdown shows each asset's thumbnail
         property alias box: cb
         property var names: []
         property string preferred: ""      // selected when the list arrives
@@ -124,6 +125,31 @@ Column {
             width: sec.width - 74 - 4; height: 26; font.pixelSize: 11
             model: ["(none)"].concat(prow.names)
             onActivated: sec.liveUpdate()
+            delegate: ItemDelegate {
+                id: opt
+                required property int index
+                width: ListView.view ? ListView.view.width : cb.width
+                height: prow.thumbKind !== "" && index > 0 ? 52 : 30
+                hoverEnabled: true
+                highlighted: cb.highlightedIndex === index
+                contentItem: Row {
+                    spacing: 8
+                    Image {
+                        visible: prow.thumbKind !== "" && opt.index > 0
+                        width: visible ? 44 : 0; height: 44
+                        fillMode: Image.PreserveAspectFit
+                        source: visible ? MpfbController.thumbnail(prow.thumbKind, prow.names[opt.index - 1]) : ""
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: cb.textAt(opt.index)
+                        font.pixelSize: 12
+                        font.bold: cb.currentIndex === opt.index
+                        color: AnimationControlController.textColor
+                    }
+                }
+                background: Rectangle { color: opt.highlighted || opt.hovered ? AnimationControlController.highlightColor : "transparent"; radius: 3; opacity: opt.highlighted || opt.hovered ? 0.5 : 1 }
+            }
         }
     }
 
@@ -215,23 +241,23 @@ Column {
                 Text { anchors.centerIn: parent; text: "…"; color: AnimationControlController.buttonTextColor; font.pixelSize: 12 }
                 HoverHandler { id: pickHover }
                 ToolTip.visible: pickHover.hovered; ToolTip.delay: 400; ToolTip.text: "Pick a custom colour"
-                MouseArea { anchors.fill: parent; onClicked: { var v = CharacterController.pickColour(trow.current !== "" ? trow.current : "#c68863"); if (v !== "") trow.chosen(v) } }
+                MouseArea { anchors.fill: parent; onClicked: { var v = MpfbController.pickColour(trow.current !== "" ? trow.current : "#c68863"); if (v !== "") trow.chosen(v) } }
             }
         }
     }
     ToneRow { title: "Skin tone"; tones: sec.skinTones; current: sec.skinTone; onChosen: function(v) { sec.skinTone = v; sec.liveUpdate() } }
     PickRow { id: eyeRow; title: "Eyes"; names: MpfbController.eyeColours }
-    PickRow { id: browRow; title: "Eyebrows"; preferred: "eyebrow001"; names: MpfbController.eyebrowNames }
-    PickRow { id: hairRow; title: "Hair"; preferred: "ponytail01"; names: MpfbController.hairNames }
+    PickRow { id: browRow; title: "Eyebrows"; thumbKind: "eyebrows"; preferred: "eyebrow001"; names: MpfbController.eyebrowNames }
+    PickRow { id: hairRow; title: "Hair"; thumbKind: "hair"; preferred: "ponytail01"; names: MpfbController.hairNames }
     ToneRow {
         title: "Hair colour"
-        tones: { var out = []; var p = CharacterController.hairColourPresets; for (var i = 0; i < p.length; ++i) out.push(p[i].colour); return out }
+        tones: { var out = []; var p = MpfbController.hairColourPresets; for (var i = 0; i < p.length; ++i) out.push(p[i].colour); return out }
         current: sec.hairTone
         onChosen: function(v) { sec.hairTone = v; sec.liveUpdate() }
     }
-    PickRow { id: outfitRow; title: "Outfit"; preferred: "female_casualsuit01"; names: MpfbController.outfits }
-    PickRow { id: shoeRow; title: "Shoes"; names: MpfbController.shoes }
-    PickRow { id: hatRow; title: "Hat"; names: MpfbController.hats }
+    PickRow { id: outfitRow; title: "Outfit"; thumbKind: "clothes"; preferred: "female_casualsuit01"; names: MpfbController.outfits }
+    PickRow { id: shoeRow; title: "Shoes"; thumbKind: "clothes"; names: MpfbController.shoes }
+    PickRow { id: hatRow; title: "Hat"; thumbKind: "clothes"; names: MpfbController.hats }
     readonly property var eyeBox: eyeRow.box
     readonly property var browBox: browRow.box
     readonly property var hairBox: hairRow.box

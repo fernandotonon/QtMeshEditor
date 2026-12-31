@@ -1,7 +1,9 @@
 #include "MpfbController.h"
+#include "EditorDialogs.h"
+#include <QColor>
+#include <QHash>
 
 #include "CharacterAssets.h"
-#include "CharacterModel.h"
 #include "HairTint.h"
 #include "MpfbCLI.h"
 #include "../Manager.h"
@@ -123,7 +125,7 @@ bool paramsFromJson(const QJsonObject& a, const AssetPack* pack, const Data* dat
     if (a.contains(QStringLiteral("skin"))) {
         const QJsonValue v = a.value(QStringLiteral("skin"));
         CharacterGen::Rgb c;
-        if (!v.isString() || !CharacterGen::parseColour(v.toString(), CharacterGen::ColourKind::Skin, &c)) return fail(QStringLiteral("'skin' must be #rrggbb or pale/light/tan/brown/dark."));
+        if (!v.isString() || !CharacterGen::Mpfb::parseSkinColour(v.toString(), c)) return fail(QStringLiteral("'skin' must be #rrggbb or pale/light/tan/brown/dark."));
         p.skin = c;
         p.tintSkin = true;
     }
@@ -330,4 +332,33 @@ QString MpfbController::generate(const QVariantMap& settings, bool replace)
     m_haveParams = true;
     setStatus(tr("Character ready (Ctrl+Z goes back)."), false);
     return {};
+}
+
+QString MpfbController::pickColour(const QString& initial) const
+{
+    const QColor c = EditorDialogs::color(QColor(initial), QStringLiteral("Colour"));
+    return c.isValid() ? c.name() : QString();
+}
+
+QVariantList MpfbController::hairColourPresets() const
+{
+    QVariantList list;
+    for (const CharacterGen::HairColourPreset& pr : CharacterGen::hairColourPresets())
+        list.append(QVariantMap{{"name", pr.name}, {"label", pr.label}, {"colour", CharacterGen::hairColourHex(pr.colour)}});
+    return list;
+}
+
+QString MpfbController::thumbnail(const QString& kind, const QString& name) const
+{
+    static QHash<QString, QString> cache;
+    const QString key = kind + QLatin1Char('/') + name;
+    const auto it = cache.constFind(key);
+    if (it != cache.constEnd()) return it.value();
+    QString url;
+    if (auto p = peekPack()) {
+        const QByteArray png = p->file(kind, name, QStringLiteral("thumb.thumb"));
+        if (!png.isEmpty()) url = QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64());
+    }
+    if (!url.isEmpty()) cache.insert(key, url);
+    return url;
 }

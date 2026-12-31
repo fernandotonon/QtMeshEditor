@@ -7,7 +7,7 @@
 INPUT   --mpfb-data  <mpfb2 checkout>/src/mpfb/data   (github.com/makehumancommunity/mpfb2)
 LICENCE The data packed here is CC0 (mpfb2 LICENSE.md / LICENSE.ASSETS.md). The mpfb2 *code* is GPLv3 and is not used.
 
-CONTAINER "QMCB1" (see build-character-assets.py). Blobs:
+CONTAINER "QMCB1" (u32 blobCount, then per blob name, dtype, dims, bytes; read by QmcBundle). Blobs:
   base.positions f32 [V,3] (decimetres, MakeHuman space, +Y up, +Z front)   base.texcoords f32 [T,2]
   body.face_size i32 [F]   body.face_vertex i32 [sum]   body.face_uv i32 [sum]
   groups.names u8 (newline joined)  groups.start i32 [G+1]  groups.ranges i32 [R,2] (inclusive vertex ranges)
@@ -170,6 +170,10 @@ def pack_assets(root, out):
                 if f.endswith((".mhclo", ".obj")): add(kind, name, f, raw(f"{d}/{f}"))
             tex = diffuse_of(d)
             if tex: add(kind, name, tex, png_bytes(f"{d}/{tex}", bleed=kind in ("hair", "eyebrows", "eyelashes")))
+            # the pickers' thumbnail (MakeHuman ships a 256 px PNG as <name>.thumb): 128 px, stored as "thumb.thumb" so that
+            # a lookup of the texture by the ".png" suffix never picks it
+            thumb = next((f for f in sorted(os.listdir(d)) if f.endswith(".thumb")), None)
+            if thumb and kind in ("hair", "clothes", "eyebrows"): add(kind, name, "thumb.thumb", png_bytes(f"{d}/{thumb}", 128))
     d = f"{root}/eyes/high-poly"
     for f in ("high-poly.mhclo", "high-poly.obj"): add("eyes", "high-poly", f, raw(f"{d}/{f}"))
     for f in sorted(os.listdir(f"{root}/eyes/materials")):

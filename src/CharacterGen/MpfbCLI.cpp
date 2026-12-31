@@ -1,6 +1,9 @@
 #include "MpfbCLI.h"
+#include <QColor>
+#include <QMap>
 
 #include "CharacterAssets.h"
+#include "CharacterScene.h"
 #include "HairTint.h"
 #include "../CLIPipeline.h"
 #include "../MeshImporterExporter.h"
@@ -120,14 +123,6 @@ bool parseRace(const QString& text, std::array<float, 3>& race)
     return race[0] + race[1] + race[2] > 0.0f;
 }
 
-bool parseSkin(const QString& text, std::array<float, 3>& rgb)
-{
-    CharacterGen::Rgb c;
-    if (!parseColour(text, ColourKind::Skin, &c)) return false;
-    rgb = c;
-    return true;
-}
-
 }  // namespace
 
 int runCli(int argc, char* argv[])
@@ -199,7 +194,7 @@ int runCli(int argc, char* argv[])
         if (missing) { CLIPipeline::writeCliError(QStringLiteral("Error: %1 needs a value.\n").arg(a)); return 2; }
     }
     if (!skinArg.isEmpty()) p.tintSkin = true;
-    if (!skinArg.isEmpty() && !parseSkin(skinArg, p.skin)) {
+    if (!skinArg.isEmpty() && !parseSkinColour(skinArg, p.skin)) {
         CLIPipeline::writeCliError(QStringLiteral("Error: unknown skin colour '%1'.\n").arg(skinArg));
         return 2;
     }

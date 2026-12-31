@@ -46,6 +46,7 @@ class MpfbController : public QObject
     Q_PROPERTY(QStringList hats READ hats NOTIFY statusChanged)
     Q_PROPERTY(QStringList eyebrowNames READ eyebrowNames NOTIFY statusChanged)
     Q_PROPERTY(QStringList skinNames READ skinNames NOTIFY statusChanged)
+    Q_PROPERTY(QVariantList hairColourPresets READ hairColourPresets CONSTANT)
 
 public:
     static MpfbController* instance();
@@ -67,6 +68,11 @@ public:
     /// per generation either way). Returns "" or an error message.
     Q_INVOKABLE QString generate(const QVariantMap& settings, bool replace);
     Q_INVOKABLE bool hasCharacter() const;
+    /// The colour dialog (the same non-native one as the brush colour): "#rrggbb", or empty when cancelled.
+    Q_INVOKABLE QString pickColour(const QString& initial) const;
+    QVariantList hairColourPresets() const;
+    /// The picker thumbnail of an asset (kind: hair, clothes, eyebrows) as a data: URL; empty when the pack has none.
+    Q_INVOKABLE QString thumbnail(const QString& kind, const QString& name) const;
     /// Fetch the data now (blocking).
     Q_INVOKABLE QString download();
 

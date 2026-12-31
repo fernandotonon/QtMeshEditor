@@ -2,8 +2,7 @@
 #define CHARACTERGEN_MPFBCLI_H
 
 #include "MpfbBody.h"
-#include "CharacterModel.h"
-#include "CharacterScene.h"
+#include "HairTint.h"
 
 namespace Ogre { class SceneNode; }
 

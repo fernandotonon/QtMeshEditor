@@ -100,6 +100,9 @@ struct Data {
 
 /// Parse the bundle; validates every size against the others. False + `error` on anything inconsistent.
 bool loadData(const QmcBundle& bundle, Data& out, QString* error = nullptr);
+
+/// A skin colour: "#rrggbb" or one of pale / light / tan / brown / dark. False (and `rgb` untouched) otherwise.
+bool parseSkinColour(const QString& text, std::array<float, 3>& rgb);
 bool loadDataFromFile(const QString& path, Data& out, QString* error = nullptr);
 
 struct MacroTarget { QString name; float weight = 0.0f; };

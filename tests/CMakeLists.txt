@@ -285,51 +285,16 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/DNA/DnaReader.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/QmcBundle.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/CharacterAssets.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/CharacterController.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/CharacterModel.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/MpfbBody.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/MhcloFit.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/MhcloFit_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/MpfbCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/MpfbController.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/CharacterScene.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/SkinTexture.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/SkinTexture_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/HairTint.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/HairTint_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/ProceduralHair.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/HairFitting.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/HairLibrary.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/HairImport.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/ProceduralHair_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/HairFitting_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/HairLibrary_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/EyeTexture.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/EyeTexture_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/Eyelashes.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/Eyelashes_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/LidClose.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/LidClose_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/MouthMorphRepair.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/MouthMorphRepair_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/Clothing.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/Clothing_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/PhotoAppearance.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/PhotoCharacter.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/PhotoCharacter_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/MouthFit.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/BodyShape.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/Proportions.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/Proportions_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/CharacterShapeControls_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/BodyShape_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/MouthFit_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/PhotoAppearance_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/CharacterCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/QmcBundle_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/CharacterModel_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/MpfbBody_test.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/CharacterGen/CharacterAssets_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/DNA/DnaScene.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/DNA/DnaCLI.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/BodyFromPhoto/SamBodyPredictor.cpp
