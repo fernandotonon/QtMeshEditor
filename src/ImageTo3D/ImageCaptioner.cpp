@@ -224,7 +224,6 @@ QString caption(const QImage& image, const QString& prompt)
             char buf[256];
             const int n = llama_token_to_piece(vocab, tok, buf, sizeof(buf), 0, true);
             if (n > 0) out.append(buf, n);
-            llama_sampler_accept(smpl, tok);
             // Stop early once the text is clearly looping: the de-duplicated
             // caption stops growing while the raw one keeps getting longer.
             if (i >= 40 && (i % 8) == 0
@@ -269,11 +268,13 @@ QString collapseRepeats(const QString& raw, int maxPhrases)
         if (phrase.isEmpty()) continue;
         const QString key = phrase.toLower();
         if (seen.contains(key)) continue;
-        // A phrase contained in one we already kept ("tongue" after "tongue out")
-        // adds nothing either.
+        // A phrase that is a whole-word run inside one we already kept
+        // ("tongue" after "tongue out") adds nothing either. Word boundaries,
+        // so "tall" is not dropped because "metallic" contains it.
         bool redundant = false;
+        const QString padded = QStringLiteral(" ") + key + QStringLiteral(" ");
         for (const QString& k : std::as_const(seen))
-            if (k.contains(key)) { redundant = true; break; }
+            if ((QStringLiteral(" ") + k + QStringLiteral(" ")).contains(padded)) { redundant = true; break; }
         if (redundant) continue;
         seen.insert(key);
         kept << phrase;

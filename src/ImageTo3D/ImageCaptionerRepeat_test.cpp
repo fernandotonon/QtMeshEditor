@@ -24,3 +24,9 @@ TEST(ImageCaptionerRepeat, EmptyStaysEmpty)
 {
     EXPECT_TRUE(ImageCaptioner::collapseRepeats("").isEmpty());
 }
+
+TEST(ImageCaptionerRepeat, SubstringOfAnotherWordIsNotRedundant)
+{
+    EXPECT_EQ(ImageCaptioner::collapseRepeats("a metallic robot, tall, blue eyes"),
+              QString("a metallic robot, tall, blue eyes"));
+}
