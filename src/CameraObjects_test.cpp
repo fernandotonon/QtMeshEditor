@@ -660,5 +660,11 @@ TEST(CinematicScene, RejectsInvalidAnimatedFields)
     EXPECT_FALSE(withActor("clips",QJsonArray{QJsonObject{{"frame",0},{"clip","Walk"},{"blend",30}}}).isEmpty());
     EXPECT_FALSE(withActor("footsteps",QJsonObject{{"files",QJsonArray{}}}).isEmpty());
     EXPECT_FALSE(Cinematic::validate({{"version",1},{"tracks",QJsonArray{QJsonObject{{"targets","@missing"}}}}}, {}, false).isEmpty());
-    EXPECT_FALSE(Cinematic::validate({{"version",1},{"sounds",QJsonArray{QJsonObject{{"frame",0}}}}}, {}, false).isEmpty());
+    // A sound without files, in an otherwise valid scene, fails on the sound itself.
+    const auto noFiles = Cinematic::validate({{"version",1},{"objects",QJsonArray{QJsonObject{{"id","a"},{"asset","a.glb"}}}},
+        {"camera","Wide"},{"cameras",QJsonArray{QJsonObject{{"id","Wide"},{"path","0:0,2,5>0,1,0"}}}},
+        {"sounds",QJsonArray{QJsonObject{{"frame",0}}}}}, {}, false);
+    EXPECT_TRUE(noFiles.contains("sound files")) << noFiles.toStdString();
+    EXPECT_TRUE(withActor("lookLimit",-1).contains("lookLimit"));
+    EXPECT_TRUE(withActor("lookLimit",90).isEmpty());
 }

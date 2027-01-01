@@ -2,6 +2,7 @@
 #include "AudioMix.h"
 #include <QHash>
 #include <QMap>
+#include <QVector>
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -47,7 +48,9 @@ struct Context {
     QJsonObject groups;
     int rate = 24;
 
-    QString resolve(const QJsonValue &targets, QStringList &objectIds, QStringList &lightIds) const
+    // Targets in authored order (stagger follows it across objects and lights).
+    struct Target { QString id; bool light = false; };
+    QString resolve(const QJsonValue &targets, QVector<Target> &out, QStringList chain = {}) const
     {
         const auto list = targets.isString() ? QJsonArray{targets} : targets.toArray();
         if (list.isEmpty()) return "A track or preset needs targets";
@@ -56,13 +59,14 @@ struct Context {
             if (name.startsWith('@')) {
                 const auto group = groups[name.mid(1)];
                 if (!group.isArray()) return "Unknown group " + name;
-                if (auto e = resolve(group, objectIds, lightIds); !e.isEmpty()) return e;
+                if (chain.contains(name)) return "Group " + name + " refers to itself";
+                if (auto e = resolve(group, out, chain + QStringList{name}); !e.isEmpty()) return e;
             } else if (name.startsWith("light:")) {
                 if (!lights.contains(name.mid(6))) return "Unknown light " + name.mid(6);
-                lightIds << name.mid(6);
+                out.append({name.mid(6), true});
             } else {
                 if (!objects.contains(name)) return "Unknown target " + name;
-                objectIds << name;
+                out.append({name, false});
             }
         }
         return {};
@@ -71,7 +75,7 @@ struct Context {
 
 // Seeded on/off switching between `from` and `from+frames`, ending "on" or "off".
 QJsonArray flickerKeys(const QJsonObject &p, int from, int frames, const QJsonArray &on, const QJsonArray &off,
-                       const char *field, bool endOn, std::uint32_t seed)
+                       const char *field, bool endOn, std::uint32_t seed, int fps)
 {
     QJsonArray keys;
     int f = from;
@@ -81,13 +85,17 @@ QJsonArray flickerKeys(const QJsonObject &p, int from, int frames, const QJsonAr
     while (f < from + frames) {
         keys.append(QJsonObject{{"frame", f}, {field, lit ? on : off}, {"step", true}});
         const double u = (Audio::jitter(seed, i++, 17) + 1) / 2;
-        f += std::max(1, int(std::lround((0.3 + 1.4 * u) * 24.0 / rate)));
+        f += std::max(1, int(std::lround((0.3 + 1.4 * u) * double(fps) / rate)));
         lit = !lit;
     }
     keys.append(QJsonObject{{"frame", from + frames}, {field, endOn ? on : off}, {"step", true}});
     return keys;
 }
 }
+
+// Generated keys per target: presets expand before validation, so an absurd
+// duration or period must be refused here rather than after allocating the keys.
+constexpr int kMaxPresetKeys = 4096;
 
 QStringList presetTypes()
 {
@@ -117,19 +125,21 @@ QString expandScene(const QJsonObject &scene, QJsonObject &out)
 
     for (const auto &entry : scene["tracks"].toArray()) {
         const auto t = entry.toObject();
-        QStringList ids, lamps;
-        if (auto e = c.resolve(t["targets"], ids, lamps); !e.isEmpty()) return e;
+        QVector<Context::Target> targets;
+        if (auto e = c.resolve(t["targets"], targets); !e.isEmpty()) return e;
         const int stagger = int(std::lround(t["stagger"].toDouble() * c.rate));
-        for (int n = 0; n < ids.size(); ++n) {
-            auto o = object(ids[n]);
-            for (const char *field : {"materialKeys", "visibility", "speedKeys", "lookAt"})
-                if (t.contains(field)) addKeys(o, field, shifted(t[field].toArray(), n * stagger));
-            store(ids[n], o);
-        }
-        for (int n = 0; n < lamps.size(); ++n) {
-            auto l = light(lamps[n]);
-            if (t.contains("lightKeys")) addKeys(l, "keys", shifted(t["lightKeys"].toArray(), n * stagger));
-            storeLight(lamps[n], l);
+        for (int n = 0; n < targets.size(); ++n) {
+            const auto &id = targets[n].id;
+            if (targets[n].light) {
+                auto l = light(id);
+                if (t.contains("lightKeys")) addKeys(l, "keys", shifted(t["lightKeys"].toArray(), n * stagger));
+                storeLight(id, l);
+            } else {
+                auto o = object(id);
+                for (const char *field : {"materialKeys", "visibility", "speedKeys", "lookAt"})
+                    if (t.contains(field)) addKeys(o, field, shifted(t[field].toArray(), n * stagger));
+                store(id, o);
+            }
         }
     }
 
@@ -137,11 +147,22 @@ QString expandScene(const QJsonObject &scene, QJsonObject &out)
         const auto p = entry.toObject();
         const auto type = p["type"].toString();
         if (!presetTypes().contains(type)) return "Unknown preset " + type;
-        QStringList ids, lamps;
-        if (auto e = c.resolve(p["targets"], ids, lamps); !e.isEmpty()) return type + ": " + e;
+        QVector<Context::Target> targets;
+        if (auto e = c.resolve(p["targets"], targets); !e.isEmpty()) return type + ": " + e;
         const int frame = p["frame"].toInt(-1);
         if (frame < 0) return type + ": a preset needs a start frame";
-        const int frames = std::max(1, int(std::lround(p["duration"].toDouble(1.0) * c.rate)));
+        const double seconds = p["duration"].toDouble(1.0);
+        if (!(seconds > 0) || seconds * c.rate > 1e6) return type + ": invalid duration";
+        const int frames = std::max(1, int(std::lround(seconds * c.rate)));
+        {
+            // Worst case keys one target receives: flicker switches at least every frame,
+            // a pulse every half period.
+            double estimate = 3;
+            if (type == "flicker") estimate += frames;
+            if (type == "pulse")
+                estimate += frames / double(std::max(1, int(std::lround(p["period"].toDouble(1.0) * c.rate)) / 2));
+            if (estimate > kMaxPresetKeys) return type + ": duration too long for this preset";
+        }
         const int stagger = int(std::lround(p["stagger"].toDouble() * c.rate));
         const auto seed = std::uint32_t(p["seed"].toInt(1));
         auto color = p["color"].toArray();
@@ -151,9 +172,9 @@ QString expandScene(const QJsonObject &scene, QJsonObject &out)
         // The start values come from the preset when set, else from "on".
         auto from = p["from"].toArray();
         if (from.size() != 3) from = lit;
-        for (int n = 0; n < ids.size() + lamps.size(); ++n) {
-            const bool isLight = n >= ids.size();
-            const QString id = isLight ? lamps[n - ids.size()] : ids[n];
+        for (int n = 0; n < targets.size(); ++n) {
+            const bool isLight = targets[n].light;
+            const QString id = targets[n].id;
             const int at = frame + n * stagger;
             const char *field = isLight ? "color" : "emission";
             QJsonArray keys;
@@ -170,7 +191,7 @@ QString expandScene(const QJsonObject &scene, QJsonObject &out)
             const auto startColor = isLight ? onColor : from;
             if (type == "flicker") {
                 keys = flickerKeys(p, at, frames, startColor, dark, field, p["end"].toString("off") == "on",
-                                   seed + std::uint32_t(n) * 7919u);
+                                   seed + std::uint32_t(n) * 7919u, c.rate);
             } else if (type == "powerDown") {
                 keys = QJsonArray{QJsonObject{{"frame", at}, {field, startColor}},
                                   QJsonObject{{"frame", at + frames}, {field, dark}}};
@@ -199,16 +220,30 @@ QString expandScene(const QJsonObject &scene, QJsonObject &out)
             }
             if (isLight) {
                 // Rebuild full light keys: each needs direction/position as well as colour.
+                // Moving lights keep their motion: vectors and scalars are interpolated
+                // from the original keys at the new frame, other fields come from the
+                // latest key at or before it. Step keys are not copied as steps.
                 auto l = light(id);
                 const auto base = l["keys"].toArray();
                 QJsonArray full;
                 for (const auto &v : keys) {
                     auto k = v.toObject();
+                    const double at = k["frame"].toDouble();
                     QJsonObject nearest = base.first().toObject();
                     for (const auto &b : base)
                         if (b.toObject()["frame"].toInt() <= k["frame"].toInt()) nearest = b.toObject();
-                    for (auto it = nearest.begin(); it != nearest.end(); ++it)
-                        if (!k.contains(it.key())) k[it.key()] = it.value();
+                    for (auto it = nearest.begin(); it != nearest.end(); ++it) {
+                        if (k.contains(it.key()) || it.key() == "frame" || it.key() == "step") continue;
+                        const auto key = it.key().toUtf8();
+                        double vec[3];
+                        if (it.value().isArray() && it.value().toArray().size() == 3
+                            && sampleKeyedVector(base, key.constData(), at, vec))
+                            k[it.key()] = QJsonArray{vec[0], vec[1], vec[2]};
+                        else if (it.value().isDouble())
+                            k[it.key()] = sampleKeyedScalar(base, key.constData(), at, it.value().toDouble());
+                        else
+                            k[it.key()] = it.value();
+                    }
                     full.append(k);
                 }
                 addKeys(l, "keys", full);

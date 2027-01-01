@@ -16,7 +16,11 @@
 namespace AnimDiagnostics {
 Region regionOf(const QString &bone)
 {
-    const auto b = bone.toLower();
+    // Match on the bone's own name: a namespace ("Armature:", "Rig|") would otherwise
+    // read as a region (the "arm" in Armature).
+    auto b = bone.toLower();
+    const int cut = std::max(b.lastIndexOf(':'), b.lastIndexOf('|'));
+    if (cut >= 0) b = b.mid(cut + 1);
     if (b.contains("hips") || b.contains("pelvis") || b == "root") return Region::Root;
     if (b.contains("head") || b.contains("neck")) return Region::Head;
     if (b.contains("hand") || b.contains("finger") || b.contains("thumb") || b.contains("index")
@@ -44,20 +48,30 @@ Report analyze(const Clip &clip)
     double arms = 0, spine = 0;
     for (const auto &track : clip.bones) {
         if (!track.tracked) { r.untracked << track.bone; continue; }
-        double range = 0, travel = 0, scaleDev = 0;
+        double range = 0, travel = 0, scaleDev = 0, scaleRange = 0;
         bool badNorm = false;
+        // Translation and scale ranges are extrema across the samples, per axis.
+        std::array<double, 3> tLo{1e30, 1e30, 1e30}, tHi{-1e30, -1e30, -1e30}, sLo = tLo, sHi = tHi;
         for (const auto &s : track.samples) {
             const auto &q = s.rotation;
             const double n = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
             if (std::abs(n - 1) > 0.02) badNorm = true;
             for (const auto &o : track.samples) range = std::max(range, angleDeg(q, o.rotation));
             for (int i = 0; i < 3; ++i) {
-                travel = std::max(travel, double(std::abs(s.translation[i] - track.samples.first().translation[i])));
+                tLo[i] = std::min(tLo[i], double(s.translation[i]));
+                tHi[i] = std::max(tHi[i], double(s.translation[i]));
+                sLo[i] = std::min(sLo[i], double(s.scale[i]));
+                sHi[i] = std::max(sHi[i], double(s.scale[i]));
                 scaleDev = std::max(scaleDev, double(std::abs(s.scale[i] - 1)));
             }
         }
+        if (!track.samples.isEmpty())
+            for (int i = 0; i < 3; ++i) {
+                travel = std::max(travel, tHi[i] - tLo[i]);
+                scaleRange = std::max(scaleRange, sHi[i] - sLo[i]);
+            }
         const auto region = regionOf(track.bone);
-        if (range < 0.25 && travel < 1e-4) r.constant << track.bone;
+        if (range < 0.25 && travel < 1e-4 && scaleRange < 1e-4) r.constant << track.bone;
         if (badNorm) r.nonUnit << track.bone;
         if (scaleDev > 0.05) r.scaled << track.bone;
         if (region == Region::Root) r.rootTravel = std::max(r.rootTravel, travel);
@@ -139,17 +153,20 @@ int runCli(int argc, char **argv)
     if (!QFileInfo(file).isFile()) { CLIPipeline::writeCliError("File not found: " + file + "\n"); return 1; }
     SentryReporter::addBreadcrumb("ai.tool_call", "anim.diagnose");
     if (!CLIPipeline::initOgreHeadless()) return 1;
-    MeshImporterExporter::importer({QFileInfo(file).absoluteFilePath()});
-    Ogre::Entity *entity = nullptr;
+    // Animation-only files (no mesh) come back as bare skeletons.
+    QList<Ogre::SkeletonPtr> animationOnly;
+    MeshImporterExporter::importer({QFileInfo(file).absoluteFilePath()}, 0, &animationOnly);
+    Ogre::Skeleton *skeleton = nullptr;
     for (auto *e : Manager::getSingleton()->getEntities())
         if (e && e->getMovableType() == "Entity" && static_cast<Ogre::Entity *>(e)->hasSkeleton()) {
-            entity = static_cast<Ogre::Entity *>(e);
+            skeleton = static_cast<Ogre::Entity *>(e)->getSkeleton();
             break;
         }
-    if (!entity) { CLIPipeline::writeCliError("No skinned mesh in " + file + "\n"); return 1; }
+    if (!skeleton && !animationOnly.isEmpty()) skeleton = animationOnly.first().get();
+    if (!skeleton) { CLIPipeline::writeCliError("No skeleton in " + file + "\n"); return 1; }
     QJsonArray reports;
     QString text;
-    for (const auto &clip : describe(entity->getSkeleton())) {
+    for (const auto &clip : describe(skeleton)) {
         if (!only.isEmpty() && clip.name != only) continue;
         const auto r = analyze(clip);
         reports.append(r.toJson());

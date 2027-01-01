@@ -352,7 +352,14 @@ void Session::runJob(int index, QStringList languages, QString previewText, QStr
                 auto voice = speakerSettings(snapshot, request.languages.first(), character);
                 if (!voice.isEmpty() && !direction.isEmpty()) voice["direction"] = direction;
                 resolveSample(voice, request.document);
-                return synthesize(voice, previewText, sample, execution, providers);
+                if (auto failure = synthesize(voice, previewText, sample, execution, providers); !failure.isEmpty())
+                    return failure;
+                // The preview plays what the export will: with the speaker's voice effect.
+                QString processed = sample;
+                if (auto failure = applyVoiceEffect(voice, processed, execution); !failure.isEmpty()) return failure;
+                if (processed != sample && !(QFile::remove(sample) && QFile::rename(processed, sample)))
+                    return QString("Cannot write the voice preview");
+                return QString();
             }();
         QMetaObject::invokeMethod(this, [this, error, snapshot, sample] {
             const bool aborted = cancelled;

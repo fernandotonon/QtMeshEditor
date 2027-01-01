@@ -32,6 +32,7 @@ struct Result {
     bool ok = false;
     QString error;
     int created = 0; ///< triangles / vertices added, op-specific (see each op)
+    QString warning; ///< succeeded, but with something the caller should report
     static Result fail(const QString& e) { Result r; r.error = e; return r; }
     static Result success(int n = 0) { Result r; r.ok = true; r.created = n; return r; }
 };

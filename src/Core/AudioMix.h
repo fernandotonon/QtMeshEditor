@@ -37,6 +37,8 @@ struct Clip {
     double gain = 1, fadeIn = 0, fadeOut = 0, pan = 0;
     double pitch = 1;      // playback-rate factor (1 = unchanged, 2 = one octave up)
     bool loop = false;     // repeat [in, end of source) seamlessly with a short crossfade
+    double elapsed = 0;    // timeline seconds already played before `start` (a cue cut by a render
+                           // window): keeps loop phase and fade progress without moving `in`
     std::vector<Key> keys; // relative to the timeline, not the clip
     std::vector<Key> panKeys; // optional pan automation (Key::gain holds the pan, -1..1)
 };
@@ -94,7 +96,10 @@ double jitter(std::uint32_t seed, std::uint32_t index, std::uint32_t salt);
 using Loader = std::function<std::shared_ptr<const Buffer>(const QString &file, QString *error)>;
 // Decodes any FFmpeg-readable file to 48 kHz stereo floats. Results are cached
 // per path and modification time for the life of the process.
-std::shared_ptr<const Buffer> decodeFile(const QString &path, QString *error = nullptr);
+// Cached per file. `cancelled` is polled while FFmpeg runs; a cancelled or over-long
+// (30 min) decode is an error and is never cached.
+std::shared_ptr<const Buffer> decodeFile(const QString &path, QString *error = nullptr,
+                                         const std::function<bool()> &cancelled = {});
 QString parseTrack(const QJsonObject &json, const Loader &load, Track &track);
 // Scene sound cues (as written by the cinematic renderer: time in scene
 // seconds, absolute file, gain, pan, pitch, optional duration/loop/fades and

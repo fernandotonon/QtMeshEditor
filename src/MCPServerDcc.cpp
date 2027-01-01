@@ -184,11 +184,14 @@ QJsonObject MCPServer::toolEditMeshOp(const QJsonObject& args)
     SceneOps::Plan plan = ModelingScene::planOp(e, spec);
     if (!plan.ok) return makeErrorResult(QStringLiteral("Error: ") + plan.error);
     const std::string name = e->getName();
+    const QString warning = plan.warning;
     UndoManager::getSingleton()->push(new SubMeshPlanCommand(
         std::move(plan), QStringLiteral("Mesh op %1").arg(op), QStringLiteral("mesh.modeling")));
     Ogre::Entity* res = SceneOps::findEntity(name);
-    return makeSuccessResult(json(QJsonObject{{"entity", QString::fromStdString(name)}, {"op", op},
-                                              {"submeshes", res ? int(res->getNumSubEntities()) : 0}}));
+    QJsonObject reply{{"entity", QString::fromStdString(name)}, {"op", op},
+                      {"submeshes", res ? int(res->getNumSubEntities()) : 0}};
+    if (!warning.isEmpty()) reply["warning"] = warning;
+    return makeSuccessResult(json(reply));
 }
 
 QJsonObject MCPServer::toolSimulatePhysics(const QJsonObject& args)

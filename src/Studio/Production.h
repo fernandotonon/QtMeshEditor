@@ -18,6 +18,9 @@ QString produce(const Request &request, QJsonObject &project, const QtMesh::Exec
 // The fraction describes the current stage. Negative means the tool reports no count.
 using Progress = std::function<void(const QString &, double)>;
 QtMesh::Execution worker(std::function<bool()> cancelled, Progress progress);
+// Runs the voice's effect ("radio", "network", "helmet"; none = unchanged) on a spoken
+// WAV. `path` becomes the processed file. Export and the dialogue preview share it.
+QString applyVoiceEffect(const QJsonObject &voice, QString &path, const QtMesh::Execution &exec);
 
 class MediaProgress {
 public:

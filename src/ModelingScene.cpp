@@ -221,6 +221,7 @@ SceneOps::Plan planOp(Ogre::Entity* entity, const QJsonObject& spec)
     s.before = entity->getMesh();
     s.after = mesh;
     p.swaps.push_back(std::move(s));
+    p.warning = r.warning;
     p.ok = true;
     return p;
 }

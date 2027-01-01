@@ -101,6 +101,7 @@ struct Swap {
 struct Plan {
     bool ok = false;
     QString error;
+    QString warning; ///< succeeded, with something to tell the user (e.g. an uncapped cut)
     std::vector<Swap> swaps;
     /** Visibility of every swapped entity's submeshes captured by applyPlan
      *  (restored by revertPlan). */

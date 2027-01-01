@@ -566,14 +566,15 @@ Rectangle {
             ActionButton {
                 text: qsTr("Export MP4")
                 visible: opened && !session.busy
-                enabled: !!shot && shots.every(s => s.selected !== "")
+                // Shots excluded from the export need no approved take.
+                enabled: !!shot && shots.every(s => s.enabled === false || s.selected !== "")
                 onClicked: session.start(-1, [language])
             }
             ActionButton {
                 objectName: "studioExportAll"
                 text: qsTr("Export all")
                 visible: opened && !session.busy
-                enabled: !!shot && shots.every(s => s.selected !== "")
+                enabled: !!shot && shots.every(s => s.enabled === false || s.selected !== "")
                 onClicked: session.start(-1, doc.languages)
             }
         }
@@ -700,7 +701,7 @@ Rectangle {
                     displayText: qsTr("Choose export preset…")
                     onActivated: i => {
                         const p = root.deliveries[i]
-                        session.edit("", 0, {settings: {width:p[1],height:p[2],fps:p[3]}})
+                        session.edit("", 0, {settings: Object.assign({}, doc.settings, {width:p[1],height:p[2],fps:p[3]})})
                     }
                 }
                 ThemedComboBox {
@@ -710,7 +711,7 @@ Rectangle {
                     currentIndex: formats.indexOf(doc.settings?.width + " × " + doc.settings?.height)
                     onActivated: i => {
                         const size = formats[i].split(" × ")
-                        session.edit("", 0, {settings: {width: +size[0], height: +size[1], fps: doc.settings.fps}})
+                        session.edit("", 0, {settings: Object.assign({}, doc.settings, {width: +size[0], height: +size[1]})})
                     }
                 }
                 ThemedComboBox {
@@ -787,7 +788,7 @@ Rectangle {
                             ThemedComboBox {
                                 readonly property var kinds: ["music", "ambience", "effects", "dialogue", "foley"]
                                 model: [qsTr("Music"), qsTr("Ambience"), qsTr("Effects"), qsTr("Dialogue"), qsTr("Foley")]
-                                currentIndex: Math.max(0, kinds.indexOf(modelData.kind ?? "music"))
+                                currentIndex: Math.max(0, kinds.indexOf(modelData.kind ?? "effects")) // the export's default kind
                                 onActivated: i => root.editAudioTrack(index, {kind: kinds[i]})
                             }
                             ActionButton { text: qsTr("Remove"); onClicked: root.editAudioTrack(index, null) }
@@ -837,7 +838,8 @@ Rectangle {
                 RowLayout {
                     CheckBox {
                         text: qsTr("Normalize to")
-                        checked: doc.audio?.master?.normalize ?? true
+                        // Only the audio timeline normalizes; a project without one exports as recorded.
+                        checked: !!doc.audio && (doc.audio.master?.normalize ?? true)
                         onClicked: root.editAudio({master: Object.assign({}, doc.audio?.master ?? {}, {normalize: checked})})
                     }
                     SpinBox {
@@ -1520,7 +1522,8 @@ Rectangle {
                     readonly property int choice: saved ? choices.findIndex(v =>
                         v.voice === saved.voice && v.provider === saved.provider) + 1 : 0
                     model: [qsTr("Match narrator")].concat(choices.map(v => v.label))
-                    displayText: saved && choice === 0 ? qsTr("Voice unavailable") : model[choice]
+                    // An effect-only entry ({"effect": "radio"}) still uses the narrator's voice.
+                    displayText: saved?.voice && choice === 0 ? qsTr("Voice unavailable") : model[choice]
                     Binding on currentIndex { value: characterVoice.choice; delayed: true }
                     onActivated: i => {
                         let voices = Object.assign({}, personData.voices)
@@ -1540,13 +1543,14 @@ Rectangle {
                     visible: speaker.personIndex >= 0
                     readonly property var ids: ["", "network", "radio", "helmet"]
                     model: [qsTr("No voice effect"), qsTr("Network (synthetic)"), qsTr("Radio"), qsTr("Helmet")]
-                    readonly property int choice: Math.max(0, ids.indexOf(characterVoice.saved?.effect ?? ""))
+                    readonly property int choice: Math.max(0, ids.indexOf((characterVoice.saved?.effect ?? "") === "none"
+                                                                          ? "" : characterVoice.saved?.effect ?? ""))
                     Binding on currentIndex { value: voiceEffect.choice; delayed: true }
                     onActivated: i => {
                         let voices = Object.assign({}, characterVoice.personData.voices)
                         let v = Object.assign({}, voices[root.language] ?? {})
-                        if (ids[i]) v.effect = ids[i]
-                        else delete v.effect
+                        // "none" is stored explicitly so a narrator effect is not inherited.
+                        v.effect = ids[i] || "none"
                         if (Object.keys(v).length) voices[root.language] = v
                         else delete voices[root.language]
                         session.edit("characters", speaker.personIndex, {voices: voices})

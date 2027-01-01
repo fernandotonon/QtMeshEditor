@@ -8,6 +8,7 @@ The MIT License
 -----------------------------------------------------------------------------------
 */
 #include "ModelingOps.h"
+#include "TextMesh.h"
 
 #include "SubMeshOps.h"
 #include "QuadRemesh/QuadRemeshCore.h"
@@ -480,7 +481,10 @@ Result bisect(EditableSubMesh& sm, const Vector3& normalIn, float offset, bool k
 {
     if (sm.triangles.empty()) return Result::fail(QStringLiteral("the submesh has no triangles"));
     if (normalIn.squaredLength() < 1e-12f) return Result::fail(QStringLiteral("the plane normal must not be zero"));
-    const Vector3 n = normalIn.normalisedCopy();
+    // The plane is normal.p = offset: normalising the normal scales the offset too.
+    const float normalLength = normalIn.length();
+    const Vector3 n = normalIn / normalLength;
+    offset /= normalLength;
     const float sgn = keepPositive ? 1.0f : -1.0f;
     auto dist = [&](const Vector3& p) { return (n.dotProduct(p) - offset) * sgn; };
     auto project = [&](Vector3 p) { return p - n * (n.dotProduct(p) - offset); };
@@ -531,18 +535,33 @@ Result bisect(EditableSubMesh& sm, const Vector3& normalIn, float offset, bool k
     if (out.triangles.empty()) return Result::fail(QStringLiteral("nothing lies on the kept side of the plane"));
 
     int caps = 0;
+    bool leftOpen = false;
     if (fill) {
         // Weld by position (UV seams duplicate vertices), then find the open edges that lie on the plane.
+        // Weld within a distance, searching the neighbouring grid cells too: rounding alone
+        // can put two coincident points on either side of a cell boundary.
         const float cell = std::max(eps * 4.0f, diagonalOf(out) * 1e-6f);
-        std::map<std::tuple<long, long, long>, int> ids;
+        std::map<std::tuple<long, long, long>, std::vector<int>> grid;
         std::vector<int> weld(out.vertices.size());
         std::vector<unsigned> rep;
         for (size_t i = 0; i < out.vertices.size(); ++i) {
             const Vector3& p = out.vertices[i].position;
-            const auto key = std::make_tuple(long(std::lround(p.x / cell)), long(std::lround(p.y / cell)), long(std::lround(p.z / cell)));
-            auto it = ids.find(key);
-            if (it == ids.end()) { it = ids.emplace(key, int(rep.size())).first; rep.push_back(unsigned(i)); }
-            weld[i] = it->second;
+            const long cx = long(std::floor(p.x / cell)), cy = long(std::floor(p.y / cell)), cz = long(std::floor(p.z / cell));
+            int found = -1;
+            for (long dx = -1; dx <= 1 && found < 0; ++dx)
+                for (long dy = -1; dy <= 1 && found < 0; ++dy)
+                    for (long dz = -1; dz <= 1 && found < 0; ++dz) {
+                        auto it = grid.find(std::make_tuple(cx + dx, cy + dy, cz + dz));
+                        if (it == grid.end()) continue;
+                        for (int w : it->second)
+                            if (out.vertices[rep[size_t(w)]].position.squaredDistance(p) <= cell * cell) { found = w; break; }
+                    }
+            if (found < 0) {
+                found = int(rep.size());
+                rep.push_back(unsigned(i));
+                grid[std::make_tuple(cx, cy, cz)].push_back(found);
+            }
+            weld[i] = found;
         }
         auto onPlane = [&](int w) { return std::fabs(dist(out.vertices[rep[size_t(w)]].position)) <= cell * 2.0f; };
         std::map<std::pair<int, int>, int> directed;   // welded directed edge -> count
@@ -560,44 +579,64 @@ Result bisect(EditableSubMesh& sm, const Vector3& normalIn, float offset, bool k
         }
         std::set<int> used;
         const Vector3 outward = -n * sgn;
+        std::vector<std::vector<int>> loops;
+        bool openChain = false;
         for (const auto& [start, unusedNext] : next) {
             if (used.count(start)) continue;
             std::vector<int> loop;
             int cur = start;
             while (!used.count(cur) && next.count(cur)) { used.insert(cur); loop.push_back(cur); cur = next[cur]; }
-            if (cur != start || loop.size() < 3) continue;   // open chain on a non-manifold shell: leave it
-            Vector3 centre = Vector3::ZERO;
-            for (int w : loop) centre += out.vertices[rep[size_t(w)]].position;
-            centre /= float(loop.size());
-            const unsigned base = unsigned(out.vertices.size());
-            EditableVertex cv = out.vertices[rep[size_t(loop[0])]];
-            cv.position = centre;
-            for (int w : loop) {
-                EditableVertex v = out.vertices[rep[size_t(w)]];
-                v.normal = outward; v.hasNormal = true;
-                out.vertices.push_back(v);
+            if (cur != start || loop.size() < 3) { openChain = true; continue; }
+            loops.push_back(std::move(loop));
+        }
+        // An open chain (the mesh is open or non-manifold on the plane) cannot be capped;
+        // the closed loops still are, and the caller is told.
+        leftOpen = openChain;
+        if (!loops.empty()) {
+            // All loops are triangulated together in the plane, so concave outlines and
+            // holes (a tube's inner wall) cap correctly. Basis: u x v = outward, so the
+            // counter-clockwise triangles face out of the kept half.
+            const Vector3 u = outward.perpendicular().normalisedCopy();
+            const Vector3 v = outward.crossProduct(u);
+            std::vector<TextMesh::Contour> contours;
+            std::map<std::pair<float, float>, unsigned> capVertex;
+            for (const auto& loop : loops) {
+                TextMesh::Contour c;
+                for (int w : loop) {
+                    EditableVertex cv = out.vertices[rep[size_t(w)]];
+                    const Ogre::Vector2 q(u.dotProduct(cv.position), v.dotProduct(cv.position));
+                    cv.normal = outward; cv.hasNormal = true;
+                    out.vertices.push_back(cv);
+                    capVertex[{q.x, q.y}] = unsigned(out.vertices.size() - 1);
+                    c.push_back(q);
+                }
+                contours.push_back(std::move(c));
             }
-            cv.normal = outward; cv.hasNormal = true;
-            out.vertices.push_back(cv);
-            const unsigned centreIdx = unsigned(out.vertices.size() - 1);
-            const size_t m = loop.size();
-            // Orient by the loop's own winding so the cap faces out of the kept half.
-            Vector3 area = Vector3::ZERO;
-            for (size_t i = 0; i < m; ++i)
-                area += (out.vertices[base + i].position - centre).crossProduct(out.vertices[base + (i + 1) % m].position - centre);
-            const bool flip = area.dotProduct(outward) < 0.0f;
-            for (size_t i = 0; i < m; ++i) {
-                const unsigned a = base + unsigned(i), b = base + unsigned((i + 1) % m);
-                out.triangles.push_back(flip ? EditableTriangle{{centreIdx, b, a}} : EditableTriangle{{centreIdx, a, b}});
+            const auto tri = TextMesh::triangulate(contours);
+            if (!tri.ok())
+                return Result::fail(QStringLiteral("could not cap the cut: %1").arg(tri.error));
+            for (size_t i = 0; i + 2 < tri.indices.size(); i += 3) {
+                unsigned idx[3];
+                bool mapped = true;
+                for (int k = 0; k < 3; ++k) {
+                    const auto& q = tri.points[tri.indices[i + size_t(k)]];
+                    auto it = capVertex.find({q.x, q.y});
+                    if (it == capVertex.end()) { mapped = false; break; }
+                    idx[k] = it->second;
+                }
+                if (mapped) out.triangles.push_back({{idx[0], idx[1], idx[2]}});
             }
-            ++caps;
+            caps = int(loops.size());
         }
     }
     sm.vertices = std::move(out.vertices);
     sm.triangles = std::move(out.triangles);
     dropStaleMetadata(sm);
     (void)caps;
-    return Result::success(int(sm.triangles.size()));
+    auto result = Result::success(int(sm.triangles.size()));
+    if (fill && leftOpen)
+        result.warning = QStringLiteral("part of the cut is open (the mesh is not closed on the plane) and was left uncapped");
+    return result;
 }
 
 // ============================================================== proportional

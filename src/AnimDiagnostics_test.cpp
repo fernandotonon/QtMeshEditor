@@ -67,3 +67,46 @@ TEST(AnimDiagnostics, ReportsConstantScaledAndTranslatedChannels)
     EXPECT_NEAR(r.rootTravel, 1.2, 1e-5);
     EXPECT_TRUE(r.toJson().contains("rigidUpperBody"));
 }
+
+TEST(AnimDiagnostics, NamespacesDoNotDecideTheRegion)
+{
+    EXPECT_EQ(regionOf("Armature:LeftUpLeg"), Region::Leg);   // not "arm" from Armature
+    EXPECT_EQ(regionOf("Rig:Root"), Region::Root);
+    EXPECT_EQ(regionOf("Armature|Spine"), Region::Spine);
+}
+
+TEST(AnimDiagnostics, RootTravelIsTheSampledRange)
+{
+    BoneTrack hips;
+    hips.bone = "Hips";
+    hips.tracked = true;
+    for (float x : {0.f, 1.f, -1.f, 0.f}) {
+        Sample s;
+        s.translation = {x, 0, 0};
+        hips.samples.append(s);
+    }
+    Clip clip;
+    clip.name = "Sway";
+    clip.length = 1;
+    clip.bones = {hips};
+    EXPECT_DOUBLE_EQ(analyze(clip).rootTravel, 2.0);
+}
+
+TEST(AnimDiagnostics, AScaleOnlyTrackIsNotConstant)
+{
+    BoneTrack grow;
+    grow.bone = "Prop";
+    grow.tracked = true;
+    for (float k : {1.f, 1.2f, 1.4f}) {
+        Sample s;
+        s.scale = {k, k, k};
+        grow.samples.append(s);
+    }
+    Clip clip;
+    clip.name = "Grow";
+    clip.length = 1;
+    clip.bones = {grow};
+    const auto r = analyze(clip);
+    EXPECT_FALSE(r.constant.contains("Prop"));
+    EXPECT_TRUE(r.scaled.contains("Prop"));
+}

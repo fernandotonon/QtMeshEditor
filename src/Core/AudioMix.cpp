@@ -113,8 +113,9 @@ void renderClip(const Clip &clip, double trackPan, Buffer &out, double seconds)
     const double available = double(src.frames()) - inFrame;
     if (available <= 1) return;
     // Timeline frames the clip occupies.
+    const double elapsed = std::max(0.0, clip.elapsed) * Rate;
     double length = clip.duration >= 0 ? clip.duration * Rate
-                  : clip.loop ? (seconds - clip.start) * Rate : available / clip.pitch;
+                  : clip.loop ? (seconds - clip.start) * Rate : available / clip.pitch - elapsed;
     const long first = long(std::llround(clip.start * Rate));
     const long count = long(std::llround(length));
     float pl, pr;
@@ -128,7 +129,7 @@ void renderClip(const Clip &clip, double trackPan, Buffer &out, double seconds)
         const long t = first + i;
         if (t < 0) continue;
         if (size_t(t) >= out.frames()) break;
-        double p = i * clip.pitch;
+        double p = (i + elapsed) * clip.pitch;
         float l, r;
         if (clip.loop) {
             // Pass k plays source [0, cycle); its first `blend` frames fade in
@@ -152,7 +153,7 @@ void renderClip(const Clip &clip, double trackPan, Buffer &out, double seconds)
         double g = clip.gain * keyedGain(clip.keys, double(t) / Rate);
         if (!clip.panKeys.empty() && (i & 255) == 0)
             panGains(std::clamp(keyedGain(clip.panKeys, double(t) / Rate) + trackPan, -1.0, 1.0), pl, pr);
-        if (fadeIn > 0 && i < fadeIn) g *= double(i) / fadeIn;
+        if (fadeIn > 0 && i + elapsed < fadeIn) g *= (i + elapsed) / fadeIn;
         if (fadeOut > 0 && count - i < fadeOut) g *= double(count - i) / fadeOut;
         out.left[size_t(t)] += float(l * g * pl);
         out.right[size_t(t)] += float(r * g * pr);
@@ -353,7 +354,7 @@ Buffer fromF32Stereo(const QByteArray &pcm)
     return b;
 }
 
-std::shared_ptr<const Buffer> decodeFile(const QString &path, QString *error)
+std::shared_ptr<const Buffer> decodeFile(const QString &path, QString *error, const std::function<bool()> &cancelled)
 {
     static QMutex mutex;
     static QHash<QString, std::shared_ptr<const Buffer>> cache;
@@ -375,10 +376,17 @@ std::shared_ptr<const Buffer> decodeFile(const QString &path, QString *error)
         return {};
     }
     QByteArray pcm;
+    auto stop = [&](const QString &why) {
+        ffmpeg.kill();
+        ffmpeg.waitForFinished();
+        if (error) *error = why;
+        return std::shared_ptr<const Buffer>{};
+    };
     while (ffmpeg.state() != QProcess::NotRunning) {
         ffmpeg.waitForReadyRead(200);
         pcm += ffmpeg.readAllStandardOutput();
-        if (pcm.size() > qsizetype(Rate) * 8 * 1800) { ffmpeg.kill(); break; } // 30 minutes
+        if (cancelled && cancelled()) return stop("Cancelled");
+        if (pcm.size() > qsizetype(Rate) * 8 * 1800) return stop(path + " is longer than 30 minutes");
     }
     pcm += ffmpeg.readAllStandardOutput();
     if (ffmpeg.exitStatus() != QProcess::NormalExit || ffmpeg.exitCode() != 0 || pcm.isEmpty()) {
@@ -477,18 +485,22 @@ bool cueTrack(const QJsonArray &cues, double first, double seconds, Track &track
         const auto cue = entry.toObject();
         const double at = cue["time"].toDouble() - first;
         const double length = cue["duration"].toDouble(-1);
+        const double pitch = cue["pitch"].toDouble(1);
         if (at >= seconds) continue;
-        // A cue starting before the window still contributes its remaining tail.
-        if (at < 0 && (length >= 0 ? at + length <= 0 : at < -30)) continue;
+        // A cue starting before the window still contributes what is left of it.
+        if (at < 0 && length >= 0 && at + length <= 0) continue;
         Clip clip;
         clip.data = load ? load(cue["file"].toString(), error) : decodeFile(cue["file"].toString(), error);
         if (!clip.data) return false;
+        // A one-shot with no duration ends with its source; a loop has no end.
+        if (at < 0 && length < 0 && !cue["loop"].toBool() && -at * pitch * Rate >= double(clip.data->frames()))
+            continue;
         clip.start = std::max(0.0, at);
-        clip.in = at < 0 ? -at * cue["pitch"].toDouble(1) : 0;
+        clip.elapsed = std::max(0.0, -at);
         clip.duration = length >= 0 ? length + std::min(0.0, at) : -1;
         clip.gain = cue["gain"].toDouble(1);
         clip.pan = cue["pan"].toDouble();
-        clip.pitch = cue["pitch"].toDouble(1);
+        clip.pitch = pitch;
         clip.loop = cue["loop"].toBool();
         clip.fadeIn = cue["fadeIn"].toDouble();
         clip.fadeOut = cue["fadeOut"].toDouble();

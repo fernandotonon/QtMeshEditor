@@ -381,6 +381,9 @@ QString validateExpanded(const QJsonObject &scene, const QString &path, bool che
             previous = frame;
         }
         if (o.contains("headTurns") && !o["headTurns"].isArray()) return id + ": invalid head turns";
+        if (o.contains("lookLimit") && (!o["lookLimit"].isDouble() || o["lookLimit"].toDouble()<0
+                                        || o["lookLimit"].toDouble()>180))
+            return id + ": lookLimit must be between 0 and 180 degrees";
         if (o.contains("breathing") && (o["breathing"].toDouble(-1)<0 || o["breathing"].toDouble()>5))
             return id + ": invalid breathing amplitude";
         previous = -1;
@@ -740,7 +743,13 @@ struct Actor {
     // Clip sequence: one list of states (one per mesh) for each "clips" entry.
     QList<QList<Ogre::AnimationState*>> sequence;
     // Private material copies whose passes take material keys; base values per pass.
-    struct Tint { Ogre::MaterialPtr material; QList<Ogre::ColourValue> diffuse, emissive; };
+    struct Tint {
+        Ogre::MaterialPtr material;
+        QList<Ogre::ColourValue> diffuse, emissive;
+        // Authored blend state per pass, restored whenever the instance is opaque again.
+        QList<Ogre::SceneBlendFactor> source, dest;
+        QList<bool> depthWrite;
+    };
     QList<Tint> tints;
     Ogre::Bone *bone = nullptr;
     Ogre::SceneNode *anchor = nullptr;
@@ -823,7 +832,8 @@ struct Stage {
                 // and skeletons. Keep the prepared entity visible at every
                 // distance. Generated levels already share its vertex data.
                 if (mesh->getMesh()->hasManualLodLevel() &&
-                    (wind || displacement != 0 || !lattice.isEmpty() || !a.spec["headTurns"].toArray().isEmpty()))
+                    (wind || displacement != 0 || !lattice.isEmpty() || !a.spec["headTurns"].toArray().isEmpty()
+                     || !a.spec["lookAt"].toArray().isEmpty()))
                     mesh->setMeshLodBias(1.f, 0, 0);
                 if (a.spec["color"].toArray().size() == 3) {
                     const auto rgb = vector(a.spec["color"]);
@@ -939,10 +949,13 @@ struct Stage {
                         sub->setMaterial(copy);
                         // Base colours per pass index of the authored technique. RTSS adds its
                         // own technique later; its pass N mirrors authored pass N.
-                        Actor::Tint tint{copy, {}, {}};
+                        Actor::Tint tint{copy, {}, {}, {}, {}, {}};
                         for (auto *pass : copy->getTechnique(0)->getPasses()) {
                             tint.diffuse.append(pass->getDiffuse());
                             tint.emissive.append(pass->getSelfIllumination());
+                            tint.source.append(pass->getSourceBlendFactor());
+                            tint.dest.append(pass->getDestBlendFactor());
+                            tint.depthWrite.append(pass->getDepthWriteEnabled());
                         }
                         a.tints.append(tint);
                     }
@@ -988,8 +1001,12 @@ struct Stage {
             for (auto &banner : a.banners) banner.pose(t,a.spec["bannerWind"].toDouble());
             const double clock = a.localTime(t, rate);
             const double local = t-a.spec["blendStart"].toDouble();
-            const float weight = a.blends.isEmpty() ? 0 : std::clamp(local/std::max(.001,a.spec["blendSeconds"].toDouble(.3)),0.,1.);
             const bool sequenced = !a.sequence.isEmpty();
+            // A clip sequence replaces the legacy blendClip pair entirely.
+            const float weight = a.blends.isEmpty() || sequenced ? 0
+                : std::clamp(local/std::max(.001,a.spec["blendSeconds"].toDouble(.3)),0.,1.);
+            // The blend clip follows the actor's speed curve too (speed 0 freezes it).
+            const double blendClock = std::max(0., clock - a.localTime(a.spec["blendStart"].toDouble(), rate));
             for (auto *clip : a.clips) {
                 clip->setWeight(sequenced ? 0.f : 1-weight);
                 clip->setEnabled(!sequenced);
@@ -1010,15 +1027,20 @@ struct Stage {
                 // the outgoing one before the active one.
                 for (const auto &states : a.sequence)
                     for (auto *state : states) { state->setEnabled(false); state->setWeight(0); }
+                // Adjacent entries naming the same clip share one Ogre state and cannot
+                // be blended against each other: the active entry takes over at once.
+                const bool sameState = active > 0 && a.sequence[active-1] == a.sequence[active];
                 for (int k : {active-1, active}) {
                     if (k < 0 || k >= a.sequence.size()) continue;
+                    if (sameState && k == active-1) continue;
                     const auto e = entries[k].toObject();
-                    const double w = k==active ? mixIn : 1-mixIn;
+                    const double w = k==active ? (sameState ? 1. : mixIn) : 1-mixIn;
                     if (w <= 0) continue;
                     const double start = e["frame"].toDouble()/rate;
                     // Clip time follows the actor's speed curve from the entry's start.
                     const double elapsed = (clock - a.localTime(start, rate))*e["speed"].toDouble(1);
                     for (auto *state : a.sequence[k]) {
+                        state->setLoop(e["loop"].toBool(true)); // entries sharing a clip keep their own loop
                         state->setEnabled(w>0);
                         state->setWeight(float(w));
                         state->setTimePosition(clipTime(std::max(0.,elapsed), e["offset"].toDouble(),
@@ -1027,8 +1049,9 @@ struct Stage {
                 }
             }
             for (auto *clip : a.blends) {
+                clip->setEnabled(!sequenced);
                 clip->setWeight(weight);
-                clip->setTimePosition(clipTime(local,0,clip->getLength(),clip->getLoop()));
+                clip->setTimePosition(clipTime(blendClock,0,clip->getLength(),clip->getLoop()));
             }
         }
         Ogre::FrameEvent ev{};
@@ -1098,9 +1121,13 @@ struct Stage {
                     pass->setDiffuse(d);
                     if (tinted) pass->setAmbient(d.r, d.g, d.b);
                     pass->setSelfIllumination(lit ? Ogre::ColourValue(glow[0], glow[1], glow[2]) : self);
+                    // Each sample sets the full state, so it never depends on earlier frames.
                     if (opacity < .999) {
                         pass->setSceneBlending(Ogre::SBT_TRANSPARENT_ALPHA);
                         pass->setDepthWriteEnabled(false);
+                    } else {
+                        pass->setSceneBlending(tint.source[i], tint.dest[i]);
+                        pass->setDepthWriteEnabled(tint.depthWrite[i]);
                     }
                 }
         }
@@ -1214,7 +1241,7 @@ struct Effect {
         if (emitter && type!="trail") node->setPosition(emitter->_getFullTransform()*origin);
         if (light) {
             const float power = type=="fire" ? float((1.4+.26*std::sin(t*29)+.16*std::cos(t*47))
-                *std::min({1.,double(t)*8,(1.5-t)*5})) : float(5*std::exp(-22*t));
+                *std::max(0.,std::min({1.,double(t)*8,(duration-t)*5}))) : float(5*std::exp(-22*t));
             light->setDiffuseColour(power,power*.47f,power*.08f);
         }
         if (type=="impact") {
@@ -1741,7 +1768,8 @@ Ogre::Quaternion cameraShake(const QJsonObject &camera, const QJsonObject &scene
 // relative to the active camera. Analysing every scene frame (not only the
 // rendered window) keeps contact detection and variation indices identical
 // for any take range, seek or partial render.
-QJsonArray sceneAudioCues(Stage &stage, const QJsonObject &scene, const QDir &assets, int rate)
+QJsonArray sceneAudioCues(Stage &stage, const QJsonObject &scene, const QDir &assets, int rate,
+                          const QString &cameraOverride = {})
 {
     bool wanted = !scene["sounds"].toArray().isEmpty();
     for (const auto &a : stage.actors)
@@ -1763,11 +1791,14 @@ QJsonArray sceneAudioCues(Stage &stage, const QJsonObject &scene, const QDir &as
         stage.pose(t, rate);
         auto &sample = samples[size_t(f)];
         QJsonObject camera;
-        auto active = scene["camera"].toString();
-        for (const auto &entry : scene["cuts"].toArray()) {
-            if (entry.toObject()["frame"].toInt() > f) break;
-            active = entry.toObject()["camera"].toString();
-        }
+        // Pan follows the camera the take renders through: a --camera override
+        // replaces the scene's cuts, exactly as in the picture.
+        auto active = cameraOverride.isEmpty() ? scene["camera"].toString() : cameraOverride;
+        if (cameraOverride.isEmpty())
+            for (const auto &entry : scene["cuts"].toArray()) {
+                if (entry.toObject()["frame"].toInt() > f) break;
+                active = entry.toObject()["camera"].toString();
+            }
         for (const auto &v : scene["cameras"].toArray()) if (v.toObject()["id"]==active) camera = v.toObject();
         CameraObjects::Path track;
         Ogre::Vector3 target(0,1,0);
@@ -1800,7 +1831,8 @@ QJsonArray sceneAudioCues(Stage &stage, const QJsonObject &scene, const QDir &as
                 auto *states = mesh->getAllAnimationStates();
                 if (!states) continue;
                 for (const auto &[name, state] : states->getAnimationStates())
-                    if (state->getEnabled() && state->getWeight() >= .5f) clips[QString::fromStdString(name)] = state->getTimePosition();
+                    // Any contributing clip counts, so a mark inside a crossfade is not missed.
+                    if (state->getEnabled() && state->getWeight() > .01f) clips[QString::fromStdString(name)] = state->getTimePosition();
                 break;
             }
             sample.clips << clips;
@@ -1823,7 +1855,8 @@ QJsonArray sceneAudioCues(Stage &stage, const QJsonObject &scene, const QDir &as
         if (files.isEmpty()) return;
         const auto seed = std::uint32_t(o["seed"].toInt(int(source)+1));
         const int pick = int((QtMesh::Audio::jitter(seed,index,1)+1)/2*files.size()) % files.size();
-        double gain = o["volume"].toDouble(1)*std::pow(10.0, QtMesh::Audio::jitter(seed,index,2)*o["volumeJitter"].toDouble()/20);
+        const double varied = o["volume"].toDouble(1)*std::pow(10.0, QtMesh::Audio::jitter(seed,index,2)*o["volumeJitter"].toDouble()/20);
+        double gain = varied;
         const double pitch = o["pitch"].toDouble(1)*std::pow(2.0, QtMesh::Audio::jitter(seed,index,3)*o["pitchJitter"].toDouble()/12);
         double pan = 0;
         spatial(o, p, f, gain, pan);
@@ -1837,7 +1870,7 @@ QJsonArray sceneAudioCues(Stage &stage, const QJsonObject &scene, const QDir &as
         const double length = o["duration"].toDouble(0);
         if (follow && length > .4 && o["spatial"].toBool(true)) {
             QJsonArray gains, pans;
-            const double base = o["volume"].toDouble(1);
+            const double base = varied;
             for (double s = 0; s <= length + 1e-6; s += .1) {
                 const int g = f + int(std::lround(s*rate));
                 double gk = base, pk = 0;
@@ -1856,8 +1889,13 @@ QJsonArray sceneAudioCues(Stage &stage, const QJsonObject &scene, const QDir &as
         const auto o = sounds[n].toObject();
         int emitter = -1;
         for (int k=0;k<stage.actors.size();++k) if (stage.actors[k].spec["id"]==o["emitter"]) emitter = k;
-        const int f = std::clamp(o["frame"].toInt(), 0, frames);
-        const auto at = [&](int g) { return emitter<0 ? vector(o["position"]) : samples[size_t(g)].roots[emitter]+vector(o["position"]); };
+        // Keep the authored frame for timing (a sound may start after the last analysed
+        // frame); only the pose lookups are clamped.
+        const int f = std::max(0, o["frame"].toInt());
+        const auto at = [&](int g) {
+            return emitter<0 ? vector(o["position"])
+                             : samples[size_t(std::clamp(g,0,frames))].roots[emitter]+vector(o["position"]);
+        };
         addCue(o, f, at(f), std::uint32_t(1000+n), 0, at);
     }
     for (int k=0; k<stage.actors.size(); ++k) {
@@ -2024,7 +2062,7 @@ QString run(int argc, char **argv)
             if (actor.spec["id"] == effect.event["emitter"]) effect.emitter = actor.root;
         events.append(effect);
     }
-    const auto cues = sceneAudioCues(stage, scene, assets, rate);
+    const auto cues = sceneAudioCues(stage, scene, assets, rate, args.value("--camera"));
     if (!cues.isEmpty()) {
         QSaveFile sheet(dir.filePath("cues.json"));
         const auto bytes = QJsonDocument(QJsonObject{{"version",1},{"rate",rate},{"cues",cues}}).toJson();
@@ -2130,11 +2168,6 @@ QString run(int argc, char **argv)
             bool basePass=false;
             const int sample = slot(index,&basePass);
             const bool lightPass = sample < -layers;
-            if (auxiliary) {
-                for (int a=0;a<layers;++a)
-                    for (auto *mesh : stage.actors[a].meshes)
-                        mesh->setVisible(lightPass || sample>=0 || a==sample+layers);
-            }
             if (args.contains("--cancel-file") && cancelled()) { error = "Cancelled"; return false; }
             // The shutter opens at the frame boundary. Cuts and FX remain
             // quantized to that frame while camera and skeletal motion advance.
@@ -2171,6 +2204,17 @@ QString run(int argc, char **argv)
                 effect.node->setPosition(Ogre::Vector3::ZERO);
             }
             stage.pose(t, rate);
+            // Isolated depth layers: applied after posing, whose keyed visibility would
+            // otherwise cascade back onto actors outside the layer.
+            if (auxiliary) {
+                for (int a=0;a<layers;++a) {
+                    const auto &spec = stage.actors[a].spec;
+                    const bool keyed = !spec.contains("visibility")
+                        || QtMesh::sampleVisibility(spec["visibility"].toArray(), t*rate, true);
+                    for (auto *mesh : stage.actors[a].meshes)
+                        mesh->setVisible(keyed && (lightPass || sample>=0 || a==sample+layers));
+                }
+            }
             if (!args.contains("--camera")) {
                 auto active = cameraId;
                 for (auto entry : scene["cuts"].toArray()) {
@@ -2268,7 +2312,7 @@ QString run(int argc, char **argv)
                     return false;
                 }
                 const auto prep=profile.restart();
-                if (!rays.render(source,eye,tracing=="path",look["raySamples"].toInt(4),
+                if (rays.hasGeometry() && !rays.render(source,eye,tracing=="path",look["raySamples"].toInt(4),
                                  look["rayBounces"].toInt(2),cancelled)) {
                     error="Cancelled";
                     return false;
@@ -2353,7 +2397,9 @@ QString run(int argc, char **argv)
         }
         first+=count;
     }
-    if (audio.isOpen()) {
+    // commit() closes the file: remember whether an impact track exists for the mixes below.
+    const bool impactTrack = audio.isOpen();
+    if (impactTrack) {
         if (!audio.resize(qRound64(double(end-start)*48000/fps)*2) || !audio.commit())
             return "Cannot finalize impact track";
     }
@@ -2361,7 +2407,7 @@ QString run(int argc, char **argv)
         // Scene sounds and the impact track share one stereo mix, sample-aligned to the frames.
         const double first = double(start)/fps, seconds = double(end-start)/fps;
         std::vector<QtMesh::Audio::Track> tracks(2);
-        if (audio.isOpen()) {
+        if (impactTrack) {
             QFile impacts(audio.fileName());
             if (!impacts.open(QIODevice::ReadOnly)) return "Cannot read impact track";
             QtMesh::Audio::Clip clip;
@@ -2379,7 +2425,7 @@ QString run(int argc, char **argv)
             return "Cannot write scene audio";
         encode << "-f" << "f32le" << "-ar" << "48000" << "-ac" << "2" << "-i" << stereo.fileName()
                << "-c:a" << "aac" << "-b:a" << "192k";
-    } else if (audio.isOpen()) {
+    } else if (impactTrack) {
         encode << "-f" << "s16le" << "-ar" << "48000" << "-ac" << "1" << "-i" << audio.fileName() << "-c:a" << "aac";
     }
     encode << "-frames:v" << QString::number(end-start) << "-c:v" << "libx264" << "-pix_fmt" << "yuv420p";

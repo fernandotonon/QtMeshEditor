@@ -119,6 +119,7 @@ int run(int argc, char* argv[])
         CLIPipeline::writeCliError(QStringLiteral("Error: export to %1 failed\n").arg(out));
         return 1;
     }
+    if (!plan.warning.isEmpty()) CLIPipeline::writeCliError(QStringLiteral("Warning: %1\n").arg(plan.warning));
     CLIPipeline::writeOutput(QStringLiteral("%1 applied; wrote %2\n").arg(spec.value("op").toString(), out));
     return 0;
 }

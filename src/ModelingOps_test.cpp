@@ -9,6 +9,7 @@ The MIT License
 */
 #include <gtest/gtest.h>
 #include "ModelingOps.h"
+#include "TextMesh.h"
 #include <cmath>
 #include <map>
 #include <tuple>
@@ -282,6 +283,75 @@ TEST(ModelingOps, BisectKeepsOneSideAndCapsTheCut)
     EditableSubMesh open = cube;
     ASSERT_TRUE(bisect(open, n, 0.1f, true, false).ok);
     EXPECT_GT(openEdges(open), 0);           // without fill the cut stays open
+}
+
+namespace {
+// Area of the cap: triangles whose three corners lie on the plane z = 0.
+float capArea(const EditableSubMesh& sm)
+{
+    float area = 0;
+    for (const auto& t : sm.triangles) {
+        const Vector3 a = sm.vertices[t.indices[0]].position, b = sm.vertices[t.indices[1]].position,
+                      c = sm.vertices[t.indices[2]].position;
+        if (std::fabs(a.z) > 1e-4f || std::fabs(b.z) > 1e-4f || std::fabs(c.z) > 1e-4f) continue;
+        area += 0.5f * (b - a).crossProduct(c - a).length();
+    }
+    return area;
+}
+EditableSubMesh prism(const std::vector<TextMesh::Contour>& contours)
+{
+    TextMesh::ExtrudeOptions o;
+    o.depth = 1.0f;   // z from -0.5 to 0.5
+    auto r = TextMesh::extrude(contours, o);
+    EXPECT_TRUE(r.ok()) << r.error.toStdString();
+    return r.mesh;
+}
+}
+
+TEST(ModelingOps, BisectCapsConcaveAndHollowSections)
+{
+    // U shape: its vertex average lies in the notch, outside the solid.
+    const TextMesh::Contour u{{0, 0}, {3, 0}, {3, 3}, {2, 3}, {2, 1}, {1, 1}, {1, 3}, {0, 3}};
+    EditableSubMesh uSolid = prism({u});
+    ASSERT_TRUE(bisect(uSolid, Vector3::UNIT_Z, 0.0f, true, true).ok);
+    EXPECT_EQ(openEdges(uSolid), 0);
+    EXPECT_TRUE(consistentWinding(uSolid));
+    EXPECT_NEAR(capArea(uSolid), 7.0f, 1e-3f);   // no fan triangles across the notch
+
+    // Square tube: the inner loop is a hole, not a second cap.
+    const TextMesh::Contour outer{{0, 0}, {4, 0}, {4, 4}, {0, 4}}, inner{{1, 1}, {3, 1}, {3, 3}, {1, 3}};
+    EditableSubMesh tube = prism({outer, inner});
+    ASSERT_TRUE(bisect(tube, Vector3::UNIT_Z, 0.0f, false, true).ok);
+    EXPECT_EQ(openEdges(tube), 0);
+    EXPECT_TRUE(consistentWinding(tube));
+    EXPECT_NEAR(capArea(tube), 12.0f, 1e-3f);
+}
+
+TEST(ModelingOps, BisectOffsetFollowsTheUnnormalisedPlane)
+{
+    // normal . p = offset with normal (2,0,0) and offset 0.5 is the plane x = 0.25.
+    EditableSubMesh cube = seamCube();
+    ASSERT_TRUE(bisect(cube, Vector3(2, 0, 0), 0.5f, true, true).ok);
+    float lo = 1e9f;
+    for (const auto& v : cube.vertices) lo = std::min(lo, v.position.x);
+    EXPECT_NEAR(lo, 0.25f, 1e-4f);
+}
+
+TEST(ModelingOps, BisectReportsAnUncappedOpenCut)
+{
+    // An open box (no top): the cut through its walls has an open chain.
+    EditableSubMesh box = seamCube();
+    std::vector<EditableTriangle> kept;
+    for (const auto& t : box.triangles) {
+        bool top = true;   // the y = +1 face
+        for (unsigned i : t.indices) top &= box.vertices[i].position.y > 0.99f;
+        if (!top) kept.push_back(t);
+    }
+    ASSERT_LT(kept.size(), box.triangles.size());
+    box.triangles = kept;
+    Result r = bisect(box, Vector3::UNIT_X, 0.0f, true, true);
+    ASSERT_TRUE(r.ok) << r.error.toStdString();
+    EXPECT_FALSE(r.warning.isEmpty());
 }
 
 TEST(ModelingOps, BisectRefusals)

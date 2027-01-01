@@ -186,7 +186,8 @@ TEST(AudioMix, CueWindowKeepsTailsAndDropsLaterCues)
     ASSERT_TRUE(cueTrack(cues, 10, 5, track, &error, load)) << error.toStdString();
     ASSERT_EQ(track.clips.size(), size_t(2));
     EXPECT_DOUBLE_EQ(track.clips[0].start, 0);
-    EXPECT_DOUBLE_EQ(track.clips[0].in, 0.5); // the half second already played is skipped
+    EXPECT_DOUBLE_EQ(track.clips[0].in, 0);        // the source bounds are kept
+    EXPECT_DOUBLE_EQ(track.clips[0].elapsed, 0.5); // the half second already played is skipped
     EXPECT_DOUBLE_EQ(track.clips[1].start, 0.25);
     EXPECT_DOUBLE_EQ(track.clips[0].gain, 0.5);
 }
@@ -223,4 +224,55 @@ TEST(AudioMix, PcmRoundTrip)
     EXPECT_NEAR(s16.left[100], b.left[100], 1e-4);
     const auto f32 = fromF32Stereo(toF32Stereo(b));
     EXPECT_EQ(f32.right[77], b.right[77]);
+}
+
+namespace {
+double peak(const Buffer &b, double from, double to)
+{
+    double p = 0;
+    for (size_t i = size_t(from * Rate); i < size_t(to * Rate) && i < b.frames(); ++i) p = std::max(p, double(std::abs(b.left[i])));
+    return p;
+}
+Buffer renderCue(const QJsonObject &cue, double first, double seconds, const std::shared_ptr<const Buffer> &source)
+{
+    Track track;
+    QString error;
+    const Loader load = [&](const QString &, QString *) { return source; };
+    EXPECT_TRUE(cueTrack(QJsonArray{cue}, first, seconds, track, &error, load)) << error.toStdString();
+    return mix({track}, seconds, {}, {});
+}
+}
+
+TEST(AudioMix, LoopingCueKeepsPlayingLongAfterItStarted)
+{
+    // A one-second loop from scene time 0, rendered from 60 s: still playing, in phase.
+    const auto source = tone(1, 0.5);
+    const auto late = renderCue(QJsonObject{{"time", 0.0}, {"file", "a"}, {"loop", true}}, 60, 2, source);
+    EXPECT_GT(peak(late, 0, 2), 0.3);
+    const auto early = renderCue(QJsonObject{{"time", 0.0}, {"file", "a"}, {"loop", true}}, 2, 2, source);
+    EXPECT_GT(peak(early, 0, 2), 0.3);
+}
+
+TEST(AudioMix, TrimmedCueKeepsItsFadeProgress)
+{
+    // A one-second fade-in already half done when the window opens starts near half gain.
+    const auto source = tone(4, 0.8, 50);
+    const auto cut = renderCue(QJsonObject{{"time", 0.0}, {"file", "a"}, {"fadeIn", 1.0}}, 0.5, 2, source);
+    const double first = peak(cut, 0, 0.05);
+    EXPECT_GT(first, 0.3);
+    EXPECT_LT(first, 0.5);
+}
+
+TEST(AudioMix, LongOneShotStartedEarlierStillPlaysItsTail)
+{
+    // A 60-second sound started 40 s before the window: no fixed 30-second cutoff.
+    const auto source = tone(60, 0.5, 100);
+    const auto tail = renderCue(QJsonObject{{"time", 0.0}, {"file", "a"}}, 40, 5, source);
+    EXPECT_GT(peak(tail, 0, 5), 0.3);
+    // ...and a window after it ended is silent.
+    Track after;
+    QString error;
+    const Loader load = [&](const QString &, QString *) { return source; };
+    ASSERT_TRUE(cueTrack(QJsonArray{QJsonObject{{"time", 0.0}, {"file", "a"}}}, 61, 2, after, &error, load));
+    EXPECT_TRUE(after.clips.empty());
 }

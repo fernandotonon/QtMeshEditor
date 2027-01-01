@@ -286,7 +286,7 @@ QString multitrack(const QJsonObject &doc, const QString &document, const QDir &
         const auto file = resolve(document, tracks[key].toString());
         if (file.isEmpty()) continue;
         QString error;
-        auto data = decodeFile(file, &error);
+        auto data = decodeFile(file, &error, exec.cancelled);
         if (!data) return error.isEmpty() ? "Missing " + key : error;
         Track legacy;
         legacy.id = key;
@@ -314,7 +314,7 @@ QString multitrack(const QJsonObject &doc, const QString &document, const QDir &
         mixTracks.push_back(bus);
     }
     const auto load = [&](const QString &file, QString *error) {
-        return decodeFile(resolve(document, file), error);
+        return decodeFile(resolve(document, file), error, exec.cancelled);
     };
     for (const auto &entry : audio["tracks"].toArray()) {
         const auto json = entry.toObject();
@@ -326,14 +326,16 @@ QString multitrack(const QJsonObject &doc, const QString &document, const QDir &
         mixTracks.push_back(track);
     }
     // Solo: when any track is soloed, only soloed tracks and dialogue play.
-    bool solo = false;
-    for (const auto &entry : audio["tracks"].toArray()) solo |= entry.toObject()["solo"].toBool();
-    if (solo) {
-        QStringList soloed;
-        for (const auto &entry : audio["tracks"].toArray())
-            if (entry.toObject()["solo"].toBool()) soloed << entry.toObject()["id"].toString();
-        for (auto &t : mixTracks) if (!t.dialogue && !soloed.contains(t.id)) t.mute = true;
+    // Only tracks that play in this language count: a soloed en-US track must not
+    // mute everything in the pt-BR export.
+    QStringList soloed;
+    for (const auto &entry : audio["tracks"].toArray()) {
+        const auto json = entry.toObject();
+        const auto only = json["languages"].toArray();
+        if (json["solo"].toBool() && (only.isEmpty() || only.contains(language))) soloed << json["id"].toString();
     }
+    if (!soloed.isEmpty())
+        for (auto &t : mixTracks) if (!t.dialogue && !soloed.contains(t.id)) t.mute = true;
     Ducking ducking;
     const auto duck = audio["ducking"].toObject();
     ducking.depth = duck["depth"].toDouble(ducking.depth);
@@ -472,15 +474,7 @@ QString localize(const QJsonObject &doc, const QString &document, const QDir &fo
                     resolveSample(spoken, document);
                     const auto error = synthesize(spoken, script, input, exec, providers);
                     if (!error.isEmpty()) return error;
-                    QString unknown;
-                    const auto filter = voiceEffectFilter(voice["effect"].toString(), &unknown);
-                    if (!unknown.isEmpty()) return unknown;
-                    if (!filter.isEmpty()) {
-                        const auto processed = stem + "-fx.wav";
-                        const auto failure = ffmpeg(exec, {"-protocol_whitelist", "file", "-i", input, "-af", filter, processed});
-                        if (!failure.isEmpty()) return failure;
-                        input = processed;
-                    }
+                    if (const auto failure = applyVoiceEffect(voice, input, exec); !failure.isEmpty()) return failure;
                     speakers.append(QJsonObject{{"shot", shot["id"]}, {"speaker", speaker}, {"voice", voice}});
                     if (part && !narration.isEmpty()) samples.append(QByteArray(24000, '\0'));
                 } else if (!QFileInfo(input).isFile()) {
@@ -576,8 +570,10 @@ QString localize(const QJsonObject &doc, const QString &document, const QDir &fo
     } else {
         graph += inputs + QString("amix=inputs=%1:duration=first:normalize=0,"
                                   "alimiter=limit=0.95:level=false:latency=true[mix]").arg(streams);
-        args << "-filter_complex" << graph << "-map" << "[mix]" << "-b:a" << "256k";
+        args << "-filter_complex" << graph << "-map" << "[mix]";
     }
+    // The project's bitrate applies to every export path, not only the multitrack mix.
+    args << "-b:a" << QString::number(qBound(32, doc["settings"].toObject()["audioBitrate"].toInt(256), 512)) + "k";
     if (!subtitles.isEmpty()) args << "-map" << QString::number(streams + 1) + ":s:0" << "-c:s" << "mov_text"
                                     << "-metadata:s:s:0" << "language=" + subtitleLanguage(language);
     args << "-c:v" << "copy" << "-c:a" << "aac" << "-movflags" << "+faststart" << base + ".mp4";
@@ -839,5 +835,20 @@ QString produce(const Request &request, QJsonObject &project, const Execution &e
     if (!error.isEmpty()) job["error"] = error;
     auto failure = checkpoint(error.isEmpty() ? "Complete" : exec.cancelled() ? "Cancelled" : "Failed");
     return failure.isEmpty() ? error : failure;
+}
+
+QString applyVoiceEffect(const QJsonObject &voice, QString &path, const QtMesh::Execution &exec)
+{
+    QString unknown;
+    const auto filter = voiceEffectFilter(voice["effect"].toString(), &unknown);
+    if (!unknown.isEmpty()) return unknown;
+    if (filter.isEmpty()) return {};
+    const QFileInfo info(path);
+    const auto processed = info.dir().filePath(info.completeBaseName() + "-fx.wav");
+    QFile::remove(processed);
+    const auto failure = ffmpeg(exec, {"-protocol_whitelist", "file", "-i", path, "-af", filter, processed});
+    if (!failure.isEmpty()) return failure;
+    path = processed;
+    return {};
 }
 }

@@ -490,9 +490,16 @@ a `shake` strength) add a decaying jolt at a frame.
 ### Atmosphere and particles
 
 `look.fogColor` and `look.fogStart` (metres before haze begins) give atmospheric
-perspective in any colour. Events add `steam` and `shake` to the existing effects; every
-event accepts `duration`, `scale`, `strength` and `color`, and keeps its seeded,
-frame-indexed playback.
+perspective in any colour. Events add `steam` and `shake` to the existing effects, and keep
+their seeded, frame-indexed playback. Per-event controls:
+
+| Field | Used by |
+|---|---|
+| `scale` | every placed effect |
+| `duration` (seconds) | continuous emitters (`fire`, `smoke`, `steam`, `dust`, `magic`) and `shake`; bursts (`impact`, `sparks`) last 0.7 s |
+| `strength` | `shake` events; impacts take a `shake` strength of their own |
+| `color` | `emberField`, `smoke`, `steam`, `dust` |
+| `material`, `volume` | `impact` |
 
 ### Sound
 
