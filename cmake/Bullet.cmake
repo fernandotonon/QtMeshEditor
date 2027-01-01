@@ -7,7 +7,8 @@ if(TARGET qtmesh_bullet)
     return()
 endif()
 include(FetchContent)
-set(QTMESH_BULLET_TAG "3.25" CACHE STRING "Bullet git tag")
+# Pinned by commit: upstream deleted its 3.x tags when it started the Bullet 4 rewrite, so "3.25" no longer resolves.
+set(QTMESH_BULLET_TAG "2c204c49e56ed15ec5fcfa71d199ab6d6570b3f5" CACHE STRING "Bullet git commit (= the 3.25 release)")
 set(BUILD_BULLET2_DEMOS      OFF CACHE BOOL "" FORCE)
 set(BUILD_CPU_DEMOS          OFF CACHE BOOL "" FORCE)
 set(BUILD_OPENGL3_DEMOS      OFF CACHE BOOL "" FORCE)
@@ -25,7 +26,7 @@ set(BUILD_SHARED_LIBS        OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(qtmesh_bullet_src
     GIT_REPOSITORY https://github.com/bulletphysics/bullet3.git
     GIT_TAG        ${QTMESH_BULLET_TAG}
-    GIT_SHALLOW    TRUE)
+    GIT_SHALLOW    FALSE)
 # Bullet 3.25 declares cmake_minimum_required < 3.5, which CMake 4 rejects.
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 FetchContent_MakeAvailable(qtmesh_bullet_src)
