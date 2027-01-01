@@ -10,6 +10,9 @@ struct Request {
     bool approveMissing = false; // explicit batch action only
 };
 QtMesh::Providers localProviders(const QString &renderer);
+// One SRT cue timed to its speech (milliseconds; speech times relative to the shot, -1 = none).
+QString subtitleCue(int number, qint64 shotStart, qint64 shotLength, qint64 speechStart, qint64 speechEnd,
+                    const QString &text);
 QString produce(const Request &request, QJsonObject &project, const QtMesh::Execution &execution,
                 const QtMesh::Providers &providers);
 // The fraction describes the current stage. Negative means the tool reports no count.

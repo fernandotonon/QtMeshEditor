@@ -2,6 +2,7 @@
 #include "Blender.h"
 #include "Session.h"
 #include "Speech.h"
+#include "Production.h"
 #include "VideoModels.h"
 #include <QFile>
 #include <QDataStream>
@@ -163,6 +164,41 @@ TEST(StudioSpeech, CharacterVoiceOnlyOverridesSelectedLanguage)
     EXPECT_EQ(speakerSettings(doc,"en-US",id)["voice"].toString(),"en-us+f5");
     EXPECT_EQ(speakerSettings(doc,"pt-BR",id)["voice"].toString(),"pt-br");
     EXPECT_TRUE(speakerSettings(doc,"en-US","missing").isEmpty());
+}
+
+TEST(StudioSubtitles, CueFollowsItsSpeechAndNeverPassesTheCut)
+{
+    // Line spoken 0.7-3.2 s into a 6 s shot starting at 12 s: shown from 12.7 to 15.6 s.
+    EXPECT_EQ(subtitleCue(3, 12000, 6000, 700, 3200, "Linha."),
+              "3\n00:00:12,700 --> 00:00:15,600\nLinha.\n\n");
+    // A very short line still stays 1.2 s on screen.
+    EXPECT_EQ(subtitleCue(1, 0, 6000, 500, 900, "Oi."), "1\n00:00:00,500 --> 00:00:01,700\nOi.\n\n");
+    // Speech running to the end of the shot is cut with the shot.
+    EXPECT_EQ(subtitleCue(2, 60000, 3000, 200, 2900, "Fim."), "2\n00:01:00,200 --> 00:01:03,000\nFim.\n\n");
+    // No speech: the cue spans the shot.
+    EXPECT_EQ(subtitleCue(4, 3600000, 2000, -1, -1, "Card"), "4\n01:00:00,000 --> 01:00:02,000\nCard\n\n");
+}
+
+TEST(StudioSpeech, CharacterCanCloneItsOwnSampleInsteadOfTheNarrators)
+{
+    auto doc = project("dialogue");
+    auto tracks = doc["tracks"].toObject();
+    tracks["narrators"] = QJsonObject{{"pt-BR", QJsonObject{{"provider","qwen3-tts-1.7b-base"},{"voice","sample"},
+                                                            {"sample","voices/narrator.wav"},{"sampleText","Narrador."}}}};
+    doc["tracks"] = tracks;
+    auto person = character();
+    const QJsonObject own{{"provider","qwen3-tts-1.7b-base"},{"voice","sample"},
+                          {"sample","voices/robot.wav"},{"sampleText","Robô."},{"effect","network"}};
+    person["voices"] = QJsonObject{{"pt-BR", own}, {"en-US", QJsonObject{{"provider","qwen3-tts-1.7b-base"},
+                                                                         {"sample","voices/robot.wav"}}}};
+    doc["characters"] = QJsonArray{person};
+    const auto id = person["id"].toString();
+    const auto voice = speakerSettings(doc, "pt-BR", id);
+    EXPECT_EQ(voice["sample"].toString(), "voices/robot.wav");
+    EXPECT_EQ(voice["sampleText"].toString(), "Robô.");
+    EXPECT_EQ(voice["effect"].toString(), "network");
+    // A sample without its transcript is ignored: no narrator sample in en-US, so the narrator voice stays.
+    EXPECT_FALSE(speakerSettings(doc, "en-US", id).contains("sample"));
 }
 
 TEST(StudioSpeech, ChoosesVoicePerLanguageAndRejectsInvalidOptions)
@@ -666,4 +702,51 @@ TEST(StudioSession, RecentProjectsArePersistentUniqueAndLimitedToTen)
     EXPECT_EQ(recent.last().toMap()["url"].toUrl(), url(1));
     ASSERT_TRUE(QFile::remove(url(4).toLocalFile()));
     EXPECT_EQ(reopened.recentProjects().size(), 9);
+}
+
+TEST(StudioProject, AcceptsAudioTimelineAndExportQuality)
+{
+    auto doc = project("Audio");
+    auto settings = doc["settings"].toObject();
+    settings["crf"] = 17;
+    settings["preset"] = "slow";
+    settings["audioBitrate"] = 256;
+    settings["supersample"] = 2;
+    doc["settings"] = settings;
+    doc["audio"] = QJsonObject{{"master", QJsonObject{{"loudness", -16}, {"truePeak", -1}}},
+        {"tracks", QJsonArray{QJsonObject{{"id", "music"}, {"kind", "music"},
+            {"clips", QJsonArray{QJsonObject{{"file", "music.wav"}, {"fadeOut", 2}}}}}}}};
+    EXPECT_TRUE(validate(doc).isEmpty()) << validate(doc).toStdString();
+    // Documents written before the audio timeline still validate unchanged.
+    EXPECT_TRUE(validate(project("Legacy")).isEmpty());
+}
+
+TEST(StudioProject, RejectsInvalidExportAndShotFields)
+{
+    auto bad = [](const QString &key, const QJsonValue &value) {
+        auto doc = project("Bad");
+        auto settings = doc["settings"].toObject();
+        settings[key] = value;
+        doc["settings"] = settings;
+        return validate(doc);
+    };
+    EXPECT_FALSE(bad("crf", 52).isEmpty());
+    EXPECT_FALSE(bad("preset", "placebo-ish").isEmpty());
+    EXPECT_FALSE(bad("supersample", 3).isEmpty());
+    auto doc = project("Disabled");
+    doc["audio"] = QJsonObject{{"tracks", QJsonArray{QJsonObject{{"id", "x"}, {"kind", "noise"}}}}};
+    EXPECT_FALSE(validate(doc).isEmpty());
+}
+
+TEST(StudioSpeech, VoiceEffectsAreFixedPresets)
+{
+    QString error;
+    EXPECT_TRUE(voiceEffectFilter("", &error).isEmpty());
+    EXPECT_TRUE(error.isEmpty());
+    for (const auto &name : voiceEffects()) {
+        EXPECT_FALSE(voiceEffectFilter(name, &error).isEmpty()) << name.toStdString();
+        EXPECT_TRUE(error.isEmpty());
+    }
+    EXPECT_TRUE(voiceEffectFilter("volume=10,afftfilt", &error).isEmpty());
+    EXPECT_FALSE(error.isEmpty());
 }

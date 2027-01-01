@@ -91,6 +91,7 @@ MotionGraphManager.cpp
 commands/MotionGraphCommands.cpp
 FootContact.cpp
 CLIPipeline.cpp
+AnimDiagnostics.cpp
 ConsoleLogSanitize.cpp
 MeshInfoOverlay.cpp
 RTShaderHelper.cpp

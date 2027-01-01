@@ -223,6 +223,25 @@ QString speak(const QString &provider, const QJsonObject &options, const QString
 
 QStringList speechLanguages() { return languages.keys(); }
 
+QStringList voiceEffects() { return {"network", "radio", "helmet"}; }
+
+QString voiceEffectFilter(const QString &name, QString *error)
+{
+    // Fixed filter graphs only: a project file never supplies FFmpeg syntax.
+    if (name.isEmpty() || name == "none") return {};
+    if (name == "network") // lower, slightly metallic and doubled, still intelligible
+        return "aresample=48000,asetrate=45120,aresample=48000,atempo=1.0638,highpass=f=170,lowpass=f=6500,"
+               "aecho=0.85:0.55:11|23:0.32|0.16,acrusher=bits=12:mode=log:aa=1:mix=0.12,"
+               "vibrato=f=48:d=0.025,equalizer=f=2400:t=q:w=1.2:g=3,volume=1.25";
+    if (name == "radio")
+        return "aresample=48000,highpass=f=320,lowpass=f=3400,acompressor=threshold=0.1:ratio=4:attack=5:release=80,"
+               "acrusher=bits=10:mode=log:aa=1:mix=0.1,volume=1.4";
+    if (name == "helmet") // a light enclosed-visor resonance
+        return "aresample=48000,highpass=f=110,equalizer=f=1100:t=q:w=1.4:g=3,aecho=0.9:0.4:6:0.18,volume=1.1";
+    if (error) *error = "Unknown voice effect " + name;
+    return {};
+}
+
 QString narratorSampleSentence(const QString &language)
 {
     static const QMap<QString, QString> sentences{
@@ -269,9 +288,16 @@ QJsonObject speakerSettings(const QJsonObject &doc, const QString &language, con
         const auto person = item.toObject();
         if (person["id"].toString() != character) continue;
         const auto override = person["voices"].toObject()[language].toObject();
-        // The cloned voice needs the narrator's sample; without one the character keeps the narrator voice.
-        if (override["provider"].toString() == "qwen3-tts-1.7b-base" && !voice.contains("sample")) return voice;
-        for (const auto *key : {"provider", "voice", "speed"})
+        // A cloned voice needs a sample: the character's own (with its transcript), else the
+        // narrator's; with neither the character keeps the narrator voice.
+        const bool ownSample = override.contains("sample") && override.contains("sampleText");
+        if (override["provider"].toString() == "qwen3-tts-1.7b-base" && !ownSample && !voice.contains("sample"))
+            return voice;
+        if (ownSample) {
+            voice["sample"] = override["sample"];
+            voice["sampleText"] = override["sampleText"];
+        }
+        for (const auto *key : {"provider", "voice", "speed", "effect", "direction"})
             if (override.contains(key)) voice[key] = override[key];
         return voice;
     }

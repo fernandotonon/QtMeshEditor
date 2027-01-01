@@ -33,6 +33,8 @@ void usage()
         "  --op bridge      --loop-a 0,1,2,3 --loop-b 4,5,6,7 [--segments 1] [--open]\n"
         "  --op solidify    [--thickness 0.05]   (0 = auto)\n"
         "  --op symmetrize  [--axis x|y|z] [--keep positive|negative] [--offset 0]\n"
+        "  --op bisect      [--normal x,y,z | --axis x|y|z] [--offset 0] [--keep positive|negative] [--no-fill]\n"
+        "                   (cut at the plane normal.p = offset, keep one side; the cut is capped unless --no-fill)\n"
         "  --op proportional_move --vertices 3,4 --delta 0,0.5,0 [--radius 1] [--falloff smooth|sphere|linear|sharp]\n"
         "                         [--connected-only] [--mirror-axis x|y|z]\n"
         "  --op weighted_normals [--weight area|angle|area_angle]      --op auto_smooth [--angle 30] [--weight ...]\n"
@@ -91,6 +93,11 @@ int run(int argc, char* argv[])
             QJsonArray pt; for (const QString& p : v.split(',')) pt.append(p.toDouble());
             QJsonArray pts = spec.value("points").toArray(); pts.append(pt); spec["points"] = pts; continue;
         }
+        if (a == "--normal" && val(&v)) {
+            QJsonArray nv; for (const QString& p : v.split(',')) nv.append(p.toDouble());
+            spec["normal"] = nv; continue;
+        }
+        if (a == "--no-fill") { spec["fill"] = false; continue; }
         if (a == "--individual") { spec["individual"] = true; continue; }
         if (a == "--open") { spec["closed"] = false; continue; }
         if (a == "--connected-only") { spec["connected_only"] = true; continue; }

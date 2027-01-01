@@ -92,6 +92,15 @@ std::vector<int> mirrorMap(const EditableSubMesh& sm, int axis, float offset = 0
 Result symmetrize(EditableSubMesh& sm, int axis, bool keepPositive = true, float offset = 0.0f,
                   float eps = 1e-5f);
 
+/// "Bisect": cut the mesh with an arbitrary plane {p : normal·p == offset}, keep the
+/// side the normal points to (`keepPositive`) or the other one, and drop the rest.
+/// With `fill`, every closed loop the cut leaves open is capped with a flat face
+/// facing out of the kept half, so a hollow shell reads as solid at the cut.
+/// Cut vertices interpolate every attribute; skin weights are kept (no mirror copy).
+/// created = triangles in the result.
+Result bisect(EditableSubMesh& sm, const Ogre::Vector3& normal, float offset = 0.0f, bool keepPositive = true,
+              bool fill = true, float eps = 1e-5f);
+
 // ---- B: proportional editing -------------------------------------------------
 
 /// Per-vertex influence in [0,1] around the selected vertices: 1 on the selection,

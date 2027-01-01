@@ -476,6 +476,130 @@ Result symmetrize(EditableSubMesh& sm, int axis, bool keepPositive, float offset
     return Result::success(int(sm.triangles.size()));
 }
 
+Result bisect(EditableSubMesh& sm, const Vector3& normalIn, float offset, bool keepPositive, bool fill, float eps)
+{
+    if (sm.triangles.empty()) return Result::fail(QStringLiteral("the submesh has no triangles"));
+    if (normalIn.squaredLength() < 1e-12f) return Result::fail(QStringLiteral("the plane normal must not be zero"));
+    const Vector3 n = normalIn.normalisedCopy();
+    const float sgn = keepPositive ? 1.0f : -1.0f;
+    auto dist = [&](const Vector3& p) { return (n.dotProduct(p) - offset) * sgn; };
+    auto project = [&](Vector3 p) { return p - n * (n.dotProduct(p) - offset); };
+
+    EditableSubMesh out;
+    out.materialName = sm.materialName;
+    std::unordered_map<unsigned, unsigned> keptVert;
+    std::map<std::pair<unsigned, unsigned>, unsigned> cutVert;
+    auto keep = [&](unsigned v) {
+        auto it = keptVert.find(v);
+        if (it != keptVert.end()) return it->second;
+        EditableVertex nv = sm.vertices[v];
+        if (std::fabs(dist(nv.position)) <= eps) nv.position = project(nv.position);
+        out.vertices.push_back(nv);
+        return keptVert[v] = unsigned(out.vertices.size() - 1);
+    };
+    auto cut = [&](unsigned a, unsigned b) {
+        const auto key = std::make_pair(std::min(a, b), std::max(a, b));
+        auto it = cutVert.find(key);
+        if (it != cutVert.end()) return it->second;
+        const float da = dist(sm.vertices[key.first].position), db = dist(sm.vertices[key.second].position);
+        EditableVertex nv = lerpVertex(sm.vertices[key.first], sm.vertices[key.second], da / (da - db));
+        if (!sm.vertices[key.first].boneAssignments.empty())
+            nv.boneAssignments = (da / (da - db) < 0.5f ? sm.vertices[key.first] : sm.vertices[key.second]).boneAssignments;
+        nv.position = project(nv.position);
+        out.vertices.push_back(nv);
+        return cutVert[key] = unsigned(out.vertices.size() - 1);
+    };
+    for (const EditableTriangle& t : sm.triangles) {
+        std::vector<unsigned> poly;   // Sutherland-Hodgman against d >= -eps
+        for (int k = 0; k < 3; ++k) {
+            const unsigned a = t.indices[k], b = t.indices[(k + 1) % 3];
+            const float da = dist(sm.vertices[a].position), db = dist(sm.vertices[b].position);
+            const bool ina = da >= -eps, inb = db >= -eps;
+            if (ina) poly.push_back(keep(a));
+            if (ina != inb) {
+                if (ina && std::fabs(da) <= eps) continue;
+                if (inb && std::fabs(db) <= eps) continue;
+                poly.push_back(cut(a, b));
+            }
+        }
+        if (poly.size() < 3) continue;
+        for (size_t i = 1; i + 1 < poly.size(); ++i) {
+            if (poly[0] == poly[i] || poly[i] == poly[i + 1] || poly[0] == poly[i + 1]) continue;
+            out.triangles.push_back({{poly[0], poly[i], poly[i + 1]}});
+        }
+    }
+    if (out.triangles.empty()) return Result::fail(QStringLiteral("nothing lies on the kept side of the plane"));
+
+    int caps = 0;
+    if (fill) {
+        // Weld by position (UV seams duplicate vertices), then find the open edges that lie on the plane.
+        const float cell = std::max(eps * 4.0f, diagonalOf(out) * 1e-6f);
+        std::map<std::tuple<long, long, long>, int> ids;
+        std::vector<int> weld(out.vertices.size());
+        std::vector<unsigned> rep;
+        for (size_t i = 0; i < out.vertices.size(); ++i) {
+            const Vector3& p = out.vertices[i].position;
+            const auto key = std::make_tuple(long(std::lround(p.x / cell)), long(std::lround(p.y / cell)), long(std::lround(p.z / cell)));
+            auto it = ids.find(key);
+            if (it == ids.end()) { it = ids.emplace(key, int(rep.size())).first; rep.push_back(unsigned(i)); }
+            weld[i] = it->second;
+        }
+        auto onPlane = [&](int w) { return std::fabs(dist(out.vertices[rep[size_t(w)]].position)) <= cell * 2.0f; };
+        std::map<std::pair<int, int>, int> directed;   // welded directed edge -> count
+        for (const EditableTriangle& t : out.triangles)
+            for (int k = 0; k < 3; ++k) {
+                const int a = weld[t.indices[k]], b = weld[t.indices[(k + 1) % 3]];
+                if (a != b) directed[{a, b}]++;
+            }
+        // An open edge appears once and its reverse never; walk it reversed so the cap winds against the shell.
+        std::unordered_map<int, int> next;
+        for (const auto& [e, count] : directed) {
+            if (count != 1 || directed.count({e.second, e.first})) continue;
+            if (!onPlane(e.first) || !onPlane(e.second)) continue;
+            next[e.second] = e.first;
+        }
+        std::set<int> used;
+        const Vector3 outward = -n * sgn;
+        for (const auto& [start, unusedNext] : next) {
+            if (used.count(start)) continue;
+            std::vector<int> loop;
+            int cur = start;
+            while (!used.count(cur) && next.count(cur)) { used.insert(cur); loop.push_back(cur); cur = next[cur]; }
+            if (cur != start || loop.size() < 3) continue;   // open chain on a non-manifold shell: leave it
+            Vector3 centre = Vector3::ZERO;
+            for (int w : loop) centre += out.vertices[rep[size_t(w)]].position;
+            centre /= float(loop.size());
+            const unsigned base = unsigned(out.vertices.size());
+            EditableVertex cv = out.vertices[rep[size_t(loop[0])]];
+            cv.position = centre;
+            for (int w : loop) {
+                EditableVertex v = out.vertices[rep[size_t(w)]];
+                v.normal = outward; v.hasNormal = true;
+                out.vertices.push_back(v);
+            }
+            cv.normal = outward; cv.hasNormal = true;
+            out.vertices.push_back(cv);
+            const unsigned centreIdx = unsigned(out.vertices.size() - 1);
+            const size_t m = loop.size();
+            // Orient by the loop's own winding so the cap faces out of the kept half.
+            Vector3 area = Vector3::ZERO;
+            for (size_t i = 0; i < m; ++i)
+                area += (out.vertices[base + i].position - centre).crossProduct(out.vertices[base + (i + 1) % m].position - centre);
+            const bool flip = area.dotProduct(outward) < 0.0f;
+            for (size_t i = 0; i < m; ++i) {
+                const unsigned a = base + unsigned(i), b = base + unsigned((i + 1) % m);
+                out.triangles.push_back(flip ? EditableTriangle{{centreIdx, b, a}} : EditableTriangle{{centreIdx, a, b}});
+            }
+            ++caps;
+        }
+    }
+    sm.vertices = std::move(out.vertices);
+    sm.triangles = std::move(out.triangles);
+    dropStaleMetadata(sm);
+    (void)caps;
+    return Result::success(int(sm.triangles.size()));
+}
+
 // ============================================================== proportional
 
 namespace {

@@ -232,6 +232,67 @@ TEST(ModelingOps, SymmetrizeNegativeSideAndRefusals)
     EXPECT_FALSE(symmetrize(none, 0, false).ok); // everything is on the +X side
 }
 
+namespace {
+// Closed cube [-1,1]^3 with its own vertices per face (like UV seams), outward winding.
+EditableSubMesh seamCube()
+{
+    EditableSubMesh sm;
+    const Vector3 axes[3] = {Vector3::UNIT_X, Vector3::UNIT_Y, Vector3::UNIT_Z};
+    for (int a = 0; a < 3; ++a)
+        for (float s : {-1.0f, 1.0f}) {
+            const Vector3 n = axes[a] * s, u = axes[(a + 1) % 3], v = axes[(a + 2) % 3];
+            const unsigned base = unsigned(sm.vertices.size());
+            for (int k = 0; k < 4; ++k) {
+                EditableVertex ev;
+                ev.position = n + u * (k == 1 || k == 2 ? 1.0f : -1.0f) + v * (k >= 2 ? 1.0f : -1.0f);
+                ev.normal = n; ev.hasNormal = true;
+                sm.vertices.push_back(ev);
+            }
+            // u x v == axes[a]; flip the winding for the negative face.
+            if (s > 0) { sm.triangles.push_back({{base, base + 1, base + 2}}); sm.triangles.push_back({{base, base + 2, base + 3}}); }
+            else       { sm.triangles.push_back({{base, base + 2, base + 1}}); sm.triangles.push_back({{base, base + 3, base + 2}}); }
+        }
+    return sm;
+}
+}
+
+TEST(ModelingOps, BisectKeepsOneSideAndCapsTheCut)
+{
+    const Vector3 n = Vector3(1, 0, 0.34f).normalisedCopy();
+    EditableSubMesh cube = seamCube();
+    ASSERT_EQ(openEdges(cube), 0);
+    ASSERT_TRUE(consistentWinding(cube));
+
+    EditableSubMesh half = cube;
+    Result r = bisect(half, n, 0.1f, true, true);
+    ASSERT_TRUE(r.ok) << r.error.toStdString();
+    for (const auto& v : half.vertices) EXPECT_GE(n.dotProduct(v.position), 0.1f - 1e-4f);
+    EXPECT_EQ(openEdges(half), 0);           // the cut is capped: the half is closed again
+    EXPECT_TRUE(consistentWinding(half));    // and the cap winds against the shell
+    int capNormals = 0;
+    for (const auto& v : half.vertices) if (v.normal.dotProduct(-n) > 0.999f) ++capNormals;
+    EXPECT_GT(capNormals, 3);                // cap faces out of the kept half (-n)
+
+    EditableSubMesh other = cube;
+    ASSERT_TRUE(bisect(other, n, 0.1f, false, true).ok);
+    for (const auto& v : other.vertices) EXPECT_LE(n.dotProduct(v.position), 0.1f + 1e-4f);
+    EXPECT_EQ(openEdges(other), 0);
+    EXPECT_TRUE(consistentWinding(other));
+
+    EditableSubMesh open = cube;
+    ASSERT_TRUE(bisect(open, n, 0.1f, true, false).ok);
+    EXPECT_GT(openEdges(open), 0);           // without fill the cut stays open
+}
+
+TEST(ModelingOps, BisectRefusals)
+{
+    EditableSubMesh cube = seamCube();
+    EXPECT_FALSE(bisect(cube, Vector3::ZERO).ok);
+    EXPECT_FALSE(bisect(cube, Vector3::UNIT_X, 5.0f, true).ok); // nothing beyond x = 5
+    EditableSubMesh empty;
+    EXPECT_FALSE(bisect(empty, Vector3::UNIT_X).ok);
+}
+
 TEST(ModelingOps, SoftWeightsFalloffShapesAreMonotonic)
 {
     EditableSubMesh sm = grid(8); // 9x9 vertices
