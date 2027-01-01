@@ -5,7 +5,9 @@
 // detail + alpha, see scripts/hair-shading-maps.py); the colour is applied here, so one texture serves every hair colour and the
 // picker is continuous. Pure data (QImage in / out), no Ogre.
 
-#include "CharacterModel.h"
+#include <array>
+
+namespace CharacterGen { using Rgb = std::array<float, 3>; }   // 0..1 colour
 
 #include <QByteArray>
 #include <QImage>

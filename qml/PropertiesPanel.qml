@@ -658,13 +658,13 @@ Rectangle {
                 Component.onCompleted: content = dnaCorrectivesComponent
             }
 
-            // ---- Character generator ----
+            // ---- Character generator (MPFB / MakeHuman body, epic #1232) ----
             CollapsibleSection {
                 title: "Character Generator"
                 sectionVisible: root.modeToolSectionVisible(EditorModeController.ObjectMode, true)
                 expanded: false
 
-                Component.onCompleted: content = characterGeneratorComponent
+                Component.onCompleted: content = mpfbCharacterComponent
             }
 
             // ---- Motion graph (#526) ----
@@ -13451,11 +13451,11 @@ Rectangle {
         PaddedToolPanel { source: "qrc:/AnimationControl/DnaCorrectivesPanel.qml" }
     }
 
-    // ---- Character generator ----
+    // ---- Character (MPFB body) ----
     Component {
-        id: characterGeneratorComponent
+        id: mpfbCharacterComponent
 
-        PaddedToolPanel { source: "qrc:/AnimationControl/CharacterGeneratorPanel.qml" }
+        PaddedToolPanel { source: "qrc:/AnimationControl/MpfbCharacterPanel.qml" }
     }
 
     // ---- Motion graph content (#526) ----

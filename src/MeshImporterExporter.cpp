@@ -343,7 +343,9 @@ bool writeEmbeddedTexture(const std::string& name, const QFileInfo& file)
 {
     // Only for textures that exist solely as import-time embeds. A texture loaded from a
     // file (or painted over one) keeps its disk/GPU path: its cache entry can be stale.
-    if (name.rfind("qtmesh_embedded_", 0) != 0)
+    // (Generated characters stash their content-hash-named "mpfb_*" textures the same way: the name changes with the content, so the
+    // entry can never be stale, and the bytes are the reliable source when the GPU copy of a first-run texture is not serializable.)
+    if (name.rfind("qtmesh_embedded_", 0) != 0 && name.rfind("mpfb_", 0) != 0)
         return false;
     const std::vector<uint8_t> bytes = EmbeddedTextureCache::retrieve(name);
     if (bytes.empty())

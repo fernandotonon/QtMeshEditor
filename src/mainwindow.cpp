@@ -158,7 +158,7 @@
 #include "AnimGeneratorManager.h"
 #include "ConstraintManager.h"
 #include "DNA/DnaCorrectiveManager.h"
-#include "CharacterGen/CharacterController.h"
+#include "CharacterGen/MpfbController.h"
 #include "MotionGraphManager.h"
 #include "ImageTo3D/MeshGenController.h"
 #include "ImageTo3D/ImageSourceController.h"
@@ -483,10 +483,9 @@ void registerEditorQmlTypes()
         [](QQmlEngine* engine, QJSEngine*) -> QObject* {
             return DnaCorrectiveManager::qmlInstance(engine, nullptr);
         });
-    qmlRegisterSingletonType<CharacterController>("PropertiesPanel", 1, 0, "CharacterController",
+    qmlRegisterSingletonType<MpfbController>("PropertiesPanel", 1, 0, "MpfbController",
         [](QQmlEngine* engine, QJSEngine*) -> QObject* {
-            auto* c = CharacterController::qmlInstance(engine, nullptr);
-            return c;
+            return MpfbController::qmlInstance(engine, nullptr);
         });
     qmlRegisterSingletonType<ConstraintManager>("PropertiesPanel", 1, 0, "ConstraintManager",
         [](QQmlEngine* engine, QJSEngine*) -> QObject* {
@@ -862,7 +861,7 @@ MainWindow::~MainWindow()
         AnimGeneratorManager::kill();
         ConstraintManager::kill();
         DnaCorrectiveManager::kill();
-        CharacterController::kill();
+        MpfbController::kill();
         MotionGraphManager::kill();
         MeshGenController::kill();
         ImageSourceController::kill();
