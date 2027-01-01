@@ -1162,10 +1162,9 @@ struct Stage {
         u = u*u*(3-2*u);
         const auto target = targetOf(left)*float(1-u) + targetOf(right)*float(u);
         Ogre::Vector3 head = a.root->_getDerivedPosition() + Ogre::Vector3(0, 1.6f, 0);
-        for (auto *mesh : a.headRigs) {
-            auto *bone = mesh->getSkeleton()->getBone("Head");
-            head = mesh->getParentNode()->_getFullTransform() * bone->_getDerivedPosition();
-            break;
+        if (!a.headRigs.isEmpty()) {
+            auto *mesh = a.headRigs.first();
+            head = mesh->getParentNode()->_getFullTransform() * mesh->getSkeleton()->getBone("Head")->_getDerivedPosition();
         }
         // Into the actor's facing frame: yaw 0 looks along the actor's forward axis.
         const float forward = a.spec["lookForward"].toString("-z") == "+z" ? 1.f : -1.f;
@@ -1871,7 +1870,9 @@ QJsonArray sceneAudioCues(Stage &stage, const QJsonObject &scene, const QDir &as
         if (follow && length > .4 && o["spatial"].toBool(true)) {
             QJsonArray gains, pans;
             const double base = varied;
-            for (double s = 0; s <= length + 1e-6; s += .1) {
+            const int steps = int(std::floor(length / .1 + 1e-6));
+            for (int step = 0; step <= steps; ++step) {
+                const double s = step * .1;
                 const int g = f + int(std::lround(s*rate));
                 double gk = base, pk = 0;
                 spatial(o, follow(std::clamp(g,0,frames)), g, gk, pk);
