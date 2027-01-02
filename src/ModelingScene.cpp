@@ -26,7 +26,7 @@ QStringList opIds()
 {
     return {QStringLiteral("inset"), QStringLiteral("bridge"), QStringLiteral("solidify"),
             QStringLiteral("symmetrize"), QStringLiteral("proportional_move"), QStringLiteral("weighted_normals"),
-            QStringLiteral("auto_smooth"), QStringLiteral("sculpt"), QStringLiteral("voxel_remesh")};
+            QStringLiteral("auto_smooth"), QStringLiteral("sculpt"), QStringLiteral("voxel_remesh"), QStringLiteral("bisect")};
 }
 
 namespace {
@@ -140,6 +140,22 @@ SceneOps::Plan planOp(Ogre::Entity* entity, const QJsonObject& spec)
         const QString keep = spec.value("keep").toString("positive").toLower();
         if (keep != "positive" && keep != "negative") { p.error = QStringLiteral("'keep' must be positive or negative"); return p; }
         r = ModelingOps::symmetrize(sm, axis, keep == "positive", num(spec, "offset", 0.0f));
+    } else if (op == QLatin1String("bisect")) {
+        Ogre::Vector3 normal = Ogre::Vector3::UNIT_X;
+        if (spec.contains("normal")) {
+            const QJsonArray a = spec.value("normal").toArray();
+            if (a.size() != 3 || !a[0].isDouble() || !a[1].isDouble() || !a[2].isDouble()) {
+                p.error = QStringLiteral("'normal' must be [x, y, z]"); return p;
+            }
+            normal = Ogre::Vector3(float(a[0].toDouble()), float(a[1].toDouble()), float(a[2].toDouble()));
+        } else {
+            const int axis = axisOf(spec.value("axis"), 0);
+            if (axis < 0) { p.error = QStringLiteral("'axis' must be x, y or z"); return p; }
+            normal = Ogre::Vector3::ZERO; normal[size_t(axis)] = 1.0f;
+        }
+        const QString keep = spec.value("keep").toString("positive").toLower();
+        if (keep != "positive" && keep != "negative") { p.error = QStringLiteral("'keep' must be positive or negative"); return p; }
+        r = ModelingOps::bisect(sm, normal, num(spec, "offset", 0.0f), keep == "positive", spec.value("fill").toBool(true));
     } else if (op == QLatin1String("weighted_normals") || op == QLatin1String("auto_smooth")) {
         ModelingOps::NormalWeight w = ModelingOps::NormalWeight::AreaAngle;
         if (spec.contains("weight") && !ModelingOps::normalWeightFromId(spec.value("weight").toString(), &w)) {
@@ -205,6 +221,7 @@ SceneOps::Plan planOp(Ogre::Entity* entity, const QJsonObject& spec)
     s.before = entity->getMesh();
     s.after = mesh;
     p.swaps.push_back(std::move(s));
+    p.warning = r.warning;
     p.ok = true;
     return p;
 }

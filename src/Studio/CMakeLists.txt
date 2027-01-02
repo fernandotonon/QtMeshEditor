@@ -7,7 +7,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     find_package(Qt6 REQUIRED COMPONENTS Core Gui)
 endif()
 
-add_library(qtmesh_core STATIC ../Core/Platform.cpp ../SdCliHelper.cpp)
+add_library(qtmesh_core STATIC ../Core/Platform.cpp ../Core/AudioMix.cpp ../Core/ScenePresets.cpp ../SdCliHelper.cpp)
 target_link_libraries(qtmesh_core PUBLIC Qt6::Core Qt6::Gui)
 add_library(qtmesh_studio STATIC Blender.cpp Story.cpp Project.cpp Speech.cpp Production.cpp Session.cpp VideoModels.cpp)
 qt_add_resources(qtmesh_studio "studio_workers" PREFIX "/studio" FILES blender_worker.py)

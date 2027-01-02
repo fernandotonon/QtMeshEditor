@@ -19,6 +19,10 @@ QJsonObject speakerSettings(const QJsonObject &doc, const QString &language, con
 struct SpeechPart { QString text; double pauseAfter = 0; };
 QList<SpeechPart> speechParts(const QString &text, QString *error = nullptr);
 QString withoutPauseMarks(const QString &text);
+// Named post-processing for a voice ("network", "radio", "helmet"). Empty for
+// none; an unknown name returns an error string through `error`.
+QString voiceEffectFilter(const QString &name, QString *error = nullptr);
+QStringList voiceEffects();
 QString synthesize(const QJsonObject &settings, const QString &text, const QString &file,
                    const QtMesh::Execution &execution, const QtMesh::Providers &providers);
 }

@@ -609,16 +609,26 @@ public:
         for (unsigned i=0;i<6;++i) faces[i]=hdr.getPixelBox(i,0);
     }
 
+    bool hasGeometry() const { return !indices.empty(); }
+    // The traced materials carry no transparency: an instance faded (materialKeys
+    // opacity) below half is left out of the trace, above half it stays opaque.
+    static bool faded(Ogre::Entity *entity) {
+        if (entity->getNumSubEntities()==0) return false;
+        const auto material=entity->getSubEntity(0)->getMaterial();
+        if (!material || material->getNumTechniques()==0 || material->getTechnique(0)->getNumPasses()==0) return false;
+        return material->getTechnique(0)->getPass(0)->getDiffuse().a < .5f;
+    }
     template<class Actors>
     bool snapshot(const Actors &actors,Ogre::SceneManager *sm) {
         vertices.clear(); positions.clear(); indices.clear(); faceMaterials.clear(); materials.clear(); lights.clear();
         materialIndex.clear();
         for (const auto &a:actors) for (auto *entity:a.meshes) {
-            if (!entity->isVisible()) continue;
+            if (!entity->isVisible() || faded(entity)) continue;
             refreshAnimation(entity);
             if (!addMesh(entity,a.spec)) return false;
         }
-        if (indices.empty()) return false;
+        // Keyed visibility may hide every actor: that frame is background only.
+        if (indices.empty()) return true;
         cumulative.clear();
         if (sampleLights) {
             float total=0;

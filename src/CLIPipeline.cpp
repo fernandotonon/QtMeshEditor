@@ -1,4 +1,5 @@
 #include "CLIPipeline.h"
+#include "AnimDiagnostics.h"
 #include "LLMWorker.h"
 #include "RigOps.h"
 #include "AIMotion/AIMotionCLI.h"
@@ -698,6 +699,7 @@ void CLIPipeline::printUsage()
         "  anim <file> --generator <sine|noise|ramp|follow-path|spring> --target <kind:object/channel> [--<param> v] [--bake] -o <out>\n"
         "                                    Procedural generator tracks (#524)\n"
         "  anim <file> --list-generators [--json]\n"
+        "  anim <file> --diagnose [--animation NAME] [--json]\n"
         "  anim <file> --list-constraints [--json]\n"
         "  anim <file> [--constraint <look-at|ik|parent-of|copy-rotation|copy-position|limit-rotation> --owner <ref>\n"
         "              --target <ref> ...] --bake-constraints [--animation <clip>] [--fps N] -o <out>\n"
@@ -3488,6 +3490,7 @@ int CLIPipeline::cmdAnim(int argc, char* argv[])
         if (a == QLatin1String("--generator") || a == QLatin1String("--list-generators"))
             return cmdAnimGenerators(argc, argv);
         if (a == QLatin1String("--graph-info")) return cmdAnimGraphInfo(argc, argv);
+        if (a == QLatin1String("--diagnose")) return AnimDiagnostics::runCli(argc, argv);
         if (a == QLatin1String("--constraint") || a == QLatin1String("--list-constraints")
             || a == QLatin1String("--bake-constraints"))
             return cmdAnimConstraints(argc, argv);

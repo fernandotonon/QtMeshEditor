@@ -32,6 +32,7 @@ struct Result {
     bool ok = false;
     QString error;
     int created = 0; ///< triangles / vertices added, op-specific (see each op)
+    QString warning; ///< succeeded, but with something the caller should report
     static Result fail(const QString& e) { Result r; r.error = e; return r; }
     static Result success(int n = 0) { Result r; r.ok = true; r.created = n; return r; }
 };
@@ -91,6 +92,15 @@ std::vector<int> mirrorMap(const EditableSubMesh& sm, int axis, float offset = 0
 /// copy would carry the wrong bone weights). created = triangles in the result.
 Result symmetrize(EditableSubMesh& sm, int axis, bool keepPositive = true, float offset = 0.0f,
                   float eps = 1e-5f);
+
+/// "Bisect": cut the mesh with an arbitrary plane {p : normal·p == offset}, keep the
+/// side the normal points to (`keepPositive`) or the other one, and drop the rest.
+/// With `fill`, every closed loop the cut leaves open is capped with a flat face
+/// facing out of the kept half, so a hollow shell reads as solid at the cut.
+/// Cut vertices interpolate every attribute; skin weights are kept (no mirror copy).
+/// created = triangles in the result.
+Result bisect(EditableSubMesh& sm, const Ogre::Vector3& normal, float offset = 0.0f, bool keepPositive = true,
+              bool fill = true, float eps = 1e-5f);
 
 // ---- B: proportional editing -------------------------------------------------
 

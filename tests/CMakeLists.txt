@@ -97,6 +97,9 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CameraObjects_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/RenderCore/Denoise_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/RenderCore/Volume_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/Core/AudioMix_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/Core/ScenePresets_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AnimDiagnostics_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/DccToolsController_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/TextMesh_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CurveObjects_test.cpp
@@ -181,6 +184,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MCPSettingsDialog.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MeshInfoOverlay.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CLIPipeline.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/AnimDiagnostics.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/QtMeshCloudClient.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CloudCredentialStore.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/CloudDeepLink.cpp

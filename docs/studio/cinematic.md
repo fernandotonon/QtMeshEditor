@@ -10,7 +10,10 @@ are ready to use. Only rebuilding the models with `fixture.mjs` needs Node.
    Alternatively open the scene directly or use **Cinematic scene** in Editor's Camera tools.
 2. Select the smith. Scrub to frame 59, then 72 and 85. Release the slider to preview.
    The Strike animation moves the hammer on the Hand bone. At frame 72 (3 seconds)
-   an impact adds sparks, a light flash, camera shake and a synthesized metal strike.
+   an impact adds debris, camera shake and a synthesized strike. Its `material` chooses what is
+   struck: `metal` (default: glowing sparks, a light flash and a ringing anvil hit), `flesh` (a dull
+   thump with a faint dust puff), `wood` (a hollow knock and splinters), `stone` (a gritty crunch
+   and rock chips) or `earth` (a low boom and dirt clods). `volume` (0–2) scales its sound.
    Recover takes over during the next second. Use **Play** to review motion. Play the generated take for audio.
 3. Save the scene. In Studio choose **Generate take**, review the result, then approve it.
    Change the camera ID from `CloseUp` to `Wide` and generate again. The previous selection
@@ -387,6 +390,142 @@ The mask assumes a centered pole. Separate unrelated geometry before importing.
 This is procedural wind for static banners. It does not classify fabric, simulate
 collisions or deform a skinned or morph-animated actor.
 
+## Performance, materials, lights and sound
+
+These scene fields are generic: any project can use them, and none of them changes a scene
+that does not mention them. Frames are scene frames; seconds are noted where used.
+
+### Clip sequences, speed and look-at
+
+```json
+{"id": "Lead", "asset": "units/security.glb", "clip": "Idle",
+ "clips": [{"frame": 0, "clip": "Idle"},
+           {"frame": 72, "clip": "Walk", "blend": 0.35, "speed": 1.0, "offset": 0, "loop": true},
+           {"frame": 116, "clip": "Idle", "blend": 0.45}],
+ "speed": 1.0,
+ "speedKeys": [{"frame": 80, "speed": 1}, {"frame": 84, "speed": 0}],
+ "lookAt": [{"frame": 0, "target": "Operator", "weight": 0},
+            {"frame": 30, "position": [0, 1.6, 6], "weight": 1, "offset": [0, 0.1, 0]}],
+ "lookForward": "-z", "lookLimit": 80}
+```
+
+- `clips`: each entry crossfades in over the previous one for `blend` seconds. Entries may
+  reuse a clip (Idle, Walk, Idle). Clip time starts at each entry's frame.
+- `speed` / `speedKeys`: clip playback rate over time (0 freezes the pose where it is).
+  Clip time is the integral of the speed curve, so freezing and resuming never jumps.
+  Combine with `offset` for crowd phase variation.
+- `lookAt`: aims the Head bone at another object or a point, on top of `headTurns`, with
+  a weight per key; yaw is limited to `lookLimit` degrees and pitch to 35.
+- Root motion in clips plays as authored (the actor's keys move the node; the clip moves the
+  skeleton), so clips generated with root motion walk without sliding.
+- `qtmesh anim <file> --diagnose [--json]` reports per clip: untracked and constant bones,
+  arm/spine versus leg motion range, root travel, animated scale and non-root translation,
+  and flags a clip whose legs swing while the upper body barely moves (a weapon-carry or
+  partial clip). Run it before blaming the renderer for a stiff character.
+
+### Attachments
+
+`parent` + `bone` attach an object to a bone. `"boneFollow": "position"` follows the bone's
+position only and keeps the parent model's axes, so offsets mean the same on every rig
+(eye lights on a head, a light on a hand); the default `full` also takes the bone's rotation.
+
+### Animated materials and visibility
+
+```json
+"materialKeys": [{"frame": 0, "emission": [0.4, 1.4, 1.8]},
+                 {"frame": 82, "emission": [0, 0, 0], "step": true},
+                 {"frame": 125, "color": [1, 0.9, 0.9], "emission": [5, 0.3, 0.1], "opacity": 1}],
+"visibility": [{"frame": 40, "visible": false}]
+```
+
+`color` multiplies the diffuse, `emission` sets self-illumination, `opacity` fades. Only keys
+carrying a field take part for that field; `step` holds the previous value until the key.
+The edit applies to a per-instance copy of the materials, so other objects sharing a
+material are untouched.
+
+### Light tracks
+
+`lightTracks` holds up to 4 `directional` and up to 12 tracks in total; `point` lights have
+`position`, `color` and `range` per key and are hidden while black. `flicker`
+(`amount`, `rate`, `seed`) adds deterministic flicker.
+
+### Groups, tracks and presets
+
+Effects that drive many objects at once are written once:
+
+```json
+"groups": {"eyes": ["Eye", "Eye2"], "units": ["Worker", "Worker2"]},
+"tracks": [{"targets": "@units", "stagger": 0.2,
+            "speedKeys": [{"frame": 80, "speed": 1}, {"frame": 84, "speed": 0}]}],
+"presets": [
+  {"type": "flicker",   "targets": ["Relay core", "light:relay"], "frame": 62, "duration": 0.8, "seed": 7, "end": "off"},
+  {"type": "powerDown", "targets": "@units", "frame": 80, "duration": 0.15, "freeze": true},
+  {"type": "powerUp",   "targets": "light:relay", "frame": 125, "duration": 0.2, "color": [1, 0.06, 0.02], "emission": 2.4},
+  {"type": "activate",  "targets": "@eyes", "frame": 129, "duration": 0.3, "stagger": 0.18, "color": [1, 0.06, 0.02], "emission": 5},
+  {"type": "pulse",     "targets": "light:alarm", "frame": 139, "duration": 2, "period": 1.25, "low": 0.2, "color": [1, 0, 0], "emission": 3}
+]
+```
+
+Targets are object ids, `@group` and `light:<id>`. `stagger` (seconds) offsets each target
+in order. `flicker` is seeded (the same seed gives the same flicker on every render and
+seek); `powerDown` fades to black and, with `freeze` (default), stops the objects' clips;
+`powerUp` brings them back (and resumes clips with `resume`); `activate` flashes on;
+`pulse` alternates between full and `low`. The expansion happens before validation and
+rendering (`src/Core/ScenePresets.{h,cpp}`), so presets are plain keys underneath.
+
+### Camera
+
+```json
+{"id": "Order", "path": "0:0,0.8,4.6>0,1.5,-6;6:0,1,1.4>0,1.8,-4.5", "spline": true,
+ "track": "Operator", "trackBone": "Head", "targetOffset": [0, -0.1, 0],
+ "fovKeys": [{"time": 0, "fov": 34}, {"time": 6, "fov": 28}],
+ "focusTarget": "Operator", "focusKeys": [{"time": 0, "distance": 4}],
+ "shake": {"amplitude": 0.05, "frequency": 0.6, "seed": 3}}
+```
+
+`track`/`trackBone` aim at an actor or one of its bones; `fovKeys` and `focusKeys` (seconds)
+ease between keys; `shake` adds a seeded handheld drift, and `shake` events (or impacts with
+a `shake` strength) add a decaying jolt at a frame.
+
+### Atmosphere and particles
+
+`look.fogColor` and `look.fogStart` (metres before haze begins) give atmospheric
+perspective in any colour. Events add `steam` and `shake` to the existing effects, and keep
+their seeded, frame-indexed playback. Per-event controls:
+
+| Field | Used by |
+|---|---|
+| `scale` | every placed effect |
+| `duration` (seconds) | continuous emitters (`fire`, `smoke`, `steam`, `dust`, `magic`) and `shake`; bursts (`impact`, `sparks`) last 0.7 s |
+| `strength` | `shake` events; impacts take a `shake` strength of their own |
+| `color` | `emberField`, `smoke`, `steam`, `dust` |
+| `material`, `volume` | `impact` |
+
+### Sound
+
+```json
+"footsteps": {"files": ["audio/step_1.wav", "audio/step_2.wav"], "volume": 0.6,
+              "volumeJitter": 2.5, "pitchJitter": 1.2, "bones": ["LeftFoot", "RightFoot"],
+              "reference": 4, "kind": "foley"},
+"clipSounds": [{"clip": "Attack", "time": 0.35, "files": ["audio/servo.wav"], "volume": 0.4}],
+"sounds": [{"frame": 125, "files": ["audio/startup.wav"], "emitter": "Relay", "position": [0, 1.5, 0],
+            "volume": 1, "duration": 3, "loop": false, "fadeIn": 0, "fadeOut": 0.1,
+            "spatial": true, "reference": 4, "panWidth": 0.85, "kind": "effects"}]
+```
+
+- `footsteps` (on an actor) fires when a foot bone lands; contacts are detected from the
+  posed bone heights with hysteresis, so a foot resting on the ground does not repeat.
+- `clipSounds` fire when the clip's time crosses a mark (loops included).
+- `sounds` (on the scene) play at a frame, optionally following an emitter; long sounds on
+  moving emitters get gain and pan automation.
+- Variation: one file is chosen per event and volume/pitch jitter applied from a hash of
+  the event, so the same render and every seek produce the same sounds, never doubled.
+- Spatial sounds pan with the active camera's right vector and attenuate with distance
+  beyond `reference` metres.
+
+The resolved cues are written to `cues.json` beside the frames and mixed into the take's
+movie; Studio mixes them into the export (see [audio.md](audio.md)).
+
 ## Worker and provider
 
 Run these examples in a copy of the fixture folder with the QtMesh binaries and FFmpeg on PATH.
@@ -432,7 +571,7 @@ Use the [forge scene](../../examples/cinematic/forge.qmscene) as a starting poin
 | lightTracks | Up to four tracks with ordered keys containing frame, direction and color. Direction Y must be positive. RGB intensities range from 0 to 32. |
 | collider | Optional object flag for spark bounces against the upper surface of its world-axis-aligned mesh bounds. |
 | quality | standard or fine. Fine uses 2× each dimension with downsampling up to 2048 per output dimension. Larger outputs fall back to standard. |
-| events | Frame, type, XYZ position, optional integer seed and emitter object ID. Impact sound defaults on. Sparks, impact, smoke, fire, embers, dust, magic and trail use lowercase names. A trail requires an emitter. Use an attached prop as a bone emitter. |
+| events | Frame, type, XYZ position, optional integer seed and emitter object ID. Impact sound defaults on; impacts also take `material` (metal, flesh, wood, stone, earth) and `volume` (0–2). Sparks, impact, smoke, fire, embers, dust, magic and trail use lowercase names. A trail requires an emitter. Use an attached prop as a bone emitter. |
 
 For drifting embers throughout a shot, choose `emberField` in the Effects row,
 enter the center in world coordinates (for example `0,3.5,0`) and click **Set FX**.

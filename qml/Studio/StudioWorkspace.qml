@@ -70,6 +70,28 @@ Rectangle {
     function editTracks(patch) {
         session.edit("", 0, {tracks: Object.assign({}, doc.tracks, patch)})
     }
+    // Multitrack audio (docs/studio/audio.md): project-level tracks mixed on export.
+    function editAudio(patch) {
+        session.edit("", 0, {audio: Object.assign({}, doc.audio ?? {}, patch)})
+    }
+    function editAudioTrack(index, patch) {
+        let tracks = (doc.audio?.tracks ?? []).slice()
+        if (patch === null) tracks.splice(index, 1)
+        else tracks[index] = Object.assign({}, tracks[index], patch)
+        editAudio({tracks: tracks})
+    }
+    function editAudioClip(index, patch) {
+        let clips = (doc.audio?.tracks?.[index]?.clips ?? [{}]).slice()
+        clips[0] = Object.assign({}, clips[0], patch)
+        editAudioTrack(index, {clips: clips})
+    }
+    function addAudioTrack(file) {
+        let tracks = (doc.audio?.tracks ?? []).slice()
+        let n = tracks.length + 1
+        while (tracks.some(t => t.id === "track " + n)) ++n
+        tracks.push({id: "track " + n, kind: "music", volume: 1, clips: [{file: file, start: 0}]})
+        editAudio({tracks: tracks})
+    }
     function editNarrator(patch) {
         voicePlayer.item?.stop()
         let narrators = Object.assign({}, doc.tracks.narrators)
@@ -350,12 +372,13 @@ Rectangle {
         property string field
         function pick(key) { field = key; open() }
         title: field === "recording" ? qsTr("Recorded speech") : field === "sample" ? qsTr("Narrator sample")
-             : field === "effects" ? qsTr("Sound effects") : qsTr("Music")
+             : field === "effects" ? qsTr("Sound effects") : field === "audioTrack" ? qsTr("Audio track") : qsTr("Music")
         nameFilters: ["Audio (*.wav *.mp3 *.m4a *.aac *.flac *.ogg)"]
         onAccepted: {
             const file = root.session.reference(selectedFile)
             if (field === "recording") root.editLine({recording: file})
             else if (field === "sample") root.editNarrator({sample: file, sampleText: ""})
+            else if (field === "audioTrack") root.addAudioTrack(file)
             else root.editTracks({[field]: file})
         }
     }
@@ -543,14 +566,15 @@ Rectangle {
             ActionButton {
                 text: qsTr("Export MP4")
                 visible: opened && !session.busy
-                enabled: !!shot && shots.every(s => s.selected !== "")
+                // Shots excluded from the export need no approved take.
+                enabled: !!shot && shots.every(s => s.enabled === false || s.selected !== "")
                 onClicked: session.start(-1, [language])
             }
             ActionButton {
                 objectName: "studioExportAll"
                 text: qsTr("Export all")
                 visible: opened && !session.busy
-                enabled: !!shot && shots.every(s => s.selected !== "")
+                enabled: !!shot && shots.every(s => s.enabled === false || s.selected !== "")
                 onClicked: session.start(-1, doc.languages)
             }
         }
@@ -677,7 +701,7 @@ Rectangle {
                     displayText: qsTr("Choose export preset…")
                     onActivated: i => {
                         const p = root.deliveries[i]
-                        session.edit("", 0, {settings: {width:p[1],height:p[2],fps:p[3]}})
+                        session.edit("", 0, {settings: Object.assign({}, doc.settings, {width:p[1],height:p[2],fps:p[3]})})
                     }
                 }
                 ThemedComboBox {
@@ -687,7 +711,7 @@ Rectangle {
                     currentIndex: formats.indexOf(doc.settings?.width + " × " + doc.settings?.height)
                     onActivated: i => {
                         const size = formats[i].split(" × ")
-                        session.edit("", 0, {settings: {width: +size[0], height: +size[1], fps: doc.settings.fps}})
+                        session.edit("", 0, {settings: Object.assign({}, doc.settings, {width: +size[0], height: +size[1]})})
                     }
                 }
                 ThemedComboBox {
@@ -749,6 +773,95 @@ Rectangle {
                 CheckBox {
                     text: qsTr("Subtitles"); checked: doc.tracks?.subtitles ?? false
                     onClicked: session.edit("", 0, {tracks: Object.assign({}, doc.tracks, {subtitles: checked})})
+                }
+                Heading { text: qsTr("Audio tracks") }
+                Repeater {
+                    model: doc.audio?.tracks ?? []
+                    delegate: ColumnLayout {
+                        required property var modelData
+                        required property int index
+                        Layout.fillWidth: true
+                        spacing: 2
+                        readonly property var clip: modelData.clips?.[0] ?? {}
+                        RowLayout {
+                            Caption { text: modelData.id; Layout.fillWidth: true; elide: Text.ElideRight }
+                            ThemedComboBox {
+                                readonly property var kinds: ["music", "ambience", "effects", "dialogue", "foley"]
+                                model: [qsTr("Music"), qsTr("Ambience"), qsTr("Effects"), qsTr("Dialogue"), qsTr("Foley")]
+                                currentIndex: Math.max(0, kinds.indexOf(modelData.kind ?? "effects")) // the export's default kind
+                                onActivated: i => root.editAudioTrack(index, {kind: kinds[i]})
+                            }
+                            ActionButton { text: qsTr("Remove"); onClicked: root.editAudioTrack(index, null) }
+                        }
+                        Caption { text: clip.file ?? ""; elide: Text.ElideMiddle; Layout.fillWidth: true }
+                        RowLayout {
+                            Caption { text: qsTr("Vol %") }
+                            SpinBox {
+                                from: 0; to: 400; editable: true; value: Math.round((modelData.volume ?? 1) * 100)
+                                onValueModified: root.editAudioTrack(index, {volume: value / 100})
+                            }
+                            Caption { text: qsTr("Pan") }
+                            SpinBox {
+                                from: -100; to: 100; editable: true; value: Math.round((modelData.pan ?? 0) * 100)
+                                onValueModified: root.editAudioTrack(index, {pan: value / 100})
+                            }
+                        }
+                        RowLayout {
+                            Caption { text: qsTr("Start s") }
+                            SpinBox {
+                                from: 0; to: 36000; stepSize: 5; editable: true; value: Math.round((clip.start ?? 0) * 10)
+                                textFromValue: v => (v / 10).toFixed(1)
+                                valueFromText: t => Math.round(parseFloat(t) * 10)
+                                onValueModified: root.editAudioClip(index, {start: value / 10})
+                            }
+                            Caption { text: qsTr("Fade s") }
+                            SpinBox {
+                                from: 0; to: 600; stepSize: 5; editable: true; value: Math.round((clip.fadeOut ?? 0) * 10)
+                                textFromValue: v => (v / 10).toFixed(1)
+                                valueFromText: t => Math.round(parseFloat(t) * 10)
+                                onValueModified: root.editAudioClip(index, {fadeIn: value / 10, fadeOut: value / 10})
+                            }
+                        }
+                        RowLayout {
+                            CheckBox { text: qsTr("Mute"); checked: modelData.mute ?? false
+                                       onClicked: root.editAudioTrack(index, {mute: checked}) }
+                            CheckBox { text: qsTr("Solo"); checked: modelData.solo ?? false
+                                       onClicked: root.editAudioTrack(index, {solo: checked}) }
+                            CheckBox { text: qsTr("Duck"); checked: modelData.duck ?? (modelData.kind === "music" || modelData.kind === "ambience")
+                                       onClicked: root.editAudioTrack(index, {duck: checked}) }
+                            CheckBox { text: qsTr("Loop"); checked: clip.loop ?? false
+                                       onClicked: root.editAudioClip(index, {loop: checked}) }
+                        }
+                    }
+                }
+                ActionButton { text: qsTr("Add audio track…"); onClicked: soundtrack.pick("audioTrack") }
+                RowLayout {
+                    CheckBox {
+                        text: qsTr("Normalize to")
+                        // Only the audio timeline normalizes; a project without one exports as recorded.
+                        checked: !!doc.audio && (doc.audio.master?.normalize ?? true)
+                        onClicked: root.editAudio({master: Object.assign({}, doc.audio?.master ?? {}, {normalize: checked})})
+                    }
+                    SpinBox {
+                        from: -24; to: -10; editable: true; value: doc.audio?.master?.loudness ?? -16
+                        onValueModified: root.editAudio({master: Object.assign({}, doc.audio?.master ?? {}, {loudness: value})})
+                    }
+                    Caption { text: qsTr("LUFS") }
+                }
+                Heading { text: qsTr("Encoding") }
+                RowLayout {
+                    Caption { text: qsTr("Quality (CRF)") }
+                    SpinBox {
+                        from: 12; to: 30; editable: true; value: doc.settings?.crf ?? 17
+                        onValueModified: session.edit("", 0, {settings: Object.assign({}, doc.settings, {crf: value})})
+                    }
+                }
+                ThemedComboBox {
+                    Layout.fillWidth: true
+                    readonly property var presets: ["veryfast", "fast", "medium", "slow"]
+                    model: [qsTr("Fast encode"), qsTr("Balanced"), qsTr("Medium"), qsTr("Smallest file (slow)")]
+                    currentIndex: Math.max(0, presets.indexOf(doc.settings?.preset ?? "veryfast"))
+                    onActivated: i => session.edit("", 0, {settings: Object.assign({}, doc.settings, {preset: presets[i]})})
                 }
             }
 
@@ -1040,6 +1153,12 @@ Rectangle {
                     model: root.clipSource ? ["Fit"] : root.meshSource ? root.motions.concat("Orbit") : root.motions
                     currentIndex: model.indexOf(shot?.motion)
                     onActivated: i => root.edit({motion: model[i], selected: ""})
+                }
+                CheckBox {
+                    objectName: "studioShotEnabled"
+                    text: qsTr("Include in export")
+                    checked: shot?.enabled ?? true
+                    onClicked: root.edit({enabled: checked})
                 }
                 RowLayout {
                     visible: root.meshSource && (!root.neural || root.imageCondition)
@@ -1403,12 +1522,36 @@ Rectangle {
                     readonly property int choice: saved ? choices.findIndex(v =>
                         v.voice === saved.voice && v.provider === saved.provider) + 1 : 0
                     model: [qsTr("Match narrator")].concat(choices.map(v => v.label))
-                    displayText: saved && choice === 0 ? qsTr("Voice unavailable") : model[choice]
+                    // An effect-only entry ({"effect": "radio"}) still uses the narrator's voice.
+                    displayText: saved?.voice && choice === 0 ? qsTr("Voice unavailable") : model[choice]
                     Binding on currentIndex { value: characterVoice.choice; delayed: true }
                     onActivated: i => {
                         let voices = Object.assign({}, personData.voices)
                         const v = characterVoice.choices[i-1]
-                        if (v) voices[root.language] = {provider:v.provider, voice:v.voice}
+                        const effect = voices[root.language]?.effect
+                        if (v) voices[root.language] = effect ? {provider:v.provider, voice:v.voice, effect:effect}
+                                                              : {provider:v.provider, voice:v.voice}
+                        else if (effect) voices[root.language] = {effect: effect}
+                        else delete voices[root.language]
+                        session.edit("characters", speaker.personIndex, {voices: voices})
+                    }
+                }
+                ThemedComboBox {
+                    id: voiceEffect
+                    objectName: "studioVoiceEffect"
+                    Layout.fillWidth: true
+                    visible: speaker.personIndex >= 0
+                    readonly property var ids: ["", "network", "radio", "helmet"]
+                    model: [qsTr("No voice effect"), qsTr("Network (synthetic)"), qsTr("Radio"), qsTr("Helmet")]
+                    readonly property int choice: Math.max(0, ids.indexOf((characterVoice.saved?.effect ?? "") === "none"
+                                                                          ? "" : characterVoice.saved?.effect ?? ""))
+                    Binding on currentIndex { value: voiceEffect.choice; delayed: true }
+                    onActivated: i => {
+                        let voices = Object.assign({}, characterVoice.personData.voices)
+                        let v = Object.assign({}, voices[root.language] ?? {})
+                        // "none" is stored explicitly so a narrator effect is not inherited.
+                        v.effect = ids[i] || "none"
+                        if (Object.keys(v).length) voices[root.language] = v
                         else delete voices[root.language]
                         session.edit("characters", speaker.personIndex, {voices: voices})
                     }

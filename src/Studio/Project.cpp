@@ -1,8 +1,10 @@
 #include "Project.h"
+#include "../Core/AudioMix.h"
 #include <QFile>
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QSet>
+#include <QStringList>
 #include <QUuid>
 
 namespace Studio {
@@ -50,6 +52,19 @@ QString validate(const QJsonObject &doc)
     const int w = settings["width"].toInt(), h = settings["height"].toInt(), fps = settings["fps"].toInt();
     if (w < 64 || h < 64 || w > 3840 || h > 3840 || w % 2 || h % 2 || fps < 1 || fps > 60)
         return "Use even dimensions from 64 to 3840 and 1–60 fps";
+    if (settings.contains("crf") && (settings["crf"].toInt(-1) < 0 || settings["crf"].toInt() > 40))
+        return "Use an encoding quality (CRF) from 0 to 40";
+    if (settings.contains("preset") && !QStringList{"ultrafast","veryfast","fast","medium","slow","slower","veryslow"}
+                                            .contains(settings["preset"].toString()))
+        return "Unknown encoding preset";
+    if (settings.contains("supersample") && (settings["supersample"].toInt() < 1 || settings["supersample"].toInt() > 2))
+        return "Supersampling is 1 or 2";
+    if (settings.contains("audioBitrate") && (settings["audioBitrate"].toInt() < 64 || settings["audioBitrate"].toInt() > 512))
+        return "Use an audio bitrate from 64 to 512 kbps";
+    if (doc.contains("audio")) {
+        if (!doc["audio"].isObject()) return "Invalid audio tracks";
+        if (const auto error = QtMesh::Audio::validateAudio(doc["audio"].toObject()); !error.isEmpty()) return error;
+    }
     for (const auto key : {"characters", "shots", "languages", "jobs", "exports"})
         if (!doc[key].isArray()) return QString("Invalid project field %1").arg(key);
     if (doc["languages"].toArray().isEmpty() || !doc["tracks"].isObject()) return "Missing production tracks";
@@ -70,6 +85,7 @@ QString validate(const QJsonObject &doc)
         for (const auto &t : s["takes"].toArray())
             if (!unique(t) || t.toObject()["file"].toString().isEmpty()) return "Invalid take";
         if (!s["selected"].toString().isEmpty() && selectedTake(s).isEmpty()) return "Unknown take";
+        if (s.contains("enabled") && !s["enabled"].isBool()) return "Shot enabled must be a boolean";
     }
     return {};
 }

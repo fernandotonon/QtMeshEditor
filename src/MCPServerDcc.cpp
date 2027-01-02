@@ -184,11 +184,14 @@ QJsonObject MCPServer::toolEditMeshOp(const QJsonObject& args)
     SceneOps::Plan plan = ModelingScene::planOp(e, spec);
     if (!plan.ok) return makeErrorResult(QStringLiteral("Error: ") + plan.error);
     const std::string name = e->getName();
+    const QString warning = plan.warning;
     UndoManager::getSingleton()->push(new SubMeshPlanCommand(
         std::move(plan), QStringLiteral("Mesh op %1").arg(op), QStringLiteral("mesh.modeling")));
     Ogre::Entity* res = SceneOps::findEntity(name);
-    return makeSuccessResult(json(QJsonObject{{"entity", QString::fromStdString(name)}, {"op", op},
-                                              {"submeshes", res ? int(res->getNumSubEntities()) : 0}}));
+    QJsonObject reply{{"entity", QString::fromStdString(name)}, {"op", op},
+                      {"submeshes", res ? int(res->getNumSubEntities()) : 0}};
+    if (!warning.isEmpty()) reply["warning"] = warning;
+    return makeSuccessResult(json(reply));
 }
 
 QJsonObject MCPServer::toolSimulatePhysics(const QJsonObject& args)
@@ -710,6 +713,7 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
         "Modeling op on one submesh (triangle meshes; the mesh is rebuilt, undoable). op = inset {faces[], thickness, depth, individual} | "
         "bridge {loop_a[], loop_b[], closed, segments} (equal vertex counts) | solidify {thickness} | "
         "symmetrize {axis x|y|z, keep positive|negative, offset} (cut at the plane, mirror the half) | "
+        "bisect {normal [x,y,z] or axis, offset, keep positive|negative, fill} (cut at the plane, keep one side, cap the cut) | "
         "proportional_move {vertices[], delta[x,y,z], radius, falloff smooth|sphere|linear|sharp, connected_only, mirror_axis} "
         "(soft selection; mirror_axis moves the counterpart vertices with the reflected delta) | "
         "weighted_normals {weight area|angle|area_angle} | auto_smooth {angle, weight} (hard edges past the angle, split per smoothing group) | "
@@ -717,7 +721,7 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
         "voxel_remesh {resolution 16..512, default 96} (one closed manifold surface; UVs are dropped - re-unwrap). "
         "Add as_morph:'Name' to a sculpt to store the stroke as a NEW MORPH TARGET instead of changing the mesh. Face/vertex indices are local to the submesh.",
         {{"entity_name", str("Mesh to edit")},
-         {"op", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"inset", "bridge", "solidify", "symmetrize", "proportional_move", "weighted_normals", "auto_smooth", "sculpt", "voxel_remesh"}}, {"description", "Operation"}}},
+         {"op", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"inset", "bridge", "solidify", "symmetrize", "proportional_move", "weighted_normals", "auto_smooth", "sculpt", "voxel_remesh", "bisect"}}, {"description", "Operation"}}},
          {"submesh", integer("Submesh index (default 0)")},
          {"faces", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "inset: local triangle indices"}}},
          {"thickness", number("inset distance / solidify wall (0 = auto)")}, {"depth", number("inset: push along the normal")},
@@ -725,7 +729,9 @@ void MCPServer::appendDccToolDefs(QJsonArray& tools)
          {"loop_a", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "bridge: first loop's vertices"}}},
          {"loop_b", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "bridge: second loop's vertices"}}},
          {"closed", boolean("bridge: loops are closed rings (default true)")}, {"segments", integer("bridge: rows (default 1)")},
-         {"axis", str("symmetrize axis x|y|z")}, {"keep", str("symmetrize side: positive|negative")}, {"offset", number("symmetrize plane position")},
+         {"axis", str("symmetrize / bisect axis x|y|z")}, {"keep", str("symmetrize / bisect side: positive|negative")}, {"offset", number("symmetrize / bisect plane position")},
+         {"normal", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "bisect: plane normal [x,y,z] (overrides axis)"}}},
+         {"fill", boolean("bisect: cap the cut (default true)")},
          {"vertices", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "integer"}}}, {"description", "proportional_move: selected vertices"}}},
          {"delta", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "number"}}}, {"description", "proportional_move: [x,y,z]"}}},
          {"radius", number("proportional_move falloff radius")}, {"falloff", str("smooth|sphere|linear|sharp")},

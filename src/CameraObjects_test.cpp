@@ -7,6 +7,7 @@ Copyright (c) Fernando Tonon (https://github.com/fernandotonon)
 The MIT License
 -----------------------------------------------------------------------------------
 */
+#include <QSet>
 #include <gtest/gtest.h>
 #include "RenderCore/TraceBackend.h"
 #include "RenderCore/DepthCapture.h"
@@ -294,6 +295,52 @@ TEST(CinematicScene, ClockAndImpactOrder)
     EXPECT_EQ(QtMesh::impactAudio(scene,72,24,24),audio.mid(288000,96000));
 }
 
+TEST(CinematicScene, ImpactMaterialsSoundDifferentAndCutCleanly)
+{
+    auto hit = [](const QString &material) {
+        QJsonObject e{{"frame",24},{"type","impact"}};
+        if (!material.isEmpty()) e["material"] = material;
+        return QJsonObject{{"fps",24},{"events",QJsonArray{e}}};
+    };
+    const auto metal = QtMesh::impactAudio(hit(""),0,72,24);
+    EXPECT_EQ(QtMesh::impactAudio(hit("metal"),0,72,24), metal);
+    QSet<QByteArray> seen{metal};
+    for (const auto &m : {"flesh","wood","stone","earth"}) {
+        const auto audio = QtMesh::impactAudio(hit(m),0,72,24);
+        ASSERT_EQ(audio.size(), metal.size()) << m;
+        EXPECT_EQ(audio.left(96000), QByteArray(96000,0)) << m;   // silent before the hit
+        EXPECT_FALSE(seen.contains(audio)) << m;
+        seen.insert(audio);
+        // A range that starts inside the tail gets the same noise as the full hit.
+        EXPECT_EQ(QtMesh::impactAudio(hit(m),30,24,24), audio.mid(30*4000,96000)) << m;
+        int peak = 0;
+        for (int i = 0; i < audio.size(); i += 2)
+            peak = std::max(peak, std::abs(int(qFromLittleEndian<qint16>(audio.constData()+i))));
+        EXPECT_GT(peak, 3000) << m;
+        EXPECT_LT(peak, 32767) << m;                                // no clipping on a single hit
+    }
+    auto quiet = hit("wood");
+    auto events = quiet["events"].toArray();
+    auto e = events[0].toObject(); e["volume"] = 0.0; events[0] = e; quiet["events"] = events;
+    EXPECT_EQ(QtMesh::impactAudio(quiet,0,72,24), QByteArray(72*4000,0));
+}
+
+TEST(CinematicScene, ImpactMaterialIsValidated)
+{
+    auto scene = [](const QJsonObject &extra) {
+        QJsonObject e{{"frame",1},{"type","impact"},{"position",QJsonArray{0,0,0}}};
+        for (auto it = extra.begin(); it != extra.end(); ++it) e[it.key()] = it.value();
+        return QJsonObject{{"version",1},{"events",QJsonArray{e}}};
+    };
+    // The minimal scene still fails a later check (no objects); events are checked first.
+    const auto ok = Cinematic::validate(scene({{"material","wood"},{"volume",0.5}}),{},false);
+    EXPECT_FALSE(ok.contains("material") || ok.contains("volume") || ok.contains("effect")) << ok.toStdString();
+    EXPECT_TRUE(Cinematic::validate(scene({{"material","glass"}}),{},false).contains("material"));
+    EXPECT_TRUE(Cinematic::validate(scene({{"volume",3.0}}),{},false).contains("volume"));
+    QJsonObject fire{{"frame",1},{"type","fire"},{"position",QJsonArray{0,0,0}},{"material","wood"}};
+    EXPECT_TRUE(Cinematic::validate({{"version",1},{"events",QJsonArray{fire}}},{},false).contains("material"));
+}
+
 TEST(CinematicScene, CameraSplineHitsKeysWithContinuousVelocity)
 {
     CameraObjects::Path path;
@@ -570,4 +617,54 @@ TEST(CinematicScene, RebaseAssetsKeepsEveryObjectFilePointingAtTheSameFile)
     EXPECT_FALSE(b.contains("latticeMask"));
     EXPECT_FALSE(b.contains("heightMap"));
     EXPECT_EQ(b.value("id").toString(),"b");
+}
+
+TEST(CinematicScene, AcceptsAnimatedMaterialsLightsSoundsAndPresets)
+{
+    const QJsonObject actor{{"id","robot"},{"asset","robot.glb"},
+        {"materialKeys",QJsonArray{QJsonObject{{"frame",0},{"emission",QJsonArray{0,0.4,1}}},
+                                   QJsonObject{{"frame",24},{"emission",QJsonArray{1,0,0}},{"step",true}}}},
+        {"visibility",QJsonArray{QJsonObject{{"frame",10},{"visible",false}}}},
+        {"speedKeys",QJsonArray{QJsonObject{{"frame",12},{"speed",0}},QJsonObject{{"frame",36},{"speed",1}}}},
+        {"clips",QJsonArray{QJsonObject{{"frame",0},{"clip","Walk"}},QJsonObject{{"frame",48},{"clip","Idle"},{"blend",0.4}}}},
+        {"lookAt",QJsonArray{QJsonObject{{"frame",0},{"position",QJsonArray{0,1.6,4}},{"weight",0.8}}}},
+        {"footsteps",QJsonObject{{"files",QJsonArray{"step1.wav","step2.wav"}},{"volumeJitter",2},{"pitchJitter",1}}}};
+    const QJsonObject scene{{"version",1},{"objects",QJsonArray{actor}},{"camera","Wide"},
+        {"cameras",QJsonArray{QJsonObject{{"id","Wide"},{"path","0:0,2,5>0,1,0"},
+            {"shake",QJsonObject{{"amplitude",0.4},{"frequency",3}}},
+            {"fovKeys",QJsonArray{QJsonObject{{"time",0},{"fov",45}},QJsonObject{{"time",2},{"fov",35}}}},
+            {"focusKeys",QJsonArray{QJsonObject{{"time",0},{"distance",4}}}}}}},
+        {"groups",QJsonObject{{"robots",QJsonArray{"robot"}}}},
+        {"presets",QJsonArray{QJsonObject{{"type","flicker"},{"targets","@robots"},{"frame",30},{"duration",0.5}}}},
+        {"lightTracks",QJsonArray{QJsonObject{{"id","alarm"},{"type","point"},{"flicker",QJsonObject{{"amount",0.3},{"rate",6}}},
+            {"keys",QJsonArray{QJsonObject{{"frame",0},{"position",QJsonArray{0,3,0}},{"color",QJsonArray{2,0,0}},{"range",10}}}}}}},
+        {"sounds",QJsonArray{QJsonObject{{"frame",24},{"files",QJsonArray{"hum.wav"}},{"emitter","robot"},{"loop",true},{"duration",3}}}},
+        {"events",QJsonArray{QJsonObject{{"type","steam"},{"frame",5},{"position",QJsonArray{0,0,0}}},
+                             QJsonObject{{"type","shake"},{"frame",6},{"strength",0.5},{"duration",0.4}}}},
+        {"look",QJsonObject{{"fogColor",QJsonArray{0.5,0.4,0.3}},{"fogStart",8}}}};
+    const auto error = Cinematic::validate(scene, {}, false);
+    EXPECT_TRUE(error.isEmpty()) << error.toStdString();
+}
+
+TEST(CinematicScene, RejectsInvalidAnimatedFields)
+{
+    auto withActor = [](const QString &key, const QJsonValue &value) {
+        QJsonObject actor{{"id","a"},{"asset","a.glb"}};
+        actor[key] = value;
+        return Cinematic::validate({{"version",1},{"objects",QJsonArray{actor}},{"camera","Wide"},
+            {"cameras",QJsonArray{QJsonObject{{"id","Wide"},{"path","0:0,2,5>0,1,0"}}}}}, {}, false);
+    };
+    EXPECT_TRUE(withActor("breathing",1).isEmpty());
+    EXPECT_FALSE(withActor("materialKeys",QJsonArray{QJsonObject{{"frame",0},{"emission",QJsonArray{999,0,0}}}}).isEmpty());
+    EXPECT_FALSE(withActor("speedKeys",QJsonArray{QJsonObject{{"frame",4},{"speed",1}},QJsonObject{{"frame",2},{"speed",1}}}).isEmpty());
+    EXPECT_FALSE(withActor("clips",QJsonArray{QJsonObject{{"frame",0},{"clip","Walk"},{"blend",30}}}).isEmpty());
+    EXPECT_FALSE(withActor("footsteps",QJsonObject{{"files",QJsonArray{}}}).isEmpty());
+    EXPECT_FALSE(Cinematic::validate({{"version",1},{"tracks",QJsonArray{QJsonObject{{"targets","@missing"}}}}}, {}, false).isEmpty());
+    // A sound without files, in an otherwise valid scene, fails on the sound itself.
+    const auto noFiles = Cinematic::validate({{"version",1},{"objects",QJsonArray{QJsonObject{{"id","a"},{"asset","a.glb"}}}},
+        {"camera","Wide"},{"cameras",QJsonArray{QJsonObject{{"id","Wide"},{"path","0:0,2,5>0,1,0"}}}},
+        {"sounds",QJsonArray{QJsonObject{{"frame",0}}}}}, {}, false);
+    EXPECT_TRUE(noFiles.contains("sound files")) << noFiles.toStdString();
+    EXPECT_TRUE(withActor("lookLimit",-1).contains("lookLimit"));
+    EXPECT_TRUE(withActor("lookLimit",90).isEmpty());
 }

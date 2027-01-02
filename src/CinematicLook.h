@@ -11,12 +11,25 @@ namespace Cinematic {
 struct Look {
     float exposure, contrast, saturation, warmth, bloom, fog, aperture, occlusion, shadows;
     QString curve;
+    // Atmospheric perspective: the colour distant surfaces fade into (linear
+    // light, default the original blue-grey mist) and the distance where it starts.
+    std::array<float,3> mist{.122f,.184f,.323f};
+    float fogStart = 0;
+    bool customMist = false;
     explicit Look(const QJsonObject &o)
         : exposure(o["exposure"].toDouble()), contrast(o["contrast"].toDouble(1)),
           saturation(o["saturation"].toDouble(1)),
           warmth(o["warmth"].toDouble()), bloom(o["bloom"].toDouble()), fog(o["fog"].toDouble()),
           aperture(o["aperture"].toDouble()), occlusion(o["occlusion"].toDouble()),
-          shadows(o["shadows"].toDouble()), curve(o["curve"].toString("Off")) {}
+          shadows(o["shadows"].toDouble()), curve(o["curve"].toString("Off")),
+          fogStart(float(o["fogStart"].toDouble()))
+    {
+        const auto c = o["fogColor"].toArray();
+        if (c.size() == 3) {
+            mist = {float(c[0].toDouble()), float(c[1].toDouble()), float(c[2].toDouble())};
+            customMist = true;
+        }
+    }
 
     bool needsDepth() const { return fog || aperture || occlusion || shadows; }
 
@@ -184,11 +197,10 @@ struct Look {
         const int w=image.width(), h=image.height();
         const bool depth=z.size()==size_t(w)*h;
         const float tint[]={1+.11f*warmth,1,1-.13f*warmth};
-        const float mist[]={.122f,.184f,.323f};
         for (int y=0;y<h;++y) {
             auto *p=reinterpret_cast<float *>(image.scanLine(y));
             for (int x=0;x<w;++x,p+=4) {
-                const float haze=depth && fog ? 1-std::exp(-fog*z[y*w+x]) : 0;
+                const float haze=depth && fog ? 1-std::exp(-fog*std::max(0.f,z[y*w+x]-fogStart)) : 0;
                 const float light=depth && occlusion ? contact(z.data(),w,h,x,y) : 1;
                 const float luma=.213f*p[0]+.715f*p[1]+.072f*p[2];
                 for (int c=0;c<3;++c) {
@@ -275,7 +287,9 @@ struct Look {
         }
         const bool agx = curve=="AgX";
         const float tint[] = {1+.11f*warmth,1,1-.13f*warmth};
-        const float mist[] = {98,119,154};
+        // Display-referred bytes: the linear mist colour encoded for this path.
+        float mist8[3]={98,119,154}; // the original display-referred mist
+        if (customMist) for (int c=0;c<3;++c) mist8[c]=255.f*std::pow(std::clamp(mist[c],0.f,1.f),1/2.2f);
         for (int y=0;y<h;++y) {
             auto *p = image.scanLine(y);
             const auto *g = glow.isNull() ? nullptr : glow.constScanLine(y);
@@ -283,7 +297,7 @@ struct Look {
             for (int x=0;x<w;++x,p+=4) {
                 const float distance = depth ? z[y*w+x] : 1;
                 const float mix = b ? std::clamp((std::abs(1-focus/distance)-.06f)*aperture,0.f,1.f) : 0;
-                const float haze = depth && fog ? 1-std::exp(-fog*distance) : 0;
+                const float haze = depth && fog ? 1-std::exp(-fog*std::max(0.f,distance-fogStart)) : 0;
                 const float light = depth && occlusion ? contact(z.data(),w,h,x,y) : 1;
                 const float luma = .213f*p[0]+.715f*p[1]+.072f*p[2];
                 int index[3];
@@ -291,7 +305,7 @@ struct Look {
                     float v = luma+(p[c]-luma)*saturation;
                     if (b) v += mix*(b[4*x+c]-v);
                     v *= light*tint[c];
-                    v += (mist[c]-v)*haze;
+                    v += (mist8[c]-v)*haze;
                     if (g) v += bloom*g[4*x+c];
                     index[c] = std::clamp(qRound(v),0,1023);
                 }
