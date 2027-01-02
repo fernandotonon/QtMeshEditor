@@ -1,4 +1,7 @@
 #include "ImageCaptioner.h"
+#include <QRegularExpression>
+#include <QSet>
+#include <QStringList>
 
 #include "AppStorage.h"
 
@@ -207,6 +210,11 @@ QString caption(const QImage& image, const QString& prompt)
         const llama_vocab* vocab = llama_model_get_vocab(model);
         llama_sampler* smpl = llama_sampler_chain_init(
             llama_sampler_chain_default_params());
+        // Repetition penalty: greedy decoding of a 500M VLM otherwise loops
+        // ("tongue. tongue. tongue. ...") until the token cap.
+        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(
+            llama_vocab_n_tokens(vocab), /*last_n=*/64, /*repeat=*/1.25f,
+            /*freq=*/0.0f, /*present=*/0.0f));
         llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
 
         std::string out;
@@ -216,6 +224,11 @@ QString caption(const QImage& image, const QString& prompt)
             char buf[256];
             const int n = llama_token_to_piece(vocab, tok, buf, sizeof(buf), 0, true);
             if (n > 0) out.append(buf, n);
+            // Stop early once the text is clearly looping: the de-duplicated
+            // caption stops growing while the raw one keeps getting longer.
+            if (i >= 40 && (i % 8) == 0
+                && collapseRepeats(QString::fromStdString(out)).size()
+                       < static_cast<qsizetype>(out.size()) / 2) break;
             // pos == nullptr here → llama_decode auto-assigns positions from the
             // KV state (seq_pos_max + 1), continuing correctly past the image.
             llama_batch nb = llama_batch_get_one(const_cast<llama_token*>(&tok), 1);
@@ -223,7 +236,7 @@ QString caption(const QImage& image, const QString& prompt)
         }
         llama_sampler_free(smpl);
 
-        result = QString::fromStdString(out).trimmed();
+        result = collapseRepeats(QString::fromStdString(out).trimmed());
         // Strip any stray end-marker / role tokens the model may echo.
         result.remove(QStringLiteral("<end_of_utterance>"));
         result = result.trimmed();
@@ -243,5 +256,31 @@ QString ensureModelBlocking(){ return {}; }
 QString caption(const QImage&, const QString&) { return {}; }
 
 #endif // ENABLE_MTMD
+
+QString collapseRepeats(const QString& raw, int maxPhrases)
+{
+    const QStringList parts = raw.split(QRegularExpression(QStringLiteral("[,.;\\n]+")),
+                                        Qt::SkipEmptyParts);
+    QStringList kept;
+    QSet<QString> seen;
+    for (const QString& part : parts) {
+        const QString phrase = part.simplified();
+        if (phrase.isEmpty()) continue;
+        const QString key = phrase.toLower();
+        if (seen.contains(key)) continue;
+        // A phrase that is a whole-word run inside one we already kept
+        // ("tongue" after "tongue out") adds nothing either. Word boundaries,
+        // so "tall" is not dropped because "metallic" contains it.
+        bool redundant = false;
+        const QString padded = QStringLiteral(" ") + key + QStringLiteral(" ");
+        for (const QString& k : std::as_const(seen))
+            if ((QStringLiteral(" ") + k + QStringLiteral(" ")).contains(padded)) { redundant = true; break; }
+        if (redundant) continue;
+        seen.insert(key);
+        kept << phrase;
+        if (kept.size() >= maxPhrases) break;
+    }
+    return kept.join(QStringLiteral(", "));
+}
 
 } // namespace ImageCaptioner

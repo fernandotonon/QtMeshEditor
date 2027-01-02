@@ -465,6 +465,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/TextureInpaint_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/ImageSourceControllerSave_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/CloudProvider_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/ImageCaptionerRepeat_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ImageTo3D/MeshGenBuilderOrm_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MotionComposer_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/MotionGenerator.cpp

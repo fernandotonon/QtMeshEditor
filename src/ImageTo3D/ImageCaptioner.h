@@ -64,6 +64,13 @@ QString ensureModelBlocking();
 // UI thread if responsiveness matters.
 QString caption(const QImage& image, const QString& prompt = QString());
 
+// Post-process a raw caption: a small VLM can fall into a loop ("troll. tongue
+// out. tongue. tongue. tongue. ..."). Splits on , . ; and newlines, drops any
+// phrase already seen (case-insensitive; also a phrase that is just a repeat of
+// an earlier word run), keeps order, and caps the result at `maxPhrases`.
+// Pure and always compiled (unit-testable without a model).
+QString collapseRepeats(const QString& raw, int maxPhrases = 24);
+
 } // namespace ImageCaptioner
 
 #endif // IMAGE_CAPTIONER_H
